@@ -13,8 +13,8 @@ const geocodeAddress=async point=>{const lat=Number(point?.latitude),lon=Number(
 const mapUrl=loc=>{const lat=Number(loc?.latitude),lon=Number(loc?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;const d=0.006;return 'https://www.openstreetmap.org/export/embed.html?bbox='+(lon-d)+'%2C'+(lat-d)+'%2C'+(lon+d)+'%2C'+(lat+d)+'&layer=mapnik&marker='+lat+'%2C'+lon;};
 const buildLiveMapData=(current,rows,personColors={})=>{
  const valid=(rows||[]).filter(p=>Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude))&&serverMillis(p.updatedAt)>0).sort((a,b)=>serverMillis(a.updatedAt)-serverMillis(b.updatedAt));
- const segments=[];let segment=[],previous=null;
- const flush=()=>{if(segment.length>1)segments.push({driverKey:segment[0].driverKey,points:segment.map(p=>[p.latitude,p.longitude])});segment=[];};
+ const segments=[];let segment=[],segmentDriverKey=null,previous=null;
+ const flush=()=>{if(segment.length>1)segments.push({driverKey:segmentDriverKey,points:segment.slice()});segment=[];segmentDriverKey=null;};
  for(const p of valid){
    const point={latitude:Number(p.latitude),longitude:Number(p.longitude),speed:Number(p.speed||0),time:serverMillis(p.updatedAt),driverKey:String(p.driver_key||p.driverKey||'UNASSIGNED')};
    const moved=previous?distanceMeters(previous,point):0;
@@ -24,7 +24,7 @@ const buildLiveMapData=(current,rows,personColors={})=>{
    if(previous&&continuous&&point.driverKey!==previous.driverKey)flush();
    if(!continuous)flush();
    if(continuous&&isMoving){
-     if(!segment.length)segment.push([previous.latitude,previous.longitude]);
+     if(!segment.length){segmentDriverKey=point.driverKey;segment.push([previous.latitude,previous.longitude]);}
      if(moved>=8)segment.push([point.latitude,point.longitude]);
    }else flush();
    previous=point;
