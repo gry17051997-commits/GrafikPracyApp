@@ -2125,24 +2125,22 @@ export default function App() {
   const todayWeek = () => { const next=monday(new Date()); const key=iso(next); if(weeks[key]||weekConfigs[key]) setWeekStart(next); else if(cloudRole==='admin' && !readOnly) openWeekSetup(next); else setWeekStart(next); };
 
   const totals = useMemo(() => {
-    const result = {
-      all:{shifts:0,hours:0,money:0},
-      P:{shifts:0,hours:0,money:0},
-      M:{shifts:0,hours:0,money:0},
-      L:{shifts:0,hours:0,money:0}
-    };
-    currentWeek.forEach(d => d.shifts.forEach(s => {
-      if (!s.person) return;
+    const createTotals = () => ({shifts:0,hours:0,money:0});
+    const result = {all:createTotals()};
+    Object.keys(PEOPLE).forEach(key => { result[key]=createTotals(); });
+    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
+      if (!shift?.person) return;
+      if (!result[shift.person]) result[shift.person]=createTotals();
       result.all.shifts++;
       result.all.hours += currentWeekHours;
       const rate = RATES[currentWeekHours] ?? RATES[10];
       result.all.money += rate;
-      result[s.person].shifts++;
-      result[s.person].hours += currentWeekHours;
-      result[s.person].money += rate;
+      result[shift.person].shifts++;
+      result[shift.person].hours += currentWeekHours;
+      result[shift.person].money += rate;
     }));
     return result;
-  },[currentWeek,currentWeekHours]);
+  },[currentWeek,currentWeekHours,PEOPLE]);
 
   const newWeek = () => moveWeek(1);
 
@@ -2363,7 +2361,7 @@ export default function App() {
     <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard]}>
       <View style={S.tableTitleRow}>
         <View style={{flex:1}}><Text style={S.tableTitle}>GRAFIK PRACY</Text><Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text></View>
-        <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>
+        {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
       </View>
       <View style={S.tableHeader}>
         <Text style={[S.tableCell,S.tableDayCell,S.tableHead]}>Dzień</Text>
@@ -2373,7 +2371,7 @@ export default function App() {
       {currentWeek.map((d,i) => {
         const date = addDays(weekStart,i);
         return <View key={d.dayIndex} style={S.tableRow}>
-          <Text style={[S.tableCell,S.tableDayCell,S.tableDay]}>{DAYS[i]}\n{shortDate(date)}</Text>
+          <Text style={[S.tableCell,S.tableDayCell,S.tableDay]}>{DAYS[i]} {shortDate(date)}</Text>
           {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[S.tableCell,S.tableShiftCell,S.tableShift,sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{}]}>
             <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))}]}>{p ? p.name : 'WOLNA'}</Text>
             <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
@@ -2484,8 +2482,13 @@ export default function App() {
         <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
-        <TouchableOpacity style={S.generate} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
       </View>
+      <TouchableOpacity
+        style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]}
+        onPress={()=>setExportModal(true)}
+      >
+        <Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text>
+      </TouchableOpacity>
 
       <View style={S.weekSummary}>
         <View style={S.weekSummaryItem}><Text style={S.weekSummaryValue}>{occupiedShifts}/14</Text><Text style={S.weekSummaryLabel}>obsadzone</Text></View>
@@ -3322,6 +3325,31 @@ const settings = (
       Alert.alert('Błąd','Nie udało się udostępnić grafiku jako tekst.');
     }
   };
+  const shareWeeklySummary = async () => {
+    try {
+      const counts = {};
+      currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
+        if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1;
+      }));
+      const pluralizeShifts = count => {
+        const lastTwo=count%100, last=count%10;
+        if(count===1) return 'zmiana';
+        if(last>=2 && last<=4 && !(lastTwo>=12 && lastTwo<=14)) return 'zmiany';
+        return 'zmian';
+      };
+      const lines=Object.keys(PEOPLE)
+        .filter(key => (counts[key] || 0)>0)
+        .map(key => `${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`);
+      if(!lines.length){
+        Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
+        return;
+      }
+      await Share.share({title:'Podsumowanie tygodnia',message:lines.join('\\n')});
+    } catch(error) {
+      Alert.alert('Błąd','Nie udało się udostępnić podsumowania tygodnia.');
+    }
+  };
+
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}>
@@ -3338,6 +3366,7 @@ const settings = (
           {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
         </ScrollView>
         <View style={S.row}><TouchableOpacity style={S.generate} onPress={exportJpg}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportPdf}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
+        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
       </View></View>
     </Modal>
