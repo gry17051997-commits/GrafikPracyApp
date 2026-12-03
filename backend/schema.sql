@@ -64,8 +64,23 @@ CREATE TABLE IF NOT EXISTS gps_history (
   speed DOUBLE PRECISION,
   heading DOUBLE PRECISION,
   observed_at TIMESTAMPTZ NOT NULL,
-  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  driver_key TEXT,
+  driver_name TEXT,
+  driver_color TEXT,
+  shift_date DATE,
+  shift_number SMALLINT,
+  shift_started_at TIMESTAMPTZ,
+  shift_ended_at TIMESTAMPTZ
 );
+
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_name TEXT;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_color TEXT;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_date DATE;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_number SMALLINT;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_started_at TIMESTAMPTZ;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_ended_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS gps_history_vehicle_time_idx ON gps_history(vehicle_id, observed_at DESC);
 
