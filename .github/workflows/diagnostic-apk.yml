@@ -86,7 +86,23 @@ jobs:
 
       - name: Build release APK
         working-directory: GrafikPracy_Final/android
-        run: ./gradlew assembleRelease --no-daemon --console=plain --max-workers=2
+        shell: bash
+        run: |
+          # Maven Central may temporarily throttle GitHub-hosted runners (HTTP 429).
+          # Retry dependency resolution/build with increasing delays before failing.
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt ${attempt}/3"
+            if ./gradlew assembleRelease --no-daemon --console=plain --max-workers=2; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 3 ]; then
+              delay=$((attempt * 45))
+              echo "Build failed. Waiting ${delay}s before retrying..."
+              sleep "${delay}"
+            fi
+          done
+          echo "Gradle build failed after 3 attempts."
+          exit 1
 
       - name: Verify APK
         working-directory: GrafikPracy_Final

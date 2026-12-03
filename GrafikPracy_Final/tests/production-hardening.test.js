@@ -526,3 +526,27 @@ test('each schedule shift supports independent warehouse and time overrides pers
   assert.match(app, /ZAPISZ GODZINY TEJ ZMIANY/);
   assert.match(app, /Przywróć godziny całego tygodnia/);
 });
+
+
+test('custom employees are included in weekly totals without assuming only P, M and L', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /Object\.keys\(PEOPLE\)\.forEach\(key => \{ result\[key\]=createTotals\(\); \}\)/);
+  assert.match(app, /if \(!result\[shift\.person\]\) result\[shift\.person\]=createTotals\(\)/);
+  assert.match(app, /\},\[currentWeek,currentWeekHours,PEOPLE\]\)/);
+});
+
+test('shared schedule export omits the warehouse label and uses clean weekday date text', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /\{!forExport && <Text style=\{S\.tableWarehouse\}>\{currentWeekWarehouse\}<\/Text>\}/);
+  assert.match(app, /\{DAYS\[i\]\} \{shortDate\(date\)\}/);
+  assert.doesNotMatch(app, /\{DAYS\[i\]\}\\n\{shortDate\(date\)\}/);
+});
+
+test('weekly summary sharing lists only employees with assigned shifts and the share button is full width', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /const shareWeeklySummary = async \(\) =>/);
+  assert.match(app, /Object\.keys\(PEOPLE\)[\s\S]*?\.filter\(key => \(counts\[key\] \|\| 0\)>0\)/);
+  assert.ok(app.includes("title:'Podsumowanie tygodnia',message:lines.join('\\n')"));
+  assert.match(app, /UDOSTĘPNIJ PODSUMOWANIE TYGODNIA/);
+  assert.match(app, /style=\{\[S\.generateFull,\{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'\}\]\}/);
+});

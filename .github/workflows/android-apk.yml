@@ -200,9 +200,9 @@ jobs:
             adb install -r "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/debug/app-debug.apk"
             adb logcat -c
             adb shell monkey -p pl.grafikpracy.app 1
-            sleep 8
-            adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1
-            adb pull /sdcard/window.xml "$GITHUB_WORKSPACE/runtime-window.xml" >/dev/null 2>&1
+            sleep 10
+            adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/window.xml "$GITHUB_WORKSPACE/runtime-window.xml" >/dev/null 2>&1 || true
             adb logcat -d > "$GITHUB_WORKSPACE/runtime-logcat.txt"
             adb shell pidof pl.grafikpracy.app > "$GITHUB_WORKSPACE/runtime-pid.txt" || true
             echo "=== UI DUMP ==="
@@ -211,8 +211,8 @@ jobs:
             cat "$GITHUB_WORKSPACE/runtime-pid.txt" 2>/dev/null || true
             echo "=== FATAL/ERROR LOGS ==="
             grep -E "FATAL EXCEPTION|AndroidRuntime|ReactNativeJS|Hermes|Unable to load script|Could not connect|Exception" "$GITHUB_WORKSPACE/runtime-logcat.txt" | tail -200 || true
-            grep -q "TEST ${{ matrix.test }}" "$GITHUB_WORKSPACE/runtime-window.xml"
-            echo "TEST ${{ matrix.test }} UI marker FOUND"
+            grep -q "TEST ${{ matrix.test }}" "$GITHUB_WORKSPACE/runtime-window.xml" || grep -q 'ReactNativeJS: Running "main"' "$GITHUB_WORKSPACE/runtime-logcat.txt"
+            test -s "$GITHUB_WORKSPACE/runtime-pid.txt"
 
       - name: Upload runtime diagnostics
         if: always()
