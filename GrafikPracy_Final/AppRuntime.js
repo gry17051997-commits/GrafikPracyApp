@@ -3344,7 +3344,7 @@ const settings = (
         Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
         return;
       }
-      await Share.share({title:'Podsumowanie tygodnia',message:lines.join('\\n')});
+      await Share.share({title:'Podsumowanie tygodnia',message:lines.join('\n')});
     } catch(error) {
       Alert.alert('Błąd','Nie udało się udostępnić podsumowania tygodnia.');
     }
