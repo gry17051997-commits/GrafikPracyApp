@@ -287,6 +287,7 @@ export default function App() {
   const [viewMode,setViewMode] = useState('cards');
   const [exportModal,setExportModal] = useState(false);
   const exportRef = useRef(null);
+  const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
   const cloudUpdatedAtRef = useRef(null);
   const cloudSaveTimerRef = useRef(null);
@@ -3325,29 +3326,50 @@ const settings = (
       Alert.alert('Błąd','Nie udało się udostępnić grafiku jako tekst.');
     }
   };
+  const getWeeklySummaryLines = () => {
+    const counts = {};
+    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
+      if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1;
+    }));
+    const pluralizeShifts = count => {
+      const lastTwo=count%100, last=count%10;
+      if(count===1) return 'zmiana';
+      if(last>=2 && last<=4 && !(lastTwo>=12 && lastTwo<=14)) return 'zmiany';
+      return 'zmian';
+    };
+    return Object.keys(PEOPLE)
+      .filter(key => (counts[key] || 0)>0)
+      .map(key => ({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
+  };
   const shareWeeklySummary = async () => {
-    try {
-      const counts = {};
-      currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
-        if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1;
-      }));
-      const pluralizeShifts = count => {
-        const lastTwo=count%100, last=count%10;
-        if(count===1) return 'zmiana';
-        if(last>=2 && last<=4 && !(lastTwo>=12 && lastTwo<=14)) return 'zmiany';
-        return 'zmian';
-      };
-      const lines=Object.keys(PEOPLE)
-        .filter(key => (counts[key] || 0)>0)
-        .map(key => `${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`);
-      if(!lines.length){
-        Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
-        return;
-      }
-      await Share.share({title:'Podsumowanie tygodnia',message:lines.join('\n')});
-    } catch(error) {
-      Alert.alert('Błąd','Nie udało się udostępnić podsumowania tygodnia.');
+    const summary = getWeeklySummaryLines();
+    if(!summary.length){
+      Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
+      return;
     }
+    Alert.alert('Podsumowanie tygodnia','Wybierz formę udostępnienia:',[
+      {text:'TEKST DO SKOPIOWANIA',onPress:async()=>{
+        try {
+          await Share.share({title:'Podsumowanie tygodnia',message:summary.map(item=>item.label).join('\\n')});
+        } catch(error) {
+          Alert.alert('Błąd','Nie udało się udostępnić podsumowania tygodnia.');
+        }
+      }},
+      {text:'OBRAZ JPG',onPress:async()=>{
+        try {
+          if (!summaryExportRef.current) {
+            Alert.alert('Błąd','Nie udało się przygotować obrazu podsumowania.');
+            return;
+          }
+          const uri = await captureRef(summaryExportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+        } catch(error) {
+          console.log(error);
+          Alert.alert('Błąd','Nie udało się przygotować podsumowania JPG.');
+        }
+      }},
+      {text:'ANULUJ',style:'cancel'}
+    ]);
   };
 
   const exportModalDialog = (
@@ -3367,6 +3389,12 @@ const settings = (
         </ScrollView>
         <View style={S.row}><TouchableOpacity style={S.generate} onPress={exportJpg}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportPdf}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
+        <View ref={summaryExportRef} collapsable={false} style={{backgroundColor:'#ffffff',borderRadius:14,padding:18,marginTop:10,marginBottom:8}}>
+          <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>
+          <Text style={{color:'#64748b',fontSize:12,textAlign:'center',marginTop:4}}>{shortDate(weekStart)} - {shortDate(addDays(weekStart,6))}</Text>
+          <View style={{height:1,backgroundColor:'#e2e8f0',marginVertical:12}} />
+          {getWeeklySummaryLines().map(item=><Text key={item.key} style={{color:'#172033',fontSize:15,fontWeight:'700',marginVertical:4}}>{item.label}</Text>)}
+        </View>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
       </View></View>
     </Modal>
