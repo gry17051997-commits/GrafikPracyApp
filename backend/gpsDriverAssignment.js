@@ -25,6 +25,21 @@ const mondayKey=key=>{
   x.setUTCDate(x.getUTCDate()+(day===0?-6:1-day));
   return dateKey(x.getUTCFullYear(),x.getUTCMonth()+1,x.getUTCDate());
 };
+const zonedLocalToEpoch=(key,minute)=>{
+  const [y,m,d]=key.split('-').map(Number);
+  const target=Date.UTC(y,m-1,d,Math.floor(minute/60),minute%60);
+  let guess=target;
+  for(let i=0;i<3;i++){
+    const parts=new Intl.DateTimeFormat('en-GB',{
+      timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',
+      hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+    }).formatToParts(new Date(guess));
+    const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+    const represented=Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day),Number(values.hour),Number(values.minute),Number(values.second));
+    guess+=target-represented;
+  }
+  return guess;
+};
 const localParts=value=>{
   const parts=new Intl.DateTimeFormat('en-GB',{
     timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',
@@ -83,7 +98,7 @@ export async function resolveGpsDriverAssignment(dbQuery, observedAt) {
     driverColor:settings.personColors?.[person]||profile[person]?.color||'#64748b',
     shiftDate:selected.dayKey,
     shiftNumber:selected.number,
-    shiftStartedAt:new Date(selected.startAt).toISOString(),
-    shiftEndedAt:new Date(selected.endAt).toISOString()
+    shiftStartedAt:new Date(zonedLocalToEpoch(selected.dayKey,parseHM(selected.number===1?(selected.config?.times?.s1||DEFAULT_TIMES[Number(selected.config?.hours)||10].s1):(selected.config?.times?.s2||DEFAULT_TIMES[Number(selected.config?.hours)||10].s2)))).toISOString(),
+    shiftEndedAt:new Date(zonedLocalToEpoch(shiftDate(selected.dayKey,selected.number===1&&selected.endAt-selected.startAt>0&&selected.endAt>Date.UTC(...selected.dayKey.split('-').map(Number))?0:1),parseHM(selected.number===1?(selected.config?.times?.e1||DEFAULT_TIMES[Number(selected.config?.hours)||10].e1):(selected.config?.times?.e2||DEFAULT_TIMES[Number(selected.config?.hours)||10].e2)))).toISOString()
   };
 }
