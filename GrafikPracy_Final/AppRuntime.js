@@ -1848,7 +1848,7 @@ export default function App() {
   const saveShiftTimes = () => {
     if(!edit || readOnly) return;
     const {start,end}=editShiftTimesDraft;
-    const validTime=value=>/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(String(value||''));
+    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
     if(!validTime(start)||!validTime(end)){
       Alert.alert('Nieprawidłowe godziny','Wpisz godziny w formacie HH:MM, np. 07:00.');
       return;
