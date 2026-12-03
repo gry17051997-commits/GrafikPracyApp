@@ -546,7 +546,7 @@ test('weekly summary sharing lists only employees with assigned shifts and the s
   const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   assert.match(app, /const shareWeeklySummary = async \(\) =>/);
   assert.match(app, /Object\.keys\(PEOPLE\)[\s\S]*?\.filter\(key => \(counts\[key\] \|\| 0\)>0\)/);
-  assert.match(app, /title:'Podsumowanie tygodnia',message:lines\.join\('\\\\n'\)/);
+  assert.ok(app.includes("title:'Podsumowanie tygodnia',message:lines.join('\\n')"));
   assert.match(app, /UDOSTĘPNIJ PODSUMOWANIE TYGODNIA/);
   assert.match(app, /style=\{\[S\.generateFull,\{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'\}\]\}/);
 });
