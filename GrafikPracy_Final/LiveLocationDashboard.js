@@ -20,10 +20,11 @@ const buildLiveMapData=(current,rows,personColors={})=>{
    const moved=previous?distanceMeters(previous,point):0;
    const gap=previous?point.time-previous.time:0;
    const continuous=previous&&gap>0&&gap<=15*60*1000;
+   const sameDriver=previous&&point.driverKey===previous.driverKey;
    const isMoving=point.speed*3.6>=5||moved>=25;
-   if(previous&&continuous&&point.driverKey!==previous.driverKey)flush();
+   if(previous&&continuous&&!sameDriver)flush();
    if(!continuous)flush();
-   if(continuous&&isMoving){
+   if(continuous&&sameDriver&&isMoving){
      if(!segment.length){segmentDriverKey=point.driverKey;segment.push([previous.latitude,previous.longitude]);}
      if(moved>=8)segment.push([point.latitude,point.longitude]);
    }else flush();
