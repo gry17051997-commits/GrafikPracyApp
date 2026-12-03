@@ -172,10 +172,10 @@ function cloneWeek(w) {
   }));
 }
 
-function shiftTime(times, slot) {
-  return slot === 1
-    ? `${times.s1}–${times.e1}`
-    : `${times.s2}–${times.e2}`;
+function shiftTime(times, slot, shift=null) {
+  const start = shift?.startTime || (slot === 1 ? times.s1 : times.s2);
+  const end = shift?.endTime || (slot === 1 ? times.e1 : times.e2);
+  return `${start}–${end}`;
 }
 
 function hexToRgb(hex) {
@@ -272,6 +272,7 @@ export default function App() {
   const [times,setTimes] = useState(DEFAULT_TIMES[10]);
   const [weekTimesDraft,setWeekTimesDraft] = useState({...DEFAULT_TIMES[10]});
   const [edit,setEdit] = useState(null);
+  const [editShiftTimesDraft,setEditShiftTimesDraft] = useState({start:'',end:''});
   const [help,setHelp] = useState(false);
   const [pinModal,setPinModal] = useState(false);
   const [pin,setPin] = useState('');
@@ -1833,6 +1834,42 @@ export default function App() {
     })));
   };
 
+  const openShiftEditor = (dayIndex,shiftIndex) => {
+    const shift=currentWeek[dayIndex]?.shifts?.[shiftIndex];
+    if(!shift || readOnly) return;
+    const slot=shiftIndex+1;
+    setEditShiftTimesDraft({
+      start:shift.startTime || (slot===1?currentWeekTimes.s1:currentWeekTimes.s2),
+      end:shift.endTime || (slot===1?currentWeekTimes.e1:currentWeekTimes.e2)
+    });
+    setEdit({dayIndex,shiftIndex});
+  };
+
+  const saveShiftTimes = () => {
+    if(!edit || readOnly) return;
+    const {start,end}=editShiftTimesDraft;
+    const validTime=value=>/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(String(value||''));
+    if(!validTime(start)||!validTime(end)){
+      Alert.alert('Nieprawidłowe godziny','Wpisz godziny w formacie HH:MM, np. 07:00.');
+      return;
+    }
+    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
+    const duration=(minutes(end)-minutes(start)+1440)%1440;
+    if(duration<60||duration>16*60){
+      Alert.alert('Nieprawidłowy przedział','Zmiana musi trwać od 1 do 16 godzin.');
+      return;
+    }
+    updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end});
+    setEdit(null);
+  };
+
+  const resetShiftTimes = () => {
+    if(!edit || readOnly) return;
+    updateShift(edit.dayIndex,edit.shiftIndex,{startTime:null,endTime:null});
+    const slot=edit.shiftIndex+1;
+    setEditShiftTimesDraft({start:slot===1?currentWeekTimes.s1:currentWeekTimes.s2,end:slot===1?currentWeekTimes.e1:currentWeekTimes.e2});
+  };
+
   const removeShift = (dayIndex,shiftIndex) => {
     if (readOnly) return;
     updateShift(dayIndex,shiftIndex,{person:null});
@@ -2289,7 +2326,7 @@ export default function App() {
           const visible=s.person && (sharePerson==='all'||s.person===sharePerson);
           const name=visible?PEOPLE[s.person].name:'WOLNA';
           const wh=visible?(s.warehouse||d.warehouse||currentWeekWarehouse):'';
-          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1)):''}</span></td>`;
+          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span></td>`;
         }).join('');
         return `<tr><td><b>${DAYS[i]}</b><br><span>${shortDate(date)}</span></td>${cells}</tr>`;
       }).join('');
@@ -2297,7 +2334,7 @@ export default function App() {
       if(shareFormat==='list'){
         body=currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
-          const items=d.shifts.filter(s=>s.person && (sharePerson==='all'||s.person===sharePerson)).map(s=>`${PEOPLE[s.person].name} · ${shiftTime(currentWeekTimes,s.shift)} · ${s.warehouse||d.warehouse||warehouse}`);
+          const items=d.shifts.filter(s=>s.person && (sharePerson==='all'||s.person===sharePerson)).map(s=>`${PEOPLE[s.person].name} · ${shiftTime(currentWeekTimes,s.shift,s)} · ${s.warehouse||d.warehouse||warehouse}`);
           return `<div style="border-bottom:1px solid #ccc;padding:7px 0"><b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}</div>`;
         }).join('');
         body=`<div style="font-size:12px">${body}</div>`;
@@ -2317,7 +2354,7 @@ export default function App() {
       {currentWeek.map((d,i)=>{
         const date=addDays(weekStart,i);
         const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
-        return <View key={d.dayIndex} style={S.listExportRow}><Text style={S.listExportDay}>{DAYS[i]} · {shortDate(date)}</Text>{items.length?items.map(s=><Text key={s.id} style={S.listExportItem}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}</View>;
+        return <View key={d.dayIndex} style={S.listExportRow}><Text style={S.listExportDay}>{DAYS[i]} · {shortDate(date)}</Text>{items.length?items.map(s=><Text key={s.id} style={S.listExportItem}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}</View>;
       })}
     </View>
   );
@@ -2337,10 +2374,10 @@ export default function App() {
         const date = addDays(weekStart,i);
         return <View key={d.dayIndex} style={S.tableRow}>
           <Text style={[S.tableCell,S.tableDayCell,S.tableDay]}>{DAYS[i]}\n{shortDate(date)}</Text>
-          {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && setEdit({dayIndex:i,shiftIndex:si})} style={[S.tableCell,S.tableShiftCell,S.tableShift,sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{}]}>
+          {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[S.tableCell,S.tableShiftCell,S.tableShift,sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{}]}>
             <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))}]}>{p ? p.name : 'WOLNA'}</Text>
             <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
-            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? shiftTime(currentWeekTimes,si+1) : ''}</Text>
+            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
           </TouchableOpacity>; })}
         </View>;
       })}
@@ -2390,10 +2427,10 @@ export default function App() {
           </View>
           {d.shifts.map((s,si)=>{
             const person=s.person?PEOPLE[s.person]:null;
-            return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>setEdit({dayIndex:di,shiftIndex:si})} style={[S.shift,{marginTop:8},s.locked&&S.locked]}>
+            return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[S.shift,{marginTop:8},s.locked&&S.locked]}>
               <View style={S.between}>
                 <View style={{flex:1}}>
-                  <Text style={S.shiftTitle}>Zmiana {s.shift} · {shiftTime(currentWeekTimes,s.shift)}</Text>
+                  <Text style={S.shiftTitle}>Zmiana {s.shift} · {shiftTime(currentWeekTimes,s.shift,s)}</Text>
                   <Text style={[S.personText,person&&{color:personColor(s.person)}]}>{person?person.name:'WOLNA ZMIANA'}</Text>
                   <Text style={S.personSub}>{s.warehouse||d.warehouse||currentWeekWarehouse}</Text>
                 </View>
@@ -2487,14 +2524,14 @@ export default function App() {
                   <View style={S.between}>
                     <View>
                       <Text style={S.shiftTitle}>Zmiana {s.shift}</Text>
-                      <Text style={S.time}>{shiftTime(currentWeekTimes,s.shift)}</Text>
+                      <Text style={S.time}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
                     </View>
                     <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
                   </View>
 
                   <TouchableOpacity
                     style={[S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4}]}
-                    onPress={()=>!readOnly && setEdit({dayIndex:di,shiftIndex:si})}
+                    onPress={()=>!readOnly && openShiftEditor(di,si)}
                   >
                     <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
                     <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.82}]}>{s.warehouse || warehouse}</Text>
@@ -2504,7 +2541,7 @@ export default function App() {
                     <TouchableOpacity onPress={()=>!readOnly && toggleLock(di,si)}>
                       <Text style={S.actionText}>{s.locked?'Odblokuj':'Zablokuj'}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={()=>!readOnly && setEdit({dayIndex:di,shiftIndex:si})}>
+                    <TouchableOpacity onPress={()=>!readOnly && openShiftEditor(di,si)}>
                       <Text style={S.actionText}>Edytuj</Text>
                     </TouchableOpacity>
                     <TouchableOpacity onPress={()=>!readOnly && removeShift(di,si)}>
@@ -2657,7 +2694,7 @@ export default function App() {
                 <Text style={[S.dot,{color:personColor(summaryViewPerson)}]}>●</Text>
               </View>
               <Text style={S.stat}>{item.date} · {item.shifts.length} {item.shifts.length === 1 ? 'zmiana' : 'zmiany'}</Text>
-              {item.shifts.map(s => <Text key={s.id} style={S.stat}>Zmiana {s.shift}: <Text style={S.white}>{shiftTime(currentWeekTimes,s.shift)}</Text> · {s.warehouse || currentWeekWarehouse}</Text>)}
+              {item.shifts.map(s => <Text key={s.id} style={S.stat}>Zmiana {s.shift}: <Text style={S.white}>{shiftTime(currentWeekTimes,s.shift,s)}</Text> · {s.warehouse || currentWeekWarehouse}</Text>)}
             </View>
           )) : (
             <View style={S.employee}><Text style={S.stat}>Brak dni pracujących w tym tygodniu.</Text></View>
@@ -3180,6 +3217,8 @@ const settings = (
     </Modal>
   );
 
+  const editingShift = edit ? currentWeek[edit.dayIndex]?.shifts?.[edit.shiftIndex] : null;
+  const editingShiftWarehouse = editingShift?.warehouse || currentWeek[edit?.dayIndex]?.warehouse || currentWeekWarehouse;
   const editModal = (
     <Modal visible={!!edit} transparent animationType="fade" onRequestClose={()=>setEdit(null)}>
       <View style={S.overlay}>
@@ -3204,16 +3243,29 @@ const settings = (
             <Text style={S.delete}>WOLNA ZMIANA</Text>
           </TouchableOpacity>
 
-          <Text style={S.section}>Magazyn</Text>
+          <Text style={S.section}>Magazyn tej zmiany</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
             {WAREHOUSES.map(w=>
-              <TouchableOpacity key={w} style={S.chip} onPress={()=>updateShift(edit.dayIndex,edit.shiftIndex,{warehouse:w})}>
+              <TouchableOpacity key={w} style={[S.chip,editingShiftWarehouse===w&&S.active]} onPress={()=>updateShift(edit.dayIndex,edit.shiftIndex,{warehouse:w})}>
                 <Text style={S.btnText}>{w}</Text>
               </TouchableOpacity>
             )}
           </ScrollView>
 
-          <TouchableOpacity style={S.closeBtn} onPress={()=>setEdit(null)}>
+          <Text style={S.section}>Godziny tej zmiany</Text>
+          <View style={S.timeRow}>
+            <TextInput value={editShiftTimesDraft.start} onChangeText={value=>setEditShiftTimesDraft(prev=>({...prev,start:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="07:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+            <Text style={S.sep}>→</Text>
+            <TextInput value={editShiftTimesDraft.end} onChangeText={value=>setEditShiftTimesDraft(prev=>({...prev,end:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="19:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+          </View>
+          <TouchableOpacity style={S.generateFull} onPress={saveShiftTimes}>
+            <Text style={S.btnText}>ZAPISZ GODZINY TEJ ZMIANY</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={S.modalOpt} onPress={resetShiftTimes}>
+            <Text style={S.optionText}>Przywróć godziny całego tygodnia</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={S.closeBtn} onPress={()=>setEdit(null)}> 
             <Text style={S.btnText}>ZAMKNIJ</Text>
           </TouchableOpacity>
         </View>
@@ -3229,7 +3281,7 @@ const settings = (
           <Text style={S.helpLine}>• Grafik ma 7 dni i 2 zmiany dziennie.</Text>
           <Text style={S.helpLine}>• System tygodnia: 10 h albo 12 h.</Text>
           <Text style={S.helpLine}>• Stawka: 300 zł przy 10 h i 360 zł przy 12 h.</Text>
-          <Text style={S.helpLine}>• Edycja zmiany pozwala zmienić osobę i magazyn.</Text>
+          <Text style={S.helpLine}>• Edycja zmiany pozwala niezależnie zmienić osobę, magazyn i godziny.</Text>
           <Text style={S.helpLine}>• Minione dni są automatycznie blokowane przed edycją.</Text>
           <Text style={S.helpLine}>• Pracownik może zaproponować zamianę, ale zmianę zatwierdza administrator.</Text>
           <Text style={S.helpLine}>• Generator może uwzględniać warunki MUSI / NIE MOŻE / PREFERUJE.</Text>
@@ -3260,7 +3312,7 @@ const settings = (
           shifts.forEach(({s,si})=>{
             const name=s.person?PEOPLE[s.person].name:'WOLNA';
             const wh=s.person?(s.warehouse||d.warehouse||currentWeekWarehouse):'';
-            lines.push(`Zmiana ${si+1} (${shiftTime(currentWeekTimes,si+1)}): ${name}${wh?' · '+wh:''}`);
+            lines.push(`Zmiana ${si+1} (${shiftTime(currentWeekTimes,si+1,s)}): ${name}${wh?' · '+wh:''}`);
           });
         }
         lines.push('');
