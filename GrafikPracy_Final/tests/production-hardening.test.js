@@ -512,3 +512,17 @@ test('schedule list view and text sharing are wired into the weekly schedule', (
   assert.ok(app.includes('listExport(true,sharePerson)'));
   assert.ok(app.includes("personFilter==='all'||s.person===personFilter"));
 });
+
+test('each schedule shift supports independent warehouse and time overrides persisted in the cloud slot map', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /function shiftTime\(times, slot, shift=null\)/);
+  assert.match(app, /shift\?\.startTime/);
+  assert.match(app, /shift\?\.endTime/);
+  assert.match(app, /const openShiftEditor = \(dayIndex,shiftIndex\) =>/);
+  assert.match(app, /updateShift\(edit\.dayIndex,edit\.shiftIndex,\{startTime:start,endTime:end\}\)/);
+  assert.match(app, /updateShift\(edit\.dayIndex,edit\.shiftIndex,\{warehouse:w\}\)/);
+  assert.match(app, /map\[\x60shift_\$\{date\}_\$\{si \+ 1\}\x60\] = \{/);
+  assert.match(app, /\.\.\.shift,[\s\S]*?warehouse: shift\.warehouse/);
+  assert.match(app, /ZAPISZ GODZINY TEJ ZMIANY/);
+  assert.match(app, /Przywróć godziny całego tygodnia/);
+});
