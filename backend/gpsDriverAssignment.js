@@ -80,7 +80,10 @@ export async function resolveGpsDriverAssignment(dbQuery, observedAt) {
       let endAt=Date.UTC(y,m-1,d,Math.floor(end/60),end%60);
       if(end<=start)endAt+=86400000;
       if(local.millis>=startAt&&local.millis<endAt){
-        candidates.push({person,dayKey,number,startAt,endAt,config});
+        const endDay=end<=start?shiftDate(dayKey,1):dayKey;
+        candidates.push({person,dayKey,number,startAt,endAt,config,
+          startAtUtc:zonedLocalToEpoch(dayKey,start),
+          endAtUtc:zonedLocalToEpoch(endDay,end)});
       }
     }
   }
@@ -98,7 +101,7 @@ export async function resolveGpsDriverAssignment(dbQuery, observedAt) {
     driverColor:settings.personColors?.[person]||profile[person]?.color||'#64748b',
     shiftDate:selected.dayKey,
     shiftNumber:selected.number,
-    shiftStartedAt:new Date(zonedLocalToEpoch(selected.dayKey,parseHM(selected.number===1?(selected.config?.times?.s1||DEFAULT_TIMES[Number(selected.config?.hours)||10].s1):(selected.config?.times?.s2||DEFAULT_TIMES[Number(selected.config?.hours)||10].s2)))).toISOString(),
-    shiftEndedAt:new Date(zonedLocalToEpoch(shiftDate(selected.dayKey,selected.number===1&&selected.endAt-selected.startAt>0&&selected.endAt>Date.UTC(...selected.dayKey.split('-').map(Number))?0:1),parseHM(selected.number===1?(selected.config?.times?.e1||DEFAULT_TIMES[Number(selected.config?.hours)||10].e1):(selected.config?.times?.e2||DEFAULT_TIMES[Number(selected.config?.hours)||10].e2)))).toISOString()
+    shiftStartedAt:new Date(selected.startAtUtc).toISOString(),
+    shiftEndedAt:new Date(selected.endAtUtc).toISOString()
   };
 }
