@@ -3350,7 +3350,7 @@ const settings = (
     Alert.alert('Podsumowanie tygodnia','Wybierz formę udostępnienia:',[
       {text:'TEKST DO SKOPIOWANIA',onPress:async()=>{
         try {
-          await Share.share({title:'Podsumowanie tygodnia',message:summary.map(item=>item.label).join('\\n')});
+          await Share.share({title:'Podsumowanie tygodnia',message:summary.map(item=>item.label).join('\n')});
         } catch(error) {
           Alert.alert('Błąd','Nie udało się udostępnić podsumowania tygodnia.');
         }
