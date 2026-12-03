@@ -609,5 +609,5 @@ test('central GPS history schema persists immutable driver and shift attribution
   assert.match(schema,/ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT/);
   assert.match(schema,/shift_started_at TIMESTAMPTZ/);
   assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
-  assert.match(server,/app\\.patch\\('\/api\/gps\/:vehicleId\/points\/:pointId'/);
+  assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });
