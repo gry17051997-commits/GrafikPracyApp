@@ -286,9 +286,14 @@ app.post('/api/gps',async(req,res)=>{
   const altitude=Number.isFinite(Number(b.altitude))?Number(b.altitude):null;
   const speed=Number.isFinite(Number(b.speed))?Number(b.speed):null;
   const heading=Number.isFinite(Number(b.heading))?Number(b.heading):null;
+  let driverAssignment;
+  try{driverAssignment=await resolveGpsDriverAssignment(q,observed);}
+  catch(error){
+    console.error('GPS driver attribution failed; preserving telemetry as unassigned',error);
+    driverAssignment={driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
+  }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
-  const driverAssignment=await resolveGpsDriverAssignment(q,observed);
   await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',[v.id,lat,lon,accuracy,altitude,speed,heading,observed,driverAssignment.driverKey,driverAssignment.driverName,driverAssignment.driverColor,driverAssignment.shiftDate,driverAssignment.shiftNumber,driverAssignment.shiftStartedAt,driverAssignment.shiftEndedAt]);
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
   res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),currentUpdated:Number(currentResult.rowCount)>0});
