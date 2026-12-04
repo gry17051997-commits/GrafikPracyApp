@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
+import {buildTrips} from '../../backend/tripHistory.js';
 import {
   canAssignPersonToDay,
   maxAdditionalAssignments,
@@ -381,7 +383,7 @@ test('live GPS map keeps its WebView mounted and updates map data without reload
   const fs = await import('node:fs/promises');
   const dashboard = await fs.readFile(new URL('../LiveLocationDashboard.js', import.meta.url), 'utf8');
   assert.match(dashboard, /key="gps-live-map"/);
-  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true\)/);
+  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true,personColors\)/);
   assert.match(dashboard, /injectJavaScript\('window\.updateMapData\('/);
   assert.match(dashboard, /window\.updateMapData=function\(json\)/);
   assert.doesNotMatch(dashboard, /key=\{String\(location\.id\|\|location\.registration\)\+'_ '\+/);
@@ -553,4 +555,59 @@ test('weekly summary sharing lists only employees with assigned shifts and the s
   assert.match(app, /title:'Podsumowanie tygodnia',message:summary\.map\(item=>item\.label\)\.join/);
   assert.match(app, /UDOSTĘPNIJ PODSUMOWANIE TYGODNIA/);
   assert.match(app, /style=\{\[S\.generateFull,\{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'\}\]\}/);
+});
+
+
+test('GPS point assignment resolves the driver from the active day shift in Europe/Warsaw', async () => {
+  const calls=[];
+  const query=async(sql,params=[])=>{
+    calls.push({sql,params});
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-12-07',payload:{config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}},shifts:{'shift_2026-12-07_1':{person:'P'}}}}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{personColors:{P:'#123456'},customPeople:{}}}]};
+    return {rows:[]};
+  };
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-12-07T08:00:00.000Z'));
+  assert.equal(result.driverKey,'P');
+  assert.equal(result.driverName,'Paweł Błoński');
+  assert.equal(result.driverColor,'#123456');
+  assert.equal(result.shiftDate,'2026-12-07');
+  assert.equal(result.shiftNumber,1);
+});
+
+test('GPS point assignment attributes after-midnight samples to the previous overnight shift', async () => {
+  const query=async(sql)=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-12-07',payload:{config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}},shifts:{'shift_2026-12-07_2':{person:'M'}}}}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{personColors:{M:'#abcdef'}}}]};
+    return {rows:[]};
+  };
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-12-08T00:00:00.000Z'));
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftDate,'2026-12-07');
+  assert.equal(result.shiftNumber,2);
+  assert.equal(result.shiftStartedAt,'2026-12-07T15:00:00.000Z');
+  assert.equal(result.shiftEndedAt,'2026-12-07T01:00:00.000Z'.replace('2026-12-07T01:00:00.000Z','2026-12-08T01:00:00.000Z'));
+});
+
+test('GPS trip builder never merges points from different scheduled drivers or shifts', () => {
+  const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z'};
+  const rows=[
+    {...base,id:1,observed_at:'2026-12-07T08:00:00.000Z',driver_key:'P',driver_name:'Paweł',driver_color:'#123456',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:2,latitude:51.001,observed_at:'2026-12-07T08:01:00.000Z',driver_key:'P',driver_name:'Paweł',driver_color:'#123456',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:3,latitude:51.002,observed_at:'2026-12-07T08:02:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:4,latitude:51.003,observed_at:'2026-12-07T08:03:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1}
+  ];
+  const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
+  assert.equal(trips.length,2);
+  assert.deepEqual(new Set(trips.map(x=>x.driverKey)),new Set(['P','M']));
+  assert.ok(trips.every(x=>x.points.every(point=>point.driverKey===x.driverKey)));
+});
+
+test('central GPS history schema persists immutable driver and shift attribution', async () => {
+  const fs=await import('node:fs/promises');
+  const schema=await fs.readFile(new URL('../../backend/schema.sql',import.meta.url),'utf8');
+  const server=await fs.readFile(new URL('../../backend/server.js',import.meta.url),'utf8');
+  assert.match(schema,/ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT/);
+  assert.match(schema,/shift_started_at TIMESTAMPTZ/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
+  assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });

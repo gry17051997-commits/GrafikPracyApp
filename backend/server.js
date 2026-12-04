@@ -1,6 +1,7 @@
 import express from 'express';
 import {matchGpsPoints} from './mapMatching.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
+import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -285,9 +286,15 @@ app.post('/api/gps',async(req,res)=>{
   const altitude=Number.isFinite(Number(b.altitude))?Number(b.altitude):null;
   const speed=Number.isFinite(Number(b.speed))?Number(b.speed):null;
   const heading=Number.isFinite(Number(b.heading))?Number(b.heading):null;
+  let driverAssignment;
+  try{driverAssignment=await resolveGpsDriverAssignment(q,observed);}
+  catch(error){
+    console.error('GPS driver attribution failed; preserving telemetry as unassigned',error);
+    driverAssignment={driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
+  }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
-  await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
+  await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',[v.id,lat,lon,accuracy,altitude,speed,heading,observed,driverAssignment.driverKey,driverAssignment.driverName,driverAssignment.driverColor,driverAssignment.shiftDate,driverAssignment.shiftNumber,driverAssignment.shiftStartedAt,driverAssignment.shiftEndedAt]);
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
   res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),currentUpdated:Number(currentResult.rowCount)>0});
 });
@@ -304,15 +311,28 @@ app.get('/api/gps/vehicles',auth,async(req,res)=>{
   }else return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
   res.json({vehicles:r.rows});
 });
+app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
+  const vehicleId=String(req.params.vehicleId||'');
+  const pointId=String(req.params.pointId||'');
+  const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
+  if(!/^\\d+$/.test(pointId)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude<-90||latitude>90||longitude<-180||longitude>180)return res.status(400).json({error:'INVALID_GPS_POINT'});
+  const accuracy=req.body?.accuracy==null||req.body.accuracy===''?null:Number(req.body.accuracy);
+  const speedKmh=req.body?.speedKmh==null||req.body.speedKmh===''?null:Number(req.body.speedKmh);
+  if((accuracy!=null&&(!Number.isFinite(accuracy)||accuracy<0||accuracy>10000))||(speedKmh!=null&&(!Number.isFinite(speedKmh)||speedKmh<0||speedKmh>300)))return res.status(400).json({error:'INVALID_GPS_POINT'});
+  const result=await q('UPDATE gps_history SET latitude=$3,longitude=$4,accuracy=$5,speed=$6 WHERE vehicle_id=$1 AND id=$2 RETURNING id,latitude,longitude,accuracy,speed,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at',[vehicleId,pointId,latitude,longitude,accuracy,speedKmh==null?null:speedKmh/3.6]);
+  if(!result.rows[0])return res.status(404).json({error:'GPS_POINT_NOT_FOUND'});
+  res.json({ok:true,point:result.rows[0]});
+});
+
 app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
+  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
   const {buildTrips}=await import('./tripHistory.js');
   res.json({trips:buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:false})});
 });
 app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
+  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
   const {buildTrips}=await import('./tripHistory.js');
   const trip=buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:true}).find(x=>x.id===req.params.tripId);
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
@@ -324,7 +344,7 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
 });
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000",[req.params.vehicleId]);
+  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000",[req.params.vehicleId]);
   if(req.query.matched==='1'){
     const matching=await matchGpsPoints(r.rows,{vehicleId:req.params.vehicleId,tripId:'history'});
     return res.json({history:r.rows,matchedSegments:matching.matchedSegments,matched:matching.matched});
