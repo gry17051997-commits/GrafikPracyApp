@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: grafik-pracy-api
+    name: grafik-pracy-api-fra
     runtime: node
     plan: free
     region: frankfurt
