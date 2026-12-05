@@ -20,6 +20,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import appConfig from './app.json';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Print from 'expo-print';
 import * as Notifications from 'expo-notifications';
 import * as Clipboard from 'expo-clipboard';
@@ -50,6 +51,7 @@ const REPORT_LAST_HANDLED_NOTIFICATION_KEY = 'grafik-pracy-report-last-handled-n
 const REPORT_NOTIFICATION_CHANNEL_ID = 'work-report-alarm';
 const WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID = 'weekly-summary-ready';
 const WEEKLY_SUMMARY_SCHEDULE_KEY = 'grafik-pracy-weekly-summary-schedule-v1';
+const EXPORT_DIRECTORY_KEY = 'grafik-pracy-export-directory-v1';
 const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
@@ -2507,17 +2509,62 @@ export default function App() {
     }
   };
 
-  const exportJpg = async () => {
+  const requestExportDirectory = async () => {
+    const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+    if (!permission.granted || !permission.directoryUri) return null;
+    await AsyncStorage.setItem(EXPORT_DIRECTORY_KEY,permission.directoryUri);
+    return permission.directoryUri;
+  };
+
+  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false}={}) => {
+    if (Platform.OS !== 'android') {
+      await shareFile(uri,mimeType,'Zapisz plik na urządzeniu');
+      return false;
+    }
+    try {
+      let directoryUri = await AsyncStorage.getItem(EXPORT_DIRECTORY_KEY);
+      const base64 = await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
+      for (let attempt=0; attempt<2; attempt++) {
+        if (!directoryUri) directoryUri = await requestExportDirectory();
+        if (!directoryUri) {
+          if (!silent) Alert.alert('Zapis anulowany','Nie wybrano folderu docelowego. Wybierz folder, np. Pobrane, aby zapisać plik.');
+          return false;
+        }
+        try {
+          const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
+          const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
+          const displayName = safeName + extension;
+          const targetUri = await FileSystem.StorageAccessFramework.createFileAsync(directoryUri,safeName,mimeType);
+          await FileSystem.writeAsStringAsync(targetUri,base64,{encoding:FileSystem.EncodingType.Base64});
+          if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
+          return true;
+        } catch (writeError) {
+          await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
+          directoryUri = null;
+          if (attempt === 1) throw writeError;
+        }
+      }
+      return false;
+    } catch(error) {
+      console.error('Nie udało się zapisać pliku na urządzeniu:',error);
+      if (!silent) Alert.alert('Błąd zapisu','Nie udało się zapisać pliku. Spróbuj ponownie i wybierz folder Pobrane.');
+      return false;
+    }
+  };
+
+  const exportJpg = async (saveToDevice=false) => {
     try {
       if (!exportRef.current) return;
       const uri = await captureRef(exportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
-      await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
+      const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.jpg`;
+      if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName);
+      else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
     } catch(e) { console.log(e); Alert.alert('Błąd','Nie udało się przygotować grafiku JPG.'); }
   };
 
   const escapeHtml = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');
 
-  const exportPdf = async () => {
+  const exportPdf = async (saveToDevice=false) => {
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
@@ -2544,7 +2591,9 @@ export default function App() {
       }
       const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4 landscape;margin:18px}body{font-family:Arial,sans-serif;color:#111;margin:0}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 14px;color:#555;font-size:12px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #555;padding:8px;text-align:center;font-size:11px;vertical-align:middle}th{background:#222;color:#fff}td:first-child{width:14%;text-align:left}td{height:55px}span{color:#666}</style></head><body><h1>GRAFIK PRACY</h1><p>${fullDate(weekStart)} – ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h · ${escapeHtml(personLabel)}</p>${body}</body></html>`;
       const {uri}=await Print.printToFileAsync({html,width:842,height:595});
-      await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
+      const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.pdf`;
+      if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName);
+      else await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
     } catch(e){console.log(e);Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
   };
 
@@ -3003,7 +3052,8 @@ const settings = (
           <Text style={S.btnText}>{reportsEnabled?'WŁĄCZONE':'WYŁĄCZONE'}</Text>
         </TouchableOpacity>
       </View>
-      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do docelowej grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <Text style={S.helpLine}>Ten sam link jest używany w raportach godzinowych i po wygenerowaniu cotygodniowego JPG. Po kliknięciu powiadomienia aplikacja zapisze obraz i otworzy tę grupę.</Text>
       <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
         <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
       </TouchableOpacity>
@@ -3235,7 +3285,8 @@ const settings = (
           <Text style={S.btnText}>{reportsEnabled?'WŁĄCZONE':'WYŁĄCZONE'}</Text>
         </TouchableOpacity>
       </View>
-      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do docelowej grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <Text style={S.helpLine}>Ten sam link jest używany w raportach godzinowych i po wygenerowaniu cotygodniowego JPG. Po kliknięciu powiadomienia aplikacja zapisze obraz i otworzy tę grupę.</Text>
       <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
         <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
       </TouchableOpacity>
@@ -3632,7 +3683,23 @@ const settings = (
           result: 'tmpfile',
           width: Math.min(Dimensions.get('window').width * 3, 1440)
         });
-        await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+        const summaryFileName = `Podsumowanie_tygodnia_${shortDate(weekStart)}-${shortDate(addDays(weekStart,6))}_${Date.now()}.jpg`;
+        const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true});
+        if (reportGroupLink.trim()) {
+          try {
+            await Linking.openURL(reportGroupLink.trim());
+            Alert.alert('Podsumowanie gotowe',saved
+              ? 'JPG zapisano na urządzeniu. Otworzyłem docelową grupę WhatsApp. Dodaj zapisany obraz z folderu wybranego przy zapisie.'
+              : 'Otworzyłem docelową grupę WhatsApp, ale zapis JPG się nie powiódł. Wróć do aplikacji i spróbuj zapisać obraz ponownie.');
+          } catch(openError) {
+            console.log('Nie udało się otworzyć docelowej grupy WhatsApp:',openError);
+            await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+            Alert.alert('WhatsApp','Nie udało się otworzyć zapisanej grupy. Obraz jest gotowy do udostępnienia.');
+          }
+        } else {
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+          Alert.alert('Grupa WhatsApp','Nie ustawiono linku do docelowej grupy. Wklej link w ustawieniach, aby kolejne powiadomienie otwierało grupę bezpośrednio.');
+        }
       } catch (error) {
         console.log('Nie udało się automatycznie przygotować JPG podsumowania:', error);
         Alert.alert('Błąd','Nie udało się przygotować obrazu podsumowania tygodnia.');
@@ -3660,7 +3727,10 @@ const settings = (
         <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}}>
           {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
         </ScrollView>
-        <View style={S.row}><TouchableOpacity style={S.generate} onPress={exportJpg}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportPdf}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
+        <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
+        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
         <View ref={summaryExportRef} collapsable={false} style={{backgroundColor:'#ffffff',borderRadius:14,padding:18,marginTop:10,marginBottom:8}}>
           <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>

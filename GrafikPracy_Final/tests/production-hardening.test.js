@@ -611,3 +611,14 @@ test('central GPS history schema persists immutable driver and shift attribution
   assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
   assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });
+
+
+test('schedule export offers direct device saving and weekly notification opens configured WhatsApp group', async () => {
+  const app = await fs.promises.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /import \* as FileSystem from 'expo-file-system\/legacy'/);
+  assert.match(app, /StorageAccessFramework\.requestDirectoryPermissionsAsync/);
+  assert.match(app, /ZAPISZ JPG NA URZĄDZENIU/);
+  assert.match(app, /ZAPISZ PDF NA URZĄDZENIU/);
+  assert.match(app, /saveFileToDevice\(uri,'image\/jpeg',summaryFileName/);
+  assert.match(app, /Linking\.openURL\(reportGroupLink\.trim\(\)\)/);
+});
