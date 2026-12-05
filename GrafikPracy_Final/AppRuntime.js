@@ -2531,10 +2531,12 @@ export default function App() {
           return false;
         }
         try {
-          const safeName = String(fileName || 'Grafik').replace(/[\\/:*?"<>|]/g,'_');
+          const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
+          const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
+          const displayName = safeName + extension;
           const targetUri = await FileSystem.StorageAccessFramework.createFileAsync(directoryUri,safeName,mimeType);
           await FileSystem.writeAsStringAsync(targetUri,base64,{encoding:FileSystem.EncodingType.Base64});
-          if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${safeName} został zapisany w wybranym folderze.`);
+          if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
           return true;
         } catch (writeError) {
           await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
