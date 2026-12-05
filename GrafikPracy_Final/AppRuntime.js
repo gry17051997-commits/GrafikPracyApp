@@ -39,6 +39,7 @@ const REPORT_PREFS_KEY = 'grafik-pracy-reports-v1';
 const REPORT_NOTIFICATION_IDS_KEY = 'grafik-pracy-report-notification-ids-v1';
 const REPORT_LAST_HANDLED_NOTIFICATION_KEY = 'grafik-pracy-report-last-handled-notification-v1';
 const REPORT_NOTIFICATION_CHANNEL_ID = 'work-report-alarm';
+const WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID = 'weekly-summary-ready';
 const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
@@ -286,6 +287,8 @@ export default function App() {
   const [summaryPerson,setSummaryPerson] = useState('all');
   const [viewMode,setViewMode] = useState('cards');
   const [exportModal,setExportModal] = useState(false);
+  const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
+  const weeklySummaryAutoShareStartedRef = useRef(false);
   const exportRef = useRef(null);
   const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
@@ -1422,6 +1425,62 @@ export default function App() {
     await AsyncStorage.setItem(REPORT_NOTIFICATION_IDS_KEY,JSON.stringify(ids));
   };
 
+  const cancelWeeklySummaryNotifications = async () => {
+    if (Platform.OS === 'web') return;
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    const weekly = scheduled.filter(item => item.content?.data?.type === 'weekly-summary');
+    await Promise.all(weekly.map(item => Notifications.cancelScheduledNotificationAsync(item.identifier)));
+  };
+
+  const ensureWeeklySummaryNotificationChannel = async () => {
+    if (Platform.OS !== 'android') return;
+    await Notifications.setNotificationChannelAsync(WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID, {
+      name: 'Podsumowanie tygodnia',
+      description: 'Cotygodniowe przypomnienie o gotowym raporcie grafiku.',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      sound: 'default',
+      showBadge: true
+    });
+  };
+
+  const scheduleWeeklySummaryNotifications = async () => {
+    if (Platform.OS === 'web') return;
+    if (!ready || (CENTRAL_API_ENABLED && cloudRole !== 'admin')) {
+      await cancelWeeklySummaryNotifications();
+      return;
+    }
+    const granted = await requestReportNotifications();
+    if (!granted) return;
+    await ensureWeeklySummaryNotificationChannel();
+    await cancelWeeklySummaryNotifications();
+
+    const now = new Date();
+    const firstSunday = new Date(now);
+    firstSunday.setDate(firstSunday.getDate() + ((7 - firstSunday.getDay()) % 7));
+    firstSunday.setHours(20, 0, 0, 0);
+    if (firstSunday <= now) firstSunday.setDate(firstSunday.getDate() + 7);
+
+    for (let weekOffset = 0; weekOffset < 10; weekOffset++) {
+      const notificationDate = addDays(firstSunday, weekOffset * 7);
+      const reportWeekStart = monday(notificationDate);
+      const reportWeekEnd = addDays(reportWeekStart, 6);
+      const dateRange = `${shortDate(reportWeekStart)}-${shortDate(reportWeekEnd)}`;
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'PODSUMOWANIE TYGODNIA',
+          body: `Raport za ${dateRange} jest gotowy do udostępnienia.`,
+          sound: 'default',
+          data: {type: 'weekly-summary', weekStart: iso(reportWeekStart)}
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: notificationDate,
+          channelId: WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID
+        }
+      });
+    }
+  };
+
   useEffect(() => {
     if (!ready || Platform.OS === 'web') return;
     let mounted = true;
@@ -1429,7 +1488,7 @@ export default function App() {
       const notification = response?.notification?.request;
       const type = notification?.content?.data?.type;
       const id = notification?.identifier;
-      if (type !== 'work-report' || !mounted) return;
+      if ((type !== 'work-report' && type !== 'weekly-summary') || !mounted) return;
       if (id && handledReportNotificationRef.current === id) return;
       if (id) {
         try {
@@ -1444,6 +1503,16 @@ export default function App() {
           if (handledReportNotificationRef.current === id) return;
           handledReportNotificationRef.current = id;
         }
+      }
+      if (type === 'weekly-summary') {
+        const weekKey = String(notification?.content?.data?.weekStart || '');
+        if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)) return;
+        const [year, month, day] = weekKey.split('-').map(Number);
+        weeklySummaryAutoShareStartedRef.current = false;
+        setWeekStart(new Date(year, month - 1, day));
+        setExportModal(true);
+        setWeeklySummaryAutoSharePending(true);
+        return;
       }
       applyReportContinuity(reportStatusRef.current);
       setReportModal(false);
@@ -1466,6 +1535,16 @@ export default function App() {
     }, 800);
     return () => clearTimeout(timer);
   },[ready,reportsEnabled,myPerson,weeks,weekConfigs,times,vehicleRegistration]);
+
+  useEffect(() => {
+    if (!ready || Platform.OS === 'web') return;
+    const timer = setTimeout(() => {
+      scheduleWeeklySummaryNotifications().catch(error => {
+        console.error('Nie udało się zaplanować podsumowania tygodnia:', error);
+      });
+    }, 1000);
+    return () => clearTimeout(timer);
+  },[ready,cloudRole]);
 
   const cloudLogin = async () => {
     setAuthBusy(true); setCloudError('');
@@ -3371,6 +3450,48 @@ const settings = (
       {text:'ANULUJ',style:'cancel'}
     ]);
   };
+
+  useEffect(() => {
+    if (!weeklySummaryAutoSharePending || !exportModal || !ready) return;
+    const reportWeekKey = iso(weekStart);
+    if (!Object.prototype.hasOwnProperty.call(weeks, reportWeekKey)) {
+      if (!cloudReady) return;
+      const missingTimer = setTimeout(() => {
+        Alert.alert('Podsumowanie tygodnia','Nie znaleziono zapisanego grafiku dla tego tygodnia. Otwórz aplikację ponownie po synchronizacji danych.');
+        setWeeklySummaryAutoSharePending(false);
+        setExportModal(false);
+      }, 10000);
+      return () => clearTimeout(missingTimer);
+    }
+
+    const timer = setTimeout(async () => {
+      if (weeklySummaryAutoShareStartedRef.current) return;
+      weeklySummaryAutoShareStartedRef.current = true;
+      try {
+        const summary = getWeeklySummaryLines();
+        if (!summary.length) {
+          Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
+          return;
+        }
+        if (!summaryExportRef.current) throw new Error('Brak widoku podsumowania do zapisania.');
+        const uri = await captureRef(summaryExportRef, {
+          format: 'jpg',
+          quality: 0.95,
+          result: 'tmpfile',
+          width: Math.min(Dimensions.get('window').width * 3, 1440)
+        });
+        await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+      } catch (error) {
+        console.log('Nie udało się automatycznie przygotować JPG podsumowania:', error);
+        Alert.alert('Błąd','Nie udało się przygotować obrazu podsumowania tygodnia.');
+      } finally {
+        weeklySummaryAutoShareStartedRef.current = false;
+        setWeeklySummaryAutoSharePending(false);
+        setExportModal(false);
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  },[weeklySummaryAutoSharePending,exportModal,ready,weekStart,weeks,cloudReady]);
 
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
