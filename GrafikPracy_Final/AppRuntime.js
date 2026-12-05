@@ -49,6 +49,7 @@ const REPORT_NOTIFICATION_IDS_KEY = 'grafik-pracy-report-notification-ids-v1';
 const REPORT_LAST_HANDLED_NOTIFICATION_KEY = 'grafik-pracy-report-last-handled-notification-v1';
 const REPORT_NOTIFICATION_CHANNEL_ID = 'work-report-alarm';
 const WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID = 'weekly-summary-ready';
+const WEEKLY_SUMMARY_SCHEDULE_KEY = 'grafik-pracy-weekly-summary-schedule-v1';
 const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
@@ -297,6 +298,13 @@ export default function App() {
   const [viewMode,setViewMode] = useState('cards');
   const [exportModal,setExportModal] = useState(false);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
+  const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
+  const [weeklySummaryDateDraft,setWeeklySummaryDateDraft] = useState(() => {
+    const next = new Date();
+    next.setDate(next.getDate() + ((7 - next.getDay()) % 7 || 7));
+    return `${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}-${String(next.getDate()).padStart(2,'0')}`;
+  });
+  const [weeklySummaryTimeDraft,setWeeklySummaryTimeDraft] = useState('20:00');
   const weeklySummaryAutoShareStartedRef = useRef(false);
   const exportRef = useRef(null);
   const summaryExportRef = useRef(null);
@@ -1434,6 +1442,68 @@ export default function App() {
     await AsyncStorage.setItem(REPORT_NOTIFICATION_IDS_KEY,JSON.stringify(ids));
   };
 
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    AsyncStorage.getItem(WEEKLY_SUMMARY_SCHEDULE_KEY).then(raw => {
+      if (!active || !raw) return;
+      try {
+        const saved = JSON.parse(raw);
+        if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved.date || '') && /^([01]\d|2[0-3]):[0-5]\d$/.test(saved.time || '')) {
+          setWeeklySummaryOverride(saved);
+          setWeeklySummaryDateDraft(saved.date);
+          setWeeklySummaryTimeDraft(saved.time);
+        }
+      } catch (error) {
+        console.warn('Nie udało się odczytać jednorazowego terminu raportu:', error);
+      }
+    }).catch(error => console.warn('Nie udało się odczytać ustawień raportu:', error));
+    return () => { active = false; };
+  },[ready]);
+
+  const saveWeeklySummaryOverride = async () => {
+    const date = String(weeklySummaryDateDraft || '').trim();
+    const time = String(weeklySummaryTimeDraft || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      Alert.alert('Nieprawidłowy termin','Wpisz datę w formacie RRRR-MM-DD i godzinę w formacie GG:MM.');
+      return;
+    }
+    const [year,month,day] = date.split('-').map(Number);
+    const [hour,minute] = time.split(':').map(Number);
+    const scheduledDate = new Date(year,month-1,day,hour,minute,0,0);
+    if (scheduledDate <= new Date() || scheduledDate.getFullYear()!==year || scheduledDate.getMonth()!==month-1 || scheduledDate.getDate()!==day) {
+      Alert.alert('Nieprawidłowy termin','Wybierz prawidłową datę i godzinę w przyszłości.');
+      return;
+    }
+    try {
+      const value = {date,time};
+      await AsyncStorage.setItem(WEEKLY_SUMMARY_SCHEDULE_KEY,JSON.stringify(value));
+      setWeeklySummaryOverride(value);
+      await scheduleWeeklySummaryNotifications();
+      Alert.alert('Zapisano termin',`Najbliższe podsumowanie przypomni się ${date} o ${time}. Kolejne wrócą do niedzieli 20:00.`);
+    } catch (error) {
+      Alert.alert('Błąd','Nie udało się zapisać nowego terminu podsumowania.');
+    }
+  };
+
+  const clearWeeklySummaryOverride = async () => {
+    try {
+      await AsyncStorage.removeItem(WEEKLY_SUMMARY_SCHEDULE_KEY);
+      setWeeklySummaryOverride(null);
+      await scheduleWeeklySummaryNotifications();
+      Alert.alert('Przywrócono harmonogram','Najbliższy raport ponownie przypomni się w niedzielę o 20:00.');
+    } catch (error) {
+      Alert.alert('Błąd','Nie udało się anulować jednorazowej zmiany terminu.');
+    }
+  };
+
+  const openWeeklySummaryPreview = () => {
+    setWeekStart(monday(new Date()));
+    setWeeklySummaryAutoSharePending(false);
+    weeklySummaryAutoShareStartedRef.current = false;
+    setExportModal(true);
+  };
+
   const cancelWeeklySummaryNotifications = async () => {
     if (Platform.OS === 'web') return;
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
@@ -1469,17 +1539,34 @@ export default function App() {
     firstSunday.setHours(20, 0, 0, 0);
     if (firstSunday <= now) firstSunday.setDate(firstSunday.getDate() + 7);
 
-    for (let weekOffset = 0; weekOffset < 52; weekOffset++) {
-      const notificationDate = addDays(firstSunday, weekOffset * 7);
-      const reportWeekStart = monday(notificationDate);
+    let oneOffDate = null;
+    const oneOffWeekStart = monday(firstSunday);
+    try {
+      const rawOverride = await AsyncStorage.getItem(WEEKLY_SUMMARY_SCHEDULE_KEY);
+      const override = rawOverride ? JSON.parse(rawOverride) : null;
+      if (override && /^\d{4}-\d{2}-\d{2}$/.test(override.date || '') && /^([01]\d|2[0-3]):[0-5]\d$/.test(override.time || '')) {
+        const [year,month,day] = override.date.split('-').map(Number);
+        const [hour,minute] = override.time.split(':').map(Number);
+        const candidate = new Date(year,month-1,day,hour,minute,0,0);
+        if (candidate > now && candidate.getFullYear()===year && candidate.getMonth()===month-1 && candidate.getDate()===day) {
+          oneOffDate = candidate;
+        } else {
+          await AsyncStorage.removeItem(WEEKLY_SUMMARY_SCHEDULE_KEY);
+        }
+      }
+    } catch (error) {
+      console.warn('Nie udało się odczytać jednorazowego terminu raportu:', error);
+    }
+
+    const scheduleWeeklyNotification = async (notificationDate, reportWeekStart, oneOff=false) => {
       const reportWeekEnd = addDays(reportWeekStart, 6);
       const dateRange = `${shortDate(reportWeekStart)}-${shortDate(reportWeekEnd)}`;
       await Notifications.scheduleNotificationAsync({
         content: {
-          title: 'PODSUMOWANIE TYGODNIA',
+          title: oneOff ? 'PRZESUNIĘTE PODSUMOWANIE TYGODNIA' : 'PODSUMOWANIE TYGODNIA',
           body: `Kliknij, aby wygenerować JPG i udostępnić raport za ${dateRange}.`,
           sound: 'default',
-          data: {type: 'weekly-summary', weekStart: iso(reportWeekStart)}
+          data: {type: 'weekly-summary', weekStart: iso(reportWeekStart), oneOff}
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -1487,6 +1574,12 @@ export default function App() {
           channelId: WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID
         }
       });
+    };
+
+    if (oneOffDate) await scheduleWeeklyNotification(oneOffDate, oneOffWeekStart, true);
+    for (let weekOffset = oneOffDate ? 1 : 0; weekOffset < 52; weekOffset++) {
+      const notificationDate = addDays(firstSunday, weekOffset * 7);
+      await scheduleWeeklyNotification(notificationDate, monday(notificationDate), false);
     }
   };
 
@@ -1516,6 +1609,11 @@ export default function App() {
       if (type === 'weekly-summary') {
         const weekKey = String(notification?.content?.data?.weekStart || '');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)) return;
+        if (notification?.content?.data?.oneOff) {
+          await AsyncStorage.removeItem(WEEKLY_SUMMARY_SCHEDULE_KEY).catch(()=>{});
+          setWeeklySummaryOverride(null);
+          setTimeout(() => scheduleWeeklySummaryNotifications().catch(error => console.warn('Nie udało się przywrócić stałego terminu raportu:', error)), 500);
+        }
         const [year, month, day] = weekKey.split('-').map(Number);
         weeklySummaryAutoShareStartedRef.current = false;
         setWeekStart(new Date(year, month - 1, day));
@@ -2893,6 +2991,35 @@ const settings = (
       <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
         <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
       </TouchableOpacity>
+
+      {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
+        <Text style={S.section}>📅 Cotygodniowe podsumowanie</Text>
+        <Text style={S.helpLine}>Domyślnie raport jest przypominany w każdą niedzielę o 20:00. Możesz przesunąć tylko najbliższy termin, bez zmiany stałego harmonogramu.</Text>
+        <View style={S.option}>
+          <Text style={S.optionText}>Stały harmonogram</Text>
+          <Text style={S.muted}>Niedziela · 20:00</Text>
+        </View>
+        {weeklySummaryOverride ? <View style={[S.option,{borderColor:'#467ff1'}]}>
+          <View style={{flex:1}}>
+            <Text style={S.optionText}>Jednorazowy termin aktywny</Text>
+            <Text style={S.muted}>{weeklySummaryOverride.date} · {weeklySummaryOverride.time}</Text>
+          </View>
+          <Text style={{color:'#75a1ff',fontWeight:'900'}}>ZMIENIONO</Text>
+        </View> : <Text style={S.muted}>Najbliższy raport użyje terminu niedziela 20:00.</Text>}
+        <Text style={S.fieldLabel}>Nowa data najbliższego raportu (RRRR-MM-DD)</Text>
+        <TextInput value={weeklySummaryDateDraft} onChangeText={setWeeklySummaryDateDraft} placeholder="2026-12-13" placeholderTextColor="#777" style={S.input}/>
+        <Text style={S.fieldLabel}>Nowa godzina (GG:MM)</Text>
+        <TextInput value={weeklySummaryTimeDraft} onChangeText={setWeeklySummaryTimeDraft} placeholder="20:00" placeholderTextColor="#777" style={S.input}/>
+        <TouchableOpacity style={S.generateFull} onPress={saveWeeklySummaryOverride}>
+          <Text style={S.btnText}>🕒 ZAPISZ JEDNORAZOWĄ ZMIANĘ</Text>
+        </TouchableOpacity>
+        {weeklySummaryOverride && <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={clearWeeklySummaryOverride}>
+          <Text style={S.btnText}>↩️ ANULUJ ZMIANĘ I WRÓĆ DO NIEDZIELI 20:00</Text>
+        </TouchableOpacity>}
+        <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={openWeeklySummaryPreview}>
+          <Text style={S.btnText}>👁️ PODGLĄD / GENERUJ RAPORT TERAZ</Text>
+        </TouchableOpacity>
+      </>}
 
       <Text style={S.section}>🧹 Szybkie czyszczenie grafiku</Text>
       <Text style={S.helpLine}>Możesz usunąć obsadę tylko jednej zmiany w całym tygodniu albo wyczyścić cały tydzień. Godziny i magazyny pozostają bez zmian.</Text>
