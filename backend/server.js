@@ -326,7 +326,9 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
 
 app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
+  const older=req.query.range==='older';
+  const timeClause=older?"observed_at < NOW()-INTERVAL '30 days'":"observed_at >= NOW()-INTERVAL '30 days'";
+  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 60000`,[req.params.vehicleId]);
   const {buildTrips}=await import('./tripHistory.js');
   res.json({trips:buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:false})});
 });
@@ -526,11 +528,8 @@ app.use((err,_req,res,_next)=>{
   res.status(500).json({error:'INTERNAL_SERVER_ERROR'});
 });
 
-async function cleanupGpsHistory(){
-  try{const result=await q("DELETE FROM gps_history WHERE observed_at < NOW()-INTERVAL '7 days'");console.log('GPS history cleanup',result.rowCount);}
-  catch(error){console.error('GPS history cleanup failed',error);}
-}
-setInterval(cleanupGpsHistory,6*60*60*1000);
+// Historia GPS jest archiwizowana. Nie usuwamy automatycznie tras starszych niż 30 dni.
+// Starsze przejazdy są dostępne w zakładce archiwum historii tras.
 
 async function bootstrap(){
   if(!process.env.DATABASE_URL)console.warn('DATABASE_URL is not set.');
@@ -543,7 +542,7 @@ async function bootstrap(){
       SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
       FROM schedules
       ON CONFLICT(collection_name,doc_id) DO NOTHING`);
-    await cleanupGpsHistory();
+    // Nie czyścimy historii GPS: starsze trasy pozostają dostępne w archiwum.
   }
   app.listen(PORT,()=>console.log('Grafik Pracy central API listening on '+PORT));
 }
