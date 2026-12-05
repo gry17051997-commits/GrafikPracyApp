@@ -126,28 +126,16 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       <Text style={buttonText}>{refreshing ? 'ODŚWIEŻANIE…' : 'ODŚWIEŻ HISTORIĘ'}</Text>
     </TouchableOpacity>
     {error ? <Text style={[sub,{color:'#f0b35a'}]}>{error}</Text> : null}
-    <View style={{marginTop:12,gap:8}}>
-      <Text style={sub}>FILTRY HISTORII</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7}}>
-        {['all',...Array.from(new Set(trips.map(trip=>trip.driverKey||'UNASSIGNED')))].map(key=><TouchableOpacity key={key} onPress={()=>setDriverFilter(key)} style={{backgroundColor:driverFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff',fontWeight:'800'}}>{key==='all'?'Wszyscy':key==='UNASSIGNED'?'Nieprzypisany':(trips.find(trip=>(trip.driverKey||'UNASSIGNED')===key)?.driverName||({P:'Paweł',M:'Mateusz',L:'Łukasz'}[key]||key))}</Text></TouchableOpacity>)}
-      </ScrollView>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7}}>
-        {[['all','Wszystkie z 7 dni'],['day','Dzisiaj'],['week','Ostatnie 7 dni']].map(([key,label])=><TouchableOpacity key={key} onPress={()=>setPeriodFilter(key)} style={{backgroundColor:periodFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{label}</Text></TouchableOpacity>)}
-        {[['all','Każda zmiana'],['first','I zmiana'],['second','II zmiana']].map(([key,label])=><TouchableOpacity key={key} onPress={()=>setShiftFilter(key)} style={{backgroundColor:shiftFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{label}</Text></TouchableOpacity>)}
-      </ScrollView>
-      <TextInput value={dateFilter} onChangeText={setDateFilter} placeholder="Data: RRRR-MM-DD" placeholderTextColor="#8290a4" style={{color:'#fff',borderWidth:1,borderColor:'#39465a',borderRadius:9,padding:10}} />
-    </View>
-    {shiftSummary.map(summary=><View key={summary.key} style={{...card,marginTop:8,marginBottom:0}}><Text style={title}>PODSUMOWANIE ZMIANY · {summary.shift}</Text><Text style={sub}>{summary.driver} · {summary.date}</Text><Text style={{color:'#fff',fontWeight:'800'}}>{summary.count} tras · {summary.distance.toFixed(2)} km</Text><Text style={sub}>Jazda: {fmtDuration(summary.driving)} · postoje: {fmtDuration(summary.stops)} · maks.: {summary.max.toFixed(1)} km/h</Text></View>)}
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.km.toFixed(1)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Kilometry</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:18,fontWeight:'900'}}>{fmtDuration(historyStats.seconds)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Czas przejazdów</Text></View>
     </View>
-    {filteredTrips.length ? tripsByDriver.map(group => <View key={group.key} style={{marginTop:8}}><Text style={{color:'#8fb6ff',fontWeight:'900',fontSize:14,marginBottom:5}}>KIEROWCA: {group.label.toUpperCase()}</Text>{group.trips.map(trip => <TouchableOpacity key={trip.id} style={[row,{borderLeftWidth:4,borderLeftColor:colorForTrip(trip),paddingLeft:10}]} disabled={loading} onPress={() => openTrip(trip)}>
-      <Text style={{color:'#fff',fontWeight:'800'}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL')} · {new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})}</Text>
-      <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(2)} km · {fmtDuration(trip.durationSeconds)}</Text>
-      <Text style={sub}>Śr. {trip.averageSpeedKmh} km/h · maks. {trip.maxSpeedKmh} km/h · {trip.pointCount} punktów GPS ›</Text>
-    </TouchableOpacity>)}</View>) : <Text style={sub}>Brak tras dla wybranych filtrów.</Text>}
+    {filteredTrips.length ? filteredTrips.map(trip => <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
+      <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
+      <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
+      <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>
+    </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów.</Text>}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
         <View style={{backgroundColor:'#141922',borderRadius:18,padding:14,maxHeight:'94%',borderWidth:1,borderColor:'#303a4a'}}>
