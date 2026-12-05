@@ -1476,6 +1476,11 @@ export default function App() {
       return;
     }
     try {
+      const granted = await requestReportNotifications();
+      if (!granted) {
+        Alert.alert('Brak uprawnień','Zezwól aplikacji na powiadomienia, aby zaplanować przypomnienie o raporcie.');
+        return;
+      }
       const value = {date,time};
       await AsyncStorage.setItem(WEEKLY_SUMMARY_SCHEDULE_KEY,JSON.stringify(value));
       setWeeklySummaryOverride(value);
@@ -1552,6 +1557,7 @@ export default function App() {
           oneOffDate = candidate;
         } else {
           await AsyncStorage.removeItem(WEEKLY_SUMMARY_SCHEDULE_KEY);
+          setWeeklySummaryOverride(null);
         }
       }
     } catch (error) {
@@ -1576,10 +1582,20 @@ export default function App() {
       });
     };
 
-    if (oneOffDate) await scheduleWeeklyNotification(oneOffDate, oneOffWeekStart, true);
-    for (let weekOffset = oneOffDate ? 1 : 0; weekOffset < 52; weekOffset++) {
-      const notificationDate = addDays(firstSunday, weekOffset * 7);
-      await scheduleWeeklyNotification(notificationDate, monday(notificationDate), false);
+    if (oneOffDate) {
+      await scheduleWeeklyNotification(oneOffDate, oneOffWeekStart, true);
+      const daysUntilNextSunday = (7 - oneOffDate.getDay()) % 7 || 7;
+      const nextRegularSunday = addDays(oneOffDate,daysUntilNextSunday);
+      nextRegularSunday.setHours(20,0,0,0);
+      for (let weekOffset = 0; weekOffset < 51; weekOffset++) {
+        const notificationDate = addDays(nextRegularSunday,weekOffset*7);
+        await scheduleWeeklyNotification(notificationDate,monday(notificationDate),false);
+      }
+    } else {
+      for (let weekOffset = 0; weekOffset < 52; weekOffset++) {
+        const notificationDate = addDays(firstSunday,weekOffset*7);
+        await scheduleWeeklyNotification(notificationDate,monday(notificationDate),false);
+      }
     }
   };
 
