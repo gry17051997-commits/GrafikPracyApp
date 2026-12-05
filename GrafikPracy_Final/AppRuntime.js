@@ -1468,7 +1468,7 @@ export default function App() {
       await Notifications.scheduleNotificationAsync({
         content: {
           title: 'PODSUMOWANIE TYGODNIA',
-          body: `Raport za ${dateRange} jest gotowy do udostępnienia.`,
+          body: `Kliknij, aby wygenerować JPG i udostępnić raport za ${dateRange}.`,
           sound: 'default',
           data: {type: 'weekly-summary', weekStart: iso(reportWeekStart)}
         },
@@ -1506,7 +1506,7 @@ export default function App() {
       }
       if (type === 'weekly-summary') {
         const weekKey = String(notification?.content?.data?.weekStart || '');
-        if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)) return;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)) return;
         const [year, month, day] = weekKey.split('-').map(Number);
         weeklySummaryAutoShareStartedRef.current = false;
         setWeekStart(new Date(year, month - 1, day));
