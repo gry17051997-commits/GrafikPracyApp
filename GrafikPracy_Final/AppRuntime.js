@@ -1469,7 +1469,7 @@ export default function App() {
     firstSunday.setHours(20, 0, 0, 0);
     if (firstSunday <= now) firstSunday.setDate(firstSunday.getDate() + 7);
 
-    for (let weekOffset = 0; weekOffset < 10; weekOffset++) {
+    for (let weekOffset = 0; weekOffset < 52; weekOffset++) {
       const notificationDate = addDays(firstSunday, weekOffset * 7);
       const reportWeekStart = monday(notificationDate);
       const reportWeekEnd = addDays(reportWeekStart, 6);
