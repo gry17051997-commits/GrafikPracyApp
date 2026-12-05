@@ -30,6 +30,7 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={}}) {
   const [trips, setTrips] = useState([]);
+  const [historyRange,setHistoryRange] = useState('recent');
   const [selected, setSelected] = useState(null);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [editPoint,setEditPoint]=useState(null);
@@ -51,7 +52,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       inFlight = true;
       if (manual && active) setRefreshing(true);
       try {
-        const rows = await apiGetGpsTrips(vehicleId);
+        const rows = await apiGetGpsTrips(vehicleId,{range:historyRange});
         if (active) { setTrips(rows || []); setError(''); }
       } catch (e) {
         if (active) setError(String(e?.message || 'Nie udało się pobrać historii tras'));
@@ -64,7 +65,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     loadTrips();
     const timer = setInterval(() => loadTrips(), 30000);
     return () => { active = false; clearInterval(timer); };
-  }, [vehicleId]);
+  }, [vehicleId,historyRange]);
   const refreshTrips = async () => {
     if (refreshing || !vehicleId) return;
     setRefreshing(true);
@@ -76,7 +77,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     try {
       setLoading(true); setError(''); setMatchedSegments([]);
       setMatchingStatus('Dopasowywanie śladu do dróg…');
-      const result = await apiGetGpsTrip(vehicleId, trip.id, {matched:true});
+      const result = await apiGetGpsTrip(vehicleId, trip.id, {matched:true,range:historyRange});
       const detail = result?.trip || result;
       setSelected(detail);
       const segments = Array.isArray(result?.matchedSegments) ? result.matchedSegments : [];
@@ -111,7 +112,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
-  const savePointEdit=async()=>{try{setEditError('');await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});const detail=await apiGetGpsTrip(vehicleId,selected.id);setSelected(detail);setSelectedPoint(null);setEditPoint(null);const rows=await apiGetGpsTrips(vehicleId);setTrips(rows||[]);}catch(e){setEditError(String(e?.message||'Nie udało się zapisać korekty'));}};
+  const savePointEdit=async()=>{try{setEditError('');await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});const detail=await apiGetGpsTrip(vehicleId,selected.id,{range:historyRange});setSelected(detail);setSelectedPoint(null);setEditPoint(null);const rows=await apiGetGpsTrips(vehicleId);setTrips(rows||[]);}catch(e){setEditError(String(e?.message||'Nie udało się zapisać korekty'));}};
   const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
   const card = {backgroundColor:'#141922',borderRadius:18,padding:14,marginBottom:10,borderWidth:1,borderColor:'#303a4a'};
   const title = {color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7};
@@ -135,7 +136,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
       <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>
-    </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów.</Text>}
+    </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text>}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
         <View style={{backgroundColor:'#141922',borderRadius:18,padding:14,maxHeight:'94%',borderWidth:1,borderColor:'#303a4a'}}>
