@@ -3730,6 +3730,7 @@ const settings = (
         <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
         <View ref={summaryExportRef} collapsable={false} style={{backgroundColor:'#ffffff',borderRadius:14,padding:18,marginTop:10,marginBottom:8}}>
           <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>
