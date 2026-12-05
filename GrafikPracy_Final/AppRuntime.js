@@ -1445,7 +1445,7 @@ export default function App() {
     if (Platform.OS !== 'android') return;
     await Notifications.setNotificationChannelAsync(WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID, {
       name: 'Podsumowanie tygodnia',
-      description: 'Cotygodniowe przypomnienie o gotowym raporcie grafiku.',
+      description: 'Powiadomienie o możliwości wygenerowania JPG podsumowania grafiku.',
       importance: Notifications.AndroidImportance.DEFAULT,
       sound: 'default',
       showBadge: true
