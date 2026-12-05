@@ -3283,7 +3283,8 @@ const settings = (
           <Text style={S.btnText}>{reportsEnabled?'WŁĄCZONE':'WYŁĄCZONE'}</Text>
         </TouchableOpacity>
       </View>
-      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do docelowej grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
+      <Text style={S.helpLine}>Ten sam link jest używany w raportach godzinowych i po wygenerowaniu cotygodniowego JPG. Po kliknięciu powiadomienia aplikacja zapisze obraz i otworzy tę grupę.</Text>
       <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
         <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
       </TouchableOpacity>
