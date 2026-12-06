@@ -5,6 +5,9 @@ import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
 const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || '';
 
+const monthKey = value => { const d = new Date(value); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); };
+const dayKey = value => { const d = new Date(value); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+const monthLabel = key => { const [y,m] = key.split('-').map(Number); return new Date(y,m-1,1).toLocaleDateString('pl-PL',{month:'long',year:'numeric'}); };
 const paletteTripColor = id => ['#2d7cff','#f97316','#a855f7','#14b8a6','#eab308','#ec4899','#22c55e','#ef4444'][[...String(id)].reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%8];
 const fmtDuration = seconds => {
   const s = Math.max(0, Number(seconds) || 0);
@@ -24,13 +27,14 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
     'points.forEach(p=>{const c=[Number(p.latitude),Number(p.longitude)],t=Date.parse(p.observedAt),acc=Number(p.accuracy);if(!Number.isFinite(c[0])||!Number.isFinite(c[1])||!Number.isFinite(t)||(Number.isFinite(acc)&&acc>100))return;if(previous){const dt=t-previous.t,meters=distance(previous.c,c),speed=dt>0?meters/(dt/1000)*3.6:Infinity;if(dt<=0||dt>120000||speed>200||meters>2500){if(current.length>1)rawSegments.push(current);current=[];}}current.push(c);previous={c,t};});if(current.length>1)rawSegments.push(current);' +
     'const roadSegments=Array.isArray(matched)?matched.filter(s=>Array.isArray(s)&&s.length>1&&s.every(p=>Array.isArray(p)&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1])))):[];const drawSegments=roadSegments.length?roadSegments:rawSegments;const layers=[];' +
     'drawSegments.forEach(segment=>{const line=L.polyline(segment,{color:routeColor,weight:6,opacity:.95,lineCap:"round",lineJoin:"round"}).addTo(map);layers.push(line);});' +
-    'if(drawSegments.length){const first=drawSegments[0][0],last=drawSegments[drawSegments.length-1].slice(-1)[0];L.circleMarker(first,{radius:7,color:"#fff",weight:2,fillColor:"#22c55e",fillOpacity:1}).bindPopup("START").addTo(map);L.circleMarker(last,{radius:7,color:"#fff",weight:2,fillColor:"#ef4444",fillOpacity:1}).bindPopup("KONIEC").addTo(map);const bounds=L.featureGroup(layers).getBounds();if(bounds.isValid())map.fitBounds(bounds,{padding:[22,22],maxZoom:16});}' +
-    'setTimeout(()=>map.invalidateSize(true),200);</script></body></html>';
+    'if(drawSegments.length){const first=drawSegments[0][0],last=drawSegments[drawSegments.length-1].slice(-1)[0];L.circleMarker(first,{radius:7,color:"#fff",weight:2,fillColor:"#22c55e",fillOpacity:1}).bindPopup("START").addTo(map);L.circleMarker(last,{radius:7,color:"#fff",weight:2,fillColor:"#ef4444",fillOpacity:1}).bindPopup("KONIEC").addTo(map);}const bounds=L.featureGroup(layers).getBounds();const fitRoute=()=>{map.invalidateSize(true);if(bounds.isValid())map.fitBounds(bounds,{padding:[22,22],maxZoom:16});};' +
+    'const resizeMap=()=>fitRoute();if(typeof ResizeObserver!=="undefined")new ResizeObserver(resizeMap).observe(document.getElementById("map"));window.addEventListener("resize",resizeMap);setTimeout(resizeMap,150);setTimeout(resizeMap,600);</script></body></html>';
 };
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={}}) {
   const [trips, setTrips] = useState([]);
   const [historyRange,setHistoryRange] = useState('recent');
+  const [expandedMonths,setExpandedMonths] = useState({});
   const [selected, setSelected] = useState(null);
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [editPoint,setEditPoint]=useState(null);
@@ -69,7 +73,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const refreshTrips = async () => {
     if (refreshing || !vehicleId) return;
     setRefreshing(true);
-    try { const rows = await apiGetGpsTrips(vehicleId); setTrips(rows || []); setError(''); }
+    try { const rows = await apiGetGpsTrips(vehicleId,{range:historyRange}); setTrips(rows || []); setError(''); }
     catch (e) { setError(String(e?.message || 'Nie udało się odświeżyć historii tras')); }
     finally { setRefreshing(false); }
   };
@@ -112,8 +116,14 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
-  const savePointEdit=async()=>{try{setEditError('');await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});const detail=await apiGetGpsTrip(vehicleId,selected.id,{range:historyRange});setSelected(detail);setSelectedPoint(null);setEditPoint(null);const rows=await apiGetGpsTrips(vehicleId);setTrips(rows||[]);}catch(e){setEditError(String(e?.message||'Nie udało się zapisać korekty'));}};
-  const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
+  const savePointEdit=async()=>{try{setEditError('');await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});const detail=await apiGetGpsTrip(vehicleId,selected.id,{range:historyRange});setSelected(detail);setSelectedPoint(null);setEditPoint(null);const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});setTrips(rows||[]);}catch(e){setEditError(String(e?.message||'Nie udało się zapisać korekty'));}};
+  const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.drivingSeconds ?? t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
+  const groupedByDay = filteredTrips.reduce((groups,trip)=>{const key=dayKey(trip.startedAt);(groups[key]||(groups[key]=[])).push(trip);return groups;},{});
+  const groupedByMonth = filteredTrips.reduce((groups,trip)=>{const key=monthKey(trip.startedAt);(groups[key]||(groups[key]=[])).push(trip);return groups;},{});
+  const recentChart = Array.from({length:30},(_,index)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-(29-index));const key=dayKey(d);const km=(groupedByDay[key]||[]).reduce((sum,t)=>sum+(Number(t.distanceKm)||0),0);return {key,label:index%5===0||index===29?String(d.getDate()):'',km};});
+  const monthChart = Object.entries(groupedByMonth).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,12).reverse().map(([key,items])=>({key,label:key.slice(5),km:items.reduce((sum,t)=>sum+(Number(t.distanceKm)||0),0)}));
+  const chartRows = historyRange==='older'?monthChart:recentChart;
+  const chartMax = Math.max(1,...chartRows.map(item=>item.km));
   const card = {backgroundColor:'#141922',borderRadius:18,padding:14,marginBottom:10,borderWidth:1,borderColor:'#303a4a'};
   const title = {color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7};
   const sub = {color:'#aeb8c8',fontSize:12,marginTop:4};
@@ -133,13 +143,36 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.km.toFixed(1)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Kilometry</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>
-      <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:18,fontWeight:'900'}}>{fmtDuration(historyStats.seconds)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Czas przejazdów</Text></View>
+      <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:18,fontWeight:'900'}}>{fmtDuration(historyStats.seconds)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Czas jazdy</Text></View>
     </View>
-    {filteredTrips.length ? filteredTrips.map(trip => <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
-      <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
-      <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
-      <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>
-    </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text>}
+    <Text style={[title,{marginTop:14}]}>KILOMETRY {historyRange==='older'?'MIESIĘCZNIE':'W OSTATNICH 14 DNIACH'}</Text>
+    <View style={{height:132,flexDirection:'row',alignItems:'flex-end',justifyContent:'space-between',paddingHorizontal:2,paddingTop:8}}>
+      {chartRows.map(item=><View key={item.key} style={{flex:1,alignItems:'center',justifyContent:'flex-end',height:'100%'}}>
+        <View style={{width:historyRange==='older'?12:7,height:Math.max(3,Math.round((item.km/chartMax)*94)),backgroundColor:'#a52b25',borderRadius:5}} />
+        <Text style={{color:'#aeb8c8',fontSize:9,marginTop:5}}>{item.label}</Text>
+      </View>)}
+    </View>
+    {historyRange==='older' ? Object.entries(groupedByMonth).sort((a,b)=>b[0].localeCompare(a[0])).map(([key,items])=>{
+      const km=items.reduce((sum,t)=>sum+(Number(t.distanceKm)||0),0),expanded=!!expandedMonths[key];
+      return <View key={key} style={{borderTopWidth:1,borderTopColor:'#303a4a'}}>
+        <TouchableOpacity onPress={()=>setExpandedMonths(old=>({...old,[key]:!old[key]}))} style={{paddingVertical:14,flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
+          <View style={{flex:1}}><Text style={{color:'#fff',fontSize:16,fontWeight:'800',textTransform:'capitalize'}}>{monthLabel(key)}</Text><Text style={sub}>{km.toFixed(1)} km · {items.length} tras</Text></View>
+          <Text style={{color:'#aeb8c8',fontSize:20}}>{expanded?'⌃':'⌄'}</Text>
+        </TouchableOpacity>
+        {expanded ? items.map(trip=><TouchableOpacity key={trip.id} style={[row,{paddingLeft:12}]} disabled={loading} onPress={()=>openTrip(trip)}>
+          <Text style={{color:'#aeb8c8',fontSize:12}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
+          <Text style={{color:'#fff',fontSize:16,fontWeight:'900',marginTop:4}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
+          <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · śr. {trip.averageSpeedKmh} km/h ›</Text>
+        </TouchableOpacity>):null}
+      </View>;
+    }) : Object.entries(groupedByDay).sort((a,b)=>b[0].localeCompare(a[0])).map(([key,items])=><View key={key}>
+      <Text style={{color:'#aeb8c8',fontSize:14,fontWeight:'800',paddingTop:13,paddingBottom:4}}>{new Date(key+'T12:00:00').toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
+      {items.map(trip=><TouchableOpacity key={trip.id} style={row} disabled={loading} onPress={()=>openTrip(trip)}>
+        <Text style={{color:'#fff',fontSize:16,fontWeight:'900'}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
+        <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · śr. {trip.averageSpeedKmh} km/h ›</Text>
+      </TouchableOpacity>)}
+    </View>)}
+    {!filteredTrips.length ? <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text> : null}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
         <View style={{backgroundColor:'#141922',borderRadius:18,padding:14,maxHeight:'94%',borderWidth:1,borderColor:'#303a4a'}}>
@@ -152,7 +185,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
               <Text style={sub}>Czas jazdy: {fmtDuration(selected.drivingSeconds)} · postoje: {selected.stops?.length || 0}</Text>
               <Text style={sub}>Średnia podczas jazdy: {selected.averageSpeedKmh} km/h</Text>
               <Text style={sub}>Średnia z postojami: {selected.averageIncludingStopsKmh} km/h · maksymalna: {selected.maxSpeedKmh} km/h</Text>
-              <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
+              <View style={{height:340,width:'100%',marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
                 {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected))} style={{width:'100%',height:'100%',border:0}} /> : <WebView key={selected.id} originWhitelist={['*']} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected))}} javaScriptEnabled domStorageEnabled androidLayerType="software" onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1}} />}
               </View>
 
