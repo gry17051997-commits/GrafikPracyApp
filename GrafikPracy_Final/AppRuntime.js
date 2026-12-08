@@ -2616,6 +2616,35 @@ export default function App() {
     });
     return result;
   },[summaryViewPerson,summaryMonth,weeks,weekConfigs,wkKey,currentWeekHours,hours]);
+  const monthlyCalendar = useMemo(() => {
+    const year=summaryMonth.getFullYear(),month=summaryMonth.getMonth();
+    const dayMap={};
+    Object.entries(weeks||{}).forEach(([weekKey,week])=>{
+      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)||!Array.isArray(week))return;
+      const mondayDate=new Date(weekKey+'T12:00:00');
+      week.forEach((day,dayIndex)=>{
+        const date=new Date(mondayDate);date.setDate(date.getDate()+dayIndex);
+        if(date.getFullYear()!==year||date.getMonth()!==month)return;
+        const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
+        if(!shifts.length)return;
+        const key=[year,String(month+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+        dayMap[key]={shifts:shifts.map(shift=>shift.shift).sort(),count:shifts.length};
+      });
+    });
+    const firstOffset=(new Date(year,month,1).getDay()+6)%7;
+    const daysInMonth=new Date(year,month+1,0).getDate();
+    const cells=Array(firstOffset).fill(null);
+    let streak=-1,previousWorked=false;
+    for(let day=1;day<=daysInMonth;day++){
+      const key=[year,String(month+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
+      const info=dayMap[key]||null;
+      if(info){if(!previousWorked)streak=(streak+1)%5;info.streakColor=['#2f80ed','#20b486','#e09b35','#a16be0','#e15c75'][streak];}
+      previousWorked=!!info;
+      cells.push({day,key,info});
+    }
+    while(cells.length%7)cells.push(null);
+    return Array.from({length:cells.length/7},(_,i)=>cells.slice(i*7,(i+1)*7));
+  },[summaryMonth,weeks,summaryViewPerson]);
   const changeSummaryMonth = delta => setSummaryMonth(current=>new Date(current.getFullYear(),current.getMonth()+delta,1));
   const summary = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
@@ -2656,6 +2685,28 @@ export default function App() {
             <Text style={S.employeeName}>{selectedMonthlyTotals.shifts} zmian</Text>
             <Text style={S.stat}>{selectedMonthlyTotals.hours} przepracowanych godzin</Text>
             <Text style={S.totalMoney}>{selectedMonthlyTotals.money} zł</Text>
+          </View>
+          <Text style={S.section}>Kalendarz przepracowanych dni</Text>
+          <View style={S.employee}>
+            <View style={{flexDirection:'row',marginBottom:8}}>
+              {['Pn','Wt','Śr','Cz','Pt','Sb','Nd'].map(day=><Text key={day} style={{width:'14.285%',textAlign:'center',color:'#9aa5b5',fontWeight:'800',fontSize:12}}>{day}</Text>)}
+            </View>
+            {monthlyCalendar.map((week,index)=>(
+              <View key={'calendar-week-'+index} style={{flexDirection:'row',marginBottom:6}}>
+                {week.map((cell,cellIndex)=>(
+                  <View key={cell?.key||'empty-'+cellIndex} style={{width:'14.285%',paddingHorizontal:2}}>
+                    {cell ? (
+                      <View style={{minHeight:58,borderRadius:9,alignItems:'center',justifyContent:'center',paddingVertical:5,backgroundColor:cell.info?cell.info.streakColor:'#252c38',borderWidth:1,borderColor:cell.info?cell.info.streakColor:'#303a4a',opacity:cell.info?1:0.72}}>
+                        <Text style={{color:'#fff',fontWeight:'900',fontSize:14}}>{cell.day}</Text>
+                        {cell.info ? <Text style={{color:'#fff',fontSize:10,fontWeight:'800',marginTop:3}}>{cell.info.shifts.map(n=>n===1?'I':'II').join('+')}</Text> : null}
+                      </View>
+                    ) : <View style={{minHeight:58}}/>}
+                  </View>
+                ))}
+              </View>
+            ))}
+            <Text style={S.muted}>I = pierwsza zmiana · II = druga zmiana</Text>
+            <Text style={S.helpLine}>Dni pracy połączone bez dnia wolnego mają ten sam kolor. Nowy kolor oznacza kolejny ciąg pracy.</Text>
           </View>
           <Text style={S.section}>Szczegóły bieżącego tygodnia</Text>
           {selectedWorkDays.length ? selectedWorkDays.map(item=>(
