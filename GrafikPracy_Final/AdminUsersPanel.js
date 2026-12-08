@@ -4,10 +4,10 @@ import {api} from './apiClient';
 import AdminFleetPanel from './AdminFleetPanel';
 import {createUserWithoutFunctions, updateUserProfileWithoutFunctions, disableUserWithoutFunctions, enableUserWithoutFunctions, deleteUserAccountWithoutFunctions} from './AdminUserService';
 
-const KEYS=['P','M','L'];
 const ROLES=['employee','locator','admin'];
 
-export default function AdminUsersPanel({cloudUser}) {
+export default function AdminUsersPanel({cloudUser,people={}}) {
+  const personKeys=Object.keys(people||{});
   const [users,setUsers]=useState([]);
   const [showDisabled,setShowDisabled]=useState(false);
   const [busy,setBusy]=useState('');
@@ -130,7 +130,7 @@ export default function AdminUsersPanel({cloudUser}) {
             {input('E-mail','email',{placeholder:'pracownik@firma.pl',autoCapitalize:'none',keyboardType:'email-address',editable:modal?.mode==='create'})}
             {modal?.mode==='create'&&input('Hasło, min. 6 znaków','password',{placeholder:'Hasło',secureTextEntry:true})}
             <Text style={{color:'#c7ccd6',fontSize:12,fontWeight:'800',marginBottom:5}}>Przypisanie</Text>
-            <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{['',...KEYS].map(k=><TouchableOpacity key={k} onPress={()=>setForm(f=>({...f,personKey:k}))} style={{backgroundColor:form.personKey===k?'#3f78ed':'#252b35',borderRadius:10,padding:10}}><Text style={{color:'#fff',fontWeight:'800'}}>{k||'BRAK'}</Text></TouchableOpacity>)}</View>
+            <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{['',...personKeys].map(k=><TouchableOpacity key={k||'none'} onPress={()=>setForm(f=>({...f,personKey:k}))} style={{backgroundColor:form.personKey===k?'#3f78ed':'#252b35',borderRadius:10,padding:10}}><Text style={{color:'#fff',fontWeight:'800'}}>{k?(people[k]?.name||k):'BRAK'}</Text></TouchableOpacity>)}</View>
             <Text style={{color:'#c7ccd6',fontSize:12,fontWeight:'800',marginBottom:5}}>Rola</Text>
             <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{ROLES.map(role=><TouchableOpacity key={role} disabled={modal?.user?.uid===cloudUser?.uid&&role!=='admin'} onPress={()=>setForm(f=>({...f,role,personKey:role==='employee'?f.personKey:''}))} style={{backgroundColor:form.role===role?'#3f78ed':'#252b35',borderRadius:10,padding:10,opacity:(modal?.user?.uid===cloudUser?.uid&&role!=='admin')?.45:1}}><Text style={{color:'#fff',fontWeight:'800'}}>{role==='admin'?'👑 ADMIN':role==='locator'?'📍 LOKALIZATOR':'👤 PRACOWNIK'}</Text></TouchableOpacity>)}</View>
             {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>{error}</Text>}
