@@ -375,6 +375,7 @@ export default function App() {
   const [chatBusy,setChatBusy] = useState(false);
   const [cloudUpdated,setCloudUpdated] = useState(false);
   const [sharePerson,setSharePerson] = useState('all');
+  const [schedulePersonFilter,setSchedulePersonFilter] = useState('all');
   const [shareFormat,setShareFormat] = useState('table');
   const [conditionModal,setConditionModal] = useState(false);
   const [conditions,setConditions] = useState([]);
@@ -2624,10 +2625,10 @@ export default function App() {
         const date = addDays(weekStart,i);
         return <View key={d.dayIndex} style={S.tableRow}>
           <Text style={[S.tableCell,S.tableDayCell,S.tableDay]}>{DAYS[i]} {shortDate(date)}</Text>
-          {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[S.tableCell,S.tableShiftCell,S.tableShift,sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{}]}>
-            <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))}]}>{p ? p.name : 'WOLNA'}</Text>
+          {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; const visible=personFilter==='all'||sh.person===personFilter; return <TouchableOpacity key={si} disabled={forExport||!visible} onPress={()=>visible&&!readOnly&&openShiftEditor(i,si)} style={[S.tableCell,S.tableShiftCell,S.tableShift,visible&&sh.person?{backgroundColor:personColor(sh.person)}:{}]}>
+            {visible ? <><Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))}]}>{p ? p.name : 'WOLNA'}</Text>
             <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
-            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
+            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text></> : null}
           </TouchableOpacity>; })}
         </View>;
       })}
@@ -2673,9 +2674,10 @@ export default function App() {
               <View style={S.dayTitleRow}><Text style={S.dayTitle}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
               <Text style={S.muted}>{shortDate(date)} · {d.warehouse||currentWeekWarehouse}</Text>
             </View>
-            <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person).length}/2</Text>
+            <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person && (schedulePersonFilter==='all'||s.person===schedulePersonFilter)).length}/2</Text>
           </View>
           {d.shifts.map((s,si)=>{
+            if(schedulePersonFilter!=='all' && s.person!==schedulePersonFilter) return null;
             const person=s.person?PEOPLE[s.person]:null;
             return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[S.shift,{marginTop:8},s.locked&&S.locked]}>
               <View style={S.between}>
@@ -2735,6 +2737,11 @@ export default function App() {
         <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
       </View>
+      <Text style={S.section}>Wyświetl grafik dla</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:12}}>
+        <TouchableOpacity style={[S.chip,schedulePersonFilter==='all'&&S.active]} onPress={()=>setSchedulePersonFilter('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
+        {PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,schedulePersonFilter===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSchedulePersonFilter(k)}><Text style={[S.btnText,schedulePersonFilter===k&&{color:contrastText(personColor(k))}]}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
+      </ScrollView>
       <TouchableOpacity
         style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]}
         onPress={()=>setExportModal(true)}
@@ -2760,7 +2767,7 @@ export default function App() {
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
 
-      {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
+      {viewMode==='table' ? compactTable(false,schedulePersonFilter) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
         const dateObj = addDays(weekStart,di);
         return (
           <View style={[S.day,isTodayDay(di)&&S.dayToday]} key={d.dayIndex}>
@@ -2769,10 +2776,11 @@ export default function App() {
                 <View style={S.dayTitleRow}><Text style={S.dayTitle}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
                 <Text style={S.muted}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
               </View>
-              <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person).length}/2</Text>
+              <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person && (schedulePersonFilter==='all'||s.person===schedulePersonFilter)).length}/2</Text>
             </View>
 
             {d.shifts.map((s,si) => {
+              if(schedulePersonFilter!=='all' && s.person!==schedulePersonFilter) return null;
               const p = s.person ? PEOPLE[s.person] : null;
               return (
                 <View key={s.id} style={[S.shift,s.locked&&S.locked]}>
