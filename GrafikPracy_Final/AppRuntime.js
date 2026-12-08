@@ -2600,7 +2600,7 @@ export default function App() {
     if(!summaryViewPerson)return result;
     const targetYear=summaryMonth.getFullYear(),targetMonth=summaryMonth.getMonth();
     Object.entries(weeks||{}).forEach(([weekKey,week])=>{
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)||!Array.isArray(week))return;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)||!Array.isArray(week))return;
       const config=weekConfigs[weekKey]||{};
       const shiftHours=Number(config.hours||(weekKey===wkKey?currentWeekHours:hours))===12?12:10;
       const rate=RATES[shiftHours]??RATES[10];
