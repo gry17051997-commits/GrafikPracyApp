@@ -2628,7 +2628,7 @@ export default function App() {
         if(date<previousMonthDate||date.getFullYear()>year||date.getFullYear()===year&&date.getMonth()>month)return;
         const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
         if(!shifts.length)return;
-        const key=[year,String(month+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+        const key=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
         dayMap[key]={shifts:shifts.map(shift=>shift.shift).sort(),count:shifts.length};
       });
     });
