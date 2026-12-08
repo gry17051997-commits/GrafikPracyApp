@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - deploy/per-shift-hours-main-2026-12-03
     paths:
       - "GrafikPracy_Final/**"
       - ".github/workflows/build-apk.yml"
