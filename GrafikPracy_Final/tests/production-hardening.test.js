@@ -533,7 +533,7 @@ test('employee account mapping is unique and additional employee keys are suppor
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   const backend = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
   const panel = await fs.readFile(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
-  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_person_key_unique_idx ON users\(person_key\) WHERE person_key <> ''/);
+  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_person_key_unique_idx ON users\(person_key\) WHERE person_key <> '' AND disabled=FALSE/);
   assert.match(backend, /PERSON_ALREADY_ASSIGNED/);
   assert.match(backend, /E_\[a-z0-9\]\{1,32\}/);
   assert.match(panel, /Object\.keys\(people\|\|\{\}\)/);
@@ -550,6 +550,8 @@ test('employee summary calendar validates real week dates and groups consecutive
   assert.ok(calendar.includes(String.raw`if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)`));
   assert.match(calendar, /if\(!previousWorked\)streak=/);
   assert.match(calendar, /previousWorked=!!info/);
+  assert.match(calendar, /const previousMonthDate=new Date\(year,month,0\)/);
+  assert.match(calendar, /const previousKey=\[previousMonthDate\.getFullYear\(\)/);
   assert.match(calendar, /filter\(shift=>shift\.person===summaryViewPerson\)/);
   assert.match(app, /Kalendarz przepracowanych dni/);
   assert.match(app, /cell\.info\.shifts\.map\(n=>n===1\?'I':'II'\)/);
