@@ -36,7 +36,7 @@ const randomToken=()=>crypto.randomBytes(32).toString('hex');
 const id=()=>crypto.randomUUID();
 const validEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v||''));
 const validRole=v=>['employee','locator','admin'].includes(v);
-const validPerson=v=>['','P','M','L'].includes(v);
+const validPerson=v=>v===''||['P','M','L'].includes(v)||/^E_[a-z0-9]{1,32}$/.test(String(v||''));
 const publicUser=r=>({uid:r.id,email:r.email,displayName:r.display_name,personKey:r.person_key||'',role:r.role,disabled:!!r.disabled});
 
 async function q(text,params=[]){return pool.query(text,params);}
@@ -155,7 +155,7 @@ app.post('/api/users',auth,admin,async(req,res)=>{
   const displayName=String(b.displayName||'').trim();
   const personKey=String(b.personKey||'');
   const role=String(b.role||'employee');
-  if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
+  if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!personKey)||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
   try{
     const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
     if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
@@ -174,9 +174,13 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
   const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
   if(uid===req.user.id&&nextRole!=='admin')return res.status(400).json({error:'CANNOT_DEMOTE_SELF'});
   if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
-  if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
+  if(nextRole==='employee'&&!nextPerson)return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
   if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
   try{
+    if(nextPerson){
+      const assigned=await q('SELECT 1 FROM users WHERE person_key=$1 AND id<>$2 LIMIT 1',[nextPerson,uid]);
+      if(assigned.rows[0])return res.status(409).json({error:'PERSON_ALREADY_ASSIGNED'});
+    }
     const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
     res.json({user:publicUser(r.rows[0])});
   }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
