@@ -10,9 +10,9 @@ function validateInput(form,requirePassword=true){
   if(!/^\S+@\S+\.\S+$/.test(email))throw new Error('Podaj prawidłowy e-mail.');
   if(requirePassword&&(password.length<6||password.length>128))throw new Error('Hasło musi mieć od 6 do 128 znaków.');
   if(displayName.length<2||displayName.length>100)throw new Error('Imię i nazwisko musi mieć od 2 do 100 znaków.');
-  if(!['','P','M','L'].includes(personKey))throw new Error('Nieprawidłowe przypisanie pracownika.');
+  if(!(personKey===''||['P','M','L'].includes(personKey)||/^E_[a-z0-9]{1,32}$/.test(personKey)))throw new Error('Nieprawidłowe przypisanie pracownika.');
   if(!['employee','locator','admin'].includes(role))throw new Error('Nieprawidłowa rola.');
-  if(role==='employee'&&!['P','M','L'].includes(personKey))throw new Error('Pracownik musi mieć przypisane P/M/L.');
+  if(role==='employee'&&!personKey)throw new Error('Pracownik musi mieć przypisane konto w grafiku.');
   if(role!=='employee'&&personKey!=='')throw new Error('Lokalizator i administrator nie mogą mieć przypisanego P/M/L.');
   return {email,password,displayName,personKey,role};
 }
