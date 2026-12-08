@@ -284,6 +284,8 @@ export default function App() {
   const [personColors,setPersonColors] = useState({P:DEFAULT_PEOPLE.P.color,M:DEFAULT_PEOPLE.M.color,L:DEFAULT_PEOPLE.L.color});
   const [colorPerson,setColorPerson] = useState(null);
   const [summaryPerson,setSummaryPerson] = useState('all');
+  const [summaryMonth,setSummaryMonth] = useState(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1);});
+  const [scheduleSettingsExpanded,setScheduleSettingsExpanded] = useState(false);
   const [viewMode,setViewMode] = useState('cards');
   const [exportModal,setExportModal] = useState(false);
   const exportRef = useRef(null);
@@ -2448,39 +2450,49 @@ export default function App() {
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
-      <Text style={S.section}>Przedziały godzinowe całego tygodnia</Text>
-      <Text style={S.helpLine}>Zmień godziny obu zmian dla wszystkich 7 dni. Nie wymaga to ponownego generowania grafiku i nie zmienia obsady.</Text>
-      <View style={S.timeBox}>
-        {[
-          {label:'I zmiana',start:'s1',end:'e1'},
-          {label:'II zmiana',start:'s2',end:'e2'}
-        ].map(item=><View key={item.label} style={S.timeRow}>
-          <Text style={S.white}>{item.label}</Text>
-          <TextInput value={weekTimesDraft[item.start]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.start]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="06:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
-          <Text style={S.sep}>→</Text>
-          <TextInput value={weekTimesDraft[item.end]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.end]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="16:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
-        </View>)}
-      </View>
-      <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={changeWeekTimes}>
-        <Text style={S.btnText}>ZAPISZ GODZINY CAŁEGO TYGODNIA</Text>
+      <TouchableOpacity style={[S.option,{marginBottom:10}]} onPress={()=>setScheduleSettingsExpanded(v=>!v)}>
+        <Text style={S.optionText}>⚙️ Parametry grafiku</Text>
+        <Text style={S.actionText}>{scheduleSettingsExpanded?'ZWIŃ ▲':'ROZWIŃ ▼'}</Text>
       </TouchableOpacity>
-
-      <Text style={S.section}>Godziny pracy w całym tygodniu</Text>
-      <View style={S.row}>
-        {[10,12].map(h=>
-          <TouchableOpacity key={h} style={[S.btn,currentWeekHours===h&&S.active]} onPress={()=>changeHours(h)}>
-            <Text style={S.btnText}>{h} H</Text>
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity style={S.generate} onPress={regenerate}>
-          <Text style={S.btnText}>⚡ GENERUJ</Text>
-        </TouchableOpacity>
-      </View>
-
-      <Text style={S.section}>Magazyn całego tygodnia</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-        {WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,currentWeekWarehouse===w&&S.active]} onPress={()=>changeWeekWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}
-      </ScrollView>
+      {scheduleSettingsExpanded ? (
+        <View style={S.employee}>
+                <Text style={S.section}>Przedziały godzinowe całego tygodnia</Text>
+                <Text style={S.helpLine}>Zmień godziny obu zmian dla wszystkich 7 dni. Nie wymaga to ponownego generowania grafiku i nie zmienia obsady.</Text>
+                <View style={S.timeBox}>
+                  {[
+                    {label:'I zmiana',start:'s1',end:'e1'},
+                    {label:'II zmiana',start:'s2',end:'e2'}
+                  ].map(item=><View key={item.label} style={S.timeRow}>
+                    <Text style={S.white}>{item.label}</Text>
+                    <TextInput value={weekTimesDraft[item.start]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.start]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="06:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+                    <Text style={S.sep}>→</Text>
+                    <TextInput value={weekTimesDraft[item.end]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.end]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="16:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+                  </View>)}
+                </View>
+                <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={changeWeekTimes}>
+                  <Text style={S.btnText}>ZAPISZ GODZINY CAŁEGO TYGODNIA</Text>
+                </TouchableOpacity>
+          
+                <Text style={S.section}>Godziny pracy w całym tygodniu</Text>
+                <View style={S.row}>
+                  {[10,12].map(h=>
+                    <TouchableOpacity key={h} style={[S.btn,currentWeekHours===h&&S.active]} onPress={()=>changeHours(h)}>
+                      <Text style={S.btnText}>{h} H</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity style={S.generate} onPress={regenerate}>
+                    <Text style={S.btnText}>⚡ GENERUJ</Text>
+                  </TouchableOpacity>
+                </View>
+          
+                <Text style={S.section}>Magazyn całego tygodnia</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
+                  {WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,currentWeekWarehouse===w&&S.active]} onPress={()=>changeWeekWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}
+                </ScrollView>
+          
+          
+        </View>
+      ) : null}
 
       <View style={S.row}>
         <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
@@ -2567,200 +2579,98 @@ export default function App() {
     </ScrollView>
   );
 
-  const baseTargetCountsForSummary = person => {
-    const base = generateWeek(currentWeekConfig.rotation || rotation,currentWeekWarehouse);
-    return base.reduce((count,day)=>count + (day.shifts || []).filter(s=>s.person===person).length,0);
-  };
-
-  const summaryViewPerson = cloudRole === 'admin' ? summaryPerson : myPerson;
-  const selectedSummaryKeys = summaryViewPerson === 'all' ? PERSON_KEYS : [summaryViewPerson];
-  const selectedWorkDays = summaryViewPerson === 'all' ? [] : currentWeek.map((d,i) => {
+  const summaryViewPerson = cloudRole === 'admin'
+    ? (summaryPerson === 'all' ? (PERSON_KEYS[0] || '') : summaryPerson)
+    : (cloudUser?.personKey && PERSON_KEYS.includes(cloudUser.personKey) ? cloudUser.personKey : '');
+  const selectedWorkDays = summaryViewPerson ? currentWeek.map((d,i) => {
     const shifts = d.shifts.filter(s => s.person === summaryViewPerson);
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
-  }).filter(Boolean);
-
-  const chat = (
-    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
-      {header}
-      <View style={S.chatHero}>
-        <View style={{flex:1}}>
-          <Text style={S.chatHeroTitle}>💬 Czat pracowników</Text>
-          <Text style={S.chatHeroSub}>{cloudUser ? 'Wspólny czat zespołu' : 'Podgląd wiadomości zespołu'}</Text>
-        </View>
-        <View style={S.chatCount}><Text style={S.chatCountValue}>{chatMessages.length}</Text><Text style={S.chatCountLabel}>wiad.</Text></View>
-      </View>
-      <View style={S.chatBox}>
-        {chatMessages.length ? chatMessages.slice(-80).map(m => {
-          const mine = !!cloudUser && m.uid === cloudUser.uid;
-          return (
-            <View key={m.id || (m.createdAt + '-' + m.uid)} style={[S.chatMessage,mine&&S.chatMine]}>
-              <View style={S.between}>
-                <Text style={S.chatAuthor}>{m.person || m.email || 'Użytkownik'}</Text>
-                <Text style={S.chatTime}>{m.createdAt ? new Date(m.createdAt).toLocaleString('pl-PL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''}</Text>
-              </View>
-              <Text style={S.chatText}>{m.text}</Text>
-            </View>
-          );
-        }) : <Text style={S.helpLine}>Brak wiadomości. Napisz pierwszą wiadomość 👋</Text>}
-      </View>
-      {CENTRAL_API_ENABLED && !cloudUser ? <View style={S.option}><Text style={S.optionText}>Zaloguj się, aby pisać na wspólnym czacie.</Text></View> : (
-        <ChatComposer busy={chatBusy} onSend={sendChatMessage}/>
-      )}
-      <Text style={S.section}>📱 Ostatnie raporty WhatsApp</Text>
-      <Text style={S.helpLine}>Każdy raport jest zapisywany w historii. Ponowne wysłanie kopiuje tekst i otwiera WhatsApp lub ustawioną grupę.</Text>
-      {reportHistory.slice(0,30).map((r,i) => (
-        <View key={r.id || (r.createdAt + '-' + i)} style={S.reportCard}>
-          <Text style={S.optionText}>{r.text}</Text>
-          <Text style={S.muted}>{r.createdAt ? new Date(r.createdAt).toLocaleString('pl-PL') : ''} · {r.person || ''}</Text>
-          <TouchableOpacity style={S.swapMini} onPress={()=>resendReport(r.text)}><Text style={S.actionText}>📱 KOPIUJ I OTWÓRZ WHATSAPP</Text></TouchableOpacity>
-        </View>
-      ))}
-    </ScrollView>
-  );
-
+  }).filter(Boolean) : [];
+  const selectedWeeklyTotals = useMemo(() => {
+    const result={shifts:0,hours:0,money:0};
+    if(!summaryViewPerson)return result;
+    currentWeek.forEach(day=>(day.shifts||[]).forEach(shift=>{
+      if(shift.person!==summaryViewPerson)return;
+      result.shifts+=1; result.hours+=currentWeekHours; result.money+=RATES[currentWeekHours]??RATES[10];
+    }));
+    return result;
+  },[summaryViewPerson,currentWeek,currentWeekHours]);
+  const selectedMonthlyTotals = useMemo(() => {
+    const result={shifts:0,hours:0,money:0};
+    if(!summaryViewPerson)return result;
+    const targetYear=summaryMonth.getFullYear(),targetMonth=summaryMonth.getMonth();
+    Object.entries(weeks||{}).forEach(([weekKey,week])=>{
+      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)||!Array.isArray(week))return;
+      const config=weekConfigs[weekKey]||{};
+      const shiftHours=Number(config.hours||(weekKey===wkKey?currentWeekHours:hours))===12?12:10;
+      const rate=RATES[shiftHours]??RATES[10];
+      const mondayDate=new Date(weekKey+'T12:00:00');
+      week.forEach((day,dayIndex)=>{
+        const date=new Date(mondayDate); date.setDate(date.getDate()+dayIndex);
+        if(date.getFullYear()!==targetYear||date.getMonth()!==targetMonth)return;
+        (day.shifts||[]).forEach(shift=>{
+          if(shift.person!==summaryViewPerson)return;
+          result.shifts+=1; result.hours+=shiftHours; result.money+=rate;
+        });
+      });
+    });
+    return result;
+  },[summaryViewPerson,summaryMonth,weeks,weekConfigs,wkKey,currentWeekHours,hours]);
+  const changeSummaryMonth = delta => setSummaryMonth(current=>new Date(current.getFullYear(),current.getMonth()+delta,1));
   const summary = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
-      <View style={S.summaryHero}>
-        <Text style={S.summaryEyebrow}>TYDZIEŃ</Text>
-        <Text style={S.summaryTitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
-        <View style={S.summaryStats}>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.shifts}</Text><Text style={S.summaryLabel}>zmian</Text></View>
-          <View style={S.summaryDivider}/>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.hours} h</Text><Text style={S.summaryLabel}>godzin</Text></View>
-          <View style={S.summaryDivider}/>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.money} zł</Text><Text style={S.summaryLabel}>łącznie</Text></View>
+      {!summaryViewPerson ? (
+        <View style={S.employee}>
+          <Text style={S.employeeName}>Konto nieprzypisane</Text>
+          <Text style={S.stat}>Administrator musi przypisać to konto do pracownika w sekcji „Pracownicy i konta”. Do czasu przypisania nie wyświetlamy żadnych rozliczeń.</Text>
         </View>
-      </View>
-      <Text style={S.section}>Podsumowanie dla</Text>
-      {cloudRole==='admin' ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-          <TouchableOpacity style={[S.chip,summaryViewPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}>
-            <Text style={S.btnText}>Wszyscy</Text>
-          </TouchableOpacity>
-          {PERSON_KEYS.map(k => (
-            <TouchableOpacity key={k} style={[S.chip,summaryViewPerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSummaryPerson(k)}>
-              <Text style={[S.btnText,{color:summaryViewPerson===k?contrastText(personColor(k)):'#fff'}]}>{PEOPLE[k].name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      ) : null}
-
-      {summaryViewPerson === 'all' ? (
-        <>
-          <View style={S.total}>
-            <Text style={S.totalSmall}>PODSUMOWANIE TYGODNIA</Text>
-            <Text style={S.totalBig}>{totals.all.shifts} zmian</Text>
-            <Text style={S.totalInfo}>{totals.all.hours} godzin</Text>
-            <Text style={S.totalMoney}>{totals.all.money} zł</Text>
-          </View>
-          {selectedSummaryKeys.map(k => (
-            <View style={[S.employee,{borderLeftColor:personColor(k),borderLeftWidth:5}]} key={k}>
-              <View style={S.between}>
-                <Text style={S.employeeName}>{PEOPLE[k].name}</Text>
-                <Text style={[S.dot,{color:personColor(k)}]}>●</Text>
-              </View>
-              <Text style={S.stat}>Zmiany wykonane: <Text style={S.white}>{totals[k].shifts}</Text></Text>
-              <Text style={S.stat}>Target bazowy: <Text style={S.white}>{baseTargetCountsForSummary(k)}</Text></Text>
-              <Text style={S.stat}>Dług z poprzednich okresów: <Text style={recoveryBalances[k]>0?S.debtPositive:S.white}>+{Number(recoveryBalances[k])||0}</Text></Text>
-              <Text style={S.stat}>Łączny target: <Text style={S.white}>{baseTargetCountsForSummary(k)+(Number(recoveryBalances[k])||0)}</Text></Text>
-              <Text style={S.stat}>Godziny: <Text style={S.white}>{totals[k].hours} h</Text></Text>
-              <Text style={S.stat}>Zarobek: <Text style={S.money}>{totals[k].money} zł</Text></Text>
-              {cloudRole==='admin' && (Number(recoveryBalances[k])||0)>0 ? (
-                <TouchableOpacity style={S.recoveryApprove} onPress={()=>confirmRecovery(k)}>
-                  <Text style={S.recoveryApproveText}>✅ ZATWIERDŹ SPŁATĘ {Number(recoveryBalances[k])} {Number(recoveryBalances[k])===1?'ZMIANY':'ZMIAN'}</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ))}
-        </>
       ) : (
         <>
+          {cloudRole==='admin' ? (
+            <>
+              <Text style={S.section}>Podgląd pracownika</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
+                {PERSON_KEYS.map(k=>(
+                  <TouchableOpacity key={k} style={[S.chip,summaryViewPerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSummaryPerson(k)}>
+                    <Text style={[S.btnText,{color:summaryViewPerson===k?contrastText(personColor(k)):'#fff'}]}>{PEOPLE[k].name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </>
+          ) : null}
           <View style={[S.total,{backgroundColor:personColor(summaryViewPerson)}]}>
-            <Text style={[S.totalSmall,{color:contrastText(personColor(summaryViewPerson))}]}>PODSUMOWANIE: {PEOPLE[summaryViewPerson].name.toUpperCase()}</Text>
-            <Text style={[S.totalBig,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].shifts} zmian</Text>
-            <Text style={[S.totalInfo,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].hours} godzin</Text>
-            <Text style={[S.totalMoney,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].money} zł</Text>
+            <Text style={[S.totalSmall,{color:contrastText(personColor(summaryViewPerson))}]}>ROZLICZENIE: {PEOPLE[summaryViewPerson]?.name?.toUpperCase()||'PRACOWNIK'}</Text>
+            <Text style={[S.totalBig,{color:contrastText(personColor(summaryViewPerson))}]}>{selectedWeeklyTotals.shifts} zmian</Text>
+            <Text style={[S.totalInfo,{color:contrastText(personColor(summaryViewPerson))}]}>{selectedWeeklyTotals.hours} godzin w tygodniu</Text>
+            <Text style={[S.totalMoney,{color:contrastText(personColor(summaryViewPerson))}]}>{selectedWeeklyTotals.money} zł</Text>
+            <Text style={[S.totalSmall,{color:contrastText(personColor(summaryViewPerson)),marginTop:8}]}>TYDZIEŃ: {fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
           </View>
-          <View style={S.debtCard}>
-            <Text style={S.debtTitle}>📒 Rozliczenie długu</Text>
-            <Text style={S.stat}>Zmiany wykonane: <Text style={S.white}>{totals[summaryViewPerson].shifts}</Text></Text>
-            <Text style={S.stat}>Target bazowy: <Text style={S.white}>{baseTargetCountsForSummary(summaryViewPerson)}</Text></Text>
-            <Text style={S.stat}>Dług z poprzednich okresów: <Text style={recoveryBalances[summaryViewPerson]>0?S.debtPositive:S.white}>+{Number(recoveryBalances[summaryViewPerson])||0}</Text></Text>
-            <Text style={S.stat}>Łączny target: <Text style={S.white}>{baseTargetCountsForSummary(summaryViewPerson)+(Number(recoveryBalances[summaryViewPerson])||0)}</Text></Text>
-            {cloudRole==='admin' && (Number(recoveryBalances[summaryViewPerson])||0)>0 ? (
-              <TouchableOpacity style={S.recoveryApprove} onPress={()=>confirmRecovery(summaryViewPerson)}>
-                <Text style={S.recoveryApproveText}>✅ ZATWIERDŹ SPŁATĘ {Number(recoveryBalances[summaryViewPerson])} {Number(recoveryBalances[summaryViewPerson])===1?'ZMIANY':'ZMIAN'}</Text>
-              </TouchableOpacity>
-            ) : null}
+          <Text style={S.section}>Podsumowanie miesiąca</Text>
+          <View style={[S.option,{alignItems:'center'}]}>
+            <TouchableOpacity onPress={()=>changeSummaryMonth(-1)} style={S.btn}><Text style={S.btnText}>‹</Text></TouchableOpacity>
+            <Text style={S.optionText}>{summaryMonth.toLocaleDateString('pl-PL',{month:'long',year:'numeric'})}</Text>
+            <TouchableOpacity onPress={()=>changeSummaryMonth(1)} style={S.btn}><Text style={S.btnText}>›</Text></TouchableOpacity>
           </View>
-          <Text style={S.section}>Dni pracujące</Text>
-          {selectedWorkDays.length ? selectedWorkDays.map(item => (
+          <View style={S.employee}>
+            <Text style={S.employeeName}>{selectedMonthlyTotals.shifts} zmian</Text>
+            <Text style={S.stat}>{selectedMonthlyTotals.hours} przepracowanych godzin</Text>
+            <Text style={S.totalMoney}>{selectedMonthlyTotals.money} zł</Text>
+          </View>
+          <Text style={S.section}>Szczegóły bieżącego tygodnia</Text>
+          {selectedWorkDays.length ? selectedWorkDays.map(item=>(
             <View style={[S.employee,{borderLeftColor:personColor(summaryViewPerson),borderLeftWidth:5}]} key={item.date}>
-              <View style={S.between}>
-                <Text style={S.employeeName}>{item.day}</Text>
-                <Text style={[S.dot,{color:personColor(summaryViewPerson)}]}>●</Text>
-              </View>
-              <Text style={S.stat}>{item.date} · {item.shifts.length} {item.shifts.length === 1 ? 'zmiana' : 'zmiany'}</Text>
-              {item.shifts.map(s => <Text key={s.id} style={S.stat}>Zmiana {s.shift}: <Text style={S.white}>{shiftTime(currentWeekTimes,s.shift,s)}</Text> · {s.warehouse || currentWeekWarehouse}</Text>)}
+              <Text style={S.employeeName}>{item.day}</Text>
+              <Text style={S.stat}>{item.date} · {item.shifts.length} {item.shifts.length===1?'zmiana':'zmiany'}</Text>
+              {item.shifts.map(shift=><Text key={shift.id} style={S.stat}>Zmiana {shift.shift}: <Text style={S.white}>{shiftTime(currentWeekTimes,shift.shift,shift)}</Text> · {shift.warehouse||currentWeekWarehouse}</Text>)}
             </View>
-          )) : (
-            <View style={S.employee}><Text style={S.stat}>Brak dni pracujących w tym tygodniu.</Text></View>
-          )}
+          )) : <View style={S.employee}><Text style={S.stat}>Brak zmian w wybranym tygodniu.</Text></View>}
         </>
       )}
-
-      <Text style={S.section}>Stawka tygodnia</Text>
-      <View style={S.option}>
-        <Text style={S.optionText}>{hours} h</Text>
-        <Text style={S.money}>{RATES[hours]} zł / zmiana</Text>
-      </View>
     </ScrollView>
   );
 
-  const recoveryLedgerDialog = (
-    <Modal visible={!!recoveryCorrection} transparent animationType="fade" onRequestClose={()=>setRecoveryCorrection(null)}>
-      <View style={S.overlay}><View style={S.modal}>
-        <Text style={S.modalTitle}>✏️ Ręczna korekta salda</Text>
-        <Text style={S.helpLine}>{recoveryCorrection ? PEOPLE[recoveryCorrection].name : ''}</Text>
-        <Text style={S.section}>Zmiana salda</Text>
-        <View style={S.row}>
-          {['1','-1','2','-2'].map(v=><TouchableOpacity key={v} style={[S.btn,recoveryCorrectionValue===v&&S.active]} onPress={()=>setRecoveryCorrectionValue(v)}><Text style={S.btnText}>{Number(v)>0?'+':''}{v}</Text></TouchableOpacity>)}
-        </View>
-        <Text style={S.section}>Powód</Text>
-        <TextInput value={recoveryCorrectionReason} onChangeText={setRecoveryCorrectionReason} placeholder="Np. korekta administracyjna" placeholderTextColor="#777" style={S.input} />
-        <TouchableOpacity style={S.generateFull} onPress={()=>{
-          const delta=Number(recoveryCorrectionValue);
-          if(!Number.isFinite(delta) || delta===0) return;
-          if(delta<0 && (Number(recoveryBalances[recoveryCorrection])||0)+delta<0) {
-            Alert.alert('Korekta','Saldo nie może spaść poniżej zera.');
-            return;
-          }
-          if(!recoveryCorrectionReason.trim()) {
-            Alert.alert('Korekta','Podaj powód korekty.');
-            return;
-          }
-          adjustRecoveryBalance(recoveryCorrection,delta,recoveryCorrectionReason.trim());
-          setRecoveryCorrection(null); setRecoveryCorrectionReason(''); setRecoveryCorrectionValue('1');
-        }}><Text style={S.btnText}>ZAPISZ KOREKTĘ</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>setRecoveryCorrection(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
-      </View></View>
-    </Modal>
-  );
-
-  const weekSetupDialog = (
-    <Modal visible={!!weekSetup && cloudRole==='admin'} transparent animationType='fade' onRequestClose={()=>{if(weekSetup){setDismissedWeekSetupKey(iso(weekSetup));setWeekSetup(null);}}}><View style={S.overlay}><View style={S.modal}>
-      <Text style={S.modalTitle}>⚙️ Ustawienia nowego tygodnia</Text>
-      <Text style={S.helpLine}>Przed rozpoczęciem tygodnia określ jego parametry. Nie będą one automatycznie przenoszone na następne tygodnie.</Text>
-      <Text style={S.section}>Godziny pracy</Text><View style={S.row}>{[10,12].map(h=><TouchableOpacity key={h} style={[S.btn,weekSetupHours===h&&S.active]} onPress={()=>setWeekSetupHours(h)}><Text style={S.btnText}>{h} H</Text></TouchableOpacity>)}</View>
-      <Text style={S.section}>Start rotacji</Text><View style={S.row}>{['P','M'].map(k=><TouchableOpacity key={k} style={[S.btn,weekSetupRotation===k&&S.active]} onPress={()=>setWeekSetupRotation(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</View>
-      <Text style={S.section}>Magazyn</Text><ScrollView horizontal showsHorizontalScrollIndicator={false}>{WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,weekSetupWarehouse===w&&S.active]} onPress={()=>setWeekSetupWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}</ScrollView>
-      <TouchableOpacity style={S.generateFull} onPress={confirmWeekSetup}><Text style={S.btnText}>▶️ UTWÓRZ TEN TYDZIEŃ</Text></TouchableOpacity>
-      <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>{if(weekSetup){setDismissedWeekSetupKey(iso(weekSetup));setWeekSetup(null);}}}><Text style={S.btnText}>ZAMKNIJ BEZ TWORZENIA</Text></TouchableOpacity>
-    </View></View></Modal>
-  );
-
-const settings = (
+  const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
 
@@ -2769,7 +2679,7 @@ const settings = (
         <Text style={S.settingsTitle}>Centrum sterowania</Text>
         <Text style={S.settingsSub}>GPS, raporty, grafik i dane aplikacji w jednym miejscu.</Text>
       </View>
-      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser}/>} 
+      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser} people={PEOPLE}/>} 
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' ? (
         <>
           <Text style={S.section}>📒 Zarządzanie długiem (Ledger)</Text>
@@ -3536,14 +3446,14 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Podsumowanie'],['chat','💬','Czat']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Suma']]),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
           </View>}
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser}/> : tab==='summary' ? summary : tab==='chat' ? chat : cloudRole==='locator' ? locatorSettings : settings}
+          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser}/> : tab==='summary' ? summary : cloudRole==='locator' ? locatorSettings : settings}
           {editModal}
           {employeeDialog}
           {colorModal}
@@ -3565,7 +3475,7 @@ const settings = (
                 ['teraz','🟢','Teraz'],
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
-                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma'],['chat','💬','Czat']]),
+                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma']]),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label}
