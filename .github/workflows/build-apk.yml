@@ -2,13 +2,6 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - deploy/per-shift-hours-main-2026-12-03
-    paths:
-      - "GrafikPracy_Final/**"
-      - ".github/workflows/build-apk.yml"
 
 permissions:
   contents: write
@@ -96,4 +89,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-# Trigger fresh APK build after synchronization retry update.
+# APK builds are held until the release is approved. Re-enable the push trigger for the final release commit.
