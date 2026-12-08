@@ -2613,7 +2613,7 @@ export default function App() {
   const compactTable = (forExport=false, personFilter='all') => (
     <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard]}>
       <View style={S.tableTitleRow}>
-        <View style={{flex:1}}><Text style={S.tableTitle}>GRAFIK PRACY</Text><Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text></View>
+        <View style={{flex:1}}><Text style={S.tableTitle}>GRAFIK — {personFilter==='all'?'WSZYSCY':PEOPLE[personFilter]?.name}</Text><Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text></View>
         {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
       </View>
       <View style={S.tableHeader}>
