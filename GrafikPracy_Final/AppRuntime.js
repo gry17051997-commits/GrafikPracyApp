@@ -3418,7 +3418,7 @@ const settings = (
 
   const conditionModalDialog = (
     <Modal visible={conditionModal} transparent animationType="slide" onRequestClose={()=>setConditionModal(false)}>
-      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}>
+      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
         <Text style={S.modalTitle}>Warunki generatora</Text>
         <ScrollView style={{maxHeight:430}}>
           {conditions.map((c,i)=><View key={i} style={S.proposalCard}>
@@ -3724,7 +3724,7 @@ const settings = (
         </ScrollView>
         <Text style={S.section}>Forma</Text>
         <View style={S.row}><TouchableOpacity style={[S.btn,shareFormat==='table'&&S.active]} onPress={()=>setShareFormat('table')}><Text style={S.btnText}>📊 Tabela</Text></TouchableOpacity><TouchableOpacity style={[S.btn,shareFormat==='list'&&S.active]} onPress={()=>setShareFormat('list')}><Text style={S.btnText}>📋 Lista</Text></TouchableOpacity></View>
-        <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}}>
+        <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
           {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
         </ScrollView>
         <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
@@ -3739,7 +3739,7 @@ const settings = (
           {getWeeklySummaryLines().map(item=><Text key={item.key} style={{color:'#172033',fontSize:15,fontWeight:'700',marginVertical:4}}>{item.label}</Text>)}
         </View>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
-      </View></View>
+      </ScrollView></View></View>
     </Modal>
   );
 
