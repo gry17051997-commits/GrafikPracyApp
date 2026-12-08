@@ -547,7 +547,7 @@ test('employee summary calendar validates real week dates and groups consecutive
   const calendarEnd = app.indexOf('const changeSummaryMonth', calendarStart);
   assert.ok(calendarStart >= 0 && calendarEnd > calendarStart);
   const calendar = app.slice(calendarStart, calendarEnd);
-  assert.match(calendar, /!\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$/.source);
+  assert.ok(calendar.includes(String.raw`if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)`));
   assert.match(calendar, /if\(!previousWorked\)streak=/);
   assert.match(calendar, /previousWorked=!!info/);
   assert.match(calendar, /filter\(shift=>shift\.person===summaryViewPerson\)/);
