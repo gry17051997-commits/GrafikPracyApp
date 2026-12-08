@@ -161,7 +161,10 @@ app.post('/api/users',auth,admin,async(req,res)=>{
     if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
     const r=await q('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
     res.status(201).json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+  }catch(e){
+    const error=e?.code==='23505'&&e?.constraint==='users_person_key_unique_idx'?'PERSON_ALREADY_ASSIGNED':'USER_ALREADY_EXISTS';
+    res.status(409).json({error});
+  }
 });
 app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
   const uid=req.params.uid,b=req.body||{};
@@ -183,7 +186,10 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
     }
     const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
     res.json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+  }catch(e){
+    const error=e?.code==='23505'&&e?.constraint==='users_person_key_unique_idx'?'PERSON_ALREADY_ASSIGNED':'USER_ALREADY_EXISTS';
+    res.status(409).json({error});
+  }
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
   if(req.params.uid===req.user.id)return res.status(400).json({error:'CANNOT_DELETE_SELF'});
