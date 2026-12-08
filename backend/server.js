@@ -107,7 +107,7 @@ function assertCollectionName(v){
 }
 
 app.get('/api/health',async(_req,res)=>{
-  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false});}
+  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:['POST /api/gps/:vehicleId/trips/clear','DELETE /api/gps/:vehicleId/trips'],gpsHistoryClearRevision:'v1'});}
   catch(e){res.status(503).json({ok:false,error:e.message});}
 });
 
@@ -332,6 +332,18 @@ app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
   const {buildTrips}=await import('./tripHistory.js');
   res.json({trips:buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:false})});
 });
+const clearGpsTripHistory=async(req,res)=>{
+  const vehicleId=String(req.params.vehicleId||'');
+  const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
+  if(!vehicle.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+  const result=await q('DELETE FROM gps_history WHERE vehicle_id=$1',[vehicleId]);
+  console.info('GPS trip history cleared',{vehicleId,deletedCount:result.rowCount||0,method:req.method});
+  res.set('X-GPS-History-Clear','v1');
+  res.json({ok:true,deletedCount:result.rowCount||0,vehicleId,method:req.method});
+};
+app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
+app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
+
 app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
