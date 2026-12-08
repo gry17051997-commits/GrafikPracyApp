@@ -157,7 +157,7 @@ app.post('/api/users',auth,admin,async(req,res)=>{
   const role=String(b.role||'employee');
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!personKey)||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
   try{
-    const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
+    const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2 AND disabled=FALSE) LIMIT 1',[email,personKey,'']);
     if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
     const r=await q('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
     res.status(201).json({user:publicUser(r.rows[0])});
@@ -178,7 +178,7 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
   if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
   try{
     if(nextPerson){
-      const assigned=await q('SELECT 1 FROM users WHERE person_key=$1 AND id<>$2 LIMIT 1',[nextPerson,uid]);
+      const assigned=await q('SELECT 1 FROM users WHERE person_key=$1 AND id<>$2 AND disabled=FALSE LIMIT 1',[nextPerson,uid]);
       if(assigned.rows[0])return res.status(409).json({error:'PERSON_ALREADY_ASSIGNED'});
     }
     const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
