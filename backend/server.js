@@ -157,8 +157,9 @@ app.post('/api/users',auth,admin,async(req,res)=>{
   const role=String(b.role||'employee');
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!personKey)||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
   try{
-    const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2 AND disabled=FALSE) LIMIT 1',[email,personKey,'']);
-    if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
+    const exists=await q('SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower($1)) AS email_exists, EXISTS(SELECT 1 FROM users WHERE $2<>$3 AND person_key=$2 AND disabled=FALSE) AS person_exists',[email,personKey,'']);
+    if(exists.rows[0]?.email_exists)return res.status(409).json({error:'USER_ALREADY_EXISTS'});
+    if(exists.rows[0]?.person_exists)return res.status(409).json({error:'PERSON_ALREADY_ASSIGNED'});
     const r=await q('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
     res.status(201).json({user:publicUser(r.rows[0])});
   }catch(e){
