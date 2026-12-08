@@ -2581,7 +2581,7 @@ export default function App() {
 
   const summaryViewPerson = cloudRole === 'admin'
     ? (summaryPerson === 'all' ? (PERSON_KEYS[0] || '') : summaryPerson)
-    : (cloudUser?.personKey && PERSON_KEYS.includes(cloudUser.personKey) ? cloudUser.personKey : '');
+    : (!CENTRAL_API_ENABLED ? (PERSON_KEYS.includes(myPerson) ? myPerson : '') : (cloudUser?.personKey && PERSON_KEYS.includes(cloudUser.personKey) ? cloudUser.personKey : ''));
   const selectedWorkDays = summaryViewPerson ? currentWeek.map((d,i) => {
     const shifts = d.shifts.filter(s => s.person === summaryViewPerson);
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
