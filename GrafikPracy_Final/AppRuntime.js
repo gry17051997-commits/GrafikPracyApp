@@ -3418,7 +3418,7 @@ const settings = (
 
   const conditionModalDialog = (
     <Modal visible={conditionModal} transparent animationType="slide" onRequestClose={()=>setConditionModal(false)}>
-      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
+      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]>
         <Text style={S.modalTitle}>Warunki generatora</Text>
         <ScrollView style={{maxHeight:430}}>
           {conditions.map((c,i)=><View key={i} style={S.proposalCard}>
@@ -3714,7 +3714,7 @@ const settings = (
 
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
-      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}>
+      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
         <Text style={S.modalTitle}>Udostępnij gotowy grafik</Text>
         <Text style={S.helpLine}>Cały grafik jest domyślną opcją. Możesz też udostępnić tylko jedną osobę.</Text>
         <Text style={S.section}>Zakres</Text>
