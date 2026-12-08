@@ -2624,7 +2624,8 @@ export default function App() {
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
         const date=new Date(mondayDate);date.setDate(date.getDate()+dayIndex);
-        if(date.getFullYear()!==year||date.getMonth()!==month)return;
+        const previousDate=new Date(year,month,0);
+        if(date<previousDate||date.getFullYear()>year||date.getFullYear()===year&&date.getMonth()>month)return;
         const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
         if(!shifts.length)return;
         const key=[year,String(month+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
@@ -2634,7 +2635,8 @@ export default function App() {
     const firstOffset=(new Date(year,month,1).getDay()+6)%7;
     const daysInMonth=new Date(year,month+1,0).getDate();
     const cells=Array(firstOffset).fill(null);
-    let streak=-1,previousWorked=false;
+    const previousKey=[year,String(month===0?12:month).padStart(2,'0'),String(new Date(year,month,0).getDate()).padStart(2,'0')].join('-');
+    let previousWorked=!!dayMap[previousKey],streak=previousWorked?0:-1;
     for(let day=1;day<=daysInMonth;day++){
       const key=[year,String(month+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
       const info=dayMap[key]||null;
