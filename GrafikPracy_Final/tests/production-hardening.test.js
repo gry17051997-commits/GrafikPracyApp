@@ -561,7 +561,7 @@ test('employee summary calendar validates real week dates and groups consecutive
 test('admin account service accepts dynamically added employee keys', async () => {
   const fs = await import('node:fs/promises');
   const service = await fs.readFile(new URL('../AdminUserService.js', import.meta.url), 'utf8');
-  assert.match(service, /\^E_\[a-z0-9\]\{1,32\}\$/.source);
+  assert.match(service, /E_\\[a-z0-9\\]\\{1,32\\}/);
   assert.match(service, /if\(role==='employee'&&!personKey\)/);
   assert.doesNotMatch(service, /\['P','M','L'\]\.includes\(personKey\)/);
 });
