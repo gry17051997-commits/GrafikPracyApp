@@ -3418,7 +3418,7 @@ const settings = (
 
   const conditionModalDialog = (
     <Modal visible={conditionModal} transparent animationType="slide" onRequestClose={()=>setConditionModal(false)}>
-      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]>
+      <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
         <Text style={S.modalTitle}>Warunki generatora</Text>
         <ScrollView style={{maxHeight:430}}>
           {conditions.map((c,i)=><View key={i} style={S.proposalCard}>
@@ -3436,7 +3436,7 @@ const settings = (
           <TouchableOpacity style={S.generateFull} onPress={()=>{if(conditionType==='count'&&!conditionValue)return; setConditions(x=>[...x,{type:conditionType,person:conditionPerson,dayIndex:conditionDay,shift:conditionShift,value:conditionValue}]);setConditionValue('')}}><Text style={S.btnText}>➕ DODAJ WARUNEK</Text></TouchableOpacity>
         </ScrollView>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setConditionModal(false)}><Text style={S.btnText}>GOTOWE</Text></TouchableOpacity>
-      </View></View>
+      </ScrollView></View></View>
     </Modal>
   );
 
