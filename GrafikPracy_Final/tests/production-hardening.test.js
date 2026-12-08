@@ -556,3 +556,25 @@ test('employee summary calendar validates real week dates and groups consecutive
   assert.match(app, /Kalendarz przepracowanych dni/);
   assert.match(app, /cell\.info\.shifts\.map\(n=>n===1\?'I':'II'\)/);
 });
+
+
+test('admin account service accepts dynamically added employee keys', async () => {
+  const fs = await import('node:fs/promises');
+  const service = await fs.readFile(new URL('../AdminUserService.js', import.meta.url), 'utf8');
+  assert.match(service, /\^E_\[a-z0-9\]\{1,32\}\$/.source);
+  assert.match(service, /if\(role==='employee'&&!personKey\)/);
+  assert.doesNotMatch(service, /\['P','M','L'\]\.includes\(personKey\)/);
+});
+
+test('monthly employee totals use each week configuration and only count shifts in the selected month', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const start = app.indexOf('const selectedMonthlyTotals = useMemo(() => {');
+  const end = app.indexOf('const monthlyCalendar = useMemo', start);
+  assert.ok(start >= 0 && end > start);
+  const totals = app.slice(start, end);
+  assert.match(totals, /const config=weekConfigs\[weekKey\]\|\|\{\}/);
+  assert.match(totals, /Number\(config\.hours\|\|\(weekKey===wkKey\?currentWeekHours:hours\)\)/);
+  assert.match(totals, /date\.getFullYear\(\)!==targetYear\|\|date\.getMonth\(\)!==targetMonth/);
+  assert.match(totals, /result\.shifts\+=1; result\.hours\+=shiftHours; result\.money\+=rate/);
+});
