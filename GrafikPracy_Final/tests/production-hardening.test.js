@@ -526,3 +526,31 @@ test('each schedule shift supports independent warehouse and time overrides pers
   assert.match(app, /ZAPISZ GODZINY TEJ ZMIANY/);
   assert.match(app, /Przywróć godziny całego tygodnia/);
 });
+
+
+test('employee account mapping is unique and additional employee keys are supported', async () => {
+  const fs = await import('node:fs/promises');
+  const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
+  const backend = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const panel = await fs.readFile(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
+  assert.match(schema, /CREATE UNIQUE INDEX IF NOT EXISTS users_person_key_unique_idx ON users\(person_key\) WHERE person_key <> ''/);
+  assert.match(backend, /PERSON_ALREADY_ASSIGNED/);
+  assert.match(backend, /E_\[a-z0-9\]\{1,32\}/);
+  assert.match(panel, /Object\.keys\(people\|\|\{\}\)/);
+  assert.doesNotMatch(panel, /const KEYS=\['P','M','L'\]/);
+});
+
+test('employee summary calendar validates real week dates and groups consecutive workdays', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const calendarStart = app.indexOf('const monthlyCalendar = useMemo(() => {');
+  const calendarEnd = app.indexOf('const changeSummaryMonth', calendarStart);
+  assert.ok(calendarStart >= 0 && calendarEnd > calendarStart);
+  const calendar = app.slice(calendarStart, calendarEnd);
+  assert.match(calendar, /!\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$/.source);
+  assert.match(calendar, /if\(!previousWorked\)streak=/);
+  assert.match(calendar, /previousWorked=!!info/);
+  assert.match(calendar, /filter\(shift=>shift\.person===summaryViewPerson\)/);
+  assert.match(app, /Kalendarz przepracowanych dni/);
+  assert.match(app, /cell\.info\.shifts\.map\(n=>n===1\?'I':'II'\)/);
+});
