@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS users_person_key_unique_idx ON users(person_key) WHERE person_key <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS users_person_key_unique_idx ON users(person_key) WHERE person_key <> '' AND disabled=FALSE;
 
 CREATE TABLE IF NOT EXISTS vehicles (
   id UUID PRIMARY KEY,
