@@ -1,0 +1,58 @@
+name: Release Candidate Validation
+
+on:
+  push:
+    branches:
+      - deploy/per-shift-hours-main-2026-12-03
+    paths:
+      - "GrafikPracy_Final/**"
+      - "backend/**"
+      - ".github/workflows/release-candidate-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: "1"
+      EXPO_NO_DOCTOR: "1"
+      EXPO_PUBLIC_API_URL: "https://grafik-pracy-api-fra.onrender.com"
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run production regression tests
+        run: npm test
+      - name: Validate backend syntax
+        working-directory: .
+        run: node --check backend/server.js
+      - name: Apply deterministic build fixes
+        run: |
+          node scripts/fix-app-build.js
+          node scripts/fix-chat-build.js
+          node scripts/fix-rotation-switch.js
+      - name: Validate Expo configuration
+        run: npx expo config --type public
+      - name: Export web bundle
+        run: npx expo export --platform web --output-dir ci-dist
+      - name: Verify web output
+        run: test -s ci-dist/index.html
+      - name: Generate Android native project without compiling APK
+        run: npx expo prebuild --platform android --no-install --non-interactive
+      - name: Verify Android project
+        run: |
+          test -f android/gradlew
+          test -f android/app/src/main/AndroidManifest.xml
