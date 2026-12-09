@@ -111,6 +111,38 @@ function generateWeek(rotation='P', warehouse='PNT B') {
   return w;
 }
 
+// Normalize every schedule received from local storage, cloud sync or backup.
+// The UI and calculations rely on exactly seven days and two valid shift objects per day.
+function normalizeWeekData(value, rotation='P', warehouse='PNT B') {
+  const fallback = generateWeek(rotation, warehouse);
+  return Array.from({length:7},(_,dayIndex)=>{
+    const sourceDay = Array.isArray(value) ? value[dayIndex] : null;
+    const baseDay = fallback[dayIndex];
+    const day = sourceDay && typeof sourceDay === 'object' && !Array.isArray(sourceDay) ? sourceDay : {};
+    const sourceShifts = Array.isArray(day.shifts) ? day.shifts : [];
+    return {
+      ...baseDay,
+      ...day,
+      dayIndex,
+      shifts: Array.from({length:2},(_,shiftIndex)=>{
+        const sourceShift = sourceShifts[shiftIndex];
+        const baseShift = baseDay.shifts[shiftIndex];
+        return sourceShift && typeof sourceShift === 'object' && !Array.isArray(sourceShift)
+          ? {...baseShift,...sourceShift,shift:shiftIndex+1}
+          : {...baseShift}
+      })
+    };
+  });
+}
+
+function normalizeWeeksData(value, rotation='P', warehouse='PNT B', configs={}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).map(([weekKey,week])=>{
+    const config = configs && typeof configs[weekKey] === 'object' ? configs[weekKey] : {};
+    return [weekKey,normalizeWeekData(week,config.rotation||rotation,config.warehouse||warehouse)];
+  }));
+}
+
 
 const APP_VERSION = appConfig.expo.version;
 const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v1';
@@ -555,7 +587,7 @@ export default function App() {
           setHours(data.hours || 10);
           setRotation(data.rotation || 'P');
           setWarehouse(data.warehouse || 'PNT B');
-          setWeeks(data.weeks || {});
+          setWeeks(normalizeWeeksData(data.weeks,data.rotation||'P',data.warehouse||'PNT B',data.weekConfigs||{}));
           setWeekConfigs(data.weekConfigs || {});
           setAutoGenerateWeeks(!!data.autoGenerateWeeks);
           setAllow24h(!!data.allow24h);
@@ -851,7 +883,7 @@ export default function App() {
           }
         });
 
-        if (Object.keys(remoteWeeks).length) setWeeks(prev => ({...prev,...remoteWeeks}));
+        if (Object.keys(remoteWeeks).length) setWeeks(prev => ({...prev,...Object.fromEntries(Object.entries(remoteWeeks).map(([key,week])=>[key,normalizeWeekData(week,remoteConfigs[key]?.rotation||rotation,remoteConfigs[key]?.warehouse||warehouse)]))}));
         if (Object.keys(remoteConfigs).length) setWeekConfigs(prev => {
           const next = {...prev};
           Object.entries(remoteConfigs).forEach(([key, remoteConfig]) => {
@@ -1558,7 +1590,7 @@ export default function App() {
   const setWeek = updater => {
     setWeeks(prev => ({
       ...prev,
-      [wkKey]: typeof updater === 'function' ? updater(cloneWeek(prev[wkKey] || currentWeek)) : updater
+      [wkKey]: normalizeWeekData(typeof updater === 'function' ? updater(cloneWeek(prev[wkKey] || currentWeek)) : updater,currentWeekConfig.rotation||rotation,currentWeekWarehouse)
     }));
   };
 
@@ -2094,7 +2126,7 @@ export default function App() {
           const stamp=approval.schedule.updatedAt||approval.updatedAt;
           cloudUpdatedAtByWeekRef.current[proposalWeekKey]=typeof stamp==='string'?(Date.parse(stamp)||null):(stamp?.toMillis?.()??null);
           const committedWeek=shiftMapToWeek(freshMap,proposalWeek,proposalWeekKey);
-          setWeeks(prev=>({...prev,[proposalWeekKey]:committedWeek}));
+          setWeeks(prev=>({...prev,[proposalWeekKey]:normalizeWeekData(committedWeek,rotation,warehouse)}));
           const remaining=new Set(localDirtyShiftKeysRef.current[proposalWeekKey]||[]);
           remaining.delete(fromKey);remaining.delete(toKey);
           localDirtyShiftKeysRef.current[proposalWeekKey]=Array.from(remaining);
@@ -2166,7 +2198,7 @@ export default function App() {
     setRotation(weekSetupRotation);
     setWarehouse(weekSetupWarehouse);
     setTimes(DEFAULT_TIMES[weekSetupHours]);
-    setWeeks(prev=>({...prev,[key]:prev[key]||generateWeek(weekSetupRotation,weekSetupWarehouse)}));
+    setWeeks(prev=>({...prev,[key]:normalizeWeekData(prev[key]||generateWeek(weekSetupRotation,weekSetupWarehouse),weekSetupRotation,weekSetupWarehouse)}));
     setWeekStart(weekSetup);
     setDismissedWeekSetupKey(key);
     setWeekSetup(null);
@@ -2181,12 +2213,13 @@ export default function App() {
       M:{shifts:0,hours:0,money:0},
       L:{shifts:0,hours:0,money:0}
     };
-    currentWeek.forEach(d => d.shifts.forEach(s => {
-      if (!s.person) return;
+    currentWeek.forEach(d => (d?.shifts||[]).forEach(s => {
+      if (!s?.person) return;
       result.all.shifts++;
       result.all.hours += currentWeekHours;
       const rate = RATES[currentWeekHours] ?? RATES[10];
       result.all.money += rate;
+      if (!result[s.person]) result[s.person]={shifts:0,hours:0,money:0};
       result[s.person].shifts++;
       result[s.person].hours += currentWeekHours;
       result[s.person].money += rate;
@@ -2660,7 +2693,7 @@ export default function App() {
     const result={shifts:0,hours:0,money:0};
     if(!summaryViewPerson)return result;
     currentWeek.forEach(day=>(day.shifts||[]).forEach(shift=>{
-      if(shift.person!==summaryViewPerson)return;
+      if(shift?.person!==summaryViewPerson)return;
       const shiftHours=shiftDurationHours(shift,currentWeekHours);
       result.shifts+=1; result.hours+=shiftHours; result.money+=shiftPayAmount(shift,currentWeekHours);
     }));
