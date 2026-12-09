@@ -573,11 +573,24 @@ test('monthly employee totals use each week configuration and only count shifts 
   const end = app.indexOf('const monthlyCalendar = useMemo', start);
   assert.ok(start >= 0 && end > start);
   const totals = app.slice(start, end);
-  assert.match(totals, /const fallbackHours=Number\\(config\\.hours/);
-  assert.match(totals, /date\\.getFullYear\\(\\)!==targetYear\\|\\|date\\.getMonth\\(\\)!==targetMonth/);
-  assert.match(totals, /shiftDurationHours\\(shift,fallbackHours\\)/);
-  assert.match(totals, /shiftPayAmount\\(shift,fallbackHours\\)/);
+  assert.ok(totals.includes('const fallbackHours=Number(config.hours'));
+  assert.ok(totals.includes('shiftDurationHours(shift,fallbackHours)'));
+  assert.ok(totals.includes('shiftPayAmount(shift,fallbackHours)'));
+  assert.ok(totals.includes('date.getFullYear()!==targetYear||date.getMonth()!==targetMonth'));
 });
+
+test('shift pay uses actual overnight/custom duration at 30 PLN per hour and supports a manual amount override', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('function shiftDurationHours(shift, fallbackHours=10)'));
+  assert.ok(app.includes('function shiftPayAmount(shift, fallbackHours=10)'));
+  assert.ok(app.includes('payAmount:Math.round(amount*100)/100'));
+  assert.ok(app.includes('ZAPISZ STAWKĘ TEJ ZMIANY'));
+  assert.ok(app.includes('Przywróć automatyczne naliczanie'));
+  assert.ok(app.includes('shiftPayAmount(shift,currentWeekHours)'));
+  assert.ok(app.includes('shiftPayAmount(shift,fallbackHours)'));
+});
+
 
 test('shift pay uses actual overnight/custom duration at 30 PLN per hour and supports a manual amount override', async () => {
   const fs = await import('node:fs/promises');
