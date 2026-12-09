@@ -3,7 +3,7 @@ import {Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity,
 import {WebView} from 'react-native-webview';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
-import {findNearestWarehouse, getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
+import {getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
 const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || '';
 
@@ -36,6 +36,7 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
     'const roadSegments=Array.isArray(matched)?matched.map(s=>Array.isArray(s)?s.filter(p=>Array.isArray(p)&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1]))&&Math.abs(Number(p[0]))<=90&&Math.abs(Number(p[1]))<=180).map(p=>[Number(p[0]),Number(p[1])]):[]).filter(s=>s.length>1):[];' +
     'const drawSegments=roadSegments.length?roadSegments:rawSegments;const layers=[];const warehouseLayers=[];warehouses.forEach(w=>{const marker=L.circleMarker([w.latitude,w.longitude],{radius:8,color:"#fff",weight:2,fillColor:"#f59e0b",fillOpacity:1}).addTo(map);marker.bindPopup("<b>"+w.name+"</b><br><a href=\""+w.mapUrl+"\" target=\"_blank\">Otwórz w Google Maps</a>");warehouseLayers.push(marker);});drawSegments.forEach(segment=>{const line=L.polyline(segment,{color:routeColor,weight:6,opacity:.96,lineCap:"round",lineJoin:"round",renderer}).addTo(map);layers.push(line);});' +
     'if(drawSegments.length){const first=drawSegments[0][0],last=drawSegments[drawSegments.length-1].slice(-1)[0];L.circleMarker(first,{radius:7,color:"#fff",weight:2,fillColor:"#22c55e",fillOpacity:1}).bindPopup("START").addTo(map);L.circleMarker(last,{radius:7,color:"#fff",weight:2,fillColor:"#ef4444",fillOpacity:1}).bindPopup("KONIEC").addTo(map);const bounds=L.featureGroup([...layers,...warehouseLayers]).getBounds();if(bounds.isValid()){const fit=()=>map.fitBounds(bounds,{padding:[22,22],maxZoom:16,animate:false});map.whenReady(()=>{fit();requestAnimationFrame(()=>{map.invalidateSize(true);fit();});setTimeout(()=>{map.invalidateSize(true);fit();},350);});}}' +
+    'if(!drawSegments.length&&warehouseLayers.length){const b=L.featureGroup(warehouseLayers).getBounds();if(b.isValid())map.fitBounds(b,{padding:[22,22],maxZoom:13});}' +
     'window.setTripMapSize=function(width,height){const el=document.getElementById("map");if(el&&width>0&&height>0){el.style.width=Math.round(width)+"px";el.style.height=Math.round(height)+"px";map.invalidateSize(true);}};window.addEventListener("resize",()=>map.invalidateSize(true));map.whenReady(()=>{setTimeout(()=>map.invalidateSize(true),100);});' +
     '</script></body></html>';
 };
