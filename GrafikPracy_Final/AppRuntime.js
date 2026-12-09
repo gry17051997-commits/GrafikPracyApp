@@ -178,6 +178,23 @@ function shiftTime(times, slot, shift=null) {
   return `${start}–${end}`;
 }
 
+function shiftDurationHours(shift, fallbackHours=10) {
+  const start=String(shift?.startTime||'');
+  const end=String(shift?.endTime||'');
+  const valid=value=>/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(value);
+  if(!valid(start)||!valid(end))return Number(fallbackHours)||10;
+  const toMinutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
+  const duration=(toMinutes(end)-toMinutes(start)+1440)%1440;
+  if(duration<60||duration>16*60)return Number(fallbackHours)||10;
+  return duration/60;
+}
+
+function shiftPayAmount(shift, fallbackHours=10) {
+  const custom=shift?.payAmount;
+  if(custom!==null&&custom!==undefined&&custom!==''&&Number.isFinite(Number(custom))&&Number(custom)>=0)return Math.round(Number(custom)*100)/100;
+  return Math.round(shiftDurationHours(shift,fallbackHours)*30*100)/100;
+}
+
 function hexToRgb(hex) {
   const h = hex.replace('#','');
   const n = parseInt(h,16);
@@ -273,6 +290,7 @@ export default function App() {
   const [weekTimesDraft,setWeekTimesDraft] = useState({...DEFAULT_TIMES[10]});
   const [edit,setEdit] = useState(null);
   const [editShiftTimesDraft,setEditShiftTimesDraft] = useState({start:'',end:''});
+  const [editShiftPayDraft,setEditShiftPayDraft] = useState('');
   const [help,setHelp] = useState(false);
   const [pinModal,setPinModal] = useState(false);
   const [pin,setPin] = useState('');
@@ -1845,6 +1863,7 @@ export default function App() {
       start:shift.startTime || (slot===1?currentWeekTimes.s1:currentWeekTimes.s2),
       end:shift.endTime || (slot===1?currentWeekTimes.e1:currentWeekTimes.e2)
     });
+    setEditShiftPayDraft(shift.payAmount===null||shift.payAmount===undefined?'':String(shift.payAmount));
     setEdit({dayIndex,shiftIndex});
   };
 
@@ -1864,6 +1883,22 @@ export default function App() {
     }
     updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end});
     setEdit(null);
+  };
+
+  const saveShiftPay = () => {
+    if(!edit || readOnly)return;
+    const raw=String(editShiftPayDraft||'').trim().replace(',','.');
+    if(raw===''){updateShift(edit.dayIndex,edit.shiftIndex,{payAmount:null});return;}
+    const amount=Number(raw);
+    if(!Number.isFinite(amount)||amount<0||amount>100000){Alert.alert('Nieprawidłowa stawka','Wpisz kwotę od 0 do 100000 zł.');return;}
+    updateShift(edit.dayIndex,edit.shiftIndex,{payAmount:Math.round(amount*100)/100});
+    setEditShiftPayDraft(String(Math.round(amount*100)/100));
+  };
+
+  const resetShiftPay = () => {
+    if(!edit || readOnly)return;
+    updateShift(edit.dayIndex,edit.shiftIndex,{payAmount:null});
+    setEditShiftPayDraft('');
   };
 
   const resetShiftTimes = () => {
@@ -2591,8 +2626,11 @@ export default function App() {
     if(!summaryViewPerson)return result;
     currentWeek.forEach(day=>(day.shifts||[]).forEach(shift=>{
       if(shift.person!==summaryViewPerson)return;
-      result.shifts+=1; result.hours+=currentWeekHours; result.money+=RATES[currentWeekHours]??RATES[10];
+      const shiftHours=shiftDurationHours(shift,currentWeekHours);
+      result.shifts+=1; result.hours+=shiftHours; result.money+=shiftPayAmount(shift,currentWeekHours);
     }));
+    result.hours=Math.round(result.hours*100)/100;
+    result.money=Math.round(result.money*100)/100;
     return result;
   },[summaryViewPerson,currentWeek,currentWeekHours]);
   const selectedMonthlyTotals = useMemo(() => {
@@ -2602,18 +2640,21 @@ export default function App() {
     Object.entries(weeks||{}).forEach(([weekKey,week])=>{
       if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)||!Array.isArray(week))return;
       const config=weekConfigs[weekKey]||{};
-      const shiftHours=Number(config.hours||(weekKey===wkKey?currentWeekHours:hours))===12?12:10;
-      const rate=RATES[shiftHours]??RATES[10];
+      const fallbackHours=Number(config.hours||(weekKey===wkKey?currentWeekHours:hours))===12?12:10;
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
         const date=new Date(mondayDate); date.setDate(date.getDate()+dayIndex);
         if(date.getFullYear()!==targetYear||date.getMonth()!==targetMonth)return;
         (day.shifts||[]).forEach(shift=>{
           if(shift.person!==summaryViewPerson)return;
-          result.shifts+=1; result.hours+=shiftHours; result.money+=rate;
+          result.shifts+=1;
+          result.hours+=shiftDurationHours(shift,fallbackHours);
+          result.money+=shiftPayAmount(shift,fallbackHours);
         });
       });
     });
+    result.hours=Math.round(result.hours*100)/100;
+    result.money=Math.round(result.money*100)/100;
     return result;
   },[summaryViewPerson,summaryMonth,weeks,weekConfigs,wkKey,currentWeekHours,hours]);
   const monthlyCalendar = useMemo(() => {
@@ -3235,6 +3276,11 @@ export default function App() {
           <TouchableOpacity style={S.modalOpt} onPress={resetShiftTimes}>
             <Text style={S.optionText}>Przywróć godziny całego tygodnia</Text>
           </TouchableOpacity>
+
+          <Text style={S.section}>Stawka za tę zmianę (zł)</Text>
+          <TextInput value={editShiftPayDraft} onChangeText={value=>setEditShiftPayDraft(value.replace(/[^0-9.,]/g,'').slice(0,12))} keyboardType="decimal-pad" placeholder="Automatycznie: 30 zł/h" placeholderTextColor="#777" style={S.input}/>
+          <TouchableOpacity style={S.generateFull} onPress={saveShiftPay}><Text style={S.btnText}>ZAPISZ STAWKĘ TEJ ZMIANY</Text></TouchableOpacity>
+          <TouchableOpacity style={S.modalOpt} onPress={resetShiftPay}><Text style={S.optionText}>Przywróć automatyczne naliczanie (30 zł/h)</Text></TouchableOpacity>
 
           <TouchableOpacity style={S.closeBtn} onPress={()=>setEdit(null)}> 
             <Text style={S.btnText}>ZAMKNIJ</Text>
