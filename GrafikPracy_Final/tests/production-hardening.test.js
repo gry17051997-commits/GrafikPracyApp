@@ -540,6 +540,7 @@ test('employee account mapping is unique and additional employee keys are suppor
   assert.doesNotMatch(panel, /const KEYS=\['P','M','L'\]/);
 });
 
+// Regression coverage for full historical work-streak continuity across month boundaries.
 test('employee summary calendar validates real week dates and groups consecutive workdays', async () => {
   const fs = await import('node:fs/promises');
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
