@@ -602,6 +602,21 @@ test('GPS trip builder never merges points from different scheduled drivers or s
   assert.ok(trips.every(x=>x.points.every(point=>point.driverKey===x.driverKey)));
 });
 
+test('GPS trip builder keeps one route across long gaps and stops in the same assigned shift', () => {
+  const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z',driver_key:'P',shift_date:'2026-12-07',shift_number:2};
+  const rows=[
+    {...base,id:21,latitude:51.000,observed_at:'2026-12-07T08:00:00.000Z'},
+    {...base,id:22,latitude:51.005,observed_at:'2026-12-07T08:01:00.000Z'},
+    {...base,id:23,latitude:51.005,observed_at:'2026-12-07T08:51:00.000Z',speed:0},
+    {...base,id:24,latitude:51.005,observed_at:'2026-12-07T09:21:00.000Z',speed:0},
+    {...base,id:25,latitude:51.010,observed_at:'2026-12-07T09:22:00.000Z'}
+  ];
+  const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].pointCount,5);
+  assert.equal(trips[0].shiftNumber,2);
+});
+
 test('GPS trip builder keeps separate trips across scheduled shift boundaries', () => {
   const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z',driver_key:'P'};
   const rows=[
