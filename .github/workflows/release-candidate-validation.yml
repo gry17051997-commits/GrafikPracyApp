@@ -1,4 +1,5 @@
 name: Release Candidate Validation
+# Re-run validation after the calendar date-regex correction.
 
 on:
   push:
