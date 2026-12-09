@@ -181,7 +181,7 @@ function shiftTime(times, slot, shift=null) {
 function shiftDurationHours(shift, fallbackHours=10) {
   const start=String(shift?.startTime||'');
   const end=String(shift?.endTime||'');
-  const valid=value=>/^(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(value);
+  const valid=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
   if(!valid(start)||!valid(end))return Number(fallbackHours)||10;
   const toMinutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
   const duration=(toMinutes(end)-toMinutes(start)+1440)%1440;
