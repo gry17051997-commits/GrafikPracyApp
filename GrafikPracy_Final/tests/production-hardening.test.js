@@ -555,7 +555,7 @@ test('employee summary calendar validates real week dates and groups consecutive
   assert.match(calendar, /const firstKnownKey=Object\.keys\(dayMap\)\.sort\(\)\[0\]/);
   assert.match(calendar, /for\(let cursor=new Date\(startDate\);cursor<=endDate;cursor\.setDate\(cursor\.getDate\(\)\+1\)\)/);
   assert.match(calendar, /dayMap\[key\]=shifts\.length\?/);
-  assert.match(calendar, /filter\(shift=>shift\.person===summaryViewPerson\)/);
+  assert.match(calendar, /filter\(shift=>shift\?\.person===summaryViewPerson\)/);
   assert.match(app, /Kalendarz przepracowanych dni/);
   assert.match(app, /cell\.info\.shifts\.map\(n=>n===1\?'I':'II'\)/);
 });
