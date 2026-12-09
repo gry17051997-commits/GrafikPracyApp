@@ -1,4 +1,4 @@
-const TRIP_GAP_MS = 30 * 60 * 1000;
+const TRIP_GAP_MS = 45 * 60 * 1000;
 const MAX_SEGMENT_GAP_MS = 2 * 60 * 1000;
 const MIN_MOVING_SPEED_KMH = 5;
 
@@ -9,7 +9,9 @@ const asMillis = value => {
 const numeric = value => value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 const speedKmh = value => {
   const speed = numeric(value);
-  return speed == null || speed < 0 ? null : speed * 3.6;
+  if (speed == null || speed < 0) return null;
+  const kmh = speed * 3.6;
+  return kmh <= 200 ? kmh : null;
 };
 const radians = value => value * Math.PI / 180;
 
@@ -66,7 +68,8 @@ function summarizeTrip(rows, vehicleId, includePoints) {
       const dt = b - a;
       const segmentDistance = distanceMeters(previous, point);
       // Gaps and implausible jumps are not used for distance or speed statistics.
-      if (dt > 0 && dt <= MAX_SEGMENT_GAP_MS && segmentDistance <= 2000) {
+      const derivedSpeed = dt > 0 ? segmentDistance / (dt / 1000) * 3.6 : Infinity;
+      if (dt > 0 && dt <= MAX_SEGMENT_GAP_MS && segmentDistance <= 2000 && derivedSpeed <= 200) {
         distance += segmentDistance;
         if ((previous.speedKmh ?? 0) >= MIN_MOVING_SPEED_KMH || (point.speedKmh ?? 0) >= MIN_MOVING_SPEED_KMH) {
           drivingMs += dt;
@@ -132,10 +135,11 @@ function summarizeTrip(rows, vehicleId, includePoints) {
  * A trip is split after a long telemetry gap; point IDs make its ID stable
  * across requests and do not require a new database migration.
  */
-export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs = TRIP_GAP_MS, stationarySplitMs = 12 * 60 * 1000 } = {}) {
+export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs = TRIP_GAP_MS, stationarySplitMs = 30 * 60 * 1000 } = {}) {
   const valid = (Array.isArray(rows) ? rows : [])
     .filter(row => row && row.id != null && asMillis(row.observed_at) != null
-      && Number.isFinite(Number(row.latitude)) && Number.isFinite(Number(row.longitude)))
+      && Number.isFinite(Number(row.latitude)) && Number.isFinite(Number(row.longitude))
+      && (numeric(row.accuracy) == null || numeric(row.accuracy) <= 50))
     .slice()
     .sort((a, b) => asMillis(a.observed_at) - asMillis(b.observed_at) || Number(a.id) - Number(b.id));
 
@@ -155,8 +159,7 @@ export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs 
     const gap = previousTime == null ? 0 : rowTime - previousTime;
     if (previous && (
       String(previous.driver_key || '') !== String(row.driver_key || '')
-      || String(previous.shift_date || '') !== String(row.shift_date || '')
-      || String(previous.shift_number || '') !== String(row.shift_number || '')
+
     )) {
       if (stationary.length && stationaryDuration() < stationarySplitMs) current.push(...stationary);
       flush();
@@ -216,5 +219,6 @@ export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs 
   return groups
     .filter(group => group.length >= 2)
     .map(group => summarizeTrip(group, vehicleId, includePoints))
+    .filter(trip => trip.distanceKm >= 0.5)
     .reverse();
 }
