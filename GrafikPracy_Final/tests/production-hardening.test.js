@@ -384,7 +384,7 @@ test('live GPS map keeps its WebView mounted and updates map data without reload
   const fs = await import('node:fs/promises');
   const dashboard = await fs.readFile(new URL('../LiveLocationDashboard.js', import.meta.url), 'utf8');
   assert.match(dashboard, /key="gps-live-map"/);
-  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true,personColors\)/);
+  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true,personColors,warehouseGeo\)/);
   assert.match(dashboard, /injectJavaScript\('window\.updateMapData\('/);
   assert.match(dashboard, /window\.updateMapData=function\(json\)/);
   assert.doesNotMatch(dashboard, /key=\{String\(location\.id\|\|location\.registration\)\+'_ '\+/);
