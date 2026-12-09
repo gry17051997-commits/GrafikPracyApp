@@ -99,16 +99,16 @@ function publicStorePayload(name,user,payload={}){
   }
   if(name==='schedules'){
     const safe={...payload};
-    if(safe.shifts&&typeof safe.shifts==='object'){
-      safe.shifts=Object.fromEntries(Object.entries(safe.shifts).map(([key,shift])=>{
-        if(!shift||typeof shift!=='object')return [key,shift];
-        const clean={...shift};delete clean.payAmount;return [key,clean];
-      }));
-    }
-    if(Array.isArray(safe.week))safe.week=safe.week.map(day=>({...day,shifts:(day.shifts||[]).map(shift=>{
+    const sanitizeShift=shift=>{
       if(!shift||typeof shift!=='object')return shift;
-      const clean={...shift};delete clean.payAmount;return clean;
-    })}));
+      const clean={...shift};
+      if(!user.person_key||String(shift.person||'')!==String(user.person_key))delete clean.payAmount;
+      return clean;
+    };
+    if(safe.shifts&&typeof safe.shifts==='object'){
+      safe.shifts=Object.fromEntries(Object.entries(safe.shifts).map(([key,shift])=>[key,sanitizeShift(shift)]));
+    }
+    if(Array.isArray(safe.week))safe.week=safe.week.map(day=>({...day,shifts:(day.shifts||[]).map(sanitizeShift)}));
     return safe;
   }
   return payload;
