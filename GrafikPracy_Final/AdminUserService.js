@@ -13,7 +13,7 @@ function validateInput(form,requirePassword=true){
   if(!(personKey===''||['P','M','L'].includes(personKey)||/^E_[a-z0-9]{1,32}$/.test(personKey)))throw new Error('Nieprawidłowe przypisanie pracownika.');
   if(!['employee','locator','admin'].includes(role))throw new Error('Nieprawidłowa rola.');
   if(role==='employee'&&!personKey)throw new Error('Pracownik musi mieć przypisane konto w grafiku.');
-  if(role!=='employee'&&personKey!=='')throw new Error('Lokalizator i administrator nie mogą mieć przypisanego P/M/L.');
+  if(role!=='employee'&&personKey!=='')throw new Error('Lokalizator i administrator nie mogą mieć przypisanego pracownika.');
   return {email,password,displayName,personKey,role};
 }
 export async function createUserWithoutFunctions(form){const data=validateInput(form,true);await assertAdmin();const r=await api('/users',{method:'POST',body:data});return {ok:true,uid:r.user.uid,email:r.user.email};}
