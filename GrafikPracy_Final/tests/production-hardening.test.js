@@ -641,3 +641,10 @@ test('weekly shift-count summary can be shared and excludes employees without sh
   assert.ok(app.includes("(!CENTRAL_API_ENABLED || cloudRole==='admin')"));
   assert.ok(app.includes("count%100>=12&&count%100<=14?'zmian'"));
 });
+
+
+test('runtime render tree does not reference the removed recovery ledger dialog', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /\\{recoveryLedgerDialog\\}/);
+  assert.match(app, /Ostatnie operacje/);
+});
