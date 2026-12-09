@@ -2660,30 +2660,35 @@ export default function App() {
   const monthlyCalendar = useMemo(() => {
     const year=summaryMonth.getFullYear(),month=summaryMonth.getMonth();
     const dayMap={};
-    const previousMonthDate=new Date(year,month,0);
+    const previousMonthDate=new Date(year,month,0,12);
     Object.entries(weeks||{}).forEach(([weekKey,week])=>{
-      if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)||!Array.isArray(week))return;
+      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)||!Array.isArray(week))return;
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
         const date=new Date(mondayDate);date.setDate(date.getDate()+dayIndex);
-        if(date<previousMonthDate||date.getFullYear()>year||date.getFullYear()===year&&date.getMonth()>month)return;
-        const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
-        if(!shifts.length)return;
         const key=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
-        dayMap[key]={shifts:shifts.map(shift=>shift.shift).sort(),count:shifts.length};
+        const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
+        dayMap[key]=shifts.length?{shifts:shifts.map(shift=>shift.shift).sort(),count:shifts.length}:null;
       });
     });
+    const firstKnownKey=Object.keys(dayMap).sort()[0];
+    const previousKey=[previousMonthDate.getFullYear(),String(previousMonthDate.getMonth()+1).padStart(2,'0'),String(previousMonthDate.getDate()).padStart(2,'0')].join('-');
+    const startDate=firstKnownKey?new Date(firstKnownKey+'T12:00:00'):previousMonthDate;
+    const endDate=new Date(year,month+1,0,12);
+    const colors=['#2f80ed','#20b486','#e09b35','#a16be0','#e15c75'];
+    let previousWorked=false,streak=-1;
+    for(let cursor=new Date(startDate);cursor<=endDate;cursor.setDate(cursor.getDate()+1)){
+      const key=[cursor.getFullYear(),String(cursor.getMonth()+1).padStart(2,'0'),String(cursor.getDate()).padStart(2,'0')].join('-');
+      const info=dayMap[key]||null;
+      if(info){if(!previousWorked)streak=(streak+1)%colors.length;info.streakColor=colors[streak];}
+      previousWorked=!!info;
+    }
     const firstOffset=(new Date(year,month,1).getDay()+6)%7;
     const daysInMonth=new Date(year,month+1,0).getDate();
     const cells=Array(firstOffset).fill(null);
-    const previousKey=[previousMonthDate.getFullYear(),String(previousMonthDate.getMonth()+1).padStart(2,'0'),String(previousMonthDate.getDate()).padStart(2,'0')].join('-');
-    let previousWorked=!!dayMap[previousKey],streak=previousWorked?0:-1;
     for(let day=1;day<=daysInMonth;day++){
       const key=[year,String(month+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
-      const info=dayMap[key]||null;
-      if(info){if(!previousWorked)streak=(streak+1)%5;info.streakColor=['#2f80ed','#20b486','#e09b35','#a16be0','#e15c75'][streak];}
-      previousWorked=!!info;
-      cells.push({day,key,info});
+      cells.push({day,key,info:dayMap[key]||null});
     }
     while(cells.length%7)cells.push(null);
     return Array.from({length:cells.length/7},(_,i)=>cells.slice(i*7,(i+1)*7));
