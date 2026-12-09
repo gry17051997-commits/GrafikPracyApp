@@ -2662,7 +2662,7 @@ export default function App() {
     const dayMap={};
     const previousMonthDate=new Date(year,month,0,12);
     Object.entries(weeks||{}).forEach(([weekKey,week])=>{
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekKey)||!Array.isArray(week))return;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)||!Array.isArray(week))return;
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
         const date=new Date(mondayDate);date.setDate(date.getDate()+dayIndex);
