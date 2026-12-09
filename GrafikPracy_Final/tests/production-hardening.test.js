@@ -563,7 +563,7 @@ test('admin account service accepts dynamically added employee keys', async () =
   const service = await fs.readFile(new URL('../AdminUserService.js', import.meta.url), 'utf8');
   assert.ok(service.includes("/^E_[a-z0-9]{1,32}$/.test(personKey)"));
   assert.match(service, /if\(role==='employee'&&!personKey\)/);
-  assert.doesNotMatch(service, /\['P','M','L'\]\.includes\(personKey\)/);
+  assert.match(service, /personKey===''\|\|\['P','M','L'\]\.includes\(personKey\)\|\|\/\^E_\[a-z0-9\]\{1,32\}\$\//);
 });
 
 test('monthly employee totals use each week configuration and only count shifts in the selected month', async () => {
