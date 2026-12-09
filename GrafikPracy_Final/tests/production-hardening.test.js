@@ -638,4 +638,6 @@ test('weekly shift-count summary can be shared and excludes employees without sh
   assert.ok(summary.includes('Share.share'));
   assert.ok(app.includes('onPress={shareWeeklySummary}'));
   assert.ok(app.includes('UDOSTĘPNIJ PODSUMOWANIE TYGODNIA'));
+  assert.ok(app.includes("(!CENTRAL_API_ENABLED || cloudRole==='admin')"));
+  assert.ok(app.includes("count%100>=12&&count%100<=14?'zmian'"));
 });
