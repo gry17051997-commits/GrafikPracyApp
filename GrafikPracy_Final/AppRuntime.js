@@ -2341,7 +2341,7 @@ export default function App() {
       setHours(data.hours);
       setRotation(data.rotation || 'P');
       setWarehouse(data.warehouse || 'PNT B');
-      setWeeks(data.weeks || {});
+      setWeeks(normalizeWeeksData(data.weeks,data.rotation||'P',data.warehouse||'PNT B',data.weekConfigs||{}));
       setWeekConfigs(data.weekConfigs || {});
       setAutoGenerateWeeks(!!data.autoGenerateWeeks);
       setAllow24h(data.allow24h === true);
