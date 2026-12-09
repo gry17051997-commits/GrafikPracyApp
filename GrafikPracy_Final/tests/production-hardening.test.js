@@ -645,11 +645,11 @@ test('weekly shift-count summary can be shared and excludes employees without sh
 
 test('every dialog referenced by the App render tree has a declared component', () => {
   const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
-  const rendered = [...app.matchAll(/\\{([A-Za-z_$][\\w$]*Dialog)\\}/g)].map(match => match[1]);
-  const declared = new Set([...app.matchAll(/const\\s+([A-Za-z_$][\\w$]*Dialog)\\s*=/g)].map(match => match[1]));
+  const rendered = [...app.matchAll(/\{([A-Za-z_$][\w$]*Dialog)\}/g)].map(match => match[1]);
+  const declared = new Set([...app.matchAll(/const\s+([A-Za-z_$][\w$]*Dialog)\s*=/g)].map(match => match[1]));
   assert.ok(rendered.length > 0, 'expected dialog components in the render tree');
   for (const name of rendered) assert.ok(declared.has(name), `rendered dialog ${name} must be declared`);
-  assert.doesNotMatch(app, /\\{recoveryLedgerDialog\\}/);
-  assert.match(app, /const weekSetupDialog = \\(/);
+  assert.doesNotMatch(app, /\{recoveryLedgerDialog\}/);
+  assert.match(app, /const weekSetupDialog = \(/);
   assert.match(app, /Ostatnie operacje/);
 });
