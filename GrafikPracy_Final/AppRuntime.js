@@ -2628,7 +2628,7 @@ export default function App() {
       ];
       PERSON_KEYS.forEach(key=>{
         const count=counts[key]||0;
-        if(count>0)lines.push(`${PEOPLE[key]?.name||key} - ${count} ${count===1?'zmiana':count<5?'zmiany':'zmian'}`);
+        if(count>0)lines.push(`${PEOPLE[key]?.name||key} - ${count} ${count===1?'zmiana':count%100>=12&&count%100<=14?'zmian':count%10>=2&&count%10<=4?'zmiany':'zmian'}`);
       });
       if(lines.length===3)lines.push('Brak zaplanowanych zmian.');
       await Share.share({title:'Podsumowanie tygodnia',message:lines.join('\\n')});
@@ -2746,9 +2746,9 @@ export default function App() {
             <Text style={[S.totalMoney,{color:contrastText(personColor(summaryViewPerson))}]}>{selectedWeeklyTotals.money} zł</Text>
             <Text style={[S.totalSmall,{color:contrastText(personColor(summaryViewPerson)),marginTop:8}]}>TYDZIEŃ: {fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
           </View>
-          <TouchableOpacity style={S.generate} onPress={shareWeeklySummary}>
+          {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <TouchableOpacity style={S.generate} onPress={shareWeeklySummary}>
             <Text style={S.btnText}>📤 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text>
-          </TouchableOpacity>
+          </TouchableOpacity>}
           <Text style={S.section}>Podsumowanie miesiąca</Text>
           <View style={[S.option,{alignItems:'center'}]}>
             <TouchableOpacity onPress={()=>changeSummaryMonth(-1)} style={S.btn}><Text style={S.btnText}>‹</Text></TouchableOpacity>
