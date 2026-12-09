@@ -89,6 +89,13 @@ function canStoreRead(name,user,payload={}){
   if(name==='whatsappReports')return user.role==='admin'||payload.uid===user.id;
   return true;
 }
+function publicStorePayload(name,user,payload={}){
+  if(name!=='settings'||user.role==='admin')return payload;
+  const safe={...payload};
+  delete safe.recoveryBalances;
+  delete safe.recoveryLedger;
+  return safe;
+}
 function canStoreWrite(name,user,payload={},existing=null){
   if(name==='audit')return false;
   if(name==='warehouseZones')return user.role==='admin'||user.role==='locator';
@@ -451,7 +458,7 @@ app.get('/api/store/:collection',auth,async(req,res)=>{
     const lim=Math.min(500,Math.max(1,Number(req.query.limit)||100));
     sql+=' LIMIT '+lim;
     const r=await q(sql,params);
-    const docs=r.rows.filter(x=>canStoreRead(req.params.collection,req.user,x.payload||{})).map(x=>({id:x.doc_id,...x.payload,_revision:x.revision,_updatedAt:x.updated_at,_updatedBy:x.updated_by}));
+    const docs=r.rows.filter(x=>canStoreRead(req.params.collection,req.user,x.payload||{})).map(x=>({id:x.doc_id,...publicStorePayload(req.params.collection,req.user,x.payload||{}),_revision:x.revision,_updatedAt:x.updated_at,_updatedBy:x.updated_by}));
     res.json({docs});
   }catch(e){res.status(400).json({error:e.message});}
 });
@@ -461,7 +468,7 @@ app.get('/api/store/:collection/:id',auth,async(req,res)=>{
     const r=await q('SELECT doc_id,payload,revision,updated_at,updated_by FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
     if(!r.rows[0])return res.json({exists:false});
     if(!canStoreRead(req.params.collection,req.user,r.rows[0].payload||{}))return res.status(403).json({error:'STORE_READ_FORBIDDEN'});
-    res.json({exists:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at,updatedBy:r.rows[0].updated_by});
+    res.json({exists:true,id:r.rows[0].doc_id,data:publicStorePayload(req.params.collection,req.user,r.rows[0].payload||{}),revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at,updatedBy:r.rows[0].updated_by});
   }catch(e){res.status(400).json({error:e.message});}
 });
 app.put('/api/store/:collection/:id',auth,async(req,res)=>{
