@@ -2574,13 +2574,13 @@ export default function App() {
         </View>
       ) : null}
 
-      <View style={S.row}>
-        <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
-        <TouchableOpacity style={S.generate} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
+      <View style={[S.row,{flexWrap:'nowrap',alignItems:'stretch'}]}>
+        <TouchableOpacity style={[S.btn,{flex:1,minWidth:0,paddingHorizontal:5},viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1,minWidth:0,paddingHorizontal:5},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1,minWidth:0,paddingHorizontal:5},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
       </View>
-      <Text style={S.section}>Wyświetl grafik dla</Text>
+      <TouchableOpacity style={[S.generate,{flex:0,width:'100%',minHeight:54,marginBottom:10}]} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
+      <Text style={[S.section,{marginTop:8}]}>Wyświetl grafik dla</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:12}}>
         <TouchableOpacity style={[S.chip,schedulePersonFilter==='all'&&S.active]} onPress={()=>setSchedulePersonFilter('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
         {PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,schedulePersonFilter===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSchedulePersonFilter(k)}><Text style={[S.btnText,schedulePersonFilter===k&&{color:contrastText(personColor(k))}]}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
@@ -2817,11 +2817,22 @@ export default function App() {
                 {week.map((cell,cellIndex)=>(
                   <View key={cell?.key||'empty-'+cellIndex} style={{width:'14.285%',paddingHorizontal:2}}>
                     {cell ? (
-                      <View style={{minHeight:58,borderRadius:9,alignItems:'center',justifyContent:'center',paddingVertical:5,backgroundColor:cell.info?cell.info.streakColor:'#252c38',borderWidth:1,borderColor:cell.info?cell.info.streakColor:'#303a4a',opacity:cell.info?1:0.72}}>
-                        <Text style={{color:'#fff',fontWeight:'900',fontSize:14}}>{cell.day}</Text>
-                        {cell.info ? <Text style={{color:'#fff',fontSize:10,fontWeight:'800',marginTop:3}}>{cell.info.shifts.map(n=>n===1?'I':'II').join('+')}</Text> : null}
+                      <View style={{minHeight:68,borderRadius:10,alignItems:'center',justifyContent:'flex-start',paddingVertical:6,paddingHorizontal:2,backgroundColor:cell.info?'#202b3b':'#252c38',borderWidth:1,borderColor:cell.info?'#47658f':'#303a4a',opacity:cell.info?1:0.72}}>
+                        <Text style={{color:'#fff',fontWeight:'900',fontSize:15}}>{cell.day}</Text>
+                        {cell.info ? (
+                          <>
+                            <Text style={{color:'#b9c9ff',fontSize:9,fontWeight:'900',marginTop:2}}>{cell.info.count} {cell.info.count===1?'ZMIANA':'ZMIANY'}</Text>
+                            <View style={{flexDirection:'row',justifyContent:'center',gap:3,marginTop:4}}>
+                              {cell.info.shifts.map(n=>(
+                                <View key={n} style={{minWidth:21,paddingHorizontal:5,paddingVertical:3,borderRadius:5,backgroundColor:n===1?'#3569bd':'#168566'}}>
+                                  <Text style={{color:'#fff',fontSize:9,fontWeight:'900',textAlign:'center'}}>{n===1?'I':'II'}</Text>
+                                </View>
+                              ))}
+                            </View>
+                          </>
+                        ) : <Text style={{color:'#788394',fontSize:9,fontWeight:'700',marginTop:5}}>WOLNE</Text>}
                       </View>
-                    ) : <View style={{minHeight:58}}/>}
+                    ) : <View style={{minHeight:68}}/>}
                   </View>
                 ))}
               </View>
