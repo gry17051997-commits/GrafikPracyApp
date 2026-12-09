@@ -607,8 +607,8 @@ test('GPS trip builder keeps separate trips across scheduled shift boundaries', 
   const rows=[
     {...base,id:11,latitude:51.000,observed_at:'2026-12-07T08:00:00.000Z',shift_date:'2026-12-07',shift_number:1},
     {...base,id:12,latitude:51.005,observed_at:'2026-12-07T08:01:00.000Z',shift_date:'2026-12-07',shift_number:1},
-    {...base,id:13,latitude:51.010,observed_at:'2026-12-07T16:00:00.000Z',shift_date:'2026-12-07',shift_number:2},
-    {...base,id:14,latitude:51.015,observed_at:'2026-12-07T16:01:00.000Z',shift_date:'2026-12-07',shift_number:2}
+    {...base,id:13,latitude:51.010,observed_at:'2026-12-07T08:02:00.000Z',shift_date:'2026-12-07',shift_number:2},
+    {...base,id:14,latitude:51.015,observed_at:'2026-12-07T08:03:00.000Z',shift_date:'2026-12-07',shift_number:2}
   ];
   const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
   assert.equal(trips.length,2);
