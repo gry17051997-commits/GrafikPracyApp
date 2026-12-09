@@ -600,13 +600,13 @@ test('shift pay uses actual overnight/custom duration at 30 PLN per hour and sup
 
 test('central store hides private recovery and per-shift pay data from non-admin reads', () => {
   const server = fs.readFileSync(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  assert.match(server, /function publicStorePayload\\(name,user,payload=\\{\\}\\)/);
-  assert.match(server, /if\\(name==='settings'\\)/);
-  assert.match(server, /delete safe\\.recoveryBalances/);
-  assert.match(server, /delete safe\\.recoveryLedger/);
-  assert.match(server, /if\\(name==='schedules'\\)/);
-  assert.match(server, /delete clean\\.payAmount/);
-  assert.match(server, /publicStorePayload\\(req\\.params\\.collection,req\\.user,x\\.payload\\|\\|\\{\\}\\)/);
-  assert.match(server, /data:publicStorePayload\\(req\\.params\\.collection,req\\.user,r\\.rows\\[0\\]\\.payload\\|\\|\\{\\}\\)/);
-  assert.match(server, /payload:publicStorePayload\\('schedules',req\\.user,row\\.payload\\|\\|\\{\\}\\)/);
+  assert.ok(server.includes('function publicStorePayload(name,user,payload={})'));
+  assert.ok(server.includes("if(name==='settings')"));
+  assert.ok(server.includes('delete safe.recoveryBalances'));
+  assert.ok(server.includes('delete safe.recoveryLedger'));
+  assert.ok(server.includes("if(name==='schedules')"));
+  assert.ok(server.includes('delete clean.payAmount'));
+  assert.ok(server.includes('publicStorePayload(req.params.collection,req.user,x.payload||{})'));
+  assert.ok(server.includes('data:publicStorePayload(req.params.collection,req.user,r.rows[0].payload||{})'));
+  assert.ok(server.includes("publicStorePayload('schedules',req.user,row.payload||{})"));
 });
