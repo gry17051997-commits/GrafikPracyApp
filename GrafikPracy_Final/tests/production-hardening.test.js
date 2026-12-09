@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute} from '../warehouseLocations.js';
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
 import {buildTrips} from '../../backend/tripHistory.js';
 import {
@@ -383,7 +384,7 @@ test('live GPS map keeps its WebView mounted and updates map data without reload
   const fs = await import('node:fs/promises');
   const dashboard = await fs.readFile(new URL('../LiveLocationDashboard.js', import.meta.url), 'utf8');
   assert.match(dashboard, /key="gps-live-map"/);
-  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true,personColors\)/);
+  assert.match(dashboard, /source=\{\{html:buildLiveMapHtml\(null,\[\],true,personColors,warehouseGeo\)/);
   assert.match(dashboard, /injectJavaScript\('window\.updateMapData\('/);
   assert.match(dashboard, /window\.updateMapData=function\(json\)/);
   assert.doesNotMatch(dashboard, /key=\{String\(location\.id\|\|location\.registration\)\+'_ '\+/);
@@ -592,14 +593,42 @@ test('GPS trip builder never merges points from different scheduled drivers or s
   const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z'};
   const rows=[
     {...base,id:1,observed_at:'2026-12-07T08:00:00.000Z',driver_key:'P',driver_name:'Paweł',driver_color:'#123456',shift_date:'2026-12-07',shift_number:1},
-    {...base,id:2,latitude:51.001,observed_at:'2026-12-07T08:01:00.000Z',driver_key:'P',driver_name:'Paweł',driver_color:'#123456',shift_date:'2026-12-07',shift_number:1},
-    {...base,id:3,latitude:51.002,observed_at:'2026-12-07T08:02:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1},
-    {...base,id:4,latitude:51.003,observed_at:'2026-12-07T08:03:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1}
+    {...base,id:2,latitude:51.005,observed_at:'2026-12-07T08:01:00.000Z',driver_key:'P',driver_name:'Paweł',driver_color:'#123456',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:3,latitude:51.010,observed_at:'2026-12-07T08:02:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:4,latitude:51.015,observed_at:'2026-12-07T08:03:00.000Z',driver_key:'M',driver_name:'Mateusz',driver_color:'#abcdef',shift_date:'2026-12-07',shift_number:1}
   ];
   const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
   assert.equal(trips.length,2);
   assert.deepEqual(new Set(trips.map(x=>x.driverKey)),new Set(['P','M']));
   assert.ok(trips.every(x=>x.points.every(point=>point.driverKey===x.driverKey)));
+});
+
+test('GPS trip builder keeps one route across long gaps and stops in the same assigned shift', () => {
+  const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z',driver_key:'P',shift_date:'2026-12-07',shift_number:2};
+  const rows=[
+    {...base,id:21,latitude:51.000,observed_at:'2026-12-07T08:00:00.000Z'},
+    {...base,id:22,latitude:51.005,observed_at:'2026-12-07T08:01:00.000Z'},
+    {...base,id:23,latitude:51.005,observed_at:'2026-12-07T08:51:00.000Z',speed:0},
+    {...base,id:24,latitude:51.005,observed_at:'2026-12-07T09:21:00.000Z',speed:0},
+    {...base,id:25,latitude:51.010,observed_at:'2026-12-07T09:22:00.000Z'}
+  ];
+  const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].pointCount,5);
+  assert.equal(trips[0].shiftNumber,2);
+});
+
+test('GPS trip builder keeps separate trips across scheduled shift boundaries', () => {
+  const base={latitude:51,longitude:16,accuracy:5,altitude:100,speed:10,heading:0,received_at:'2026-12-07T08:00:00.000Z',driver_key:'P'};
+  const rows=[
+    {...base,id:11,latitude:51.000,observed_at:'2026-12-07T08:00:00.000Z',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:12,latitude:51.005,observed_at:'2026-12-07T08:01:00.000Z',shift_date:'2026-12-07',shift_number:1},
+    {...base,id:13,latitude:51.010,observed_at:'2026-12-07T08:02:00.000Z',shift_date:'2026-12-07',shift_number:2},
+    {...base,id:14,latitude:51.015,observed_at:'2026-12-07T08:03:00.000Z',shift_date:'2026-12-07',shift_number:2}
+  ];
+  const trips=buildTrips(rows,{vehicleId:'vehicle',includePoints:true});
+  assert.equal(trips.length,2);
+  assert.deepEqual(new Set(trips.map(x=>x.shiftNumber)),new Set([1,2]));
 });
 
 test('central GPS history schema persists immutable driver and shift attribution', async () => {
@@ -621,4 +650,76 @@ test('schedule export offers direct device saving and weekly notification opens 
   assert.match(app, /ZAPISZ PDF NA URZĄDZENIU/);
   assert.match(app, /saveFileToDevice\(uri,'image\/jpeg',summaryFileName/);
   assert.match(app, /Linking\.openURL\(reportGroupLink\.trim\(\)\)/);
+});
+
+test('warehouse map locations include configured coordinates and Google Maps links only', () => {
+  const locations=getWarehouseLocations({
+    'PNT A':{latitude:51,longitude:16,radius:220},
+    'ECE':{latitude:51.01,longitude:16.01,radius:250},
+    'UNKNOWN':{latitude:51.02,longitude:16.02}
+  });
+  assert.equal(locations.length,10);
+  assert.equal(locations.find(x=>x.name==='PNT A').latitude,51);
+  assert.equal(locations.find(x=>x.name==='PNT A').longitude,16);
+  assert.equal(locations.find(x=>x.name==='PNT A').mapUrl,'https://maps.app.goo.gl/7AE6U1L3m8qJDAiWA');
+  assert.equal(locations.find(x=>x.name==='ECE').radius,250);
+  assert.equal(locations.some(x=>x.name==='UNKNOWN'),false);
+});
+
+test('warehouse detection uses the configured radius and nearest matching warehouse', () => {
+  const geo={
+    'PNT A':{latitude:51,longitude:16,radius:220},
+    'ECE':{latitude:51.01,longitude:16.01,radius:220}
+  };
+  assert.equal(findNearestWarehouse({latitude:51.0003,longitude:16.0003},geo)?.name,'PNT A');
+  assert.equal(findNearestWarehouse({latitude:51.05,longitude:16.05},geo),null);
+});
+
+test('GPS trip is labelled with its detected warehouse origin and destination', () => {
+  const geo={
+    'PNT A':{latitude:51,longitude:16,radius:220},
+    'ECE':{latitude:51.01,longitude:16.01,radius:220}
+  };
+  const route=getTripWarehouseRoute({
+    start:{latitude:51.0002,longitude:16.0002},
+    end:{latitude:51.0102,longitude:16.0102}
+  },geo);
+  assert.equal(route.origin.name,'PNT A');
+  assert.equal(route.destination.name,'ECE');
+  assert.equal(route.label,'PNT A → ECE');
+});
+
+test('live and trip maps render configured warehouse pins and map links', () => {
+  const live=fs.readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+  const trips=fs.readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8');
+  assert.match(live,/getWarehouseLocations\(warehouseGeo\)/);
+  assert.match(live,/bindTooltip\(w\.name/);
+  assert.match(trips,/getWarehouseLocations\(warehouseGeo\)/);
+  assert.match(trips,/Otwórz w Google Maps/);
+  assert.match(trips,/getTripWarehouseRoute/);
+});
+
+
+test('all ten warehouse coordinates are available by default without manual calibration', () => {
+  const locations = getWarehouseLocations({});
+  assert.equal(locations.length, 10);
+  for (const [name, point] of Object.entries(DEFAULT_WAREHOUSE_GEO)) {
+    const actual = locations.find(location => location.name === name);
+    assert.ok(actual, name + ' should be rendered on maps');
+    assert.equal(actual.latitude, point.latitude);
+    assert.equal(actual.longitude, point.longitude);
+    assert.equal(actual.mapUrl, WAREHOUSE_MAP_LINKS[name]);
+  }
+});
+
+test('manual warehouse calibration overrides defaults without removing other warehouses', () => {
+  const locations = getWarehouseLocations({
+    'PNT A': {latitude:51.1, longitude:16.1, radius:90}
+  });
+  assert.equal(locations.length, 10);
+  const pntA = locations.find(location => location.name === 'PNT A');
+  assert.equal(pntA.latitude, 51.1);
+  assert.equal(pntA.longitude, 16.1);
+  assert.equal(pntA.radius, 90);
+  assert.equal(locations.find(location => location.name === 'ECE').latitude, DEFAULT_WAREHOUSE_GEO.ECE.latitude);
 });

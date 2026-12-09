@@ -27,6 +27,7 @@ import * as Clipboard from 'expo-clipboard';
 import {captureRef} from 'react-native-view-shot';
 import * as Location from 'expo-location';
 import LiveLocationDashboard from './LiveLocationDashboard';
+import {WAREHOUSE_MAP_LINKS} from './warehouseLocations';
 import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLocationTracking, stopVehicleLocationTracking, ensureVehicleLocationTracking, normalizeVehicleId, getLocationDeviceToken, setLocationDeviceToken, getLocationDiagnostics, LOCATION_CONFIG_KEY} from './LocationService';
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
@@ -67,7 +68,7 @@ const COLOR_PALETTE = [
   '#f43f5e','#fb7185','#a16207','#65a30d','#15803d','#0f766e','#0369a1','#1d4ed8',
   '#4338ca','#7e22ce','#be185d','#78716c','#64748b','#334155'
 ];
-const WAREHOUSES = ['PNT B','PNT C','UNICO','SP3','DC2','DC1','ECE','PNT A','GLP B','GLP C'];
+const WAREHOUSES = ['PNT B','PNT C','UNICO','SP3','DC2','DC1','DC3','ECE','PNT A','GLP','GLP B','GLP C'];
 const DAYS = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
 const RATES = {10: 300, 12: 360};
 const DEFAULT_TIMES = {
@@ -126,8 +127,8 @@ function generateWeek(rotation='P', warehouse='PNT B') {
 
 
 const APP_VERSION = appConfig.expo.version;
-const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v1';
-const APP_UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v2';
+const APP_UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 
 function isNewerAppVersion(remote, current) {
   const parse = value => String(value || '').replace(/^v/i, '').split('.').map(part => Number.parseInt(part, 10) || 0);
@@ -245,10 +246,10 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     let cancelled = false;
-    const checkForAppUpdate = async () => {
+    const checkForAppUpdate = async (force = false) => {
       try {
         const lastCheck = Number(await AsyncStorage.getItem(APP_UPDATE_CHECK_KEY) || 0);
-        if (lastCheck && Date.now() - lastCheck < APP_UPDATE_CHECK_INTERVAL) return;
+        if (!force && lastCheck && Date.now() - lastCheck < APP_UPDATE_CHECK_INTERVAL) return;
         const response = await fetch('https://api.github.com/repos/gry17051997-commits/GrafikPracyApp/releases/latest', {
           headers: {Accept:'application/vnd.github+json'}
         });
@@ -266,7 +267,13 @@ export default function App() {
       }
     };
     checkForAppUpdate();
-    return () => { cancelled = true; };
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') checkForAppUpdate(true);
+    });
+    return () => {
+      cancelled = true;
+      subscription?.remove?.();
+    };
   }, []);
 
   const [hours,setHours] = useState(10);
@@ -3272,9 +3279,10 @@ const settings = (
         {locationDiagnostics.lastUploadError&&<Text style={S.muted}>Błąd wysyłania: {locationDiagnostics.lastUploadError}</Text>}
       </View></View>
       <Text style={S.section}>🏭 Kalibracja stref magazynów</Text>
+      <Text style={S.helpLine}>Otwórz pinezkę przyciskiem MAPA. Gdy telefon znajduje się na terenie danego magazynu, wybierz USTAW GPS. Zapisane strefy pojawią się na mapach i posłużą do rozpoznawania początku oraz końca tras.</Text>
       {WAREHOUSES.map(w=><View key={w} style={S.option}>
         <View style={{flex:1}}><Text style={S.optionText}>{w}</Text><Text style={S.muted}>{warehouseGeo[w]?'📍 '+Number(warehouseGeo[w].latitude).toFixed(5)+', '+Number(warehouseGeo[w].longitude).toFixed(5):'brak punktu GPS'}</Text></View>
-        <TouchableOpacity style={S.btn} onPress={()=>calibrateWarehouse(w)}><Text style={S.btnText}>USTAW GPS</Text></TouchableOpacity>
+        <View style={{flexDirection:'row',gap:6}}><TouchableOpacity style={S.btn} onPress={()=>Linking.openURL(WAREHOUSE_MAP_LINKS[w]||'https://maps.google.com')}><Text style={S.btnText}>MAPA</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>calibrateWarehouse(w)}><Text style={S.btnText}>USTAW GPS</Text></TouchableOpacity></View>
       </View>)}
 
       <Text style={S.section}>📋 Raporty godzinowe</Text>
