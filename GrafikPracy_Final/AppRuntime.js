@@ -487,7 +487,19 @@ export default function App() {
   const currentWeekHours = currentWeekConfig.hours || hours;
   const currentWeekTimes = currentWeekConfig.times || DEFAULT_TIMES[currentWeekHours] || times;
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
-  const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
+  const rawCurrentWeek = weeks[wkKey];
+  const blankCurrentWeek = emptyWeek(currentWeekWarehouse);
+  // Cloud/local schedules may contain sparse arrays or null day entries after older syncs.
+  // Keep the seven-day UI shape stable and provide valid shift slots for every day.
+  const currentWeek = Array.isArray(rawCurrentWeek)
+    ? Array.from({length:7},(_,index)=>{
+        const day=rawCurrentWeek[index];
+        const fallback=blankCurrentWeek[index];
+        return day && typeof day==='object'
+          ? {...fallback,...day,shifts:Array.isArray(day.shifts)?day.shifts:fallback.shifts}
+          : fallback;
+      })
+    : blankCurrentWeek;
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -2641,7 +2653,7 @@ export default function App() {
     ? (summaryPerson === 'all' ? (PERSON_KEYS[0] || '') : summaryPerson)
     : (!CENTRAL_API_ENABLED ? (PERSON_KEYS.includes(myPerson) ? myPerson : '') : (cloudUser?.personKey && PERSON_KEYS.includes(cloudUser.personKey) ? cloudUser.personKey : ''));
   const selectedWorkDays = summaryViewPerson ? currentWeek.map((d,i) => {
-    const shifts = d.shifts.filter(s => s.person === summaryViewPerson);
+    const shifts = (d?.shifts || []).filter(s => s?.person === summaryViewPerson);
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
   }).filter(Boolean) : [];
   const selectedWeeklyTotals = useMemo(() => {
@@ -2666,9 +2678,10 @@ export default function App() {
       const fallbackHours=Number(config.hours||(weekKey===wkKey?currentWeekHours:hours))===12?12:10;
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
+        if(!day || typeof day!=='object')return;
         const date=new Date(mondayDate); date.setDate(date.getDate()+dayIndex);
         if(date.getFullYear()!==targetYear||date.getMonth()!==targetMonth)return;
-        (day.shifts||[]).forEach(shift=>{
+        (Array.isArray(day.shifts)?day.shifts:[]).forEach(shift=>{
           if(shift.person!==summaryViewPerson)return;
           result.shifts+=1;
           result.hours+=shiftDurationHours(shift,fallbackHours);
@@ -2688,9 +2701,10 @@ export default function App() {
       if(!/^\d{4}-\d{2}-\d{2}$/.test(weekKey)||!Array.isArray(week))return;
       const mondayDate=new Date(weekKey+'T12:00:00');
       week.forEach((day,dayIndex)=>{
+        if(!day || typeof day!=='object')return;
         const date=new Date(mondayDate);date.setDate(date.getDate()+dayIndex);
         const key=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
-        const shifts=(day.shifts||[]).filter(shift=>shift.person===summaryViewPerson);
+        const shifts=(Array.isArray(day.shifts)?day.shifts:[]).filter(shift=>shift?.person===summaryViewPerson);
         dayMap[key]=shifts.length?{shifts:shifts.map(shift=>shift.shift).sort(),count:shifts.length}:null;
       });
     });
