@@ -127,8 +127,8 @@ function generateWeek(rotation='P', warehouse='PNT B') {
 
 
 const APP_VERSION = appConfig.expo.version;
-const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v1';
-const APP_UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v2';
+const APP_UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 
 function isNewerAppVersion(remote, current) {
   const parse = value => String(value || '').replace(/^v/i, '').split('.').map(part => Number.parseInt(part, 10) || 0);
@@ -246,10 +246,10 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     let cancelled = false;
-    const checkForAppUpdate = async () => {
+    const checkForAppUpdate = async (force = false) => {
       try {
         const lastCheck = Number(await AsyncStorage.getItem(APP_UPDATE_CHECK_KEY) || 0);
-        if (lastCheck && Date.now() - lastCheck < APP_UPDATE_CHECK_INTERVAL) return;
+        if (!force && lastCheck && Date.now() - lastCheck < APP_UPDATE_CHECK_INTERVAL) return;
         const response = await fetch('https://api.github.com/repos/gry17051997-commits/GrafikPracyApp/releases/latest', {
           headers: {Accept:'application/vnd.github+json'}
         });
@@ -267,7 +267,13 @@ export default function App() {
       }
     };
     checkForAppUpdate();
-    return () => { cancelled = true; };
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') checkForAppUpdate(true);
+    });
+    return () => {
+      cancelled = true;
+      subscription?.remove?.();
+    };
   }, []);
 
   const [hours,setHours] = useState(10);
