@@ -592,15 +592,4 @@ test('shift pay uses actual overnight/custom duration at 30 PLN per hour and sup
 });
 
 
-test('shift pay uses actual overnight/custom duration at 30 PLN per hour and supports a manual amount override', async () => {
-  const fs = await import('node:fs/promises');
-  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
-  assert.match(app, /function shiftDurationHours\\(shift, fallbackHours=10\\)/);
-  assert.match(app, /function shiftPayAmount\\(shift, fallbackHours=10\\)/);
-  assert.match(app, /payAmount:Math\\.round\\(amount\\*100\\)\\/100/);
-  assert.match(app, /ZAPISZ STAWKĘ TEJ ZMIANY/);
-  assert.match(app, /Przywróć automatyczne naliczanie/);
-  assert.match(app, /shiftPayAmount\\(shift,currentWeekHours\\)/);
-  assert.match(app, /shiftPayAmount\\(shift,fallbackHours\\)/);
-});
 
