@@ -606,6 +606,7 @@ test('central store hides private recovery and per-shift pay data from non-admin
   assert.ok(server.includes('delete safe.recoveryLedger'));
   assert.ok(server.includes("if(name==='schedules')"));
   assert.ok(server.includes('delete clean.payAmount'));
+  assert.ok(server.includes("if(!user.person_key||String(shift.person||'')!==String(user.person_key))delete clean.payAmount"));
   assert.ok(server.includes('publicStorePayload(req.params.collection,req.user,x.payload||{})'));
   assert.ok(server.includes('data:publicStorePayload(req.params.collection,req.user,r.rows[0].payload||{})'));
   assert.ok(server.includes("publicStorePayload('schedules',req.user,row.payload||{})"));
