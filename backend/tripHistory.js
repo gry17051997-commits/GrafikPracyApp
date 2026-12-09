@@ -118,6 +118,7 @@ function summarizeTrip(rows, vehicleId, includePoints) {
     end: { latitude: last.latitude, longitude: last.longitude },
     pointCount: points.length,
     distanceKm: Number(distanceKm.toFixed(2)),
+    distanceMetersExact: distance,
     durationSeconds: elapsedSeconds,
     drivingSeconds,
     stopSeconds: Math.max(0, elapsedSeconds - drivingSeconds),
@@ -159,7 +160,8 @@ export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs 
     const gap = previousTime == null ? 0 : rowTime - previousTime;
     if (previous && (
       String(previous.driver_key || '') !== String(row.driver_key || '')
-
+      || String(previous.shift_date || '') !== String(row.shift_date || '')
+      || String(previous.shift_number || '') !== String(row.shift_number || '')
     )) {
       if (stationary.length && stationaryDuration() < stationarySplitMs) current.push(...stationary);
       flush();
@@ -219,6 +221,7 @@ export function buildTrips(rows, { vehicleId = '', includePoints = false, gapMs 
   return groups
     .filter(group => group.length >= 2)
     .map(group => summarizeTrip(group, vehicleId, includePoints))
-    .filter(trip => trip.distanceKm >= 0.5)
+    .filter(trip => trip.distanceMetersExact >= 500)
+    .map(({distanceMetersExact,...trip}) => trip)
     .reverse();
 }
