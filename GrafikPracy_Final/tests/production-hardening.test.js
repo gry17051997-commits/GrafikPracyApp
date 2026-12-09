@@ -611,3 +611,14 @@ test('central store hides private recovery and per-shift pay data from non-admin
   assert.ok(server.includes('data:publicStorePayload(req.params.collection,req.user,r.rows[0].payload||{})'));
   assert.ok(server.includes("publicStorePayload('schedules',req.user,row.payload||{})"));
 });
+
+
+test('fleet inventory and assignment endpoints are administrator-only', () => {
+  const server = fs.readFileSync(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  assert.ok(server.includes("app.get('/api/vehicles',auth,admin,async"));
+  assert.ok(server.includes("app.get('/api/assignments',auth,admin,async"));
+  assert.ok(server.includes("app.post('/api/assignments',auth,admin,async"));
+  const panel = fs.readFileSync(new URL('../AdminFleetPanel.js', import.meta.url), 'utf8');
+  assert.ok(panel.includes("api('/vehicles')"));
+  assert.ok(panel.includes("api('/assignments')"));
+});
