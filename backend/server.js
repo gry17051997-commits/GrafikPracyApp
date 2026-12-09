@@ -90,11 +90,28 @@ function canStoreRead(name,user,payload={}){
   return true;
 }
 function publicStorePayload(name,user,payload={}){
-  if(name!=='settings'||user.role==='admin')return payload;
-  const safe={...payload};
-  delete safe.recoveryBalances;
-  delete safe.recoveryLedger;
-  return safe;
+  if(user.role==='admin')return payload;
+  if(name==='settings'){
+    const safe={...payload};
+    delete safe.recoveryBalances;
+    delete safe.recoveryLedger;
+    return safe;
+  }
+  if(name==='schedules'){
+    const safe={...payload};
+    if(safe.shifts&&typeof safe.shifts==='object'){
+      safe.shifts=Object.fromEntries(Object.entries(safe.shifts).map(([key,shift])=>{
+        if(!shift||typeof shift!=='object')return [key,shift];
+        const clean={...shift};delete clean.payAmount;return [key,clean];
+      }));
+    }
+    if(Array.isArray(safe.week))safe.week=safe.week.map(day=>({...day,shifts:(day.shifts||[]).map(shift=>{
+      if(!shift||typeof shift!=='object')return shift;
+      const clean={...shift};delete clean.payAmount;return clean;
+    })}));
+    return safe;
+  }
+  return payload;
 }
 function canStoreWrite(name,user,payload={},existing=null){
   if(name==='audit')return false;
@@ -355,7 +372,7 @@ app.get('/api/schedules/:weekId',auth,async(req,res)=>{
   const r=await q('SELECT doc_id,payload,revision,updated_at,updated_by FROM documents WHERE collection_name=$1 AND doc_id=$2',['schedules',req.params.weekId]);
   if(!r.rows[0])return res.json({schedule:null});
   const row=r.rows[0];
-  res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
+  res.json({schedule:{week_id:row.doc_id,payload:publicStorePayload('schedules',req.user,row.payload||{}),revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
 });
 app.put('/api/schedules/:weekId',auth,admin,scheduleWriteLimit,async(req,res)=>{
   const payload=req.body?.payload&&typeof req.body.payload==='object'?req.body.payload:{};
