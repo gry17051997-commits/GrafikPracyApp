@@ -622,3 +622,20 @@ test('fleet inventory and assignment endpoints are administrator-only', () => {
   assert.ok(panel.includes("api('/vehicles')"));
   assert.ok(panel.includes("api('/assignments')"));
 });
+
+
+test('weekly shift-count summary can be shared and excludes employees without shifts', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const start = app.indexOf('const shareWeeklySummary = async () => {');
+  const end = app.indexOf('const summaryViewPerson', start);
+  assert.ok(start >= 0 && end > start);
+  const summary = app.slice(start, end);
+  assert.ok(summary.includes('currentWeek.forEach'));
+  assert.ok(summary.includes('if(!shift.person)return'));
+  assert.ok(summary.includes('if(count>0)lines.push'));
+  assert.ok(summary.includes('PODSUMOWANIE TYGODNIA'));
+  assert.ok(summary.includes('Share.share'));
+  assert.ok(app.includes('onPress={shareWeeklySummary}'));
+  assert.ok(app.includes('UDOSTĘPNIJ PODSUMOWANIE TYGODNIA'));
+});
