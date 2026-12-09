@@ -1,7 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {WebView} from 'react-native-webview';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
+
+import {findNearestWarehouse, getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
 const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || '';
 
@@ -11,7 +13,7 @@ const fmtDuration = seconds => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? h + ' godz. ' + m + ' min' : m + ' min';
 };
-const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor = '#2d7cff') => {
+const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor = '#2d7cff', warehouseGeo = {}) => {
   const cleanPoints = (points || []).filter(p => Number.isFinite(Number(p.latitude))
     && Number.isFinite(Number(p.longitude))
     && Math.abs(Number(p.latitude)) <= 90
@@ -21,9 +23,10 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
   ).slice().sort((a,b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
   const data = JSON.stringify(cleanPoints).replace(/</g, '\\u003c');
   const matched = JSON.stringify(matchedSegments || []);
+  const warehouses = JSON.stringify(getWarehouseLocations(warehouseGeo)).replace(/</g, '\\u003c');
   const tileUrl = MAPTILER_KEY ? 'https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=' + MAPTILER_KEY : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=3,user-scalable=yes"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;width:100%;min-height:100%;margin:0;padding:0;overflow:hidden;background:#101722}.leaflet-container{height:100%;width:100%;background:#101722;outline:0}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>' +
-    'const points=' + data + ';const matched=' + matched + ';const routeColor=' + JSON.stringify(assignedColor) + ';' +
+    'const points=' + data + ';const matched=' + matched + ';const warehouses=' + warehouses + ';const routeColor=' + JSON.stringify(assignedColor) + ';' +
     'const map=L.map("map",{zoomControl:true,preferCanvas:true,zoomSnap:0.5,zoomDelta:0.5}).setView([51,16.8],7);const renderer=L.canvas({padding:0.5});' +
     'let tileUrl=' + JSON.stringify(tileUrl) + ';let tiles=L.tileLayer(tileUrl,{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(map);let tileFallback=false;' +
     'tiles.on("tileerror",()=>{if(!tileFallback&&tileUrl.indexOf("api.maptiler.com")>=0){tileFallback=true;map.removeLayer(tiles);tileUrl="https://tile.openstreetmap.org/{z}/{x}/{y}.png";tiles=L.tileLayer(tileUrl,{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(map);}});' +
@@ -31,13 +34,13 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
     'const rawSegments=[];let current=[],previous=null;const flush=()=>{if(current.length>1)rawSegments.push(current);current=[];};' +
     'points.forEach(p=>{const coord=[Number(p.latitude),Number(p.longitude)],time=Date.parse(p.observedAt),speed=Math.max(0,Number(p.speedKmh)||0),driver=String(p.driverKey||p.driver_key||"");if(!Number.isFinite(time))return;const moved=previous?distance(previous.coord,coord):0,gap=previous?time-previous.time:0,continuous=!!previous&&gap>0&&gap<=15*60*1000,sameDriver=!previous||driver===previous.driver,plausible=!previous||(gap>0&&moved<=2500&&moved/(gap/1000)*3.6<=200);if(previous&&continuous&&!sameDriver)flush();if(previous&&(!continuous||!plausible))flush();const moving=speed>=5||(plausible&&moved>=25);if(continuous&&sameDriver&&plausible&&moving){if(!current.length){current.push(previous.coord);}if(moved>=8)current.push(coord);}else flush();previous={coord,time,driver};});flush();' +
     'const roadSegments=Array.isArray(matched)?matched.map(s=>Array.isArray(s)?s.filter(p=>Array.isArray(p)&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1]))&&Math.abs(Number(p[0]))<=90&&Math.abs(Number(p[1]))<=180).map(p=>[Number(p[0]),Number(p[1])]):[]).filter(s=>s.length>1):[];' +
-    'const drawSegments=roadSegments.length?roadSegments:rawSegments;const layers=[];drawSegments.forEach(segment=>{const line=L.polyline(segment,{color:routeColor,weight:6,opacity:.96,lineCap:"round",lineJoin:"round",renderer}).addTo(map);layers.push(line);});' +
-    'if(drawSegments.length){const first=drawSegments[0][0],last=drawSegments[drawSegments.length-1].slice(-1)[0];L.circleMarker(first,{radius:7,color:"#fff",weight:2,fillColor:"#22c55e",fillOpacity:1}).bindPopup("START").addTo(map);L.circleMarker(last,{radius:7,color:"#fff",weight:2,fillColor:"#ef4444",fillOpacity:1}).bindPopup("KONIEC").addTo(map);const bounds=L.featureGroup(layers).getBounds();if(bounds.isValid()){const fit=()=>map.fitBounds(bounds,{padding:[22,22],maxZoom:16,animate:false});map.whenReady(()=>{fit();requestAnimationFrame(()=>{map.invalidateSize(true);fit();});setTimeout(()=>{map.invalidateSize(true);fit();},350);});}}' +
+    'const drawSegments=roadSegments.length?roadSegments:rawSegments;const layers=[];const warehouseLayers=[];warehouses.forEach(w=>{const marker=L.circleMarker([w.latitude,w.longitude],{radius:8,color:"#fff",weight:2,fillColor:"#f59e0b",fillOpacity:1}).addTo(map);marker.bindPopup("<b>"+w.name+"</b><br><a href=\""+w.mapUrl+"\" target=\"_blank\">Otwórz w Google Maps</a>");warehouseLayers.push(marker);});drawSegments.forEach(segment=>{const line=L.polyline(segment,{color:routeColor,weight:6,opacity:.96,lineCap:"round",lineJoin:"round",renderer}).addTo(map);layers.push(line);});' +
+    'if(drawSegments.length){const first=drawSegments[0][0],last=drawSegments[drawSegments.length-1].slice(-1)[0];L.circleMarker(first,{radius:7,color:"#fff",weight:2,fillColor:"#22c55e",fillOpacity:1}).bindPopup("START").addTo(map);L.circleMarker(last,{radius:7,color:"#fff",weight:2,fillColor:"#ef4444",fillOpacity:1}).bindPopup("KONIEC").addTo(map);const bounds=L.featureGroup([...layers,...warehouseLayers]).getBounds();if(bounds.isValid()){const fit=()=>map.fitBounds(bounds,{padding:[22,22],maxZoom:16,animate:false});map.whenReady(()=>{fit();requestAnimationFrame(()=>{map.invalidateSize(true);fit();});setTimeout(()=>{map.invalidateSize(true);fit();},350);});}}' +
     'window.setTripMapSize=function(width,height){const el=document.getElementById("map");if(el&&width>0&&height>0){el.style.width=Math.round(width)+"px";el.style.height=Math.round(height)+"px";map.invalidateSize(true);}};window.addEventListener("resize",()=>map.invalidateSize(true));map.whenReady(()=>{setTimeout(()=>map.invalidateSize(true),100);});' +
     '</script></body></html>';
 };
 
-export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={}}) {
+export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={}}) {
   const [trips, setTrips] = useState([]);
   const detailMapRef=useRef(null);
   const [historyRange,setHistoryRange] = useState('recent');
@@ -54,6 +57,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [periodFilter,setPeriodFilter]=useState('all');
   const [dateFilter,setDateFilter]=useState('');
   const [shiftFilter,setShiftFilter]=useState('all');
+  const routeForTrip=trip=>getTripWarehouseRoute(trip,warehouseGeo);
   useEffect(() => {
     let active = true;
     let inFlight = false;
@@ -148,7 +152,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     {filteredTrips.length ? filteredTrips.map(trip => <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
       <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
-      <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>
+      <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>{routeForTrip(trip).label ? <Text style={{color:'#fbbf24',fontSize:13,fontWeight:'800',marginTop:5}}>🏭 {routeForTrip(trip).label}</Text> : null}
     </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text>}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
@@ -157,13 +161,13 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
             <Text style={title}>📍 SZCZEGÓŁY PRZEJAZDU</Text>
             {selected ? <>
               <Text style={sub}>{new Date(selected.startedAt).toLocaleString('pl-PL')} do {new Date(selected.endedAt).toLocaleString('pl-PL')}</Text>
-              <Text style={sub}>Dystans: {selected.distanceKm} km · czas całkowity: {fmtDuration(selected.durationSeconds)}</Text>
+              <Text style={sub}>Dystans: {selected.distanceKm} km · czas całkowity: {fmtDuration(selected.durationSeconds)}</Text>{routeForTrip(selected).label ? <Text style={{color:'#fbbf24',fontSize:14,fontWeight:'900',marginTop:5}}>🏭 {routeForTrip(selected).label}</Text> : <Text style={sub}>Nie rozpoznano magazynu początkowego lub końcowego. Sprawdź kalibrację stref GPS.</Text>}
               <Text style={sub}>{matchingStatus || 'Mapa przejazdu'}</Text>
               <Text style={sub}>Czas jazdy: {fmtDuration(selected.drivingSeconds)} · postoje: {selected.stops?.length || 0}</Text>
               <Text style={sub}>Średnia podczas jazdy: {selected.averageSpeedKmh} km/h</Text>
               <Text style={sub}>Średnia z postojami: {selected.averageIncludingStopsKmh} km/h · maksymalna: {selected.maxSpeedKmh} km/h</Text>
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
-                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected))} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected)),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="software" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
+                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected)),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="software" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
 
             </> : null}
