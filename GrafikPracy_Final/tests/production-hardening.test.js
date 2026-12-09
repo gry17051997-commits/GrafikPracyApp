@@ -596,3 +596,14 @@ test('shift pay uses actual overnight/custom duration at 30 PLN per hour and sup
 
 
 
+
+
+test('central store hides all employees recovery balances and ledger from non-admin settings reads', () => {
+  const server = fs.readFileSync(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  assert.match(server, /function publicStorePayload\(name,user,payload=\{\}\)/);
+  assert.match(server, /if\(name!=='settings'\|\|user\.role==='admin'\)return payload/);
+  assert.match(server, /delete safe\.recoveryBalances/);
+  assert.match(server, /delete safe\.recoveryLedger/);
+  assert.match(server, /publicStorePayload\(req\.params\.collection,req\.user,x\.payload\|\|\{\}\)/);
+  assert.match(server, /data:publicStorePayload\(req\.params\.collection,req\.user,r\.rows\[0\]\.payload\|\|\{\}\)/);
+});
