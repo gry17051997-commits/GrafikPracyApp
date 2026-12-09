@@ -3643,7 +3643,6 @@ export default function App() {
           {backupDialog}
           {reportModalDialog}
           {reportAlarmDialog}
-          {recoveryLedgerDialog}
           {weekSetupDialog}
 
           {Platform.OS!=='web' && <View style={S.nav}>
