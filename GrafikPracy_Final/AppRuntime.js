@@ -1835,16 +1835,16 @@ export default function App() {
     // Otherwise a locked/historical recovery shift becomes part of the next target
     // and the same recover debt gets added again on every regeneration.
     const baseWeek=generateWeek(currentWeekConfig.rotation || rotation,currentWeekWarehouse);
-    const baseTargetCounts=Object.fromEntries(PERSON_KEYS.map(key=>[key,0]));
+    const baseTargetCounts=Object.fromEntries(ACTIVE_PERSON_KEYS.map(key=>[key,0]));
     baseWeek.forEach(d=>d.shifts.forEach(s=>{if(s.person) baseTargetCounts[s.person]++;}));
 
-    const targets=Object.fromEntries(PERSON_KEYS.map(key=>[key,null]));
-    conditions.filter(c=>c.type==='count').forEach(c=>{if(c.person) targets[c.person]=Number(c.value)||0;});
+    const targets=Object.fromEntries(ACTIVE_PERSON_KEYS.map(key=>[key,null]));
+    conditions.filter(c=>c.type==='count').forEach(c=>{if(c.person && ACTIVE_PERSON_KEYS.includes(c.person)) targets[c.person]=Number(c.value)||0;});
     // Recovery debt is an independent business ledger. The generator is strictly
     // read-only: it may consume the balance when calculating targets, but never
     // creates, settles, clears or edits ledger entries.
-    const recoveryBalancesSnapshot={...Object.fromEntries(PERSON_KEYS.map(key=>[key,0])),...recoveryBalances};
-    PERSON_KEYS.forEach(p=>{
+    const recoveryBalancesSnapshot={...Object.fromEntries(ACTIVE_PERSON_KEYS.map(key=>[key,0])),...recoveryBalances};
+    ACTIVE_PERSON_KEYS.forEach(p=>{
       const baseTarget=targets[p]===null?baseTargetCounts[p]:targets[p];
       const recoveryTarget=Math.max(0,Number(recoveryBalancesSnapshot[p])||0);
       targets[p]=baseTarget+recoveryTarget;
@@ -1855,6 +1855,10 @@ export default function App() {
     const mustSlots=new Map();
     conditions.filter(c=>c.type==='must').forEach(c=>{
       if(!c.person || c.dayIndex===undefined || !c.shift) return;
+      if(!ACTIVE_PERSON_KEYS.includes(c.person)){
+        mustErrors.push(`${PEOPLE[c.person]?.name || c.person}: warunek MUST dotyczy zarchiwizowanego pracownika.`);
+        return;
+      }
       const si=Number(c.shift)-1, di=Number(c.dayIndex), s=result[di]?.shifts?.[si];
       if(!s) return;
       const slotKey=di + '-' + si;
@@ -1912,7 +1916,7 @@ export default function App() {
     // legal, still-open days contribute additional automatic capacity.
     const capacityWarnings=[];
     const effectiveTargets={...targets};
-    PERSON_KEYS.forEach(p=>{
+    ACTIVE_PERSON_KEYS.forEach(p=>{
       const availableSlots=slots.filter(slot=>{
         const {di,si}=slot;
         const slotState=result[di].shifts[si];
