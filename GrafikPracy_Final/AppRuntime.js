@@ -3357,7 +3357,7 @@ const settings = (
       <Text style={S.section}>Mój profil</Text>
       <Text style={S.helpLine}>Przypisanie P/M/L jest kontrolowane przez administratora i nie może być zmieniane przez pracownika.</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-        {PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
+        {ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
       </ScrollView>
 
       <Text style={S.section}>⚡ Warunki generatora</Text>
