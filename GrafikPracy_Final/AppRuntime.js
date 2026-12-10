@@ -568,7 +568,7 @@ export default function App() {
           setRecoveryBalances(normalizeRecoveryBalances(data.recoveryBalances,savedPersonKeys));
            setRecoveryLedger(normalizeRecoveryLedger(data.recoveryLedger,savedPersonKeys));
           setProposals(data.proposals || []);
-          setMyPerson(data.myPerson || 'P');
+          setMyPerson(PERSON_KEYS.includes(data.myPerson) && !savedPeople[data.myPerson]?.archived ? data.myPerson : 'P');
           setVehicleRegistration(data.vehicleRegistration || '');
           setReportGroupLink(data.reportGroupLink || '');
           setReportsEnabled(data.reportsEnabled !== false);
