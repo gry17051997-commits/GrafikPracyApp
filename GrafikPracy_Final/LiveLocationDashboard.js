@@ -12,22 +12,28 @@ const distanceMeters=(a,b)=>{if(!a||!b)return Infinity;const R=6371000,p1=a.lati
 const ageText=ts=>{const m=Math.max(0,Math.floor((Date.now()-serverMillis(ts))/60000));if(m<1)return 'przed chwilą';if(m<60)return m+' min temu';return Math.floor(m/60)+' h '+m%60+' min temu';};
 const geocodeAddress=async point=>{const lat=Number(point?.latitude),lon=Number(point?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;try{const res=await fetch('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude='+encodeURIComponent(lat)+'&longitude='+encodeURIComponent(lon)+'&localityLanguage=pl',{headers:{Accept:'application/json'}});if(res.ok){const d=await res.json(),locality=d.city||d.locality||d.principalSubdivision||'',road=d.localityInfo?.informative?.find(x=>/street|road|ulica|droga/i.test(x.description||''))?.name||'';const address=[locality,road].filter(Boolean).join(', ');if(address)return address;}}catch{}try{const res=await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=pl&lat='+encodeURIComponent(lat)+'&lon='+encodeURIComponent(lon),{headers:{Accept:'application/json'}});if(res.ok){const d=await res.json(),a=d?.address||{},locality=a.city||a.town||a.village||a.municipality||a.suburb||a.county||'',road=a.road||a.pedestrian||a.residential||a.highway||'',house=a.house_number||'',ref=a.ref||'';return [locality,ref&&ref!==road?ref:'',road+(house?' '+house:'')].filter(Boolean).join(', ')||d.name||null;}}catch{}return null;};
 const mapUrl=loc=>{const lat=Number(loc?.latitude),lon=Number(loc?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;const d=0.006;return 'https://www.openstreetmap.org/export/embed.html?bbox='+(lon-d)+'%2C'+(lat-d)+'%2C'+(lon+d)+'%2C'+(lat+d)+'&layer=mapnik&marker='+lat+'%2C'+lon;};
-const getCurrentShiftWindow=(now,times={})=>{
- const parse=value=>{const m=String(value||'').match(/^(\d{1,2}):(\d{2})$/);return m?Number(m[1])*60+Number(m[2]):null;};
- const definitions=[
-  {number:1,start:parse(times.s1||'06:00'),end:parse(times.e1||'16:00')},
-  {number:2,start:parse(times.s2||'16:00'),end:parse(times.e2||'02:00')}
- ];
+const getCurrentShiftWindow=(now,times={},weeks={},weekConfigs={},hours=10)=>{
+ const parse=value=>{const m=String(value||'').match(/^(\\d{1,2}):(\\d{2})$/);if(!m)return null;const h=Number(m[1]),min=Number(m[2]);return h<=23&&min<=59?h*60+min:null;};
  const candidates=[];
  for(const offset of [-1,0,1]){
   const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset);
-  for(const shift of definitions){
-   if(shift.start==null||shift.end==null)continue;
-   const start=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(shift.start/60),shift.start%60,0,0);
+  const monday=new Date(day);const dow=monday.getDay();monday.setDate(monday.getDate()+(dow===0?-6:1-dow));monday.setHours(0,0,0,0);
+  const weekKey=monday.getFullYear()+'-'+String(monday.getMonth()+1).padStart(2,'0')+'-'+String(monday.getDate()).padStart(2,'0');
+  const week=weeks[weekKey];const dayIndex=(day.getDay()+6)%7;const scheduledDay=Array.isArray(week)?week[dayIndex]:null;
+  const config=weekConfigs[weekKey]||{};
+  const configuredHours=Number(config.hours||hours);
+  const fallbackTimes=config.times||(config.hours?(configuredHours===12?{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}):times);
+  for(let index=0;index<2;index++){
+   const shift=scheduledDay?.shifts?.[index]||null;
+   const startValue=shift?.startTime||(index===0?fallbackTimes.s1:fallbackTimes.s2);
+   const endValue=shift?.endTime||(index===0?fallbackTimes.e1:fallbackTimes.e2);
+   const startMinute=parse(startValue),endMinute=parse(endValue);
+   if(startMinute==null||endMinute==null)continue;
+   const start=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(startMinute/60),startMinute%60,0,0);
    const endDay=new Date(day);
-   if(shift.end<=shift.start)endDay.setDate(endDay.getDate()+1);
-   const end=new Date(endDay.getFullYear(),endDay.getMonth(),endDay.getDate(),Math.floor(shift.end/60),shift.end%60,0,0);
-   if(now>=start&&now<end)candidates.push({number:shift.number,start:start.getTime(),end:end.getTime()});
+   if(endMinute<=startMinute)endDay.setDate(endDay.getDate()+1);
+   const end=new Date(endDay.getFullYear(),endDay.getMonth(),endDay.getDate(),Math.floor(endMinute/60),endMinute%60,0,0);
+   if(now>=start&&now<end)candidates.push({number:index+1,start:start.getTime(),end:end.getTime()});
   }
  }
  return candidates.sort((a,b)=>a.start-b.start).slice(-1)[0]||null;
@@ -64,7 +70,7 @@ const buildLiveMapHtml=(current,rows,liveUpdates=false,personColors={},warehouse
  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;width:100%;margin:0;background:#101722}.leaflet-control-attribution{font-size:9px}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>const personColors=${colorsJson};const map=L.map("map",{zoomControl:true,preferCanvas:true}).setView([51.0,16.8],7);const renderer=L.canvas({padding:0.5});let activeTileUrl=${JSON.stringify(tileUrl)};let tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:${JSON.stringify(tileAttribution)}}).addTo(map);let usedOsmFallback=false;tileLayer.on("tileerror",function(){if(!usedOsmFallback&&activeTileUrl.indexOf("api.maptiler.com")>=0){usedOsmFallback=true;map.removeLayer(tileLayer);activeTileUrl="https://tile.openstreetmap.org/{z}/{x}/{y}.png";tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);}});const layerGroup=L.layerGroup().addTo(map);let didInitialFit=false,lastVehicleId=null;function invalidateMap(){requestAnimationFrame(()=>map.invalidateSize(true));}map.whenReady(()=>{invalidateMap();setTimeout(invalidateMap,250);});window.addEventListener("resize",()=>invalidateMap());window.setMapSize=function(width,height){const el=document.getElementById("map");if(el&&width>0&&height>0){el.style.width=Math.round(width)+"px";el.style.height=Math.round(height)+"px";invalidateMap();setTimeout(invalidateMap,100);}};function updateMap(d){layerGroup.clearLayers();let bounds=[];(d.warehouses||[]).forEach(w=>{const marker=L.circleMarker([w.latitude,w.longitude],{radius:8,color:'#fff',weight:2,fillColor:'#f59e0b',fillOpacity:1}).addTo(layerGroup);marker.bindTooltip(w.name,{permanent:true,direction:'top'});marker.bindPopup('<b>'+w.name+'</b><br><a href=\"'+w.mapUrl+'\" target=\"_blank\">Otwórz w Google Maps</a>');bounds.push([w.latitude,w.longitude]);});(d.segments||[]).forEach(segment=>{const points=Array.isArray(segment)?segment:segment.points;const color=personColors[segment.driverKey]||'#2d7cff';if(points&&points.length>1)L.polyline(points,{color,weight:5,opacity:.9,renderer}).addTo(layerGroup);bounds.push(...(points||[]));});if(d.current){const marker=L.circleMarker([d.current.lat,d.current.lon],{radius:9,color:"#fff",weight:3,fillColor:d.current.speed*3.6>=5?"#22c55e":"#f59e0b",fillOpacity:1}).addTo(layerGroup);marker.bindPopup("Aktualna pozycja<br>Prędkość: "+Math.round(d.current.speed*3.6)+" km/h<br>Aktualizacja: "+new Date(d.current.time).toLocaleTimeString("pl-PL"));bounds.push([d.current.lat,d.current.lon]);}const vehicleChanged=!!d.vehicleId&&d.vehicleId!==lastVehicleId;if(!didInitialFit||vehicleChanged){if(bounds.length>1)map.fitBounds(bounds,{padding:[20,20],maxZoom:16});else if(bounds.length===1)map.setView(bounds[0],15);didInitialFit=true;lastVehicleId=d.vehicleId||lastVehicleId;invalidateMap();}}window.updateMapData=function(json){try{updateMap(JSON.parse(json));}catch(e){}};updateMap(${initialData});</script></body></html>`;
 };
 
-export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={}}){
+export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10}){
  const [location,setLocation]=useState(null),[history,setHistory]=useState([]),[matchedRoute,setMatchedRoute]=useState(null),[locationError,setLocationError]=useState(''),[locationAddress,setLocationAddress]=useState('Ustalanie adresu…'),[selectedPoint,setSelectedPoint]=useState(null);
  const nativeMapRef=useRef(null),nativeMapLoaded=useRef(false);
  const [driverFilter,setDriverFilter]=useState('all');
@@ -84,7 +90,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
    return true;
  }),[history,driverFilter,periodFilter,dateFilter,shiftFilter]);
  const refreshTick=useSecondTicker(10000);const matchedRefreshTick=useSecondTicker(60000);
- const activeShiftWindow=useMemo(()=>getCurrentShiftWindow(new Date(),times),[refreshTick,times]);
+ const activeShiftWindow=useMemo(()=>getCurrentShiftWindow(new Date(),times,weeks,weekConfigs,hours),[refreshTick,times,weeks,weekConfigs,hours]);
  const currentShiftHistory=useMemo(()=>activeShiftWindow?filteredHistory.filter(point=>{const timestamp=serverMillis(point.updatedAt||point.observed_at);const declared=Number(point.shift_number||point.shiftNumber||0);return timestamp>=activeShiftWindow.start&&timestamp<activeShiftWindow.end&&(!declared||declared===activeShiftWindow.number);}):[],[filteredHistory,activeShiftWindow]);
  const mapData=useMemo(()=>buildLiveMapData(location,currentShiftHistory,personColors,warehouseGeo),[location,currentShiftHistory,personColors,warehouseGeo]);
  const syncNativeMap=()=>{if(!nativeMapLoaded.current||!nativeMapRef.current)return;const payload=JSON.stringify(mapData).replace(/</g,'\\u003c');nativeMapRef.current.injectJavaScript('window.updateMapData('+JSON.stringify(payload)+'); true;');};
