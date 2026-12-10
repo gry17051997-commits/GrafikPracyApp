@@ -208,6 +208,7 @@ export default function App() {
   const [customPeople,setCustomPeople] = useState({});
   const PEOPLE = useMemo(()=>({...DEFAULT_PEOPLE,...customPeople}),[customPeople]);
   const PERSON_KEYS = Object.keys(PEOPLE);
+  const ACTIVE_PERSON_KEYS = PERSON_KEYS.filter(key=>!customPeople[key]?.archived);
   const [employeeEditor,setEmployeeEditor] = useState(null);
   const [employeeNameDraft,setEmployeeNameDraft] = useState('');
   const [ready,setReady] = useState(false);
@@ -522,23 +523,15 @@ export default function App() {
     setEmployeeEditor(null);
     setEmployeeNameDraft('');
   };
-  const deleteEmployee = key => {
-    if(!String(key).startsWith('E_')){Alert.alert('Pracownik','Pracownicy bazowi zachowują stałe identyfikatory, aby nie uszkodzić starych grafików i rozliczeń.');return;}
-    const usedInSchedule=Object.values(weeks).some(week=>Array.isArray(week)&&week.some(day=>(day.shifts||[]).some(shift=>shift.person===key)));
-    const usedInConditions=conditions.some(condition=>condition.person===key);
-    const usedInLedger=recoveryLedger.some(entry=>entry.person===key);
-    const hasBalance=(Number(recoveryBalances[key])||0)>0;
-    const usedInProposals=proposals.some(proposal=>proposal.status==='pending'&&(proposal.fromPerson===key||proposal.toPerson===key));
-    if(usedInSchedule||usedInConditions||usedInLedger||hasBalance||usedInProposals){
-      Alert.alert('Nie można usunąć','Ten pracownik jest używany w grafiku, warunkach, rozliczeniach lub oczekującej zamianie. Najpierw usuń powiązania.');
-      return;
-    }
-    Alert.alert('Usunąć pracownika?',PEOPLE[key]?.name||key,[{text:'Anuluj',style:'cancel'},{text:'Usuń',style:'destructive',onPress:()=>{
-      setCustomPeople(prev=>{const next={...prev};delete next[key];return next;});
-      setPersonColors(prev=>{const next={...prev};delete next[key];return next;});
-      setRecoveryBalances(prev=>{const next={...prev};delete next[key];return next;});
-      setConditions(prev=>prev.filter(condition=>condition.person!==key));
-    }}]);
+  const archiveEmployee = key => {
+    if(!String(key).startsWith('E_')){Alert.alert('Pracownik','Pracowników bazowych nie można archiwizować.');return;}
+    const archived=!!customPeople[key]?.archived;
+    Alert.alert(archived?'Przywrócić pracownika?':'Zarchiwizować pracownika?',PEOPLE[key]?.name||key,[
+      {text:'Anuluj',style:'cancel'},
+      {text:archived?'PRZYWRÓĆ':'ARCHIWIZUJ',onPress:()=>{
+        setCustomPeople(prev=>({...prev,[key]:{...(prev[key]||{}),archived:!archived}}));
+      }}
+    ]);
   };
   const isTodayDay = di => iso(addDays(weekStart,di)) === iso(new Date());
   const occupiedShifts = currentWeek.reduce((sum,d)=>sum + (d.shifts || []).filter(s=>s.person).length,0);
@@ -1951,7 +1944,7 @@ export default function App() {
     for (const slot of slots) {
       const s=result[slot.di].shifts[slot.si];
       if (s.person) continue;
-      const candidates=PERSON_KEYS.filter(person=>{
+      const candidates=ACTIVE_PERSON_KEYS.filter(person=>{
         if(conditions.some(c=>c.type==='off' && conditionApplies(c,person,slot.di,slot.si))) return false;
         if(conditions.some(c=>c.type==='forbid' && conditionApplies(c,person,slot.di,slot.si))) return false;
         // Never send the employee back onto the exact OFF vacancy they created.
@@ -3155,7 +3148,7 @@ const settings = (
       <Text style={S.section}>Mój profil</Text>
       <Text style={S.helpLine}>Przypisanie P/M/L jest kontrolowane przez administratora i nie może być zmieniane przez pracownika.</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-        {PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
+        {ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
       </ScrollView>
 
       <Text style={S.section}>⚡ Warunki generatora</Text>
@@ -3191,14 +3184,14 @@ const settings = (
 
       {(cloudRole==='admin' || !CENTRAL_API_ENABLED) && <>
         <Text style={S.section}>👥 Pracownicy wpisywani do grafiku</Text>
-        <Text style={S.helpLine}>Edytuj nazwiska obecnych osób oraz dodawaj i usuwaj dodatkowych pracowników. Pracownik użyty w grafiku lub rozliczeniach nie może zostać usunięty.</Text>
+        <Text style={S.helpLine}>Edytuj nazwiska, dodawaj pracowników oraz archiwizuj nieaktywnych. Archiwizacja zachowuje wszystkie stare grafiki i rozliczenia, a wyłącza pracownika z nowych przydziałów.</Text>
         {PERSON_KEYS.map(key=><View key={key} style={S.option}>
           <View style={{flex:1}}>
             <Text style={S.optionText}>{PEOPLE[key].name}</Text>
-            <Text style={S.muted}>{key.startsWith('E_')?'Dodatkowy pracownik':'Pracownik bazowy'}</Text>
+            <Text style={S.muted}>{key.startsWith('E_')?(customPeople[key]?.archived?'Zarchiwizowany pracownik':'Dodatkowy pracownik'):'Pracownik bazowy'}</Text>
           </View>
           <TouchableOpacity style={S.btn} onPress={()=>openEmployeeEditor(key)}><Text style={S.btnText}>EDYTUJ</Text></TouchableOpacity>
-          {key.startsWith('E_')&&<TouchableOpacity style={[S.btn,{marginLeft:6}]} onPress={()=>deleteEmployee(key)}><Text style={S.btnText}>USUŃ</Text></TouchableOpacity>}
+          {key.startsWith('E_')&&<TouchableOpacity style={[S.btn,{marginLeft:6}]} onPress={()=>archiveEmployee(key)}><Text style={S.btnText}>{customPeople[key]?.archived?'PRZYWRÓĆ':'ARCHIWIZUJ'}</Text></TouchableOpacity>}
         </View>)}
         <TouchableOpacity style={S.generateFull} onPress={()=>openEmployeeEditor(null)}><Text style={S.btnText}>➕ DODAJ PRACOWNIKA</Text></TouchableOpacity>
       </>}
@@ -3450,7 +3443,7 @@ const settings = (
             <TouchableOpacity onPress={()=>setConditions(x=>x.filter((_,j)=>j!==i))}><Text style={S.delete}>Usuń warunek</Text></TouchableOpacity>
           </View>)}
           <Text style={S.section}>Dodaj warunek</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,conditionPerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setConditionPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,conditionPerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setConditionPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
           <View style={S.row}>{['count','must','forbid','prefer'].map(t=><TouchableOpacity key={t} style={[S.chip,conditionType===t&&S.active]} onPress={()=>setConditionType(t)}><Text style={S.btnText}>{t==='count'?'Liczba':t==='must'?'Musi':t==='forbid'?'Nie może':'Preferuje'}</Text></TouchableOpacity>)}</View>
           {conditionType==='count' ? <TextInput value={conditionValue} onChangeText={setConditionValue} keyboardType="number-pad" placeholder="Liczba zmian, np. 6" placeholderTextColor="#777" style={S.input}/> : <>
             <Text style={S.section}>Dzień</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{DAYS.map((d,i)=><TouchableOpacity key={d} style={[S.chip,conditionDay===i&&S.active]} onPress={()=>setConditionDay(i)}><Text style={S.btnText}>{d.slice(0,3)}</Text></TouchableOpacity>)}</ScrollView>
@@ -3472,7 +3465,7 @@ const settings = (
         <TouchableOpacity style={[S.option,offMode==='plain'&&S.optionActive]} onPress={()=>setOffMode('plain')}><Text style={S.optionText}>Wolne — bez odrabiania</Text></TouchableOpacity>
         <TouchableOpacity style={[S.option,offMode==='recover'&&S.optionActive]} onPress={()=>setOffMode('recover')}><Text style={S.optionText}>Wolne — generator ma uzupełnić inną zmianą</Text></TouchableOpacity>
         <Text style={S.section}>Zastępstwo</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,offReplacement===k&&{backgroundColor:personColor(k)}]} onPress={()=>setOffReplacement(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,offReplacement===k&&{backgroundColor:personColor(k)}]} onPress={()=>setOffReplacement(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
         <TouchableOpacity style={S.generateFull} onPress={saveOff}><Text style={S.btnText}>ZAPISZ WOLNE</Text></TouchableOpacity>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setOffModal(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
       </View></View>
@@ -3485,7 +3478,7 @@ const settings = (
         <Text style={S.modalTitle}>🔄 Zaproponuj zamianę</Text>
         <Text style={S.helpLine}>{swapModal ? `${DAYS[swapModal.dayIndex]} · zmiana ${swapModal.shiftIndex+1}` : ''}</Text>
         <Text style={S.section}>Z kim?</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{PERSON_KEYS.filter(k=>k!==swapModal?.person).map(k=><TouchableOpacity key={k} style={[S.chip,swapTarget===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSwapTarget(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.filter(k=>k!==swapModal?.person).map(k=><TouchableOpacity key={k} style={[S.chip,swapTarget===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSwapTarget(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
         <Text style={S.section}>Na którą zmianę tej osoby?</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{DAYS.map((d,i)=><TouchableOpacity key={d} style={[S.chip,swapTargetDay===i&&S.active]} onPress={()=>setSwapTargetDay(i)}><Text style={S.btnText}>{d.slice(0,3)}</Text></TouchableOpacity>)}</ScrollView>
         <View style={S.row}>{[1,2].map(x=><TouchableOpacity key={x} style={[S.btn,swapTargetShift===x&&S.active]} onPress={()=>setSwapTargetShift(x)}><Text style={S.btnText}>Zmiana {x}</Text></TouchableOpacity>)}</View>
@@ -3536,7 +3529,7 @@ const settings = (
           <Text style={S.muted}>{edit ? `${DAYS[edit.dayIndex]} · Zmiana ${edit.shiftIndex+1}` : ''}</Text>
 
           <Text style={S.section}>Pracownik</Text>
-          {PERSON_KEYS.map(k=>
+          {ACTIVE_PERSON_KEYS.map(k=>
             <TouchableOpacity
               key={k}
               style={[S.modalOpt,currentWeek[edit?.dayIndex]?.shifts[edit?.shiftIndex]?.person===k&&S.optionActive]}
