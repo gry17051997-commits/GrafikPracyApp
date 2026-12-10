@@ -12,6 +12,27 @@ const distanceMeters=(a,b)=>{if(!a||!b)return Infinity;const R=6371000,p1=a.lati
 const ageText=ts=>{const m=Math.max(0,Math.floor((Date.now()-serverMillis(ts))/60000));if(m<1)return 'przed chwilą';if(m<60)return m+' min temu';return Math.floor(m/60)+' h '+m%60+' min temu';};
 const geocodeAddress=async point=>{const lat=Number(point?.latitude),lon=Number(point?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;try{const res=await fetch('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude='+encodeURIComponent(lat)+'&longitude='+encodeURIComponent(lon)+'&localityLanguage=pl',{headers:{Accept:'application/json'}});if(res.ok){const d=await res.json(),locality=d.city||d.locality||d.principalSubdivision||'',road=d.localityInfo?.informative?.find(x=>/street|road|ulica|droga/i.test(x.description||''))?.name||'';const address=[locality,road].filter(Boolean).join(', ');if(address)return address;}}catch{}try{const res=await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=pl&lat='+encodeURIComponent(lat)+'&lon='+encodeURIComponent(lon),{headers:{Accept:'application/json'}});if(res.ok){const d=await res.json(),a=d?.address||{},locality=a.city||a.town||a.village||a.municipality||a.suburb||a.county||'',road=a.road||a.pedestrian||a.residential||a.highway||'',house=a.house_number||'',ref=a.ref||'';return [locality,ref&&ref!==road?ref:'',road+(house?' '+house:'')].filter(Boolean).join(', ')||d.name||null;}}catch{}return null;};
 const mapUrl=loc=>{const lat=Number(loc?.latitude),lon=Number(loc?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;const d=0.006;return 'https://www.openstreetmap.org/export/embed.html?bbox='+(lon-d)+'%2C'+(lat-d)+'%2C'+(lon+d)+'%2C'+(lat+d)+'&layer=mapnik&marker='+lat+'%2C'+lon;};
+const getCurrentShiftWindow=(now,times={})=>{
+ const parse=value=>{const m=String(value||'').match(/^(\\d{1,2}):(\\d{2})$/);return m?Number(m[1])*60+Number(m[2]):null;};
+ const definitions=[
+  {number:1,start:parse(times.s1||'06:00'),end:parse(times.e1||'16:00')},
+  {number:2,start:parse(times.s2||'16:00'),end:parse(times.e2||'02:00')}
+ ];
+ const candidates=[];
+ for(const offset of [-1,0,1]){
+  const day=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset);
+  for(const shift of definitions){
+   if(shift.start==null||shift.end==null)continue;
+   const start=new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(shift.start/60),shift.start%60,0,0);
+   const endDay=new Date(day);
+   if(shift.end<=shift.start)endDay.setDate(endDay.getDate()+1);
+   const end=new Date(endDay.getFullYear(),endDay.getMonth(),endDay.getDate(),Math.floor(shift.end/60),shift.end%60,0,0);
+   if(now>=start&&now<end)candidates.push({number:shift.number,start:start.getTime(),end:end.getTime()});
+  }
+ }
+ return candidates.sort((a,b)=>a.start-b.start).slice(-1)[0]||null;
+};
+
 const buildLiveMapData=(current,rows,personColors={},warehouseGeo={})=>{
  const valid=(rows||[]).filter(p=>Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude))&&serverMillis(p.updatedAt)>0).sort((a,b)=>serverMillis(a.updatedAt)-serverMillis(b.updatedAt));
  const segments=[];let segment=[],segmentDriverKey=null,previous=null;
@@ -62,7 +83,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
    if(shiftFilter!=='all'&&Number(point.shift_number||point.shiftNumber)!==(shiftFilter==='first'?1:2))return false;
    return true;
  }),[history,driverFilter,periodFilter,dateFilter,shiftFilter]);
- const mapData=useMemo(()=>buildLiveMapData(location,filteredHistory,personColors,warehouseGeo),[location,filteredHistory,personColors,warehouseGeo]);
+ const activeShiftWindow=useMemo(()=>getCurrentShiftWindow(new Date(),times),[refreshTick,times]);\n const currentShiftHistory=useMemo(()=>activeShiftWindow?filteredHistory.filter(point=>{const timestamp=serverMillis(point.updatedAt||point.observed_at);const declared=Number(point.shift_number||point.shiftNumber||0);return timestamp>=activeShiftWindow.start&&timestamp<activeShiftWindow.end&&(!declared||declared===activeShiftWindow.number);}):[],[filteredHistory,activeShiftWindow]);\n const mapData=useMemo(()=>buildLiveMapData(location,currentShiftHistory,personColors,warehouseGeo),[location,currentShiftHistory,personColors,warehouseGeo]);
  const syncNativeMap=()=>{if(!nativeMapLoaded.current||!nativeMapRef.current)return;const payload=JSON.stringify(mapData).replace(/</g,'\\u003c');nativeMapRef.current.injectJavaScript('window.updateMapData('+JSON.stringify(payload)+'); true;');};
  useEffect(()=>{syncNativeMap();},[mapData]);
  const refreshTick=useSecondTicker(10000);const matchedRefreshTick=useSecondTicker(60000);
@@ -106,7 +127,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
     {[['all','Każda zmiana'],['first','I zmiana'],['second','II zmiana']].map(([key,label])=><TouchableOpacity key={key} onPress={()=>setShiftFilter(key)} style={{backgroundColor:shiftFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{label}</Text></TouchableOpacity>)}
    </ScrollView>
    <TextInput value={dateFilter} onChangeText={setDateFilter} placeholder="Data: RRRR-MM-DD" placeholderTextColor="#8290a4" style={{color:'#fff',borderWidth:1,borderColor:'#39465a',borderRadius:9,padding:10,marginTop:8}}/>
-   <Text style={styles.sub}>Niebieska linia oznacza przejazdy, kolor pozostałych tras odpowiada kierowcom. Mapa pokazuje pobrane punkty z ostatnich 7 dni.</Text><Text style={styles.sub}>Niebieska linia oznacza przejazdy, znacznik pokazuje aktualną pozycję. Mapa odświeża się co 10 sekund.</Text><View style={styles.mapWrap}>{location?(Platform.OS==='web'?<iframe title="mapa live z trasą" style={{width:'100%',height:'100%',border:0}} srcDoc={buildLiveMapHtml(location,filteredHistory,false,personColors,warehouseGeo)}/>:<WebView ref={nativeMapRef} key="gps-live-map" originWhitelist={['*']} mixedContentMode="compatibility" source={{html:buildLiveMapHtml(null,[],true,personColors,warehouseGeo),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>{nativeMapLoaded.current=true;nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize(window.innerWidth,window.innerHeight); true;');syncNativeMap();}} onError={()=>{nativeMapLoaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#11151c'}}/>):<Text style={styles.sub}>Mapa pojawi się po odebraniu lokalizacji.</Text>}</View>{location&&<TouchableOpacity style={styles.button} onPress={open3gf}><Text style={styles.buttonText}>↗ OTWÓRZ POJAZD W 3GF</Text></TouchableOpacity>}</View>
+   <Text style={styles.sub}>Mapa pokazuje wyłącznie przejazdy bieżącej zmiany. Każdy kierowca ma osobny kolor. Po rozpoczęciu kolejnej zmiany ślad bieżący zaczyna się od nowa, a poprzednie trasy pozostają w Historii tras.</Text><Text style={styles.sub}>Niebieska linia oznacza przejazdy, znacznik pokazuje aktualną pozycję. Mapa odświeża się co 10 sekund.</Text><View style={styles.mapWrap}>{location?(Platform.OS==='web'?<iframe title="mapa live z trasą" style={{width:'100%',height:'100%',border:0}} srcDoc={buildLiveMapHtml(location,filteredHistory,false,personColors,warehouseGeo)}/>:<WebView ref={nativeMapRef} key="gps-live-map" originWhitelist={['*']} mixedContentMode="compatibility" source={{html:buildLiveMapHtml(null,[],true,personColors,warehouseGeo),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>{nativeMapLoaded.current=true;nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize(window.innerWidth,window.innerHeight); true;');syncNativeMap();}} onError={()=>{nativeMapLoaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#11151c'}}/>):<Text style={styles.sub}>Mapa pojawi się po odebraniu lokalizacji.</Text>}</View>{location&&<TouchableOpacity style={styles.button} onPress={open3gf}><Text style={styles.buttonText}>↗ OTWÓRZ POJAZD W 3GF</Text></TouchableOpacity>}</View>
 
 
 
