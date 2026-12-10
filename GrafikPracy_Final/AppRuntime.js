@@ -212,6 +212,7 @@ export default function App() {
   const [employeeNameDraft,setEmployeeNameDraft] = useState('');
   const [ready,setReady] = useState(false);
   const [tab,setTab] = useState('grafik');
+  const [showScheduleControls,setShowScheduleControls] = useState(false);
   const [appUpdate,setAppUpdate] = useState(null);
   const [updateCheckBusy,setUpdateCheckBusy] = useState(false);
   const [updateCheckMessage,setUpdateCheckMessage] = useState('');
@@ -2703,51 +2704,65 @@ export default function App() {
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
-      <Text style={S.section}>Przedziały godzinowe całego tygodnia</Text>
-      <Text style={S.helpLine}>Zmień godziny obu zmian dla wszystkich 7 dni. Nie wymaga to ponownego generowania grafiku i nie zmienia obsady.</Text>
-      <View style={S.timeBox}>
-        {[
-          {label:'I zmiana',start:'s1',end:'e1'},
-          {label:'II zmiana',start:'s2',end:'e2'}
-        ].map(item=><View key={item.label} style={S.timeRow}>
-          <Text style={S.white}>{item.label}</Text>
-          <TextInput value={weekTimesDraft[item.start]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.start]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="06:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
-          <Text style={S.sep}>→</Text>
-          <TextInput value={weekTimesDraft[item.end]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.end]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="16:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
-        </View>)}
-      </View>
-      <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={changeWeekTimes}>
-        <Text style={S.btnText}>ZAPISZ GODZINY CAŁEGO TYGODNIA</Text>
-      </TouchableOpacity>
-
-      <Text style={S.section}>Godziny pracy w całym tygodniu</Text>
-      <View style={S.row}>
-        {[10,12].map(h=>
-          <TouchableOpacity key={h} style={[S.btn,currentWeekHours===h&&S.active]} onPress={()=>changeHours(h)}>
-            <Text style={S.btnText}>{h} H</Text>
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity style={S.generate} onPress={regenerate}>
-          <Text style={S.btnText}>⚡ GENERUJ</Text>
-        </TouchableOpacity>
-      </View>
-
-      <Text style={S.section}>Magazyn całego tygodnia</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-        {WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,currentWeekWarehouse===w&&S.active]} onPress={()=>changeWeekWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}
-      </ScrollView>
-
-      <View style={S.row}>
-        <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
-      </View>
       <TouchableOpacity
-        style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]}
-        onPress={()=>setExportModal(true)}
+        style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
+        onPress={()=>setShowScheduleControls(value=>!value)}
+        accessibilityRole="button"
+        accessibilityState={{expanded:showScheduleControls}}
       >
-        <Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text>
+        <Text style={S.btnText}>{showScheduleControls?'▲ UKRYJ OPCJE GRAFIKU':'⚙️ POKAŻ OPCJE GRAFIKU'}</Text>
       </TouchableOpacity>
+      {showScheduleControls ? (
+        <View>
+        <Text style={S.section}>Przedziały godzinowe całego tygodnia</Text>
+        <Text style={S.helpLine}>Zmień godziny obu zmian dla wszystkich 7 dni. Nie wymaga to ponownego generowania grafiku i nie zmienia obsady.</Text>
+        <View style={S.timeBox}>
+          {[
+            {label:'I zmiana',start:'s1',end:'e1'},
+            {label:'II zmiana',start:'s2',end:'e2'}
+          ].map(item=><View key={item.label} style={S.timeRow}>
+            <Text style={S.white}>{item.label}</Text>
+            <TextInput value={weekTimesDraft[item.start]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.start]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="06:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+            <Text style={S.sep}>→</Text>
+            <TextInput value={weekTimesDraft[item.end]} onChangeText={value=>setWeekTimesDraft(prev=>({...prev,[item.end]:value.replace(/[^0-9:]/g,'').slice(0,5)}))} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="16:00" placeholderTextColor="#777" style={[S.input,{flex:1}]}/>
+          </View>)}
+        </View>
+        <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={changeWeekTimes}>
+          <Text style={S.btnText}>ZAPISZ GODZINY CAŁEGO TYGODNIA</Text>
+        </TouchableOpacity>
+  
+        <Text style={S.section}>Godziny pracy w całym tygodniu</Text>
+        <View style={S.row}>
+          {[10,12].map(h=>
+            <TouchableOpacity key={h} style={[S.btn,currentWeekHours===h&&S.active]} onPress={()=>changeHours(h)}>
+              <Text style={S.btnText}>{h} H</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={S.generate} onPress={regenerate}>
+            <Text style={S.btnText}>⚡ GENERUJ</Text>
+          </TouchableOpacity>
+        </View>
+  
+        <Text style={S.section}>Magazyn całego tygodnia</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
+          {WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,currentWeekWarehouse===w&&S.active]} onPress={()=>changeWeekWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}
+        </ScrollView>
+  
+        <View style={S.row}>
+          <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
+          <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
+          <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
+        </View>
+        <TouchableOpacity
+          style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]}
+          onPress={()=>setExportModal(true)}
+        >
+          <Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text>
+        </TouchableOpacity>
+  
+  
+        </View>
+      ) : null}
 
       <View style={S.weekSummary}>
         <View style={S.weekSummaryItem}><Text style={S.weekSummaryValue}>{occupiedShifts}/14</Text><Text style={S.weekSummaryLabel}>obsadzone</Text></View>
