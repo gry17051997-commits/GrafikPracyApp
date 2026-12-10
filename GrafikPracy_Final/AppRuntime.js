@@ -1010,8 +1010,8 @@ export default function App() {
 
   useEffect(() => {
     const key=cloudUser?.personKey;
-    if(key && PERSON_KEYS.includes(key)) setMyPerson(key);
-  },[cloudUser?.personKey]);
+    if(key && PERSON_KEYS.includes(key) && !customPeople[key]?.archived) setMyPerson(key);
+  },[cloudUser?.personKey,customPeople]);
 
   useEffect(() => {
     if (!ready || !scheduleHydratedRef.current) return;
@@ -2484,7 +2484,7 @@ export default function App() {
         ...restoredConditions
       ]);
       setProposals(Array.isArray(data.proposals) ? data.proposals : []);
-      setMyPerson(PERSON_KEYS.includes(data.myPerson) ? data.myPerson : 'P');
+      setMyPerson(PERSON_KEYS.includes(data.myPerson) && !data.customPeople?.[data.myPerson]?.archived ? data.myPerson : 'P');
       setVehicleRegistration(data.vehicleRegistration || '');
       setReportGroupLink(data.reportGroupLink || '');
       setReportsEnabled(data.reportsEnabled !== false);
