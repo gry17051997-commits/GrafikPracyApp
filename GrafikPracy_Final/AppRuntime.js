@@ -57,7 +57,7 @@ const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
 const VIEW_PREFS_KEY = 'grafik-pracy-view-preferences-v1';
-const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna'},{id:'dark',label:'Ciemna'},{id:'colorful',label:'Kolorowa'},{id:'compact',label:'Kompaktowa'}],list:[{id:'simple',label:'Prosta'},{id:'colorful',label:'Kolorowa'},{id:'compact',label:'Kompaktowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Nowoczesna'},{id:'compact',label:'Kompaktowa'}]};
+const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna'},{id:'dark',label:'Nocny kontrast'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Kolorowe akcenty'},{id:'compact',label:'Kompaktowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'}]};
 
 const DEFAULT_PEOPLE = {
   P: {name: 'Paweł Błoński', color: '#4f8cff'},
@@ -2647,42 +2647,79 @@ export default function App() {
     } catch(e){console.log(e);Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
   };
 
-  const listExport = (forExport=false, personFilter='all') => (
-    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard,!forExport&&viewTemplates.list==='colorful'&&{borderColor:'#467ff1'},!forExport&&viewTemplates.list==='compact'&&{paddingHorizontal:4}]}>
-      <Text style={S.tableTitle}>GRAFIK — {personFilter==='all'?'WSZYSCY':PEOPLE[personFilter]?.name}</Text>
-      <Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
-      {currentWeek.map((d,i)=>{
-        const date=addDays(weekStart,i);
-        const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
-        return <View key={d.dayIndex} style={[S.listExportRow,!forExport&&viewTemplates.list==='colorful'&&{backgroundColor:'rgba(63,120,237,0.12)',paddingHorizontal:10},!forExport&&viewTemplates.list==='compact'&&{paddingVertical:4}]}><Text style={S.listExportDay}>{DAYS[i]} · {shortDate(date)}</Text>{items.length?items.map(s=><Text key={s.id} style={S.listExportItem}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}</View>;
-      })}
-    </View>
-  );
+  const listExport = (forExport=false, personFilter='all') => {
+    const theme=viewTemplates.list;
+    return (
+      <View ref={forExport ? exportRef : undefined} collapsable={false} style={[
+        S.tableCard,forExport&&S.exportCard,
+        theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#f97316',borderWidth:2,borderRadius:10,padding:12},
+        theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,paddingHorizontal:7}
+      ]}>
+        <Text style={[S.tableTitle,theme==='colorful'&&{color:'#9a3412',fontSize:22,letterSpacing:1.1},theme==='compact'&&{fontSize:14}]}>GRAFIK — {personFilter==='all'?'WSZYSCY':PEOPLE[personFilter]?.name}</Text>
+        <Text style={[S.tableSubtitle,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
+        {currentWeek.map((d,i)=>{
+          const date=addDays(weekStart,i);
+          const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
+          return <View key={d.dayIndex} style={[
+            S.listExportRow,
+            theme==='colorful'&&{backgroundColor:'#ffedd5',paddingHorizontal:12,paddingVertical:11,borderLeftWidth:5,borderLeftColor:'#ea580c',borderBottomWidth:0,borderRadius:8,marginTop:6},
+            theme==='compact'&&{paddingVertical:4,paddingHorizontal:5,borderBottomColor:'#475569'}
+          ]}>
+            <Text style={[S.listExportDay,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:11}]}>{DAYS[i]} · {shortDate(date)}</Text>
+            {items.length?items.map(s=><Text key={s.id} style={[S.listExportItem,theme==='colorful'&&{color:personColor(s.person),fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10,marginTop:1}]}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}
+          </View>;
+        })}
+      </View>
+    );
+  };
 
-  const compactTable = (forExport=false, personFilter='all') => (
-    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard,!forExport&&viewTemplates.table==='colorful'&&{borderColor:'#467ff1'},!forExport&&viewTemplates.table==='compact'&&{borderRadius:8}]}>
-      <View style={S.tableTitleRow}>
-        <View style={{flex:1}}><Text style={S.tableTitle}>GRAFIK PRACY</Text><Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text></View>
-        {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
+  const compactTable = (forExport=false, personFilter='all') => {
+    const theme=viewTemplates.table;
+    return (
+      <View ref={forExport ? exportRef : undefined} collapsable={false} style={[
+        S.tableCard,forExport&&S.exportCard,
+        theme==='dark'&&{backgroundColor:'#071521',borderColor:'#0e7490',borderWidth:2,borderRadius:7},
+        theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:5},
+        theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:7}
+      ]}>
+        <View style={[S.tableTitleRow,
+          theme==='dark'&&{backgroundColor:'#0b2635',borderBottomColor:'#155e75',padding:16},
+          theme==='colorful'&&{backgroundColor:'#ffedd5',borderBottomColor:'#fdba74',padding:16},
+          theme==='compact'&&{padding:7}]}>
+          <View style={{flex:1}}>
+            <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0}]}>GRAFIK PRACY</Text>
+            <Text style={[S.tableSubtitle,theme==='dark'&&{color:'#a5c5d3'},theme==='colorful'&&{color:'#9a3412'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
+          </View>
+          {!forExport && <Text style={[S.tableWarehouse,theme==='dark'&&{color:'#67e8f9'},theme==='colorful'&&{color:'#c2410c',fontSize:13},theme==='compact'&&{fontSize:10}]}>{currentWeekWarehouse}</Text>}
+        </View>
+        <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'}]}>
+          <Text style={[S.tableCell,S.tableDayCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>Dzień</Text>
+          <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>I ZMIANA</Text>
+          <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>II ZMIANA</Text>
+        </View>
+        {currentWeek.map((d,i) => {
+          const date = addDays(weekStart,i);
+          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'}]}>
+            <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4}]}>{DAYS[i]} {shortDate(date)}</Text>
+            {[0,1].map(si => {
+              const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
+              return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[
+                S.tableCell,S.tableShiftCell,S.tableShift,
+                sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{},
+                theme==='dark'&&{borderLeftColor:'#164e63',minHeight:76},
+                theme==='colorful'&&{borderLeftColor:'#fff',borderLeftWidth:3,minHeight:78},
+                theme==='compact'&&{minHeight:49,padding:4,borderLeftColor:'#475569'}
+              ]}>
+                <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10}]}>{p ? p.name : 'WOLNA'}</Text>
+                <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
+                <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
+              </TouchableOpacity>;
+            })}
+          </View>;
+        })}
       </View>
-      <View style={[S.tableHeader,!forExport&&viewTemplates.table==='colorful'&&{backgroundColor:'#315fb8'},!forExport&&viewTemplates.table==='dark'&&{backgroundColor:'#111827'}]}>
-        <Text style={[S.tableCell,S.tableDayCell,S.tableHead]}>Dzień</Text>
-        <Text style={[S.tableCell,S.tableShiftCell,S.tableHead]}>I</Text>
-        <Text style={[S.tableCell,S.tableShiftCell,S.tableHead]}>II</Text>
-      </View>
-      {currentWeek.map((d,i) => {
-        const date = addDays(weekStart,i);
-        return <View key={d.dayIndex} style={S.tableRow}>
-          <Text style={[S.tableCell,S.tableDayCell,S.tableDay]}>{DAYS[i]} {shortDate(date)}</Text>
-          {[0,1].map(si => { const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null; return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[S.tableCell,S.tableShiftCell,S.tableShift,sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{}]}>
-            <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))}]}>{p ? p.name : 'WOLNA'}</Text>
-            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
-            <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.78}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
-          </TouchableOpacity>; })}
-        </View>;
-      })}
-    </View>
-  );
+    );
+  };
 
   const savePin = () => {
     if (pinEnabled && pinEntry.length !== 4) {
@@ -2717,22 +2754,31 @@ export default function App() {
     <View style={{marginTop:8}}>
       {currentWeek.map((d,di)=>{
         const date=addDays(weekStart,di);
-        return <View key={d.dayIndex} style={[S.day,isTodayDay(di)&&S.dayToday]}>
+        const theme=viewTemplates.list;
+        return <View key={d.dayIndex} style={[
+          S.day,isTodayDay(di)&&S.dayToday,
+          theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:9,padding:15},
+          theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7}
+        ]}>
           <View style={S.between}>
             <View>
-              <View style={S.dayTitleRow}><Text style={S.dayTitle}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-              <Text style={S.muted}>{shortDate(date)} · {d.warehouse||currentWeekWarehouse}</Text>
+              <View style={S.dayTitleRow}><Text style={[S.dayTitle,theme==='colorful'&&{color:'#9a3412',fontSize:23,letterSpacing:0.5},theme==='compact'&&{fontSize:16}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+              <Text style={[S.muted,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:10}]}>{shortDate(date)} · {d.warehouse||currentWeekWarehouse}</Text>
             </View>
-            <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person).length}/2</Text>
+            <Text style={[S.dayBadge,theme==='colorful'&&{backgroundColor:'#7c3aed',color:'#fff'},theme==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
           </View>
           {d.shifts.map((s,si)=>{
             const person=s.person?PEOPLE[s.person]:null;
-            return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[S.shift,{marginTop:8},s.locked&&S.locked]}>
+            return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[
+              S.shift,{marginTop:8},s.locked&&S.locked,
+              theme==='colorful'&&{backgroundColor:'#fff',borderColor:person?personColor(s.person):'#fdba74',borderLeftWidth:6,borderRadius:7,padding:14},
+              theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5}
+            ]}>
               <View style={S.between}>
                 <View style={{flex:1}}>
-                  <Text style={S.shiftTitle}>Zmiana {s.shift} · {shiftTime(currentWeekTimes,s.shift,s)}</Text>
-                  <Text style={[S.personText,person&&{color:personColor(s.person)}]}>{person?person.name:'WOLNA ZMIANA'}</Text>
-                  <Text style={S.personSub}>{s.warehouse||d.warehouse||currentWeekWarehouse}</Text>
+                  <Text style={[S.shiftTitle,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:13}]}>ZMIANA {s.shift}  ·  {shiftTime(currentWeekTimes,s.shift,s)}</Text>
+                  <Text style={[S.personText,person&&{color:personColor(s.person)},theme==='colorful'&&{textAlign:'left',fontSize:17,marginTop:5},theme==='compact'&&{fontSize:13,textAlign:'left'}]}>{person?person.name:'WOLNA ZMIANA'}</Text>
+                  <Text style={[S.personSub,theme==='colorful'&&{color:'#9a3412',textAlign:'left'},theme==='compact'&&{fontSize:9,textAlign:'left'}]}>{s.warehouse||d.warehouse||currentWeekWarehouse}</Text>
                 </View>
                 <Text style={S.lockText}>{s.locked?'🔒':'›'}</Text>
               </View>
@@ -2823,33 +2869,45 @@ export default function App() {
       {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
         const dateObj = addDays(weekStart,di);
         return (
-          <View style={[S.day,isTodayDay(di)&&S.dayToday,viewTemplates.cards==='modern'&&{borderColor:'#467ff1',borderRadius:22},viewTemplates.cards==='compact'&&{padding:9,marginBottom:7,borderRadius:10}]} key={d.dayIndex}>
+          <View style={[
+            S.day,isTodayDay(di)&&S.dayToday,
+            viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
+            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8}
+          ]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
-                <View style={S.dayTitleRow}><Text style={S.dayTitle}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-                <Text style={S.muted}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
               </View>
-              <Text style={S.dayBadge}>{d.shifts.filter(s=>s.person).length}/2</Text>
+              <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
             </View>
 
             {d.shifts.map((s,si) => {
               const p = s.person ? PEOPLE[s.person] : null;
               return (
-                <View key={s.id} style={[S.shift,s.locked&&S.locked]}>
+                <View key={s.id} style={[
+                  S.shift,s.locked&&S.locked,
+                  viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
+                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5}
+                ]}>
                   <View style={S.between}>
                     <View>
-                      <Text style={S.shiftTitle}>Zmiana {s.shift}</Text>
-                      <Text style={S.time}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
+                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
+                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
                     </View>
                     <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
                   </View>
 
                   <TouchableOpacity
-                    style={[S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4}]}
+                    style={[
+                      S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4},
+                      viewTemplates.cards==='modern'&&{borderRadius:5,marginTop:7,padding:15},
+                      viewTemplates.cards==='compact'&&{borderRadius:5,marginTop:5,padding:7}
+                    ]}
                     onPress={()=>!readOnly && openShiftEditor(di,si)}
                   >
-                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
-                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.82}]}>{s.warehouse || warehouse}</Text>
+                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))},viewTemplates.cards==='modern'&&{fontSize:18,letterSpacing:0.3},viewTemplates.cards==='compact'&&{fontSize:12}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
+                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.9},viewTemplates.cards==='compact'&&{fontSize:9}]}>{s.warehouse || warehouse}</Text>
                   </TouchableOpacity>
 
                   <View style={S.actions}>
@@ -3779,10 +3837,41 @@ const settings = (
         <View style={S.row}>{['table','list','cards'].map(mode=><TouchableOpacity key={mode} style={[S.btn,{flex:1},templateMode===mode&&S.active]} onPress={()=>setTemplateMode(mode)}><Text style={S.btnText}>{mode==='table'?'Tabela':mode==='list'?'Lista':'Karty'}</Text></TouchableOpacity>)}</View>
         <Text style={S.section}>Dostępne szablony</Text>
         <View style={S.row}>{VIEW_TEMPLATE_OPTIONS[templateMode].map(option=><TouchableOpacity key={option.id} style={[S.chip,templateDraft[templateMode]===option.id&&S.active]} onPress={()=>setTemplateDraft(prev=>({...prev,[templateMode]:option.id}))}><Text style={S.btnText}>{option.label}</Text></TouchableOpacity>)}</View>
-        <Text style={S.section}>Podgląd</Text>
-        <View style={{backgroundColor:'#f8fafc',borderRadius:13,padding:14,borderWidth:2,borderColor:['colorful','modern'].includes(templateDraft[templateMode])?'#467ff1':'#cbd5e1'}}>
-          <Text style={{color:'#172033',fontSize:15,fontWeight:'900',marginBottom:8}}>{templateMode==='table'?'PONIEDZIAŁEK 07.12':templateMode==='list'?'PONIEDZIAŁEK · 07.12':'PONIEDZIAŁEK'}</Text>
-          <View style={{flexDirection:'row',gap:7}}><View style={{flex:1,backgroundColor:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#315fb8':'#e2e8f0',padding:10,borderRadius:templateDraft[templateMode]==='compact'?5:10}}><Text style={{color:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#fff':'#172033',fontWeight:'900'}}>I ZMIANA</Text><Text style={{color:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#fff':'#334155',marginTop:5}}>Paweł Błoński</Text></View><View style={{flex:1,backgroundColor:'#e2e8f0',padding:10,borderRadius:templateDraft[templateMode]==='compact'?5:10}}><Text style={{color:'#172033',fontWeight:'900'}}>II ZMIANA</Text><Text style={{color:'#334155',marginTop:5}}>Mateusz Liber</Text></View></View>
+        <Text style={S.section}>Podgląd wybranego stylu</Text>
+        <View style={[
+          {borderRadius:templateDraft[templateMode]==='compact'?5:templateDraft[templateMode]==='colorful'?7:14,padding:templateDraft[templateMode]==='compact'?7:15,borderWidth:2},
+          templateDraft[templateMode]==='dark'&&{backgroundColor:'#071521',borderColor:'#0e7490'},
+          templateDraft[templateMode]==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#f97316'},
+          templateDraft[templateMode]==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6'},
+          templateDraft[templateMode]==='compact'&&{backgroundColor:'#111827',borderColor:'#475569'},
+          ['classic','simple','calendar'].includes(templateDraft[templateMode])&&{backgroundColor:'#e2e8f0',borderColor:'#94a3b8'}
+        ]}>
+          <Text style={[
+            {fontSize:templateDraft[templateMode]==='compact'?12:templateDraft[templateMode]==='colorful'?20:16,fontWeight:'900',marginBottom:9},
+            ['dark','compact'].includes(templateDraft[templateMode])?{color:'#e2e8f0'}:{color:templateDraft[templateMode]==='colorful'?'#9a3412':'#172033'},
+            templateDraft[templateMode]==='modern'&&{color:'#312e81',letterSpacing:1}
+          ]}>{templateMode==='table'?'GRAFIK PRACY  /  PONIEDZIAŁEK':templateMode==='list'?'PONIEDZIAŁEK  ·  07.12':'PONIEDZIAŁEK  /  07.12'}</Text>
+          {templateMode==='list' ? <View style={[
+            {padding:templateDraft[templateMode]==='compact'?5:11,borderRadius:7},
+            templateDraft[templateMode]==='colorful'&&{backgroundColor:'#ffedd5',borderLeftWidth:5,borderLeftColor:'#ea580c'},
+            templateDraft[templateMode]==='compact'&&{backgroundColor:'#1f2937'},
+            templateDraft[templateMode]==='simple'&&{backgroundColor:'#cbd5e1'}
+          ]}>
+            <Text style={{color:templateDraft[templateMode]==='compact'?'#fff':'#172033',fontWeight:'900'}}>06:00–16:00  ·  I ZMIANA</Text>
+            <Text style={{color:templateDraft[templateMode]==='colorful'?'#c2410c':templateDraft[templateMode]==='compact'?'#e2e8f0':'#334155',fontSize:templateDraft[templateMode]==='compact'?11:15,fontWeight:'800',marginTop:4}}>Paweł Błoński</Text>
+            <Text style={{color:templateDraft[templateMode]==='compact'?'#94a3b8':'#64748b',fontSize:10,marginTop:3}}>PNT B  ·  10 godzin</Text>
+          </View> : <View style={{flexDirection:'row',gap:7}}>
+            <View style={{flex:1,backgroundColor:templateDraft[templateMode]==='dark'?'#0e7490':templateDraft[templateMode]==='colorful'?'#f97316':templateDraft[templateMode]==='modern'?'#312e81':'#4f8cff',padding:templateDraft[templateMode]==='compact'?6:12,borderRadius:templateDraft[templateMode]==='compact'?4:templateDraft[templateMode]==='colorful'?5:12}}>
+              <Text style={{color:'#fff',fontWeight:'900',fontSize:templateDraft[templateMode]==='compact'?10:13}}>I ZMIANA</Text>
+              <Text style={{color:'#fff',fontWeight:'900',fontSize:templateDraft[templateMode]==='compact'?10:15,marginTop:5}}>Paweł Błoński</Text>
+              <Text style={{color:'#fff',fontSize:9,marginTop:3}}>06:00–16:00</Text>
+            </View>
+            <View style={{flex:1,backgroundColor:templateDraft[templateMode]==='dark'?'#155e75':templateDraft[templateMode]==='colorful'?'#7c3aed':templateDraft[templateMode]==='modern'?'#8b5cf6':'#94a3b8',padding:templateDraft[templateMode]==='compact'?6:12,borderRadius:templateDraft[templateMode]==='compact'?4:templateDraft[templateMode]==='colorful'?5:12}}>
+              <Text style={{color:'#fff',fontWeight:'900',fontSize:templateDraft[templateMode]==='compact'?10:13}}>II ZMIANA</Text>
+              <Text style={{color:'#fff',fontWeight:'900',fontSize:templateDraft[templateMode]==='compact'?10:15,marginTop:5}}>Mateusz Liber</Text>
+              <Text style={{color:'#fff',fontSize:9,marginTop:3}}>16:00–02:00</Text>
+            </View>
+          </View>}
         </View>
         <View style={S.row}><TouchableOpacity style={[S.generate,{flex:1}]} onPress={()=>{setViewTemplates({...templateDraft});setTemplateDialog(false);}}><Text style={S.btnText}>ZASTOSUJ SZABLONY</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{flex:1}]} onPress={()=>setTemplateDialog(false)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View>
       </View></View>
