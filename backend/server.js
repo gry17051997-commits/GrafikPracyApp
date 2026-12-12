@@ -144,6 +144,69 @@ app.post('/api/auth/logout',auth,async(req,res)=>{
   res.json({ok:true});
 });
 app.get('/api/me',auth,(req,res)=>res.json({user:publicUser(req.user)}));
+ 
+// 3gf-only administrator PIN. Kept in the shared API database, but isolated
+// from Grafik Pracy settings and authentication.
+app.get('/api/security/pin',auth,async(_req,res)=>{
+  try{
+    const r=await q('SELECT pin_hash IS NOT NULL AS configured FROM threegf_admin_pin_security WHERE singleton=TRUE');
+    res.json({configured:!!r.rows[0]?.configured});
+  }catch(error){
+    console.error('3gf PIN status failed',error);
+    res.status(500).json({error:'PIN_STATUS_FAILED'});
+  }
+});
+app.post('/api/security/pin/setup',auth,admin,async(req,res)=>{
+  const pin=String(req.body?.pin||'');
+  if(!/^\d{4}$/.test(pin))return res.status(400).json({error:'PIN_MUST_BE_4_DIGITS'});
+  try{
+    await q(
+      'INSERT INTO threegf_admin_pin_security(singleton,pin_hash,failed_attempts,locked_until,updated_by,updated_at) VALUES(TRUE,$1,0,NULL,$2,NOW()) ON CONFLICT(singleton) DO UPDATE SET pin_hash=EXCLUDED.pin_hash,failed_attempts=0,locked_until=NULL,updated_by=EXCLUDED.updated_by,updated_at=NOW()',
+      [hashPassword(pin),req.user.id]
+    );
+    res.json({ok:true,configured:true});
+  }catch(error){
+    console.error('3gf PIN setup failed',error);
+    res.status(500).json({error:'PIN_SETUP_FAILED'});
+  }
+});
+app.post('/api/security/pin/verify',auth,async(req,res)=>{
+  const pin=String(req.body?.pin||'');
+  if(!/^\d{4}$/.test(pin))return res.status(400).json({error:'PIN_MUST_BE_4_DIGITS'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const selected=await client.query('SELECT pin_hash,failed_attempts,locked_until FROM threegf_admin_pin_security WHERE singleton=TRUE FOR UPDATE');
+    const row=selected.rows[0];
+    if(!row){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'PIN_NOT_CONFIGURED'});
+    }
+    if(row.locked_until&&new Date(row.locked_until).getTime()>Date.now()){
+      const retryAfter=Math.max(1,Math.ceil((new Date(row.locked_until).getTime()-Date.now())/1000));
+      await client.query('COMMIT');
+      return res.status(429).json({error:'PIN_TEMPORARILY_LOCKED',retryAfter});
+    }
+    if(!verifyPassword(pin,row.pin_hash)){
+      const attempts=Number(row.failed_attempts||0)+1;
+      const locked=attempts>=5;
+      await client.query(
+        "UPDATE threegf_admin_pin_security SET failed_attempts=$1,locked_until=CASE WHEN $2 THEN NOW()+INTERVAL '5 minutes' ELSE NULL END,updated_at=NOW() WHERE singleton=TRUE",
+        [locked?0:attempts,locked]
+      );
+      await client.query('COMMIT');
+      return res.status(locked?429:401).json({error:locked?'PIN_TEMPORARILY_LOCKED':'PIN_INVALID',retryAfter:locked?300:undefined});
+    }
+    await client.query('UPDATE threegf_admin_pin_security SET failed_attempts=0,locked_until=NULL,updated_at=NOW() WHERE singleton=TRUE');
+    await client.query('COMMIT');
+    res.json({ok:true});
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    console.error('3gf PIN verification failed',error);
+    res.status(500).json({error:'PIN_VERIFY_FAILED'});
+  }finally{client.release();}
+});
+
 
 app.get('/api/users',auth,admin,async(_req,res)=>{
   const r=await q('SELECT * FROM users ORDER BY lower(display_name),lower(email)');
@@ -315,7 +378,7 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
   const vehicleId=String(req.params.vehicleId||'');
   const pointId=String(req.params.pointId||'');
   const latitude=Number(req.body?.latitude),longitude=Number(req.body?.longitude);
-  if(!/^\\d+$/.test(pointId)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude<-90||latitude>90||longitude<-180||longitude>180)return res.status(400).json({error:'INVALID_GPS_POINT'});
+  if(!/^\d+$/.test(pointId)||!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude<-90||latitude>90||longitude<-180||longitude>180)return res.status(400).json({error:'INVALID_GPS_POINT'});
   const accuracy=req.body?.accuracy==null||req.body.accuracy===''?null:Number(req.body.accuracy);
   const speedKmh=req.body?.speedKmh==null||req.body.speedKmh===''?null:Number(req.body.speedKmh);
   if((accuracy!=null&&(!Number.isFinite(accuracy)||accuracy<0||accuracy>10000))||(speedKmh!=null&&(!Number.isFinite(speedKmh)||speedKmh<0||speedKmh>300)))return res.status(400).json({error:'INVALID_GPS_POINT'});
