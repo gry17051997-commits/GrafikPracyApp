@@ -2767,7 +2767,9 @@ export default function App() {
         return <View key={d.dayIndex} style={[
           S.day,isTodayDay(di)&&S.dayToday,
           theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:9,padding:15},
-          theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7}
+          theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7},
+          theme==='timeline'&&{backgroundColor:'#101827',borderColor:'#334155',borderLeftWidth:5,borderLeftColor:'#38bdf8',borderRadius:4,padding:13,marginBottom:12},
+          theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14}
         ]}>
           <View style={S.between}>
             <View>
@@ -2781,7 +2783,9 @@ export default function App() {
             return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[
               S.shift,{marginTop:8},s.locked&&S.locked,
               theme==='colorful'&&{backgroundColor:'#fff',borderColor:person?personColor(s.person):'#fdba74',borderLeftWidth:6,borderRadius:7,padding:14},
-              theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5}
+              theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5},
+              theme==='timeline'&&{backgroundColor:'#1e293b',borderColor:'#475569',borderLeftWidth:3,borderLeftColor:person?personColor(s.person):'#64748b',borderRadius:3,padding:12,marginTop:10},
+              theme==='magazine'&&{backgroundColor:'#f5efe2',borderColor:'#d6c6a5',borderRadius:2,padding:16,marginTop:12}
             ]}>
               <View style={S.between}>
                 <View style={{flex:1}}>
@@ -2881,11 +2885,13 @@ export default function App() {
           <View style={[
             S.day,isTodayDay(di)&&S.dayToday,
             viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
-            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8}
+            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
+            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
+            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12}
           ]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
-                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
                 <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
               </View>
               <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
@@ -2897,7 +2903,9 @@ export default function App() {
                 <View key={s.id} style={[
                   S.shift,s.locked&&S.locked,
                   viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
-                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5}
+                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
+                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
+                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10}
                 ]}>
                   <View style={S.between}>
                     <View>
@@ -3853,6 +3861,13 @@ const settings = (
           templateDraft[templateMode]==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#f97316'},
           templateDraft[templateMode]==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6'},
           templateDraft[templateMode]==='compact'&&{backgroundColor:'#111827',borderColor:'#475569'},
+          templateDraft[templateMode]==='swiss'&&{backgroundColor:'#f8fafc',borderColor:'#111827',borderRadius:0,borderWidth:3},
+          templateDraft[templateMode]==='matrix'&&{backgroundColor:'#020617',borderColor:'#22c55e',borderRadius:2},
+          templateDraft[templateMode]==='planner'&&{backgroundColor:'#fefce8',borderColor:'#ca8a04',borderRadius:3},
+          templateDraft[templateMode]==='timeline'&&{backgroundColor:'#101827',borderColor:'#38bdf8',borderLeftWidth:6,borderRadius:4},
+          templateDraft[templateMode]==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderRadius:2},
+          templateDraft[templateMode]==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderRadius:18},
+          templateDraft[templateMode]==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderStyle:'dashed',borderRadius:4},
           ['classic','simple','calendar'].includes(templateDraft[templateMode])&&{backgroundColor:'#e2e8f0',borderColor:'#94a3b8'}
         ]}>
           <Text style={[
