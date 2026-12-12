@@ -2690,7 +2690,7 @@ export default function App() {
             <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0}]}>GRAFIK PRACY</Text>
             <Text style={[S.tableSubtitle,theme==='dark'&&{color:'#a5c5d3'},theme==='colorful'&&{color:'#9a3412'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
           </View>
-          {!forExport && <Text style={[S.tableWarehouse,theme==='dark'&&{color:'#67e8f9'},theme==='colorful'&&{color:'#c2410c',fontSize:13},theme==='compact'&&{fontSize:10}]}>{currentWeekWarehouse}</Text>}
+          {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
         </View>
         <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'}]}>
           <Text style={[S.tableCell,S.tableDayCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>Dzień</Text>
