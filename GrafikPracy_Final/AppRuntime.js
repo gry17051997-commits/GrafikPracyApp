@@ -56,6 +56,8 @@ const EXPORT_DIRECTORY_KEY = 'grafik-pracy-export-directory-v1';
 const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
+const VIEW_PREFS_KEY = 'grafik-pracy-view-preferences-v1';
+const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna'},{id:'dark',label:'Ciemna'},{id:'colorful',label:'Kolorowa'},{id:'compact',label:'Kompaktowa'}],list:[{id:'simple',label:'Prosta'},{id:'colorful',label:'Kolorowa'},{id:'compact',label:'Kompaktowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Nowoczesna'},{id:'compact',label:'Kompaktowa'}]};
 
 const DEFAULT_PEOPLE = {
   P: {name: 'Paweł Błoński', color: '#4f8cff'},
@@ -306,7 +308,12 @@ export default function App() {
   const [personColors,setPersonColors] = useState({P:DEFAULT_PEOPLE.P.color,M:DEFAULT_PEOPLE.M.color,L:DEFAULT_PEOPLE.L.color});
   const [colorPerson,setColorPerson] = useState(null);
   const [summaryPerson,setSummaryPerson] = useState('all');
-  const [viewMode,setViewMode] = useState('cards');
+  const [viewMode,setViewMode] = useState('table');
+  const [viewTemplates,setViewTemplates] = useState({table:'classic',list:'simple',cards:'calendar'});
+  const [viewPrefsLoaded,setViewPrefsLoaded] = useState(false);
+  const [templateDialog,setTemplateDialog] = useState(false);
+  const [templateMode,setTemplateMode] = useState('table');
+  const [templateDraft,setTemplateDraft] = useState({table:'classic',list:'simple',cards:'calendar'});
   const [exportModal,setExportModal] = useState(false);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
@@ -318,6 +325,7 @@ export default function App() {
   const [weeklySummaryTimeDraft,setWeeklySummaryTimeDraft] = useState('20:00');
   const weeklySummaryAutoShareStartedRef = useRef(false);
   const exportRef = useRef(null);
+  const scheduleGraphicRef = useRef(null);
   const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
   const cloudUpdatedAtRef = useRef(null);
@@ -536,6 +544,13 @@ export default function App() {
   const isTodayDay = di => iso(addDays(weekStart,di)) === iso(new Date());
   const occupiedShifts = currentWeek.reduce((sum,d)=>sum + (d.shifts || []).filter(s=>s.person).length,0);
   const freeShifts = Math.max(0,14 - occupiedShifts);
+  const getWeeklySummaryLines = () => {
+    const counts = {};
+    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => { if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1; }));
+    const pluralizeShifts = count => { const lastTwo=count%100,last=count%10; if(count===1)return 'zmiana'; if(last>=2&&last<=4&&!(lastTwo>=12&&lastTwo<=14))return 'zmiany'; return 'zmian'; };
+    return Object.keys(PEOPLE).filter(key=>(counts[key]||0)>0).map(key=>({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
+  };
+  const openTemplateDialog = () => { setTemplateDraft({...viewTemplates}); setTemplateMode(viewMode); setTemplateDialog(true); };
 
   useEffect(() => {
     (async() => {
@@ -589,6 +604,18 @@ export default function App() {
     })();
   },[]);
 
+
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    AsyncStorage.getItem(VIEW_PREFS_KEY).then(raw => {
+      if (!active) return;
+      if (raw) try { const saved=JSON.parse(raw); if(['table','list','cards'].includes(saved.viewMode))setViewMode(saved.viewMode); if(saved.templates&&typeof saved.templates==='object')setViewTemplates({table:VIEW_TEMPLATE_OPTIONS.table.some(x=>x.id===saved.templates.table)?saved.templates.table:'classic',list:VIEW_TEMPLATE_OPTIONS.list.some(x=>x.id===saved.templates.list)?saved.templates.list:'simple',cards:VIEW_TEMPLATE_OPTIONS.cards.some(x=>x.id===saved.templates.cards)?saved.templates.cards:'calendar'}); } catch(error) { console.warn('Nie udało się odczytać ustawień widoku grafiku:',error); }
+      setViewPrefsLoaded(true);
+    }).catch(error=>{console.warn('Nie udało się odczytać ustawień widoku grafiku:',error);setViewPrefsLoaded(true);});
+    return()=>{active=false;};
+  },[ready]);
+  useEffect(()=>{if(viewPrefsLoaded)AsyncStorage.setItem(VIEW_PREFS_KEY,JSON.stringify({viewMode,templates:viewTemplates})).catch(error=>console.warn('Nie udało się zapisać ustawień widoku grafiku:',error));},[viewPrefsLoaded,viewMode,viewTemplates]);
 
   useEffect(() => {
     if (!ready) return;
@@ -2557,6 +2584,15 @@ export default function App() {
     }
   };
 
+  const saveScheduleJpg = async () => {
+    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`); }
+    catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać grafiku JPG.');}
+  };
+  const saveWeeklySummaryJpg = async () => {
+    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`); }
+    catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać podsumowania tygodnia JPG.');}
+  };
+
   const exportJpg = async (saveToDevice=false) => {
     try {
       if (!exportRef.current) return;
@@ -2603,24 +2639,24 @@ export default function App() {
   };
 
   const listExport = (forExport=false, personFilter='all') => (
-    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard]}>
+    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard,!forExport&&viewTemplates.list==='colorful'&&{borderColor:'#467ff1'},!forExport&&viewTemplates.list==='compact'&&{paddingHorizontal:4}]}>
       <Text style={S.tableTitle}>GRAFIK — {personFilter==='all'?'WSZYSCY':PEOPLE[personFilter]?.name}</Text>
       <Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
       {currentWeek.map((d,i)=>{
         const date=addDays(weekStart,i);
         const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
-        return <View key={d.dayIndex} style={S.listExportRow}><Text style={S.listExportDay}>{DAYS[i]} · {shortDate(date)}</Text>{items.length?items.map(s=><Text key={s.id} style={S.listExportItem}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}</View>;
+        return <View key={d.dayIndex} style={[S.listExportRow,!forExport&&viewTemplates.list==='colorful'&&{backgroundColor:'rgba(63,120,237,0.12)',paddingHorizontal:10},!forExport&&viewTemplates.list==='compact'&&{paddingVertical:4}]}><Text style={S.listExportDay}>{DAYS[i]} · {shortDate(date)}</Text>{items.length?items.map(s=><Text key={s.id} style={S.listExportItem}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}</View>;
       })}
     </View>
   );
 
   const compactTable = (forExport=false, personFilter='all') => (
-    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard]}>
+    <View ref={forExport ? exportRef : undefined} collapsable={false} style={[S.tableCard,forExport&&S.exportCard,!forExport&&viewTemplates.table==='colorful'&&{borderColor:'#467ff1'},!forExport&&viewTemplates.table==='compact'&&{borderRadius:8}]}>
       <View style={S.tableTitleRow}>
         <View style={{flex:1}}><Text style={S.tableTitle}>GRAFIK PRACY</Text><Text style={S.tableSubtitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text></View>
         {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
       </View>
-      <View style={S.tableHeader}>
+      <View style={[S.tableHeader,!forExport&&viewTemplates.table==='colorful'&&{backgroundColor:'#315fb8'},!forExport&&viewTemplates.table==='dark'&&{backgroundColor:'#111827'}]}>
         <Text style={[S.tableCell,S.tableDayCell,S.tableHead]}>Dzień</Text>
         <Text style={[S.tableCell,S.tableShiftCell,S.tableHead]}>I</Text>
         <Text style={[S.tableCell,S.tableShiftCell,S.tableHead]}>II</Text>
@@ -2745,17 +2781,7 @@ export default function App() {
           {WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,currentWeekWarehouse===w&&S.active]} onPress={()=>changeWeekWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}
         </ScrollView>
   
-        <View style={S.row}>
-          <TouchableOpacity style={[S.btn,viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
-          <TouchableOpacity style={[S.btn,viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>☰ KARTY</Text></TouchableOpacity>
-          <TouchableOpacity style={[S.btn,viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>📋 LISTA</Text></TouchableOpacity>
-        </View>
-        <TouchableOpacity
-          style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]}
-          onPress={()=>setExportModal(true)}
-        >
-          <Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text>
-        </TouchableOpacity>
+        <TouchableOpacity style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:48}]} onPress={openTemplateDialog}><Text style={S.btnText}>🎨 WYBIERZ SZABLONY WYGLĄDU</Text></TouchableOpacity>
   
   
         </View>
@@ -2779,10 +2805,16 @@ export default function App() {
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
 
+      <View style={S.row}>
+        <TouchableOpacity style={[S.btn,{flex:1},viewMode==='table'&&S.active]} onPress={()=>setViewMode('table')}><Text style={S.btnText}>▦ TABELA</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>☰ LISTA</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>▣ KARTY</Text></TouchableOpacity>
+      </View>
+      <View ref={scheduleGraphicRef} collapsable={false}>
       {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
         const dateObj = addDays(weekStart,di);
         return (
-          <View style={[S.day,isTodayDay(di)&&S.dayToday]} key={d.dayIndex}>
+          <View style={[S.day,isTodayDay(di)&&S.dayToday,viewTemplates.cards==='modern'&&{borderColor:'#467ff1',borderRadius:22},viewTemplates.cards==='compact'&&{padding:9,marginBottom:7,borderRadius:10}]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
                 <View style={S.dayTitleRow}><Text style={S.dayTitle}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
@@ -2830,6 +2862,19 @@ export default function App() {
           </View>
         );
       })}
+      </View>
+      <View style={[S.row,{marginTop:4}]}>
+        <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveWeeklySummaryJpg}><Text style={S.btnText}>📊 PODSUMOWANIE JPG</Text></TouchableOpacity>
+      </View>
+      <View ref={summaryExportRef} collapsable={false} style={{position:'absolute',left:-10000,top:0,width:340,backgroundColor:'#fff',padding:18,borderRadius:12}}>
+        <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>
+        <Text style={{color:'#64748b',fontSize:12,textAlign:'center',marginTop:4}}>{`${weekStart.getDate()}.${weekStart.getMonth()+1}.${weekStart.getFullYear()}-${addDays(weekStart,6).getDate()}.${addDays(weekStart,6).getMonth()+1}.${addDays(weekStart,6).getFullYear()}`}</Text>
+        <View style={{height:1,backgroundColor:'#e2e8f0',marginVertical:12}} />
+        <View style={{flexDirection:'row',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#cbd5e1',paddingBottom:6,marginBottom:6}}><Text style={{color:'#334155',fontSize:12,fontWeight:'900'}}>Pracownik</Text><Text style={{color:'#334155',fontSize:12,fontWeight:'900'}}>Zmiany</Text></View>
+        {getWeeklySummaryLines().map(item=><View key={item.key} style={{flexDirection:'row',justifyContent:'space-between',paddingVertical:5}}><Text style={{color:'#172033',fontSize:14,fontWeight:'700',flex:1}}>{item.name}</Text><Text style={{color:'#172033',fontSize:14,fontWeight:'900',width:48,textAlign:'right'}}>{item.count}</Text></View>)}
+      </View>
     </ScrollView>
   );
 
@@ -3628,21 +3673,6 @@ const settings = (
       Alert.alert('Błąd','Nie udało się udostępnić grafiku jako tekst.');
     }
   };
-  const getWeeklySummaryLines = () => {
-    const counts = {};
-    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
-      if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1;
-    }));
-    const pluralizeShifts = count => {
-      const lastTwo=count%100, last=count%10;
-      if(count===1) return 'zmiana';
-      if(last>=2 && last<=4 && !(lastTwo>=12 && lastTwo<=14)) return 'zmiany';
-      return 'zmian';
-    };
-    return Object.keys(PEOPLE)
-      .filter(key => (counts[key] || 0)>0)
-      .map(key => ({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
-  };
   const shareWeeklySummary = async () => {
     const summary = getWeeklySummaryLines();
     if(!summary.length){
@@ -3732,6 +3762,24 @@ const settings = (
     return () => clearTimeout(timer);
   },[weeklySummaryAutoSharePending,exportModal,ready,weekStart,weeks,cloudReady]);
 
+  const templateDialogView = (
+    <Modal visible={templateDialog} transparent animationType="slide" onRequestClose={()=>setTemplateDialog(false)}>
+      <View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}>
+        <Text style={S.modalTitle}>Szablony wyglądu grafiku</Text>
+        <Text style={S.helpLine}>Wybierz osobny szablon dla każdego widoku. Zmiany zatwierdzisz dopiero po obejrzeniu podglądu.</Text>
+        <View style={S.row}>{['table','list','cards'].map(mode=><TouchableOpacity key={mode} style={[S.btn,{flex:1},templateMode===mode&&S.active]} onPress={()=>setTemplateMode(mode)}><Text style={S.btnText}>{mode==='table'?'Tabela':mode==='list'?'Lista':'Karty'}</Text></TouchableOpacity>)}</View>
+        <Text style={S.section}>Dostępne szablony</Text>
+        <View style={S.row}>{VIEW_TEMPLATE_OPTIONS[templateMode].map(option=><TouchableOpacity key={option.id} style={[S.chip,templateDraft[templateMode]===option.id&&S.active]} onPress={()=>setTemplateDraft(prev=>({...prev,[templateMode]:option.id}))}><Text style={S.btnText}>{option.label}</Text></TouchableOpacity>)}</View>
+        <Text style={S.section}>Podgląd</Text>
+        <View style={{backgroundColor:'#f8fafc',borderRadius:13,padding:14,borderWidth:2,borderColor:['colorful','modern'].includes(templateDraft[templateMode])?'#467ff1':'#cbd5e1'}}>
+          <Text style={{color:'#172033',fontSize:15,fontWeight:'900',marginBottom:8}}>{templateMode==='table'?'PONIEDZIAŁEK 07.12':templateMode==='list'?'PONIEDZIAŁEK · 07.12':'PONIEDZIAŁEK'}</Text>
+          <View style={{flexDirection:'row',gap:7}}><View style={{flex:1,backgroundColor:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#315fb8':'#e2e8f0',padding:10,borderRadius:templateDraft[templateMode]==='compact'?5:10}}><Text style={{color:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#fff':'#172033',fontWeight:'900'}}>I ZMIANA</Text><Text style={{color:['dark','colorful','modern'].includes(templateDraft[templateMode])?'#fff':'#334155',marginTop:5}}>Paweł Błoński</Text></View><View style={{flex:1,backgroundColor:'#e2e8f0',padding:10,borderRadius:templateDraft[templateMode]==='compact'?5:10}}><Text style={{color:'#172033',fontWeight:'900'}}>II ZMIANA</Text><Text style={{color:'#334155',marginTop:5}}>Mateusz Liber</Text></View></View>
+        </View>
+        <View style={S.row}><TouchableOpacity style={[S.generate,{flex:1}]} onPress={()=>{setViewTemplates({...templateDraft});setTemplateDialog(false);}}><Text style={S.btnText}>ZASTOSUJ SZABLONY</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{flex:1}]} onPress={()=>setTemplateDialog(false)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View>
+      </View></View>
+    </Modal>
+  );
+
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
@@ -3752,12 +3800,6 @@ const settings = (
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
         <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
-        <View ref={summaryExportRef} collapsable={false} style={{backgroundColor:'#ffffff',borderRadius:14,padding:18,marginTop:10,marginBottom:8}}>
-          <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>
-          <Text style={{color:'#64748b',fontSize:12,textAlign:'center',marginTop:4}}>{shortDate(weekStart)} - {shortDate(addDays(weekStart,6))}</Text>
-          <View style={{height:1,backgroundColor:'#e2e8f0',marginVertical:12}} />
-          {getWeeklySummaryLines().map(item=><Text key={item.key} style={{color:'#172033',fontSize:15,fontWeight:'700',marginVertical:4}}>{item.label}</Text>)}
-        </View>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
       </ScrollView></View></View>
     </Modal>
@@ -3961,6 +4003,7 @@ const settings = (
           {colorModal}
           {helpModal}
           {exportModalDialog}
+          {templateDialogView}
           {conditionModalDialog}
           {offModalDialog}
           {swapModalDialog}
