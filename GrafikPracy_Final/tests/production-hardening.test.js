@@ -741,7 +741,7 @@ test('app release version and Android versionCode advance together', () => {
 test('trip history detail map uses the working hardware WebView configuration and full-size map layout', async () => {
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
-  const mapStart = panel.indexOf('title="Mapa wybranego przejazdu"');
+  const mapStart = panel.indexOf('<WebView ref={detailMapRef}');
   const mapEnd = panel.indexOf('/>', mapStart);
   const mapWebView = panel.slice(mapStart, mapEnd);
   assert.ok(mapStart >= 0 && mapEnd > mapStart);
