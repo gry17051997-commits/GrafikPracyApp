@@ -3905,7 +3905,7 @@ const settings = (
                   <View style={{flex:1,backgroundColor:(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).second,padding:12,borderRadius:(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).radius,borderWidth:templateDraft[templateMode]==='outline'?2:0,borderColor:(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).accent}}>
                     <Text style={{color:templateDraft[templateMode]==='outline'?(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).text:'#fff',fontWeight:'900',fontSize:13}}>II ZMIANA</Text>
                     <Text style={{color:templateDraft[templateMode]==='outline'?(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).text:'#fff',fontWeight:'900',fontSize:15,marginTop:5}}>Mateusz Liber</Text>
-                    <Text style={{color:templateDraft[templateMode]==='outline'?(templatePreviewThemes[templateMode]||templatePreviewThemes.classic).muted:'#fff',fontSize:9,marginTop:3}}>16:00–02:00</Text>
+                    <Text style={{color:templateDraft[templateMode]==='outline'?(templatePreviewThemes[templateDraft[templateMode]]||templatePreviewThemes.classic).muted:'#fff',fontSize:9,marginTop:3}}>16:00–02:00</Text>
                   </View>
                 </View>
               )}
