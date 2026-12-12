@@ -57,7 +57,7 @@ const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
 const VIEW_PREFS_KEY = 'grafik-pracy-view-preferences-v1';
-const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna tabela'},{id:'dark',label:'Nocny neon'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'},{id:'swiss',label:'Swiss grid'},{id:'matrix',label:'Kontrastowy matrix'},{id:'planner',label:'Planer tygodniowy'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Editorial list'},{id:'compact',label:'Kompaktowa'},{id:'timeline',label:'Oś czasu'},{id:'magazine',label:'Magazynowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'},{id:'bento',label:'Bento dashboard'},{id:'ticket',label:'Karty biletowe'}]};
+const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna tabela'},{id:'dark',label:'Nocny neon'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'},{id:'swiss',label:'Swiss grid'},{id:'matrix',label:'Kontrastowy matrix'},{id:'planner',label:'Planer tygodniowy'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Editorial list'},{id:'compact',label:'Kompaktowa'},{id:'timeline',label:'Oś czasu'},{id:'magazine',label:'Magazynowa'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'},{id:'bento',label:'Bento dashboard'},{id:'ticket',label:'Karty biletowe'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],summary:[{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'},{id:'classic',label:'Klasyczne podsumowanie'}]};
 
 const DEFAULT_PEOPLE = {
   P: {name: 'Paweł Błoński', color: '#4f8cff'},
@@ -313,7 +313,8 @@ export default function App() {
   const [viewPrefsLoaded,setViewPrefsLoaded] = useState(false);
   const [templateDialog,setTemplateDialog] = useState(false);
   const [templateMode,setTemplateMode] = useState('table');
-  const [templateDraft,setTemplateDraft] = useState({table:'classic',list:'simple',cards:'calendar'});
+  const [templateDraft,setTemplateDraft] = useState({table:'classic',list:'simple',cards:'calendar',summary:'classic'});
+  const [summaryTemplate,setSummaryTemplate] = useState('classic');
   const [exportModal,setExportModal] = useState(false);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
@@ -559,7 +560,7 @@ export default function App() {
       .filter(key => (counts[key] || 0)>0)
       .map(key => ({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
   };
-  const openTemplateDialog = () => { setTemplateDraft({...viewTemplates}); setTemplateMode(viewMode); setTemplateDialog(true); };
+  const openTemplateDialog = () => { setTemplateDraft({...viewTemplates,summary:summaryTemplate}); setTemplateMode(viewMode); setTemplateDialog(true); };
 
   useEffect(() => {
     (async() => {
@@ -619,12 +620,12 @@ export default function App() {
     let active = true;
     AsyncStorage.getItem(VIEW_PREFS_KEY).then(raw => {
       if (!active) return;
-      if (raw) try { const saved=JSON.parse(raw); if(['table','list','cards'].includes(saved.viewMode))setViewMode(saved.viewMode); if(saved.templates&&typeof saved.templates==='object')setViewTemplates({table:VIEW_TEMPLATE_OPTIONS.table.some(x=>x.id===saved.templates.table)?saved.templates.table:'classic',list:VIEW_TEMPLATE_OPTIONS.list.some(x=>x.id===saved.templates.list)?saved.templates.list:'simple',cards:VIEW_TEMPLATE_OPTIONS.cards.some(x=>x.id===saved.templates.cards)?saved.templates.cards:'calendar'}); } catch(error) { console.warn('Nie udało się odczytać ustawień widoku grafiku:',error); }
+      if (raw) try { const saved=JSON.parse(raw); if(['table','list','cards'].includes(saved.viewMode))setViewMode(saved.viewMode); if(saved.templates&&typeof saved.templates==='object')setViewTemplates({table:VIEW_TEMPLATE_OPTIONS.table.some(x=>x.id===saved.templates.table)?saved.templates.table:'classic',list:VIEW_TEMPLATE_OPTIONS.list.some(x=>x.id===saved.templates.list)?saved.templates.list:'simple',cards:VIEW_TEMPLATE_OPTIONS.cards.some(x=>x.id===saved.templates.cards)?saved.templates.cards:'calendar'}); if(VIEW_TEMPLATE_OPTIONS.summary.some(x=>x.id===saved.summaryTemplate))setSummaryTemplate(saved.summaryTemplate); } catch(error) { console.warn('Nie udało się odczytać ustawień widoku grafiku:',error); }
       setViewPrefsLoaded(true);
     }).catch(error=>{console.warn('Nie udało się odczytać ustawień widoku grafiku:',error);setViewPrefsLoaded(true);});
     return()=>{active=false;};
   },[ready]);
-  useEffect(()=>{if(viewPrefsLoaded)AsyncStorage.setItem(VIEW_PREFS_KEY,JSON.stringify({viewMode,templates:viewTemplates})).catch(error=>console.warn('Nie udało się zapisać ustawień widoku grafiku:',error));},[viewPrefsLoaded,viewMode,viewTemplates]);
+  useEffect(()=>{if(viewPrefsLoaded)AsyncStorage.setItem(VIEW_PREFS_KEY,JSON.stringify({viewMode,templates:viewTemplates,summaryTemplate})).catch(error=>console.warn('Nie udało się zapisać ustawień widoku grafiku:',error));},[viewPrefsLoaded,viewMode,viewTemplates,summaryTemplate]);
 
   useEffect(() => {
     if (!ready) return;
@@ -2683,7 +2684,7 @@ export default function App() {
         theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:7},
         theme==='swiss'&&{backgroundColor:'#f8fafc',borderColor:'#111827',borderWidth:3,borderRadius:0},
         theme==='matrix'&&{backgroundColor:'#020617',borderColor:'#22c55e',borderWidth:2,borderRadius:2},
-        theme==='planner'&&{backgroundColor:'#fefce8',borderColor:'#ca8a04',borderWidth:1,borderRadius:3}
+        theme==='planner'&&{backgroundColor:'#fefce8',borderColor:'#ca8a04',borderWidth:1,borderRadius:3},theme==='neon'&&{backgroundColor:'#071521',borderColor:'#22d3ee',borderWidth:2,borderRadius:8,shadowColor:'#06b6d4',shadowOpacity:0.35,shadowRadius:12},theme==='pastel'&&{backgroundColor:'#f6f0ff',borderColor:'#c4b5fd',borderWidth:1,borderRadius:18},theme==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2},theme==='industrial'&&{backgroundColor:'#202833',borderColor:'#718096',borderWidth:2,borderRadius:4},theme==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3},theme==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16}
       ]}>
         <View style={[S.tableTitleRow,
           theme==='dark'&&{backgroundColor:'#0b2635',borderBottomColor:'#155e75',padding:16},
@@ -2691,21 +2692,21 @@ export default function App() {
           theme==='compact'&&{padding:7},
           theme==='swiss'&&{backgroundColor:'#111827',padding:18,borderBottomWidth:5,borderBottomColor:'#ef4444'},
           theme==='matrix'&&{backgroundColor:'#052e16',padding:14,borderBottomColor:'#22c55e'},
-          theme==='planner'&&{backgroundColor:'#fef3c7',padding:12,borderBottomColor:'#ca8a04'}]}>
+          theme==='planner'&&{backgroundColor:'#fef3c7',padding:12,borderBottomColor:'#ca8a04'},theme==='neon'&&{backgroundColor:'#082f49',borderBottomColor:'#0891b2',padding:16},theme==='pastel'&&{backgroundColor:'#ede9fe',borderBottomColor:'#c4b5fd',padding:17},theme==='outline'&&{backgroundColor:'#111827',padding:18,borderBottomWidth:5,borderBottomColor:'#ef4444'},theme==='industrial'&&{backgroundColor:'#111827',padding:14,borderBottomColor:'#64748b'},theme==='pop'&&{backgroundColor:'#facc15',padding:16,borderBottomColor:'#111',borderBottomWidth:3},theme==='mint'&&{backgroundColor:'#99f6e4',padding:16,borderBottomColor:'#0f766e'}]}>
           <View style={{flex:1}}>
-            <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0},theme==='swiss'&&{color:'#fff',fontSize:25,letterSpacing:2},theme==='matrix'&&{color:'#86efac',fontSize:20,letterSpacing:3},theme==='planner'&&{color:'#713f12',fontSize:19,letterSpacing:0.5}]}>GRAFIK PRACY</Text>
+            <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0},theme==='swiss'&&{color:'#fff',fontSize:25,letterSpacing:2},theme==='matrix'&&{color:'#86efac',fontSize:20,letterSpacing:3},theme==='planner'&&{color:'#713f12',fontSize:19,letterSpacing:0.5},theme==='neon'&&{color:'#a5f3fc',fontSize:23,letterSpacing:2},theme==='pastel'&&{color:'#5b21b6',fontSize:21,letterSpacing:0.6},theme==='outline'&&{color:'#fff',fontSize:25,letterSpacing:2},theme==='industrial'&&{color:'#e2e8f0',fontSize:20,letterSpacing:2},theme==='pop'&&{color:'#111',fontSize:27,letterSpacing:1},theme==='mint'&&{color:'#115e59',fontSize:23,letterSpacing:1}]}>GRAFIK PRACY</Text>
             <Text style={[S.tableSubtitle,theme==='dark'&&{color:'#a5c5d3'},theme==='colorful'&&{color:'#9a3412'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
           </View>
           {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
         </View>
-        <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'},theme==='swiss'&&{backgroundColor:'#ef4444',paddingVertical:12},theme==='matrix'&&{backgroundColor:'#14532d'},theme==='planner'&&{backgroundColor:'#eab308'}]}>
+        <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'},theme==='swiss'&&{backgroundColor:'#ef4444',paddingVertical:12},theme==='matrix'&&{backgroundColor:'#14532d'},theme==='planner'&&{backgroundColor:'#eab308'},theme==='neon'&&{backgroundColor:'#0e7490'},theme==='pastel'&&{backgroundColor:'#c4b5fd'},theme==='outline'&&{backgroundColor:'#111827'},theme==='industrial'&&{backgroundColor:'#475569'},theme==='pop'&&{backgroundColor:'#111'},theme==='mint'&&{backgroundColor:'#0f766e'}]}>
           <Text style={[S.tableCell,S.tableDayCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4},theme==='swiss'&&{fontSize:12,letterSpacing:1},theme==='matrix'&&{color:'#dcfce7',fontSize:10},theme==='planner'&&{color:'#422006',fontSize:11}]}>Dzień</Text>
           <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>I ZMIANA</Text>
           <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>II ZMIANA</Text>
         </View>
         {currentWeek.map((d,i) => {
           const date = addDays(weekStart,i);
-          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'}]}>
+          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
             <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
               const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
@@ -2717,7 +2718,7 @@ export default function App() {
                 theme==='compact'&&{minHeight:49,padding:4,borderLeftColor:'#475569'},
                 theme==='swiss'&&{minHeight:88,borderLeftColor:'#111827',borderLeftWidth:5,borderRadius:0,margin:2},
                 theme==='matrix'&&{minHeight:82,borderLeftColor:'#22c55e',borderLeftWidth:3,borderRadius:2,margin:2},
-                theme==='planner'&&{minHeight:72,borderLeftColor:'#ca8a04',borderLeftWidth:2,borderRadius:3,margin:2}
+                theme==='planner'&&{minHeight:72,borderLeftColor:'#ca8a04',borderLeftWidth:2,borderRadius:3,margin:2},theme==='neon'&&{backgroundColor:sh.person?personColor(sh.person):'#172b3b',borderColor:'#22d3ee',borderLeftColor:'#67e8f9',borderLeftWidth:3,minHeight:82,borderRadius:8,shadowColor:'#22d3ee',shadowOpacity:0.25,shadowRadius:7},theme==='pastel'&&{backgroundColor:sh.person?personColor(sh.person):'#ede9fe',borderColor:'#ddd6fe',borderLeftColor:'#a78bfa',borderLeftWidth:4,minHeight:78,borderRadius:13},theme==='outline'&&{backgroundColor:sh.person?personColor(sh.person):'#fff',borderColor:'#111827',borderWidth:2,borderLeftWidth:5,borderLeftColor:'#111827',borderRadius:3,minHeight:76},theme==='industrial'&&{backgroundColor:sh.person?personColor(sh.person):'#475569',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,minHeight:76},theme==='pop'&&{backgroundColor:sh.person?personColor(sh.person):'#e5e7eb',borderColor:'#111',borderWidth:3,borderRadius:2,minHeight:82},theme==='mint'&&{backgroundColor:sh.person?personColor(sh.person):'#99f6e4',borderColor:'#5eead4',borderLeftColor:'#0f766e',borderLeftWidth:4,borderRadius:12,minHeight:78}
               ]}>
                 <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
@@ -2769,7 +2770,7 @@ export default function App() {
           theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:9,padding:15},
           theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7},
           theme==='timeline'&&{backgroundColor:'#101827',borderColor:'#334155',borderLeftWidth:5,borderLeftColor:'#38bdf8',borderRadius:4,padding:13,marginBottom:12},
-          theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14}
+          theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14},theme==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},theme==='pastel'&&{backgroundColor:'#f5f0ff',borderColor:'#c4b5fd',borderRadius:18,padding:16},theme==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:15},theme==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},theme==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:15},theme==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
         ]}>
           <View style={S.between}>
             <View>
@@ -2785,7 +2786,7 @@ export default function App() {
               theme==='colorful'&&{backgroundColor:'#fff',borderColor:person?personColor(s.person):'#fdba74',borderLeftWidth:6,borderRadius:7,padding:14},
               theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5},
               theme==='timeline'&&{backgroundColor:'#1e293b',borderColor:'#475569',borderLeftWidth:3,borderLeftColor:person?personColor(s.person):'#64748b',borderRadius:3,padding:12,marginTop:10},
-              theme==='magazine'&&{backgroundColor:'#f5efe2',borderColor:'#d6c6a5',borderRadius:2,padding:16,marginTop:12}
+              theme==='magazine'&&{backgroundColor:'#f5efe2',borderColor:'#d6c6a5',borderRadius:2,padding:16,marginTop:12},theme==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},theme==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},theme==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},theme==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},theme==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},theme==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
             ]}>
               <View style={S.between}>
                 <View style={{flex:1}}>
@@ -2887,7 +2888,7 @@ export default function App() {
             viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
             viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
             viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
-            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12}
+            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
           ]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
@@ -2905,7 +2906,7 @@ export default function App() {
                   viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
                   viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
                   viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
-                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10}
+                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10},viewTemplates.cards==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},viewTemplates.cards==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},viewTemplates.cards==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},viewTemplates.cards==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},viewTemplates.cards==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
                 ]}>
                   <View style={S.between}>
                     <View>
@@ -2952,12 +2953,12 @@ export default function App() {
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveWeeklySummaryJpg}><Text style={S.btnText}>📊 PODSUMOWANIE JPG</Text></TouchableOpacity>
       </View>
-      <View ref={summaryExportRef} collapsable={false} style={{position:'absolute',left:-10000,top:0,width:340,backgroundColor:'#fff',padding:18,borderRadius:12}}>
-        <Text style={{color:'#172033',fontSize:18,fontWeight:'900',textAlign:'center'}}>PODSUMOWANIE TYGODNIA</Text>
-        <Text style={{color:'#64748b',fontSize:12,textAlign:'center',marginTop:4}}>{`${weekStart.getDate()}.${weekStart.getMonth()+1}.${weekStart.getFullYear()}-${addDays(weekStart,6).getDate()}.${addDays(weekStart,6).getMonth()+1}.${addDays(weekStart,6).getFullYear()}`}</Text>
-        <View style={{height:1,backgroundColor:'#e2e8f0',marginVertical:12}} />
-        <View style={{flexDirection:'row',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#cbd5e1',paddingBottom:6,marginBottom:6}}><Text style={{color:'#334155',fontSize:12,fontWeight:'900'}}>Pracownik</Text><Text style={{color:'#334155',fontSize:12,fontWeight:'900'}}>Zmiany</Text></View>
-        {getWeeklySummaryLines().map(item=><View key={item.key} style={{flexDirection:'row',justifyContent:'space-between',paddingVertical:5}}><Text style={{color:'#172033',fontSize:14,fontWeight:'700',flex:1}}>{item.name}</Text><Text style={{color:'#172033',fontSize:14,fontWeight:'900',width:48,textAlign:'right'}}>{item.count}</Text></View>)}
+      <View ref={summaryExportRef} collapsable={false} style={[{position:'absolute',left:-10000,top:0,width:summaryTemplate==='industrial'?420:summaryTemplate==='pop'||summaryTemplate==='mint'?390:340,padding:18,borderRadius:12},summaryTemplate==='neon'&&{backgroundColor:'#071521',borderWidth:2,borderColor:'#22d3ee'},summaryTemplate==='pastel'&&{backgroundColor:'#f5f0ff',borderRadius:20,borderWidth:1,borderColor:'#c4b5fd'},summaryTemplate==='outline'&&{backgroundColor:'#fff',borderWidth:3,borderColor:'#111827',borderRadius:2},summaryTemplate==='industrial'&&{backgroundColor:'#273444',borderWidth:2,borderColor:'#94a3b8',borderRadius:4},summaryTemplate==='pop'&&{backgroundColor:'#fff21a',borderWidth:3,borderColor:'#111',borderRadius:3},summaryTemplate==='mint'&&{backgroundColor:'#d9fff3',borderWidth:2,borderColor:'#0f766e'},summaryTemplate==='classic'&&{backgroundColor:'#fff',borderWidth:1,borderColor:'#e2e8f0'}]}>
+        <Text style={{color:summaryTemplate==='neon'?'#a5f3fc':summaryTemplate==='industrial'?'#f8fafc':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#115e59':summaryTemplate==='pastel'?'#5b21b6':'#172033',fontSize:summaryTemplate==='pop'?24:20,fontWeight:'900',textAlign:'center',letterSpacing:summaryTemplate==='industrial'?2:0}}>PODSUMOWANIE TYGODNIA</Text>
+        <Text style={{color:['neon','industrial'].includes(summaryTemplate)?'#cbd5e1':'#64748b',fontSize:12,textAlign:'center',marginTop:4}}>{`${weekStart.getDate()}.${weekStart.getMonth()+1}.${weekStart.getFullYear()}-${addDays(weekStart,6).getDate()}.${addDays(weekStart,6).getMonth()+1}.${addDays(weekStart,6).getFullYear()}`}</Text>
+        <View style={{height:summaryTemplate==='outline'||summaryTemplate==='industrial'||summaryTemplate==='pop'?3:1,backgroundColor:summaryTemplate==='neon'?'#22d3ee':summaryTemplate==='industrial'?'#94a3b8':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#0f766e':summaryTemplate==='pastel'?'#c4b5fd':'#e2e8f0',marginVertical:12}} />
+        <View style={{flexDirection:'row',justifyContent:'space-between',borderBottomWidth:summaryTemplate==='outline'||summaryTemplate==='pop'?2:1,borderBottomColor:summaryTemplate==='neon'?'#155e75':summaryTemplate==='industrial'?'#64748b':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#0f766e':'#cbd5e1',paddingBottom:6,marginBottom:6}}><Text style={{color:['neon','industrial'].includes(summaryTemplate)?'#e2e8f0':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#115e59':summaryTemplate==='pastel'?'#5b21b6':'#334155',fontSize:12,fontWeight:'900'}}>Pracownik</Text><Text style={{color:['neon','industrial'].includes(summaryTemplate)?'#e2e8f0':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#115e59':summaryTemplate==='pastel'?'#5b21b6':'#334155',fontSize:12,fontWeight:'900'}}>Zmiany</Text></View>
+        {getWeeklySummaryLines().map(item=><View key={item.key} style={{flexDirection:'row',justifyContent:'space-between',paddingVertical:7,paddingHorizontal:summaryTemplate==='pastel'||summaryTemplate==='mint'?8:4,marginBottom:summaryTemplate==='pastel'||summaryTemplate==='mint'?4:0,backgroundColor:summaryTemplate==='pastel'?'#ede9fe':summaryTemplate==='mint'?'#ccfbf1':summaryTemplate==='neon'?'#0c2434':summaryTemplate==='industrial'?'#334155':summaryTemplate==='pop'?'#fff9a6':'transparent',borderRadius:summaryTemplate==='pastel'||summaryTemplate==='mint'?9:summaryTemplate==='industrial'?3:0,borderBottomWidth:summaryTemplate==='outline'?1:0,borderColor:'#111827'}}><Text style={{color:['neon','industrial'].includes(summaryTemplate)?'#f8fafc':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#115e59':summaryTemplate==='pastel'?'#4c1d95':'#172033',fontSize:14,fontWeight:'700',flex:1}}>{item.name}</Text><Text style={{color:['neon','industrial'].includes(summaryTemplate)?'#f8fafc':summaryTemplate==='pop'?'#111':summaryTemplate==='mint'?'#115e59':summaryTemplate==='pastel'?'#4c1d95':'#172033',fontSize:14,fontWeight:'900',width:48,textAlign:'right'}}>{item.count}</Text></View>)}
       </View>
     </ScrollView>
   );
@@ -3851,7 +3852,7 @@ const settings = (
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}>
         <Text style={S.modalTitle}>Szablony wyglądu grafiku</Text>
         <Text style={S.helpLine}>Wybierz osobny szablon dla każdego widoku. Zmiany zatwierdzisz dopiero po obejrzeniu podglądu.</Text>
-        <View style={S.row}>{['table','list','cards'].map(mode=><TouchableOpacity key={mode} style={[S.btn,{flex:1},templateMode===mode&&S.active]} onPress={()=>setTemplateMode(mode)}><Text style={S.btnText}>{mode==='table'?'Tabela':mode==='list'?'Lista':'Karty'}</Text></TouchableOpacity>)}</View>
+        <View style={S.row}>{['table','list','cards','summary'].map(mode=><TouchableOpacity key={mode} style={[S.btn,{flex:1},templateMode===mode&&S.active]} onPress={()=>setTemplateMode(mode)}><Text style={S.btnText}>{mode==='table'?'Tabela':mode==='list'?'Lista':mode==='cards'?'Karty':'Podsumowanie'}</Text></TouchableOpacity>)}</View>
         <Text style={S.section}>Dostępne szablony</Text>
         <View style={S.row}>{VIEW_TEMPLATE_OPTIONS[templateMode].map(option=><TouchableOpacity key={option.id} style={[S.chip,templateDraft[templateMode]===option.id&&S.active]} onPress={()=>setTemplateDraft(prev=>({...prev,[templateMode]:option.id}))}><Text style={S.btnText}>{option.label}</Text></TouchableOpacity>)}</View>
         <Text style={S.section}>Podgląd wybranego stylu</Text>
@@ -3868,7 +3869,7 @@ const settings = (
           templateDraft[templateMode]==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderRadius:2},
           templateDraft[templateMode]==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderRadius:18},
           templateDraft[templateMode]==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderStyle:'dashed',borderRadius:4},
-          ['classic','simple','calendar'].includes(templateDraft[templateMode])&&{backgroundColor:'#e2e8f0',borderColor:'#94a3b8'}
+          ['classic','simple','calendar'].includes(templateDraft[templateMode])&&{backgroundColor:'#e2e8f0',borderColor:'#94a3b8'},templateDraft[templateMode]==='neon'&&{backgroundColor:'#071521',borderColor:'#22d3ee',borderWidth:2,borderRadius:8},templateDraft[templateMode]==='pastel'&&{backgroundColor:'#f5f0ff',borderColor:'#c4b5fd',borderRadius:18},templateDraft[templateMode]==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2},templateDraft[templateMode]==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4},templateDraft[templateMode]==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3},templateDraft[templateMode]==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16}
         ]}>
           <Text style={[
             {fontSize:templateDraft[templateMode]==='compact'?12:templateDraft[templateMode]==='colorful'?20:16,fontWeight:'900',marginBottom:9},
@@ -3897,7 +3898,7 @@ const settings = (
             </View>
           </View>}
         </View>
-        <View style={S.row}><TouchableOpacity style={[S.generate,{flex:1}]} onPress={()=>{setViewTemplates({...templateDraft});setTemplateDialog(false);}}><Text style={S.btnText}>ZASTOSUJ SZABLONY</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{flex:1}]} onPress={()=>setTemplateDialog(false)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View>
+        <View style={S.row}><TouchableOpacity style={[S.generate,{flex:1}]} onPress={()=>{setViewTemplates({table:templateDraft.table,list:templateDraft.list,cards:templateDraft.cards});setSummaryTemplate(templateDraft.summary||'classic');setTemplateDialog(false);}}><Text style={S.btnText}>ZASTOSUJ SZABLONY</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{flex:1}]} onPress={()=>setTemplateDialog(false)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View>
       </View></View>
     </Modal>
   );
