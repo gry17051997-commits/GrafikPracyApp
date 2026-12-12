@@ -736,3 +736,21 @@ test('app release version and Android versionCode advance together', () => {
   assert.equal(appConfig.expo.version, '1.37');
   assert.equal(appConfig.expo.android.versionCode, 40);
 });
+
+
+test('trip history detail map uses the working hardware WebView configuration and full-size map layout', async () => {
+  const fs = await import('node:fs/promises');
+  const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
+  const mapStart = panel.indexOf('title="Mapa wybranego przejazdu"');
+  const mapEnd = panel.indexOf('/>', mapStart);
+  const mapWebView = panel.slice(mapStart, mapEnd);
+  assert.ok(mapStart >= 0 && mapEnd > mapStart);
+  assert.match(mapWebView, /androidLayerType="hardware"/);
+  assert.doesNotMatch(mapWebView, /androidLayerType="software"/);
+  assert.match(mapWebView, /mixedContentMode="compatibility"/);
+  assert.match(mapWebView, /nestedScrollEnabled/);
+  assert.match(mapWebView, /width:'100%'/);
+  assert.match(mapWebView, /window\.setTripMapSize/);
+  assert.match(panel, /height:280,width:'100%'/);
+  assert.match(panel, /onHttpError/);
+});
