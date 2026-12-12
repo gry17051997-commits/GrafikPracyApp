@@ -546,9 +546,18 @@ export default function App() {
   const freeShifts = Math.max(0,14 - occupiedShifts);
   const getWeeklySummaryLines = () => {
     const counts = {};
-    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => { if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1; }));
-    const pluralizeShifts = count => { const lastTwo=count%100,last=count%10; if(count===1)return 'zmiana'; if(last>=2&&last<=4&&!(lastTwo>=12&&lastTwo<=14))return 'zmiany'; return 'zmian'; };
-    return Object.keys(PEOPLE).filter(key=>(counts[key]||0)>0).map(key=>({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
+    currentWeek.forEach(day => (day?.shifts || []).forEach(shift => {
+      if (shift?.person) counts[shift.person]=(counts[shift.person] || 0)+1;
+    }));
+    const pluralizeShifts = count => {
+      const lastTwo=count%100, last=count%10;
+      if(count===1) return 'zmiana';
+      if(last>=2 && last<=4 && !(lastTwo>=12 && lastTwo<=14)) return 'zmiany';
+      return 'zmian';
+    };
+    return Object.keys(PEOPLE)
+      .filter(key => (counts[key] || 0)>0)
+      .map(key => ({key,name:PEOPLE[key].name,count:counts[key],label:`${PEOPLE[key].name} - ${counts[key]} ${pluralizeShifts(counts[key])}`}));
   };
   const openTemplateDialog = () => { setTemplateDraft({...viewTemplates}); setTemplateMode(viewMode); setTemplateDialog(true); };
 
