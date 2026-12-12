@@ -57,7 +57,7 @@ const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
 const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
 const VIEW_PREFS_KEY = 'grafik-pracy-view-preferences-v1';
-const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna'},{id:'dark',label:'Nocny kontrast'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Kolorowe akcenty'},{id:'compact',label:'Kompaktowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'}]};
+const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna tabela'},{id:'dark',label:'Nocny neon'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'},{id:'swiss',label:'Swiss grid'},{id:'matrix',label:'Kontrastowy matrix'},{id:'planner',label:'Planer tygodniowy'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Editorial list'},{id:'compact',label:'Kompaktowa'},{id:'timeline',label:'Oś czasu'},{id:'magazine',label:'Magazynowa'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'},{id:'bento',label:'Bento dashboard'},{id:'ticket',label:'Karty biletowe'}]};
 
 const DEFAULT_PEOPLE = {
   P: {name: 'Paweł Błoński', color: '#4f8cff'},
@@ -2656,7 +2656,7 @@ export default function App() {
         theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,paddingHorizontal:7}
       ]}>
         <Text style={[S.tableTitle,theme==='colorful'&&{color:'#9a3412',fontSize:22,letterSpacing:1.1},theme==='compact'&&{fontSize:14}]}>GRAFIK — {personFilter==='all'?'WSZYSCY':PEOPLE[personFilter]?.name}</Text>
-        <Text style={[S.tableSubtitle,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
+        <Text style={[S.tableSubtitle,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:9},theme==='swiss'&&{color:'#d1d5db',fontSize:11,fontWeight:'700'},theme==='matrix'&&{color:'#4ade80',fontSize:10},theme==='planner'&&{color:'#92400e',fontSize:11}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
         {currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
           const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
@@ -2680,27 +2680,33 @@ export default function App() {
         S.tableCard,forExport&&S.exportCard,
         theme==='dark'&&{backgroundColor:'#071521',borderColor:'#0e7490',borderWidth:2,borderRadius:7},
         theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:5},
-        theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:7}
+        theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:7},
+        theme==='swiss'&&{backgroundColor:'#f8fafc',borderColor:'#111827',borderWidth:3,borderRadius:0},
+        theme==='matrix'&&{backgroundColor:'#020617',borderColor:'#22c55e',borderWidth:2,borderRadius:2},
+        theme==='planner'&&{backgroundColor:'#fefce8',borderColor:'#ca8a04',borderWidth:1,borderRadius:3}
       ]}>
         <View style={[S.tableTitleRow,
           theme==='dark'&&{backgroundColor:'#0b2635',borderBottomColor:'#155e75',padding:16},
           theme==='colorful'&&{backgroundColor:'#ffedd5',borderBottomColor:'#fdba74',padding:16},
-          theme==='compact'&&{padding:7}]}>
+          theme==='compact'&&{padding:7},
+          theme==='swiss'&&{backgroundColor:'#111827',padding:18,borderBottomWidth:5,borderBottomColor:'#ef4444'},
+          theme==='matrix'&&{backgroundColor:'#052e16',padding:14,borderBottomColor:'#22c55e'},
+          theme==='planner'&&{backgroundColor:'#fef3c7',padding:12,borderBottomColor:'#ca8a04'}]}>
           <View style={{flex:1}}>
-            <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0}]}>GRAFIK PRACY</Text>
+            <Text style={[S.tableTitle,theme==='dark'&&{color:'#99f6e4',fontSize:21,letterSpacing:1.4},theme==='colorful'&&{color:'#7c2d12',fontSize:22,letterSpacing:1.6},theme==='compact'&&{fontSize:14,letterSpacing:0},theme==='swiss'&&{color:'#fff',fontSize:25,letterSpacing:2},theme==='matrix'&&{color:'#86efac',fontSize:20,letterSpacing:3},theme==='planner'&&{color:'#713f12',fontSize:19,letterSpacing:0.5}]}>GRAFIK PRACY</Text>
             <Text style={[S.tableSubtitle,theme==='dark'&&{color:'#a5c5d3'},theme==='colorful'&&{color:'#9a3412'},theme==='compact'&&{fontSize:9}]}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))} · {currentWeekHours} h</Text>
           </View>
           {!forExport && <Text style={S.tableWarehouse}>{currentWeekWarehouse}</Text>}
         </View>
-        <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'}]}>
-          <Text style={[S.tableCell,S.tableDayCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>Dzień</Text>
+        <View style={[S.tableHeader,theme==='colorful'&&{backgroundColor:'#7c3aed',paddingVertical:5},theme==='dark'&&{backgroundColor:'#0e7490',paddingVertical:6},theme==='compact'&&{backgroundColor:'#334155'},theme==='swiss'&&{backgroundColor:'#ef4444',paddingVertical:12},theme==='matrix'&&{backgroundColor:'#14532d'},theme==='planner'&&{backgroundColor:'#eab308'}]}>
+          <Text style={[S.tableCell,S.tableDayCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4},theme==='swiss'&&{fontSize:12,letterSpacing:1},theme==='matrix'&&{color:'#dcfce7',fontSize:10},theme==='planner'&&{color:'#422006',fontSize:11}]}>Dzień</Text>
           <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>I ZMIANA</Text>
           <Text style={[S.tableCell,S.tableShiftCell,S.tableHead,theme==='colorful'&&{fontSize:13},theme==='compact'&&{fontSize:10,padding:4}]}>II ZMIANA</Text>
         </View>
         {currentWeek.map((d,i) => {
           const date = addDays(weekStart,i);
-          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'}]}>
-            <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4}]}>{DAYS[i]} {shortDate(date)}</Text>
+          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'}]}>
+            <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
               const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
               return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[
@@ -2708,9 +2714,12 @@ export default function App() {
                 sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{},
                 theme==='dark'&&{borderLeftColor:'#164e63',minHeight:76},
                 theme==='colorful'&&{borderLeftColor:'#fff',borderLeftWidth:3,minHeight:78},
-                theme==='compact'&&{minHeight:49,padding:4,borderLeftColor:'#475569'}
+                theme==='compact'&&{minHeight:49,padding:4,borderLeftColor:'#475569'},
+                theme==='swiss'&&{minHeight:88,borderLeftColor:'#111827',borderLeftWidth:5,borderRadius:0,margin:2},
+                theme==='matrix'&&{minHeight:82,borderLeftColor:'#22c55e',borderLeftWidth:3,borderRadius:2,margin:2},
+                theme==='planner'&&{minHeight:72,borderLeftColor:'#ca8a04',borderLeftWidth:2,borderRadius:3,margin:2}
               ]}>
-                <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10}]}>{p ? p.name : 'WOLNA'}</Text>
+                <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
               </TouchableOpacity>;
@@ -2758,7 +2767,9 @@ export default function App() {
         return <View key={d.dayIndex} style={[
           S.day,isTodayDay(di)&&S.dayToday,
           theme==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#fb923c',borderWidth:2,borderRadius:9,padding:15},
-          theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7}
+          theme==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',borderRadius:8,padding:8,marginBottom:7},
+          theme==='timeline'&&{backgroundColor:'#101827',borderColor:'#334155',borderLeftWidth:5,borderLeftColor:'#38bdf8',borderRadius:4,padding:13,marginBottom:12},
+          theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14}
         ]}>
           <View style={S.between}>
             <View>
@@ -2772,7 +2783,9 @@ export default function App() {
             return <TouchableOpacity key={s.id} disabled={readOnly} onPress={()=>openShiftEditor(di,si)} style={[
               S.shift,{marginTop:8},s.locked&&S.locked,
               theme==='colorful'&&{backgroundColor:'#fff',borderColor:person?personColor(s.person):'#fdba74',borderLeftWidth:6,borderRadius:7,padding:14},
-              theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5}
+              theme==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:7,padding:8,marginTop:5},
+              theme==='timeline'&&{backgroundColor:'#1e293b',borderColor:'#475569',borderLeftWidth:3,borderLeftColor:person?personColor(s.person):'#64748b',borderRadius:3,padding:12,marginTop:10},
+              theme==='magazine'&&{backgroundColor:'#f5efe2',borderColor:'#d6c6a5',borderRadius:2,padding:16,marginTop:12}
             ]}>
               <View style={S.between}>
                 <View style={{flex:1}}>
@@ -2872,11 +2885,13 @@ export default function App() {
           <View style={[
             S.day,isTodayDay(di)&&S.dayToday,
             viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
-            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8}
+            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
+            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
+            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12}
           ]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
-                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
                 <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
               </View>
               <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
@@ -2888,7 +2903,9 @@ export default function App() {
                 <View key={s.id} style={[
                   S.shift,s.locked&&S.locked,
                   viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
-                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5}
+                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
+                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
+                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10}
                 ]}>
                   <View style={S.between}>
                     <View>
@@ -3844,6 +3861,13 @@ const settings = (
           templateDraft[templateMode]==='colorful'&&{backgroundColor:'#fff7ed',borderColor:'#f97316'},
           templateDraft[templateMode]==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6'},
           templateDraft[templateMode]==='compact'&&{backgroundColor:'#111827',borderColor:'#475569'},
+          templateDraft[templateMode]==='swiss'&&{backgroundColor:'#f8fafc',borderColor:'#111827',borderRadius:0,borderWidth:3},
+          templateDraft[templateMode]==='matrix'&&{backgroundColor:'#020617',borderColor:'#22c55e',borderRadius:2},
+          templateDraft[templateMode]==='planner'&&{backgroundColor:'#fefce8',borderColor:'#ca8a04',borderRadius:3},
+          templateDraft[templateMode]==='timeline'&&{backgroundColor:'#101827',borderColor:'#38bdf8',borderLeftWidth:6,borderRadius:4},
+          templateDraft[templateMode]==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderRadius:2},
+          templateDraft[templateMode]==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderRadius:18},
+          templateDraft[templateMode]==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderStyle:'dashed',borderRadius:4},
           ['classic','simple','calendar'].includes(templateDraft[templateMode])&&{backgroundColor:'#e2e8f0',borderColor:'#94a3b8'}
         ]}>
           <Text style={[
