@@ -2774,8 +2774,8 @@ export default function App() {
         ]}>
           <View style={S.between}>
             <View>
-              <View style={S.dayTitleRow}><Text style={[S.dayTitle,theme==='colorful'&&{color:'#9a3412',fontSize:23,letterSpacing:0.5},theme==='compact'&&{fontSize:16}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-              <Text style={[S.muted,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:10}]}>{shortDate(date)} · {d.warehouse||currentWeekWarehouse}</Text>
+              <View style={S.dayTitleRow}><Text style={[S.dayTitle,theme==='colorful'&&{color:'#9a3412',fontSize:23,letterSpacing:0.5},theme==='compact'&&{fontSize:16},['pastel','outline','pop','mint'].includes(theme)&&{color:theme==='pop'?'#111827':theme==='mint'?'#134e4a':theme==='pastel'?'#56334c':'#111827',fontSize:theme==='industrial'?19:18,letterSpacing:theme==='outline'||theme==='industrial'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+              <Text style={[S.muted,theme==='colorful'&&{color:'#c2410c'},theme==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(theme)&&{color:theme==='mint'?'#0f766e':theme==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(date)} · {d.warehouse||currentWeekWarehouse}</Text>
             </View>
             <Text style={[S.dayBadge,theme==='colorful'&&{backgroundColor:'#7c3aed',color:'#fff'},theme==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
           </View>
@@ -2791,8 +2791,8 @@ export default function App() {
               <View style={S.between}>
                 <View style={{flex:1}}>
                   <Text style={[S.shiftTitle,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:13}]}>ZMIANA {s.shift}  ·  {shiftTime(currentWeekTimes,s.shift,s)}</Text>
-                  <Text style={[S.personText,person&&{color:personColor(s.person)},theme==='colorful'&&{textAlign:'left',fontSize:17,marginTop:5},theme==='compact'&&{fontSize:13,textAlign:'left'}]}>{person?person.name:'WOLNA ZMIANA'}</Text>
-                  <Text style={[S.personSub,theme==='colorful'&&{color:'#9a3412',textAlign:'left'},theme==='compact'&&{fontSize:9,textAlign:'left'}]}>{s.warehouse||d.warehouse||currentWeekWarehouse}</Text>
+                  <Text style={[S.personText,person&&{color:personColor(s.person)},theme==='colorful'&&{textAlign:'left',fontSize:17,marginTop:5},theme==='compact'&&{fontSize:13,textAlign:'left'},['pastel','outline','pop','mint'].includes(theme)&&!person&&{color:'#1f2937'}]}>{person?person.name:'WOLNA ZMIANA'}</Text>
+                  <Text style={[S.personSub,theme==='colorful'&&{color:'#9a3412',textAlign:'left'},theme==='compact'&&{fontSize:9,textAlign:'left'},['pastel','outline','pop','mint'].includes(theme)&&{color:theme==='mint'?'#0f766e':theme==='pastel'?'#8b5b79':'#374151'}]}>{s.warehouse||d.warehouse||currentWeekWarehouse}</Text>
                 </View>
                 <Text style={S.lockText}>{s.locked?'🔒':'›'}</Text>
               </View>
@@ -2892,8 +2892,8 @@ export default function App() {
           ]} key={d.dayIndex}>
             <View style={S.between}>
               <View>
-                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
               </View>
               <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
             </View>
@@ -2910,8 +2910,8 @@ export default function App() {
                 ]}>
                   <View style={S.between}>
                     <View>
-                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
-                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
+                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':viewTemplates.cards==='ticket'?'#7c2d12':viewTemplates.cards==='modern'?'#312e81':'#111827'}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
+                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':viewTemplates.cards==='ticket'?'#9a3412':viewTemplates.cards==='modern'?'#6d28d9':'#374151'}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
                     </View>
                     <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
                   </View>
