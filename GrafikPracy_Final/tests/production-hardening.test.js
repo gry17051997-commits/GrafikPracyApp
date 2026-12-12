@@ -723,3 +723,16 @@ test('manual warehouse calibration overrides defaults without removing other war
   assert.equal(pntA.radius, 90);
   assert.equal(locations.find(location => location.name === 'ECE').latitude, DEFAULT_WAREHOUSE_GEO.ECE.latitude);
 });
+
+test('schedule template pack contains six distinct visual themes and a separate weekly summary theme', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  for (const theme of ['neon','pastel','outline','industrial','pop','mint']) assert.match(app, new RegExp("id:'" + theme + "'"));
+  assert.match(app, /summaryTemplate/);
+  assert.match(app, /setSummaryTemplate/);
+  assert.match(app, /templates:viewTemplates,summaryTemplate/);
+});
+test('app release version and Android versionCode advance together', () => {
+  const appConfig = JSON.parse(fs.readFileSync(new URL('../app.json', import.meta.url), 'utf8'));
+  assert.equal(appConfig.expo.version, '1.37');
+  assert.equal(appConfig.expo.android.versionCode, 40);
+});
