@@ -777,10 +777,10 @@ test('Android trip detail map uses hardware WebView, resizes after load and has 
   assert.doesNotMatch(mapWebView, /androidLayerType="software"/);
   assert.match(mapWebView, /mixedContentMode="compatibility"/);
   assert.match(mapWebView, /setTimeout\(\(\)=>window\.setTripMapSize/);
-  assert.match(panel, /https:\/\/tile\.openstreetmap\.fr\/osmfr\/\{z\}\/\{x\}\/\{y\}\.png/);
-  assert.match(panel, /tileIndex>=tileSources\.length-1/);
-  assert.match(panel, /cdn\.jsdelivr\.net\/npm\/leaflet@1\.9\.4\/dist\/leaflet\.js/);
-  assert.match(panel, /leafletScript\.onerror/);
-  assert.match(panel, /window\.__startTripMap/);
-  assert.match(panel, /Platform\.OS === 'web' \? <iframe/);
+  assert.match(panel, /tile\.openstreetmap\.org/);
+  assert.match(panel, /tile\.openstreetmap\.fr\/osmfr/);
+  assert.match(panel, /observed_at/);
+  assert.match(panel, /document\.createElementNS/);
+  assert.match(panel, /<iframe title="Mapa wybranego przejazdu" srcDoc=/);
+  assert.doesNotMatch(panel, /leafletScript|cdn\.jsdelivr\.net\/npm\/leaflet|unpkg\.com\/leaflet/);
 });
