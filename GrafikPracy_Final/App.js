@@ -1,8 +1,9 @@
 import React from 'react';
-import {ScrollView, Text, TouchableOpacity, View} from 'react-native';
+import {ScrollView, Text, TouchableOpacity, View, Platform} from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import AppRuntime from './AppRuntime';
+import PublicScheduleView from './PublicScheduleView';
 
 const DIAG_KEY = 'grafik-pracy-last-crash-v1';
 
@@ -81,5 +82,9 @@ class CrashBoundary extends React.Component {
 }
 
 export default function App() {
+  const publicPerson = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('pracownik')
+    : null;
+  if (['P','M','L'].includes(publicPerson)) return <PublicScheduleView personKey={publicPerson}/>;
   return <CrashBoundary><AppRuntime /></CrashBoundary>;
 }
