@@ -14,16 +14,16 @@ export const WAREHOUSE_MAP_LINKS = {
 };
 
 export const DEFAULT_WAREHOUSE_GEO = Object.freeze({
-  'PNT A': {latitude:50.9961422, longitude:16.9643789, radius:220},
-  'PNT B': {latitude:50.9980866, longitude:16.9668673, radius:220},
-  'PNT C': {latitude:50.9988285, longitude:16.9700280, radius:220},
-  'GLP': {latitude:50.9960831, longitude:16.9458874, radius:220},
-  'SP3': {latitude:51.0047273, longitude:16.8875672, radius:220},
-  'UNICO': {latitude:51.0074463, longitude:16.8946666, radius:220},
-  'ECE': {latitude:51.0169755, longitude:16.7504107, radius:220},
-  'DC1': {latitude:51.0150493, longitude:16.7373467, radius:220},
-  'DC2': {latitude:51.0143134, longitude:16.7397359, radius:220},
-  'DC3': {latitude:51.0145933, longitude:16.7413817, radius:220}
+  'PNT A': {latitude:50.9961422, longitude:16.9643789, radius:125},
+  'PNT B': {latitude:50.9980866, longitude:16.9668673, radius:105},
+  'PNT C': {latitude:50.9988285, longitude:16.9700280, radius:110},
+  'GLP': {latitude:50.9960831, longitude:16.9458874, radius:350},
+  'SP3': {latitude:51.0047273, longitude:16.8875672, radius:260},
+  'UNICO': {latitude:51.0074463, longitude:16.8946666, radius:260},
+  'ECE': {latitude:51.0169755, longitude:16.7504107, radius:310},
+  'DC1': {latitude:51.0150493, longitude:16.7373467, radius:85},
+  'DC2': {latitude:51.0143134, longitude:16.7397359, radius:54},
+  'DC3': {latitude:51.0145933, longitude:16.7413817, radius:54}
 });
 
 const validPoint = point => {
@@ -46,15 +46,27 @@ export const getWarehouseLocations = warehouseGeo => {
   const overrides = Object.fromEntries(Object.entries(warehouseGeo || {})
     .map(([name, point]) => [String(name).trim().toUpperCase(), point]));
   const merged = {...DEFAULT_WAREHOUSE_GEO, ...overrides};
-  return Object.entries(merged)
+  const valid = Object.entries(merged)
     .filter(([name, point]) => validPoint(point) && WAREHOUSE_MAP_LINKS[name])
     .map(([name, point]) => ({
       name,
       latitude: Number(point.latitude),
       longitude: Number(point.longitude),
-      radius: Math.max(50, Math.min(1000, Number(point.radius) || 220)),
+      requestedRadius: Math.max(50, Math.min(1000, Number(point.radius) || 220)),
       mapUrl: WAREHOUSE_MAP_LINKS[name]
     }));
+  const radians = value => value * Math.PI / 180;
+  const distance = (a,b) => {
+    const dLat=radians(b.latitude-a.latitude),dLon=radians(b.longitude-a.longitude);
+    const lat1=radians(a.latitude),lat2=radians(b.latitude);
+    const h=Math.sin(dLat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;
+    return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
+  };
+  return valid.map(location => {
+    const nearest = Math.min(...valid.filter(other=>other.name!==location.name).map(other=>distance(location,other)));
+    const nonOverlappingLimit = Number.isFinite(nearest) ? Math.max(50,nearest*0.46) : 1000;
+    return {...location,radius:Math.min(location.requestedRadius,nonOverlappingLimit)};
+  }).map(({requestedRadius,...location})=>location);
 };
 
 export const findNearestWarehouse = (point, warehouseGeo) => {
