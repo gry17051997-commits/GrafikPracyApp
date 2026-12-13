@@ -779,4 +779,8 @@ test('Android trip detail map uses hardware WebView, resizes after load and has 
   assert.match(mapWebView, /setTimeout\(\(\)=>window\.setTripMapSize/);
   assert.match(panel, /https:\/\/tile\.openstreetmap\.fr\/osmfr\/\{z\}\/\{x\}\/\{y\}\.png/);
   assert.match(panel, /tileIndex>=tileSources\.length-1/);
+  assert.match(panel, /cdn\.jsdelivr\.net\/npm\/leaflet@1\.9\.4\/dist\/leaflet\.js/);
+  assert.match(panel, /leafletScript\.onerror/);
+  assert.match(panel, /window\.__startTripMap/);
+  assert.match(panel, /Platform\.OS === 'web' \? <iframe/);
 });
