@@ -765,3 +765,18 @@ test('admin can copy three stable public employee schedule links', () => {
   assert.match(app, /\?pracownik=/);
   assert.match(app, /Clipboard\.setStringAsync\(url\)/);
 });
+
+
+test('Android trip detail map uses hardware WebView, resizes after load and has an OpenStreetMap tile fallback', async () => {
+  const panel = await fs.promises.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
+  const mapStart = panel.indexOf('<WebView ref={detailMapRef}');
+  const mapEnd = panel.indexOf('/>', mapStart);
+  const mapWebView = panel.slice(mapStart, mapEnd);
+  assert.ok(mapStart >= 0 && mapEnd > mapStart);
+  assert.match(mapWebView, /androidLayerType="hardware"/);
+  assert.doesNotMatch(mapWebView, /androidLayerType="software"/);
+  assert.match(mapWebView, /mixedContentMode="compatibility"/);
+  assert.match(mapWebView, /setTimeout\(\(\)=>window\.setTripMapSize/);
+  assert.match(panel, /https:\/\/tile\.openstreetmap\.fr\/osmfr\/\{z\}\/\{x\}\/\{y\}\.png/);
+  assert.match(panel, /tileIndex>=tileSources\.length-1/);
+});
