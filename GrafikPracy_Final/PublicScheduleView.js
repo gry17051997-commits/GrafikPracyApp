@@ -31,7 +31,7 @@ export default function PublicScheduleView({personKey}) {
     finally{setLoading(false);}
   },[weekStart]);
   useEffect(()=>{setLoading(true);load();const timer=setInterval(load,15000);return()=>clearInterval(timer);},[load]);
-  const people=useMemo(()=>({...DEFAULT_PEOPLE,...(payload?.people||{})}),[payload]);
+  const people=useMemo(()=>{const merged={...DEFAULT_PEOPLE,...(payload?.people||{})};for(const [key,color] of Object.entries(payload?.personColors||{})){if(merged[key])merged[key]={...merged[key],color};}return merged;},[payload]);
   const shifts=payload?.schedule?.shifts||{};
   const config=payload?.schedule?.config||{};
   const times=config.times||((Number(config.hours)||10)===12?{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'});
