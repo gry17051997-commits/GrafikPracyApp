@@ -666,6 +666,27 @@ test('warehouse map locations include configured coordinates and Google Maps lin
   assert.equal(locations.some(x=>x.name==='UNKNOWN'),false);
 });
 
+const warehouseDistanceForTest=(a,b)=>{
+  const rad=v=>v*Math.PI/180,R=6371000;
+  const dLat=rad(b.latitude-a.latitude),dLon=rad(b.longitude-a.longitude);
+  const lat1=rad(a.latitude),lat2=rad(b.latitude);
+  const h=Math.sin(dLat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
+};
+
+test('warehouse detection zones are expanded where possible and never overlap', () => {
+  const locations=getWarehouseLocations({});
+  for (let i=0;i<locations.length;i++) {
+    for (let j=i+1;j<locations.length;j++) {
+      const a=locations[i],b=locations[j];
+      const meters=warehouseDistanceForTest(a,b);
+      assert.ok(a.radius+b.radius < meters, a.name+' and '+b.name+' zones must not overlap');
+    }
+  }
+  assert.ok(locations.find(x=>x.name==='GLP').radius>=300);
+  assert.ok(locations.find(x=>x.name==='ECE').radius>=280);
+});
+
 test('warehouse detection uses the configured radius and nearest matching warehouse', () => {
   const geo={
     'PNT A':{latitude:51,longitude:16,radius:220},
@@ -767,6 +788,14 @@ test('admin can copy three stable public employee schedule links', () => {
   assert.match(app, /Clipboard\.setStringAsync\(url\)/);
 });
 
+
+test('trip detail route line is thin and uses a subtle casing on both platforms', async () => {
+  const panel=await fs.promises.readFile(new URL('../TripHistoryPanel.js',import.meta.url),'utf8');
+  assert.match(panel,/stroke-width","2\.4"/);
+  assert.match(panel,/stroke-width","4\.2"/);
+  assert.match(panel,/stroke-opacity","0\.72"/);
+  assert.doesNotMatch(panel,/stroke-width","6"/);
+});
 
 test('Android trip detail map uses hardware WebView, resizes after load and has an OpenStreetMap tile fallback', async () => {
   const panel = await fs.promises.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
