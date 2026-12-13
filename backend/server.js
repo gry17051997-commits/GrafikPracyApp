@@ -476,7 +476,7 @@ app.get('/api/public/schedule',publicScheduleReadLimit,async(req,res)=>{
  const weekId=String(req.query.weekId||'');
  if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekId))return res.status(400).json({error:'INVALID_WEEK_ID'});
  const date=new Date(weekId+'T00:00:00');
- if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==weekId||date.getDay()!==1)return res.status(400).json({error:'WEEK_ID_MUST_BE_MONDAY'});
+ if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==weekId||date.getUTCDay()!==1)return res.status(400).json({error:'WEEK_ID_MUST_BE_MONDAY'});
  try{
   const scheduleResult=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 LIMIT 1',['schedules',weekId]);
   const settingsResult=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 LIMIT 1',['settings','main']);
