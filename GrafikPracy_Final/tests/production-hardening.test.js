@@ -733,8 +733,8 @@ test('schedule template pack contains six distinct visual themes and a separate 
 });
 test('app release version and Android versionCode advance together', () => {
   const appConfig = JSON.parse(fs.readFileSync(new URL('../app.json', import.meta.url), 'utf8'));
-  assert.equal(appConfig.expo.version, '1.38');
-  assert.equal(appConfig.expo.android.versionCode, 41);
+  assert.equal(appConfig.expo.version, '1.39');
+  assert.equal(appConfig.expo.android.versionCode, 42);
 });
 
 
