@@ -67,7 +67,26 @@ jobs:
 
       - name: Build release APK
         working-directory: GrafikPracy_Final/android
-        run: ./gradlew assembleRelease --no-daemon --console=plain --max-workers=2
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3"
+            if ./gradlew assembleRelease --no-daemon --console=plain --max-workers=2 > /tmp/gradle-build.log 2>&1; then
+              cat /tmp/gradle-build.log
+              exit 0
+            else
+              status=$?
+              cat /tmp/gradle-build.log
+            fi
+            if grep -Eq 'HTTP 429|status code 429|Too Many Requests' /tmp/gradle-build.log && [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate limit detected. Retrying in ${delay}s..."
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
+          exit 1
 
       - name: Verify APK
         run: |
