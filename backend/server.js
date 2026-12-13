@@ -474,7 +474,7 @@ function normalizeScheduleShifts(payload,weekId){
 // Public read-only weekly schedule. No account, password or access token is required.
 app.get('/api/public/schedule',publicScheduleReadLimit,async(req,res)=>{
  const weekId=String(req.query.weekId||'');
- if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekId))return res.status(400).json({error:'INVALID_WEEK_ID'});
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(weekId))return res.status(400).json({error:'INVALID_WEEK_ID'});
  const date=new Date(weekId+'T00:00:00');
  if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==weekId||date.getUTCDay()!==1)return res.status(400).json({error:'WEEK_ID_MUST_BE_MONDAY'});
  try{
@@ -484,7 +484,7 @@ app.get('/api/public/schedule',publicScheduleReadLimit,async(req,res)=>{
   const rawShifts=normalizeScheduleShifts(payload,weekId);
   const shifts={};
   for(const [key,value] of Object.entries(rawShifts)){
-   if(!/^shift_\\d{4}-\\d{2}-\\d{2}_[12]$/.test(key)||!value||typeof value!=='object')continue;
+   if(!/^shift_\d{4}-\d{2}-\d{2}_[12]$/.test(key)||!value||typeof value!=='object')continue;
    shifts[key]={
     id:String(value.id||key),
     shift:Number(value.shift)||Number(key.slice(-1)),
