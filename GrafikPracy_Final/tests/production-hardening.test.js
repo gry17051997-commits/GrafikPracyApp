@@ -736,3 +736,30 @@ test('app release version and Android versionCode advance together', () => {
   assert.equal(appConfig.expo.version, '1.37');
   assert.equal(appConfig.expo.android.versionCode, 40);
 });
+
+
+test('public employee schedule links use a read-only unauthenticated API and standalone web view', () => {
+  const backend = fs.readFileSync(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../App.js', import.meta.url), 'utf8');
+  const view = fs.readFileSync(new URL('../PublicScheduleView.js', import.meta.url), 'utf8');
+  const start = backend.indexOf("app.get('/api/public/schedule'");
+  const end = backend.indexOf('async function lockDocument', start);
+  assert.ok(start >= 0 && end > start);
+  const route = backend.slice(start, end);
+  assert.match(route, /publicScheduleReadLimit/);
+  assert.doesNotMatch(route.slice(0, route.indexOf('async\(req,res\)')), /auth/);
+  assert.match(route, /collection_name=\$1 AND doc_id=\$2/);
+  assert.match(app, /get\('pracownik'\)/);
+  assert.match(app, /<PublicScheduleView personKey=\{publicPerson\}/);
+  assert.match(view, /Pokaż grafik wszystkich pracowników/);
+  assert.match(view, /setInterval\(load,15000\)/);
+  assert.doesNotMatch(view, /Auto \/ GPS|Podsumowanie|Ustawienia|Czat/);
+});
+
+test('admin can copy three stable public employee schedule links', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /Publiczne linki do grafików/);
+  for (const key of ['P','M','L']) assert.ok(app.includes("key:'" + key + "'"));
+  assert.match(app, /\?pracownik=/);
+  assert.match(app, /Clipboard\.setStringAsync\(url\)/);
+});
