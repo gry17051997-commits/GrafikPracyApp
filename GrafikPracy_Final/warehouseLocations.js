@@ -64,7 +64,7 @@ export const getWarehouseLocations = warehouseGeo => {
   };
   return valid.map(location => {
     const nearest = Math.min(...valid.filter(other=>other.name!==location.name).map(other=>distance(location,other)));
-    const nonOverlappingLimit = Number.isFinite(nearest) ? Math.max(50,nearest*0.46) : 1000;
+    const nonOverlappingLimit = Number.isFinite(nearest) ? Math.max(1,nearest*0.46) : 1000;
     return {...location,radius:Math.min(location.requestedRadius,nonOverlappingLimit)};
   }).map(({requestedRadius,...location})=>location);
 };
