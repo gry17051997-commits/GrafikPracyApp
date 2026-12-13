@@ -695,7 +695,8 @@ test('live and trip maps render configured warehouse pins and map links', () => 
   assert.match(live,/getWarehouseLocations\(warehouseGeo\)/);
   assert.match(live,/bindTooltip\(w\.name/);
   assert.match(trips,/getWarehouseLocations\(warehouseGeo\)/);
-  assert.match(trips,/Otwórz w Google Maps/);
+  assert.match(trips,/data\.warehouses\.forEach/);
+  assert.match(trips,/document\.createElementNS/);
   assert.match(trips,/getTripWarehouseRoute/);
 });
 
