@@ -749,6 +749,8 @@ test('public employee schedule links use a read-only unauthenticated API and sta
   assert.match(route, /publicScheduleReadLimit/);
   assert.doesNotMatch(route.slice(0, route.indexOf('async\(req,res\)')), /auth/);
   assert.match(route, /collection_name=\$1 AND doc_id=\$2/);
+  assert.ok(route.includes(String.raw`if(!/^\d{4}-\d{2}-\d{2}$/.test(weekId))`));
+  assert.ok(route.includes(String.raw`!/^shift_\d{4}-\d{2}-\d{2}_[12]$/.test(key)`));
   assert.match(app, /get\('pracownik'\)/);
   assert.match(app, /<PublicScheduleView personKey=\{publicPerson\}/);
   assert.match(view, /Pokaż grafik wszystkich pracowników/);
