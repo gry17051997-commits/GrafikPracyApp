@@ -83,6 +83,7 @@ function createUserRateLimiter({windowMs,max}) {
 }
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
+const publicScheduleReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 
 function canStoreRead(name,user,payload={}){
   if(name==='audit')return user.role==='admin';
@@ -470,6 +471,50 @@ function normalizeScheduleShifts(payload,weekId){
  }));
  return map;
 }
+// Public read-only weekly schedule. No account, password or access token is required.
+app.get('/api/public/schedule',publicScheduleReadLimit,async(req,res)=>{
+ const weekId=String(req.query.weekId||'');
+ if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(weekId))return res.status(400).json({error:'INVALID_WEEK_ID'});
+ const date=new Date(weekId+'T00:00:00');
+ if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==weekId||date.getDay()!==1)return res.status(400).json({error:'WEEK_ID_MUST_BE_MONDAY'});
+ try{
+  const scheduleResult=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 LIMIT 1',['schedules',weekId]);
+  const settingsResult=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 LIMIT 1',['settings','main']);
+  const payload=scheduleResult.rows[0]?.payload||{};
+  const rawShifts=normalizeScheduleShifts(payload,weekId);
+  const shifts={};
+  for(const [key,value] of Object.entries(rawShifts)){
+   if(!/^shift_\\d{4}-\\d{2}-\\d{2}_[12]$/.test(key)||!value||typeof value!=='object')continue;
+   shifts[key]={
+    id:String(value.id||key),
+    shift:Number(value.shift)||Number(key.slice(-1)),
+    person:typeof value.person==='string'?value.person:null,
+    warehouse:typeof value.warehouse==='string'?value.warehouse:'',
+    startTime:typeof value.startTime==='string'?value.startTime:'',
+    endTime:typeof value.endTime==='string'?value.endTime:''
+   };
+  }
+  const settings=settingsResult.rows[0]?.payload||{};
+  const customPeople=settings.customPeople&&typeof settings.customPeople==='object'?settings.customPeople:{};
+  const people={};
+  for(const [key,value] of Object.entries(customPeople)){
+   if(!/^E_[a-z0-9]+$/.test(key)&&!['P','M','L'].includes(key))continue;
+   if(!value||typeof value!=='object')continue;
+   people[key]={name:String(value.name||key).slice(0,80),archived:!!value.archived};
+  }
+  const personColors={};
+  const rawColors=settings.personColors&&typeof settings.personColors==='object'?settings.personColors:{};
+  for(const [key,value] of Object.entries(rawColors)){
+   if((['P','M','L'].includes(key)||/^E_[a-z0-9]+$/.test(key))&&/^#[0-9a-fA-F]{6}$/.test(String(value||'')))personColors[key]=String(value);
+  }
+  res.set('Cache-Control','no-store');
+  res.json({weekId,schedule:{weekId,config:payload.config&&typeof payload.config==='object'?payload.config:{},shifts},people,personColors});
+ }catch(error){
+  console.error('Public schedule read failed',error);
+  res.status(500).json({error:'PUBLIC_SCHEDULE_UNAVAILABLE'});
+ }
+});
+
 async function lockDocument(client,collectionName,docId){
  const r=await client.query('SELECT payload,revision,updated_at,updated_by FROM documents WHERE collection_name=$1 AND doc_id=$2 FOR UPDATE',[collectionName,docId]);
  return r.rows[0]||null;
