@@ -3159,6 +3159,27 @@ export default function App() {
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
+      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && Platform.OS==='web' && <View style={S.option}>
+        <View style={{flex:1}}>
+          <Text style={S.section}>🔗 Publiczne linki do grafików</Text>
+          <Text style={S.helpLine}>Każdy link otwiera osobną stronę podglądu bez logowania. Możesz przekazać go pracownikowi przez SMS lub WhatsApp. Osoba posiadająca link może zobaczyć przypisany grafik oraz przełączyć się na widok wszystkich pracowników.</Text>
+          {[
+            {key:'P',name:PEOPLE.P?.name||'Paweł'},
+            {key:'M',name:PEOPLE.M?.name||'Mateusz'},
+            {key:'L',name:PEOPLE.L?.name||'Łukasz'}
+          ].map(person=><View key={person.key} style={[S.between,{alignItems:'center',paddingVertical:8,borderBottomWidth:1,borderBottomColor:'#26364e'}]}>
+            <View style={{flex:1}}>
+              <Text style={S.optionText}>{person.name}</Text>
+              <Text selectable style={S.muted}>{typeof window!=='undefined' ? window.location.origin+window.location.pathname+'?pracownik='+person.key : '?pracownik='+person.key}</Text>
+            </View>
+            <TouchableOpacity style={S.btn} onPress={async()=>{
+              const url=window.location.origin+window.location.pathname+'?pracownik='+person.key;
+              try{await Clipboard.setStringAsync(url);Alert.alert('Link skopiowany',url);}
+              catch{Alert.alert('Nie udało się skopiować linku','Spróbuj skopiować adres wyświetlony obok nazwiska.');}
+            }}><Text style={S.btnText}>KOPIUJ</Text></TouchableOpacity>
+          </View>)}
+        </View>
+      </View>}
 
       <View style={S.settingsHero}>
         <Text style={S.settingsEyebrow}>USTAWIENIA</Text>
