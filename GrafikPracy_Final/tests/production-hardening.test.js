@@ -873,3 +873,16 @@ test('employee chat is completely removed from app navigation and screen renderi
   assert.doesNotMatch(app, /tab==='chat'/);
   assert.doesNotMatch(app, /Czat pracowników|ChatComposer|chatMessages|chatMessages/);
 });
+
+
+test('weekly setup modal is declared and wired to its existing create and dismiss handlers', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /const weekSetupDialog = \(/);
+  assert.match(app, /\{weekSetupDialog\}/);
+  assert.match(app, /visible=\{!!weekSetup\}/);
+  assert.match(app, /onPress=\{confirmWeekSetup\}/);
+  assert.match(app, /setWeekSetupHours\(value\)/);
+  assert.match(app, /setWeekSetupRotation\(value\)/);
+  assert.match(app, /setWeekSetupWarehouse\(value\)/);
+  assert.match(app, /setDismissedWeekSetupKey\(iso\(date\)\)/);
+});
