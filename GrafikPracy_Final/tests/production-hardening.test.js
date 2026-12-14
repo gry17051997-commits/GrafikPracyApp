@@ -852,3 +852,23 @@ test('GLP B and GLP C use separate exact KML polygon boundaries and generic GLP 
   assert.equal(findNearestWarehouse({latitude:50.994642057813245,longitude:16.94825338255272})?.name,'GLP B');
   assert.equal(findNearestWarehouse({latitude:50.995952345633995,longitude:16.94560910214745})?.name,'GLP C');
 });
+
+
+test('live GPS map displays every active vehicle together, not only the assigned vehicle', async () => {
+  const fs = await import('node:fs/promises');
+  const dashboard = await fs.readFile(new URL('../LiveLocationDashboard.js', import.meta.url), 'utf8');
+  assert.match(dashboard, /const \[location,setLocation\]=useState\(null\),\[fleet,setFleet\]=useState\(\[\]\)/);
+  assert.match(dashboard, /setFleet\(ordered\)/);
+  assert.match(dashboard, /buildLiveMapData\(fleet,currentShiftHistory/);
+  assert.match(dashboard, /d\.vehicles\|\|\(d\.current\?\[d\.current\]:\[\]\)/);
+  assert.match(dashboard, /vehicle\.registration\|\|\("Pojazd "/);
+  assert.doesNotMatch(dashboard, /rows\.filter\(x=>requested\?/);
+});
+
+test('employee chat is completely removed from app navigation and screen rendering', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /\['chat','💬','Czat'\]/);
+  assert.doesNotMatch(app, /tab==='chat'/);
+  assert.doesNotMatch(app, /Czat pracowników|ChatComposer|chatMessages|chatMessages/);
+});
