@@ -875,6 +875,15 @@ test('employee chat is completely removed from app navigation and screen renderi
 });
 
 
+test('weekly summary tab has a real screen component and employee totals', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  assert.match(app, /const summary = \(/);
+  assert.match(app, /tab==='summary' \? summary/);
+  assert.match(app, /selectedSummaryKeys\.map\(key=>/);
+  assert.match(app, /item\.money/);
+  assert.match(app, /Kalendarz przepracowanych dni/);
+});
+ 
 test('weekly setup modal is declared and wired to its existing create and dismiss handlers', () => {
   const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   assert.match(app, /const weekSetupDialog = \(/);
