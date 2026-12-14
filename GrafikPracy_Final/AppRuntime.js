@@ -2932,6 +2932,17 @@ export default function App() {
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
+      <View style={S.option}>
+        <Text style={S.section}>📱 Ostatnie raporty WhatsApp</Text>
+        <Text style={S.helpLine}>Historia raportów została przeniesiona tutaj po usunięciu zakładki Czat.</Text>
+        {reportHistory.length ? reportHistory.slice(0,30).map((r,i) => (
+          <View key={r.id || (r.createdAt + '-' + i)} style={S.reportCard}>
+            <Text style={S.optionText}>{r.text}</Text>
+            <Text style={S.muted}>{r.createdAt ? new Date(r.createdAt).toLocaleString('pl-PL') : ''} · {r.person || ''}</Text>
+            <TouchableOpacity style={S.swapMini} onPress={()=>resendReport(r.text)}><Text style={S.actionText}>📱 KOPIUJ I OTWÓRZ WHATSAPP</Text></TouchableOpacity>
+          </View>
+        )) : <Text style={S.helpLine}>Brak zapisanych raportów.</Text>}
+      </View>
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && Platform.OS==='web' && <View style={S.option}>
         <View style={{flex:1}}>
           <Text style={S.section}>🔗 Publiczne linki do grafików</Text>
