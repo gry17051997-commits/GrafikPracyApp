@@ -3752,6 +3752,69 @@ const settings = (
     </Modal>
   );
 
+  const weekSetupDialog = (
+    <Modal
+      visible={!!weekSetup}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (weekSetup) {
+          const date = weekSetup instanceof Date ? weekSetup : new Date(weekSetup?.weekStart || weekSetup);
+          if (!Number.isNaN(date.getTime())) setDismissedWeekSetupKey(iso(date));
+        }
+        setWeekSetup(null);
+      }}
+    >
+      <View style={S.overlay}>
+        <View style={[S.modal,{maxHeight:'88%'}]}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{paddingBottom:8}}>
+            <Text style={S.modalTitle}>Konfiguracja tygodnia</Text>
+            <Text style={S.helpLine}>
+              {weekSetup ? fullDate(weekSetup instanceof Date ? weekSetup : new Date(weekSetup?.weekStart || weekSetup)) : ''}
+              {' '}· Ustaw parametry nowego tygodnia.
+            </Text>
+            <Text style={S.section}>Długość zmian</Text>
+            <View style={S.row}>
+              {[10,12].map(value => (
+                <TouchableOpacity key={value} style={[S.btn,{flex:1},weekSetupHours===value&&S.active]} onPress={()=>setWeekSetupHours(value)}>
+                  <Text style={S.btnText}>{value} godzin</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={S.section}>Początkowa rotacja</Text>
+            <View style={S.row}>
+              {[['P','Paweł'],['M','Mateusz']].map(([value,label]) => (
+                <TouchableOpacity key={value} style={[S.btn,{flex:1},weekSetupRotation===value&&S.active]} onPress={()=>setWeekSetupRotation(value)}>
+                  <Text style={S.btnText}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={S.section}>Magazyn</Text>
+            <View style={S.row}>
+              {WAREHOUSES.map(value => (
+                <TouchableOpacity key={value} style={[S.chip,weekSetupWarehouse===value&&S.active]} onPress={()=>setWeekSetupWarehouse(value)}>
+                  <Text style={S.btnText}>{value}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </ScrollView>
+          <TouchableOpacity style={S.closeBtn} onPress={confirmWeekSetup}>
+            <Text style={S.btnText}>UTWÓRZ TYDZIEŃ</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={S.btn} onPress={()=>{
+            if (weekSetup) {
+              const date = weekSetup instanceof Date ? weekSetup : new Date(weekSetup?.weekStart || weekSetup);
+              if (!Number.isNaN(date.getTime())) setDismissedWeekSetupKey(iso(date));
+            }
+            setWeekSetup(null);
+          }}>
+            <Text style={S.btnText}>ANULUJ</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+
   const recoveryLedgerDialog = (
     <Modal
       visible={!!recoveryCorrection}
