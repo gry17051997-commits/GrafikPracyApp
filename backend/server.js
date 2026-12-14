@@ -367,8 +367,14 @@ app.get('/api/gps/mine',auth,async(req,res)=>{
   res.json({vehicle:r.rows[0]||null});
 });
 app.get('/api/gps/vehicles',auth,async(req,res)=>{
-  if(req.user.role==='guest')return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
-  const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true ORDER BY v.registration');
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');
+  res.set('Expires','0');
+  if(!['admin','employee','locator'].includes(req.user.role))return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
+  const sql=req.user.role==='locator'
+    ? 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true AND EXISTS (SELECT 1 FROM assignments a WHERE a.vehicle_id=v.id AND a.user_id=$1 AND a.active=true) ORDER BY v.registration'
+    : 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true ORDER BY v.registration';
+  const r=await q(sql,req.user.role==='locator'?[req.user.id]:[]);
   res.json({vehicles:r.rows});
 });
 app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
@@ -385,12 +391,18 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
 });
 
 app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
-  if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');
+  res.set('Expires','0');
+  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+  const vehicle=vehicleResult.rows[0];
+  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const older=req.query.range==='older';
   const timeClause=older?"observed_at < NOW()-INTERVAL '30 days'":"observed_at >= NOW()-INTERVAL '30 days'";
-  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 60000`,[req.params.vehicleId]);
+  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 60000`,[vehicle.id]);
   const {buildTrips}=await import('./tripHistory.js');
-  res.json({trips:buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:false})});
+  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips:buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false}),warehouseStops:[]});
 });
 const clearGpsTripHistory=async(req,res)=>{
   const vehicleId=String(req.params.vehicleId||'');
@@ -405,16 +417,22 @@ app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
 app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
 
 app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
-  if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 60000",[req.params.vehicleId]);
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');
+  res.set('Expires','0');
+  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+  const vehicle=vehicleResult.rows[0];
+  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
+  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '400 days' ORDER BY observed_at DESC LIMIT 300000",[vehicle.id]);
   const {buildTrips}=await import('./tripHistory.js');
-  const trip=buildTrips(r.rows,{vehicleId:req.params.vehicleId,includePoints:true}).find(x=>x.id===req.params.tripId);
+  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true}).find(x=>x.id===req.params.tripId);
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
   if(req.query.matched==='1'){
-    const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:req.params.vehicleId,tripId:req.params.tripId});
-    return res.json({trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
+    const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId:req.params.tripId});
+    return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
   }
-  res.json({trip});
+  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
 });
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
