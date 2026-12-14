@@ -54,7 +54,6 @@ const WEEKLY_SUMMARY_NOTIFICATION_CHANNEL_ID = 'weekly-summary-ready';
 const WEEKLY_SUMMARY_SCHEDULE_KEY = 'grafik-pracy-weekly-summary-schedule-v1';
 const EXPORT_DIRECTORY_KEY = 'grafik-pracy-export-directory-v1';
 const REMEMBER_LOGIN_KEY = 'grafik-pracy-remember-login-v1';
-const CHAT_LOCAL_KEY = 'grafik-pracy-chat-v1';
 const REPORT_HISTORY_KEY = 'grafik-pracy-whatsapp-reports-v1';
 const VIEW_PREFS_KEY = 'grafik-pracy-view-preferences-v1';
 const VIEW_TEMPLATE_OPTIONS = {table:[{id:'classic',label:'Klasyczna tabela'},{id:'dark',label:'Nocny neon'},{id:'colorful',label:'Editorial'},{id:'compact',label:'Minimalistyczna'},{id:'swiss',label:'Swiss grid'},{id:'matrix',label:'Kontrastowy matrix'},{id:'planner',label:'Planer tygodniowy'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],list:[{id:'simple',label:'Chronologiczna'},{id:'colorful',label:'Editorial list'},{id:'compact',label:'Kompaktowa'},{id:'timeline',label:'Oś czasu'},{id:'magazine',label:'Magazynowa'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],cards:[{id:'calendar',label:'Kalendarzowa'},{id:'modern',label:'Karty premium'},{id:'compact',label:'Minimalistyczne'},{id:'bento',label:'Bento dashboard'},{id:'ticket',label:'Karty biletowe'},{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'}],summary:[{id:'neon',label:'Neon cyberpunk'},{id:'pastel',label:'Pastelowy planer'},{id:'outline',label:'Czysty kontur'},{id:'industrial',label:'Industrial steel'},{id:'pop',label:'Pop art yellow'},{id:'mint',label:'Mint gradient'},{id:'classic',label:'Klasyczne podsumowanie'}]};
@@ -165,20 +164,6 @@ function AppUpdateBanner({update, onDismiss}) {
       </View>
     </View>
   );
-}
-
-function ChatComposer({busy,onSend}) {
-  const [text,setText]=useState('');
-  const submit=async()=>{
-    const body=text.trim();
-    if(!body || busy) return;
-    const ok=await onSend(body);
-    if(ok) setText('');
-  };
-  return <View style={S.chatComposer}>
-    <TextInput value={text} onChangeText={setText} multiline maxLength={500} placeholder="Napisz wiadomość…" placeholderTextColor="#777" style={S.chatInput}/>
-    <TouchableOpacity disabled={busy || !text.trim()} style={[S.generate,S.chatSend]} onPress={submit}><Text style={S.btnText}>{busy?'…':'WYŚLIJ'}</Text></TouchableOpacity>
-  </View>;
 }
 
 function cloneWeek(w) {
@@ -389,8 +374,6 @@ export default function App() {
   const [locationBusy,setLocationBusy] = useState(false);
   const [locationDeviceToken,setLocationDeviceTokenState] = useState('');
   const locationConfigLoaded = useRef(false);
-  const [chatMessages,setChatMessages] = useState([]);
-  const [chatBusy,setChatBusy] = useState(false);
   const [cloudUpdated,setCloudUpdated] = useState(false);
   const [sharePerson,setSharePerson] = useState('all');
   const [shareFormat,setShareFormat] = useState('table');
@@ -599,7 +582,6 @@ export default function App() {
           setReportsEnabled(data.reportsEnabled !== false);
           setReportHistory(data.reportHistory || []);
           setWarehouseGeo(data.warehouseGeo || {});
-          setChatMessages(data.chatMessages || []);
           const h = data.hours || 10;
           setTimes(data.times?.[h] || DEFAULT_TIMES[h]);
           cloudDirtyRef.current = data.cloudPending === true;
@@ -711,14 +693,12 @@ export default function App() {
     if (!ready) return;
     getLocationDeviceToken().then(v=>setLocationDeviceTokenState(v||'')).catch(()=>{});
     AsyncStorage.getItem(REPORT_HISTORY_KEY).then(raw => { if (raw) setReportHistory(JSON.parse(raw)); }).catch(()=>{});
-    AsyncStorage.getItem(CHAT_LOCAL_KEY).then(raw => { if (raw && !CENTRAL_API_ENABLED) setChatMessages(JSON.parse(raw)); }).catch(()=>{});
   },[ready]);
 
   useEffect(() => {
     if (!ready) return;
     AsyncStorage.setItem(REPORT_HISTORY_KEY,JSON.stringify(reportHistory.slice(0,100))).catch(()=>{});
-    if (!CENTRAL_API_ENABLED) AsyncStorage.setItem(CHAT_LOCAL_KEY,JSON.stringify(chatMessages.slice(-100))).catch(()=>{});
-  },[ready,reportHistory,chatMessages]);
+  },[ready,reportHistory]);
 
   const timestampMillis = value => {
     if (!value) return 0;
@@ -728,16 +708,6 @@ export default function App() {
     if (Number.isFinite(Number(value?.seconds))) return Number(value.seconds) * 1000;
     return 0;
   };
-
-  useEffect(() => {
-    if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
-    const q = query(collection(db,'chatMessages'), orderBy('createdAt','desc'), limit(100));
-    const unsub = onSnapshot(q, snap => {
-      const rows = snap.docs.map(d => ({id:d.id,...d.data()})).sort((a,b)=>String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
-      setChatMessages(rows);
-    }, err => setCloudError('Brak dostępu do czatu. Kod: ' + (err?.code || 'unknown')));
-    return unsub;
-  },[cloudUser,guestMode]);
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
@@ -1337,19 +1307,6 @@ export default function App() {
     } finally {
       setReportBusy(false);
     }
-  };
-
-  const sendChatMessage = async body => {
-    const normalized=String(body||'').trim();
-    if (!normalized || chatBusy) return false;
-    setChatBusy(true);
-    const message = {text:normalized,uid:cloudUser?.uid || null,email:cloudUser?.email || 'Gość',person:PEOPLE[myPerson]?.name || myPerson,createdAt:new Date().toISOString()};
-    try {
-      if (CENTRAL_API_ENABLED && db && cloudUser) await addDoc(collection(db,'chatMessages'),message);
-      else setChatMessages(prev => [...prev,{...message,id:String(Date.now())}].slice(-100));
-      return true;
-    } catch(e) { setCloudError('Nie udało się wysłać wiadomości. Kod: ' + (e?.code || 'unknown')); return false; }
-    finally { setChatBusy(false); }
   };
 
   const resendReport = async text => {
@@ -2412,7 +2369,6 @@ export default function App() {
           AsyncStorage.removeItem(REPORT_PREFS_KEY),
           AsyncStorage.removeItem(REPORT_NOTIFICATION_IDS_KEY),
           AsyncStorage.removeItem(REPORT_LAST_HANDLED_NOTIFICATION_KEY),
-          AsyncStorage.removeItem(CHAT_LOCAL_KEY),
           AsyncStorage.removeItem(REPORT_HISTORY_KEY),
           AsyncStorage.removeItem(REMEMBER_LOGIN_KEY),
           AsyncStorage.removeItem(LOCATION_CONFIG_KEY)
@@ -2439,7 +2395,6 @@ export default function App() {
         setWarehouseGeo({});
         setRecoveryBalances({P:0,M:0,L:0});
         setRecoveryLedger([]);
-        setChatMessages([]);
         setRememberLogin(true);
         setLocationTracking(false);
         setLocationBusy(false);
@@ -2454,7 +2409,7 @@ export default function App() {
     hours,rotation,warehouse,weeks,weekConfigs,autoGenerateWeeks,allow24h,pin,pinEnabled,dark,
     times,personColors,customPeople,conditions,proposals,myPerson,
     vehicleRegistration,reportGroupLink,reportsEnabled,reportHistory,warehouseGeo,
-    recoveryBalances,recoveryLedger,chatMessages
+    recoveryBalances,recoveryLedger
   });
 
   const createBackup = () => {
@@ -2529,7 +2484,6 @@ export default function App() {
       setWarehouseGeo(data.warehouseGeo || {});
       setRecoveryBalances(normalizeRecoveryBalances(data.recoveryBalances,backupPersonKeys));
       setRecoveryLedger(normalizeRecoveryLedger(data.recoveryLedger,backupPersonKeys));
-      setChatMessages(Array.isArray(data.chatMessages) ? data.chatMessages : []);
       setTimes(data.times?.[data.hours || 10] || DEFAULT_TIMES[data.hours || 10]);
       setBackupModal(false);
       Alert.alert('Gotowe','Kopia została przywrócona.');
@@ -2974,187 +2928,6 @@ export default function App() {
     const shifts = d.shifts.filter(s => s.person === summaryViewPerson);
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
   }).filter(Boolean);
-
-  const chat = (
-    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
-      {header}
-      <View style={S.chatHero}>
-        <View style={{flex:1}}>
-          <Text style={S.chatHeroTitle}>💬 Czat pracowników</Text>
-          <Text style={S.chatHeroSub}>{cloudUser ? 'Wspólny czat zespołu' : 'Podgląd wiadomości zespołu'}</Text>
-        </View>
-        <View style={S.chatCount}><Text style={S.chatCountValue}>{chatMessages.length}</Text><Text style={S.chatCountLabel}>wiad.</Text></View>
-      </View>
-      <View style={S.chatBox}>
-        {chatMessages.length ? chatMessages.slice(-80).map(m => {
-          const mine = !!cloudUser && m.uid === cloudUser.uid;
-          return (
-            <View key={m.id || (m.createdAt + '-' + m.uid)} style={[S.chatMessage,mine&&S.chatMine]}>
-              <View style={S.between}>
-                <Text style={S.chatAuthor}>{m.person || m.email || 'Użytkownik'}</Text>
-                <Text style={S.chatTime}>{m.createdAt ? new Date(m.createdAt).toLocaleString('pl-PL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''}</Text>
-              </View>
-              <Text style={S.chatText}>{m.text}</Text>
-            </View>
-          );
-        }) : <Text style={S.helpLine}>Brak wiadomości. Napisz pierwszą wiadomość 👋</Text>}
-      </View>
-      {CENTRAL_API_ENABLED && !cloudUser ? <View style={S.option}><Text style={S.optionText}>Zaloguj się, aby pisać na wspólnym czacie.</Text></View> : (
-        <ChatComposer busy={chatBusy} onSend={sendChatMessage}/>
-      )}
-      <Text style={S.section}>📱 Ostatnie raporty WhatsApp</Text>
-      <Text style={S.helpLine}>Każdy raport jest zapisywany w historii. Ponowne wysłanie kopiuje tekst i otwiera WhatsApp lub ustawioną grupę.</Text>
-      {reportHistory.slice(0,30).map((r,i) => (
-        <View key={r.id || (r.createdAt + '-' + i)} style={S.reportCard}>
-          <Text style={S.optionText}>{r.text}</Text>
-          <Text style={S.muted}>{r.createdAt ? new Date(r.createdAt).toLocaleString('pl-PL') : ''} · {r.person || ''}</Text>
-          <TouchableOpacity style={S.swapMini} onPress={()=>resendReport(r.text)}><Text style={S.actionText}>📱 KOPIUJ I OTWÓRZ WHATSAPP</Text></TouchableOpacity>
-        </View>
-      ))}
-    </ScrollView>
-  );
-
-  const summary = (
-    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
-      {header}
-      <View style={S.summaryHero}>
-        <Text style={S.summaryEyebrow}>TYDZIEŃ</Text>
-        <Text style={S.summaryTitle}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
-        <View style={S.summaryStats}>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.shifts}</Text><Text style={S.summaryLabel}>zmian</Text></View>
-          <View style={S.summaryDivider}/>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.hours} h</Text><Text style={S.summaryLabel}>godzin</Text></View>
-          <View style={S.summaryDivider}/>
-          <View style={S.summaryStat}><Text style={S.summaryValue}>{totals.all.money} zł</Text><Text style={S.summaryLabel}>łącznie</Text></View>
-        </View>
-      </View>
-      <Text style={S.section}>Podsumowanie dla</Text>
-      {cloudRole==='admin' ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
-          <TouchableOpacity style={[S.chip,summaryViewPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}>
-            <Text style={S.btnText}>Wszyscy</Text>
-          </TouchableOpacity>
-          {PERSON_KEYS.map(k => (
-            <TouchableOpacity key={k} style={[S.chip,summaryViewPerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSummaryPerson(k)}>
-              <Text style={[S.btnText,{color:summaryViewPerson===k?contrastText(personColor(k)):'#fff'}]}>{PEOPLE[k].name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      ) : null}
-
-      {summaryViewPerson === 'all' ? (
-        <>
-          <View style={S.total}>
-            <Text style={S.totalSmall}>PODSUMOWANIE TYGODNIA</Text>
-            <Text style={S.totalBig}>{totals.all.shifts} zmian</Text>
-            <Text style={S.totalInfo}>{totals.all.hours} godzin</Text>
-            <Text style={S.totalMoney}>{totals.all.money} zł</Text>
-          </View>
-          {selectedSummaryKeys.map(k => (
-            <View style={[S.employee,{borderLeftColor:personColor(k),borderLeftWidth:5}]} key={k}>
-              <View style={S.between}>
-                <Text style={S.employeeName}>{PEOPLE[k].name}</Text>
-                <Text style={[S.dot,{color:personColor(k)}]}>●</Text>
-              </View>
-              <Text style={S.stat}>Zmiany wykonane: <Text style={S.white}>{totals[k].shifts}</Text></Text>
-              <Text style={S.stat}>Target bazowy: <Text style={S.white}>{baseTargetCountsForSummary(k)}</Text></Text>
-              <Text style={S.stat}>Dług z poprzednich okresów: <Text style={recoveryBalances[k]>0?S.debtPositive:S.white}>+{Number(recoveryBalances[k])||0}</Text></Text>
-              <Text style={S.stat}>Łączny target: <Text style={S.white}>{baseTargetCountsForSummary(k)+(Number(recoveryBalances[k])||0)}</Text></Text>
-              <Text style={S.stat}>Godziny: <Text style={S.white}>{totals[k].hours} h</Text></Text>
-              <Text style={S.stat}>Zarobek: <Text style={S.money}>{totals[k].money} zł</Text></Text>
-              {cloudRole==='admin' && (Number(recoveryBalances[k])||0)>0 ? (
-                <TouchableOpacity style={S.recoveryApprove} onPress={()=>confirmRecovery(k)}>
-                  <Text style={S.recoveryApproveText}>✅ ZATWIERDŹ SPŁATĘ {Number(recoveryBalances[k])} {Number(recoveryBalances[k])===1?'ZMIANY':'ZMIAN'}</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ))}
-        </>
-      ) : (
-        <>
-          <View style={[S.total,{backgroundColor:personColor(summaryViewPerson)}]}>
-            <Text style={[S.totalSmall,{color:contrastText(personColor(summaryViewPerson))}]}>PODSUMOWANIE: {PEOPLE[summaryViewPerson].name.toUpperCase()}</Text>
-            <Text style={[S.totalBig,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].shifts} zmian</Text>
-            <Text style={[S.totalInfo,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].hours} godzin</Text>
-            <Text style={[S.totalMoney,{color:contrastText(personColor(summaryViewPerson))}]}>{totals[summaryViewPerson].money} zł</Text>
-          </View>
-          <View style={S.debtCard}>
-            <Text style={S.debtTitle}>📒 Rozliczenie długu</Text>
-            <Text style={S.stat}>Zmiany wykonane: <Text style={S.white}>{totals[summaryViewPerson].shifts}</Text></Text>
-            <Text style={S.stat}>Target bazowy: <Text style={S.white}>{baseTargetCountsForSummary(summaryViewPerson)}</Text></Text>
-            <Text style={S.stat}>Dług z poprzednich okresów: <Text style={recoveryBalances[summaryViewPerson]>0?S.debtPositive:S.white}>+{Number(recoveryBalances[summaryViewPerson])||0}</Text></Text>
-            <Text style={S.stat}>Łączny target: <Text style={S.white}>{baseTargetCountsForSummary(summaryViewPerson)+(Number(recoveryBalances[summaryViewPerson])||0)}</Text></Text>
-            {cloudRole==='admin' && (Number(recoveryBalances[summaryViewPerson])||0)>0 ? (
-              <TouchableOpacity style={S.recoveryApprove} onPress={()=>confirmRecovery(summaryViewPerson)}>
-                <Text style={S.recoveryApproveText}>✅ ZATWIERDŹ SPŁATĘ {Number(recoveryBalances[summaryViewPerson])} {Number(recoveryBalances[summaryViewPerson])===1?'ZMIANY':'ZMIAN'}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          <Text style={S.section}>Dni pracujące</Text>
-          {selectedWorkDays.length ? selectedWorkDays.map(item => (
-            <View style={[S.employee,{borderLeftColor:personColor(summaryViewPerson),borderLeftWidth:5}]} key={item.date}>
-              <View style={S.between}>
-                <Text style={S.employeeName}>{item.day}</Text>
-                <Text style={[S.dot,{color:personColor(summaryViewPerson)}]}>●</Text>
-              </View>
-              <Text style={S.stat}>{item.date} · {item.shifts.length} {item.shifts.length === 1 ? 'zmiana' : 'zmiany'}</Text>
-              {item.shifts.map(s => <Text key={s.id} style={S.stat}>Zmiana {s.shift}: <Text style={S.white}>{shiftTime(currentWeekTimes,s.shift,s)}</Text> · {s.warehouse || currentWeekWarehouse}</Text>)}
-            </View>
-          )) : (
-            <View style={S.employee}><Text style={S.stat}>Brak dni pracujących w tym tygodniu.</Text></View>
-          )}
-        </>
-      )}
-
-      <Text style={S.section}>Stawka tygodnia</Text>
-      <View style={S.option}>
-        <Text style={S.optionText}>{hours} h</Text>
-        <Text style={S.money}>{RATES[hours]} zł / zmiana</Text>
-      </View>
-    </ScrollView>
-  );
-
-  const recoveryLedgerDialog = (
-    <Modal visible={!!recoveryCorrection} transparent animationType="fade" onRequestClose={()=>setRecoveryCorrection(null)}>
-      <View style={S.overlay}><View style={S.modal}>
-        <Text style={S.modalTitle}>✏️ Ręczna korekta salda</Text>
-        <Text style={S.helpLine}>{recoveryCorrection ? PEOPLE[recoveryCorrection].name : ''}</Text>
-        <Text style={S.section}>Zmiana salda</Text>
-        <View style={S.row}>
-          {['1','-1','2','-2'].map(v=><TouchableOpacity key={v} style={[S.btn,recoveryCorrectionValue===v&&S.active]} onPress={()=>setRecoveryCorrectionValue(v)}><Text style={S.btnText}>{Number(v)>0?'+':''}{v}</Text></TouchableOpacity>)}
-        </View>
-        <Text style={S.section}>Powód</Text>
-        <TextInput value={recoveryCorrectionReason} onChangeText={setRecoveryCorrectionReason} placeholder="Np. korekta administracyjna" placeholderTextColor="#777" style={S.input} />
-        <TouchableOpacity style={S.generateFull} onPress={()=>{
-          const delta=Number(recoveryCorrectionValue);
-          if(!Number.isFinite(delta) || delta===0) return;
-          if(delta<0 && (Number(recoveryBalances[recoveryCorrection])||0)+delta<0) {
-            Alert.alert('Korekta','Saldo nie może spaść poniżej zera.');
-            return;
-          }
-          if(!recoveryCorrectionReason.trim()) {
-            Alert.alert('Korekta','Podaj powód korekty.');
-            return;
-          }
-          adjustRecoveryBalance(recoveryCorrection,delta,recoveryCorrectionReason.trim());
-          setRecoveryCorrection(null); setRecoveryCorrectionReason(''); setRecoveryCorrectionValue('1');
-        }}><Text style={S.btnText}>ZAPISZ KOREKTĘ</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>setRecoveryCorrection(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
-      </View></View>
-    </Modal>
-  );
-
-  const weekSetupDialog = (
-    <Modal visible={!!weekSetup && cloudRole==='admin'} transparent animationType='fade' onRequestClose={()=>{if(weekSetup){setDismissedWeekSetupKey(iso(weekSetup));setWeekSetup(null);}}}><View style={S.overlay}><View style={S.modal}>
-      <Text style={S.modalTitle}>⚙️ Ustawienia nowego tygodnia</Text>
-      <Text style={S.helpLine}>Przed rozpoczęciem tygodnia określ jego parametry. Nie będą one automatycznie przenoszone na następne tygodnie.</Text>
-      <Text style={S.section}>Godziny pracy</Text><View style={S.row}>{[10,12].map(h=><TouchableOpacity key={h} style={[S.btn,weekSetupHours===h&&S.active]} onPress={()=>setWeekSetupHours(h)}><Text style={S.btnText}>{h} H</Text></TouchableOpacity>)}</View>
-      <Text style={S.section}>Start rotacji</Text><View style={S.row}>{['P','M'].map(k=><TouchableOpacity key={k} style={[S.btn,weekSetupRotation===k&&S.active]} onPress={()=>setWeekSetupRotation(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</View>
-      <Text style={S.section}>Magazyn</Text><ScrollView horizontal showsHorizontalScrollIndicator={false}>{WAREHOUSES.map(w=><TouchableOpacity key={w} style={[S.chip,weekSetupWarehouse===w&&S.active]} onPress={()=>setWeekSetupWarehouse(w)}><Text style={S.btnText}>{w}</Text></TouchableOpacity>)}</ScrollView>
-      <TouchableOpacity style={S.generateFull} onPress={confirmWeekSetup}><Text style={S.btnText}>▶️ UTWÓRZ TEN TYDZIEŃ</Text></TouchableOpacity>
-      <TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>{if(weekSetup){setDismissedWeekSetupKey(iso(weekSetup));setWeekSetup(null);}}}><Text style={S.btnText}>ZAMKNIJ BEZ TWORZENIA</Text></TouchableOpacity>
-    </View></View></Modal>
-  );
 
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
@@ -4153,14 +3926,14 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Podsumowanie'],['chat','💬','Czat']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Podsumowanie']]),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
           </View>}
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? summary : tab==='chat' ? chat : cloudRole==='locator' ? locatorSettings : settings}
+          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? summary : cloudRole==='locator' ? locatorSettings : settings}
           {editModal}
           {employeeDialog}
           {colorModal}
@@ -4183,7 +3956,7 @@ const settings = (
                 ['teraz','🟢','Teraz'],
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
-                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma'],['chat','💬','Czat']]),
+                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma']]),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label}
@@ -4233,80 +4006,6 @@ const S = StyleSheet.create({
   summaryValue:{color:'#fff',fontSize:21,fontWeight:'900'},
   summaryLabel:{color:'#8f99aa',fontSize:11,fontWeight:'800',marginTop:2},
   summaryDivider:{width:1,height:34,backgroundColor:'#303a4a'},
-  chatHero:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:20,padding:16,marginBottom:12,borderWidth:1,borderColor:'#303a4a',flexDirection:'row',alignItems:'center'},
-  chatHeroTitle:{color:'#fff',fontSize:20,fontWeight:'900'},
-  chatHeroSub:{color:'#8f99aa',fontSize:12,marginTop:4},
-  chatCount:{minWidth:58,backgroundColor:'#263858',borderRadius:14,paddingVertical:8,alignItems:'center',marginLeft:10},
-  chatCountValue:{color:'#fff',fontSize:18,fontWeight:'900'},
-  chatCountLabel:{color:'#aebee0',fontSize:9,fontWeight:'800'},
-  settingsHero:{backgroundColor:'#1a2537',borderRadius:20,padding:18,marginBottom:14,borderWidth:1,borderColor:'#334b72'},
-  settingsEyebrow:{color:'#8fb0ff',fontSize:11,fontWeight:'900',letterSpacing:1},
-  settingsTitle:{color:'#fff',fontSize:25,fontWeight:'900',marginTop:4},
-  settingsSub:{color:'#aebbd0',fontSize:13,marginTop:5,lineHeight:19},
-  day:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:18,padding:13,marginBottom:12,borderWidth:1,borderColor:'#303a4a'},
-  dayToday:{borderColor:'#467ff1',shadowColor:'#467ff1',shadowOpacity:0.18,shadowRadius:10,elevation:4},
-  dayTitleRow:{flexDirection:'row',alignItems:'center',gap:8},
-  todayBadge:{color:'#fff',backgroundColor:'#467ff1',fontSize:10,fontWeight:'900',paddingHorizontal:8,paddingVertical:4,borderRadius:9},
-  between:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
-  dayTitle:{color:'#fff',fontSize:21,fontWeight:'900'},
-  dayBadge:{color:'#b9c9ff',fontWeight:'900',backgroundColor:'#26324d',paddingHorizontal:10,paddingVertical:6,borderRadius:12},
-  shift:{backgroundColor:'#1b222d',borderRadius:15,padding:13,marginTop:9,borderWidth:1,borderColor:'#293343'},
-  locked:{borderWidth:1,borderColor:'#667187'},
-  shiftTitle:{color:'#fff',fontSize:17,fontWeight:'900'},
-  time:{color:'#a1a8b6',fontSize:13,marginTop:3},
-  lockText:{fontSize:16},
-  person:{backgroundColor:'#273140',borderRadius:12,padding:12,marginTop:9,borderWidth:1,borderColor:'#354155'},
-  personText:{color:'#fff',textAlign:'center',fontSize:17,fontWeight:'900'},
-  personSub:{color:'#a7adba',textAlign:'center',fontSize:12,marginTop:3},
-  actions:{flexDirection:'row',justifyContent:'space-between',marginTop:9},
-  actionText:{color:'#9db9ff',fontWeight:'800'},
-  delete:{color:'#ff7777',fontWeight:'800'},
-  total:{backgroundColor:'#315fb8',borderRadius:20,padding:20,marginBottom:12,borderWidth:1,borderColor:'#5480d0',shadowColor:'#000',shadowOpacity:0.2,shadowRadius:10,elevation:4},
-  totalSmall:{color:'#dbe6ff',fontWeight:'800'},
-  totalBig:{color:'#fff',fontSize:29,fontWeight:'900',marginTop:4},
-  totalInfo:{color:'#e6edff',fontSize:16,marginTop:4},
-  totalMoney:{color:'#fff',fontSize:22,fontWeight:'900',marginTop:7},
-  employee:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:17,padding:17,marginBottom:9,borderWidth:1,borderColor:'#303a4a'},
-  employeeName:{color:'#fff',fontSize:19,fontWeight:'900'},
-  dot:{fontSize:20},
-  stat:{color:'#9299a7',fontSize:15,marginTop:5},
-  white:{color:'#fff',fontWeight:'800'},
-  money:{color:'#68d797',fontWeight:'900'},
-  section:{color:'#f8fafc',fontSize:19,fontWeight:'900',marginTop:18,marginBottom:10,letterSpacing:0.2},
-  option:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:13,padding:14,marginBottom:7,flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderWidth:1,borderColor:'#303a4a'},
-  optionActive:{backgroundColor:'#263858',borderColor:'#4e79bd'},
-  optionText:{color:'#fff',fontSize:15,fontWeight:'700'},
-  check:{color:'#75a1ff',fontSize:20,fontWeight:'900'},
-  timeBox:{backgroundColor:'rgba(28,32,41,0.96)',borderRadius:15,padding:13},
-  timeRow:{flexDirection:'row',alignItems:'center',gap:7,marginBottom:8},
-  input:{flex:1,backgroundColor:'#111722',color:'#fff',borderRadius:11,padding:12,fontSize:16,borderWidth:1,borderColor:'#2e394b'},
-  sep:{color:'#aaa',fontSize:18},
-  generateFull:{backgroundColor:'#467ff1',padding:16,borderRadius:13,alignItems:'center',marginTop:14},
-  danger:{backgroundColor:'#7b3039',padding:16,borderRadius:13,alignItems:'center',marginTop:10},
-  nav:{height:70,width:'98%',maxWidth:960,alignSelf:'center',backgroundColor:'rgba(14,18,26,0.99)',borderWidth:1,borderColor:'#3b4659',borderRadius:22,paddingHorizontal:4,paddingTop:3,paddingBottom:Platform.OS==='android'?8:5,marginBottom:Platform.OS==='android'?14:8,shadowColor:'#000',shadowOpacity:0.35,shadowRadius:12,shadowOffset:{width:0,height:5},elevation:10},
-  webNav:{width:'100%',maxWidth:1180,alignSelf:'center',flexDirection:'row',alignItems:'center',justifyContent:'center',flexWrap:'wrap',gap:8,padding:10,marginBottom:12,backgroundColor:'rgba(14,18,26,0.98)',borderWidth:1,borderColor:'#3b4659',borderRadius:18},
-  webNavBtn:{minWidth:120,height:46,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:7,paddingHorizontal:14,borderRadius:12,borderWidth:1,borderColor:'#303a4a',backgroundColor:'#171d27'},
-  webNavActive:{backgroundColor:'#293c62',borderColor:'#5b82c4'},
-  webNavIcon:{fontSize:18},
-  webNavText:{color:'#d7dce6',fontSize:13,fontWeight:'900'},
-
-  navDock:{flex:1,flexDirection:'row',alignItems:'stretch',justifyContent:'space-between',gap:5},
-  navBtn:{flex:1,minWidth:0,alignItems:'center',justifyContent:'center',paddingVertical:4,paddingHorizontal:2,marginHorizontal:0,borderRadius:15,minHeight:58},
-  navActive:{backgroundColor:'#293c62',borderWidth:1,borderColor:'#5b82c4',shadowColor:'#467ff1',shadowOpacity:0.12,shadowRadius:6,elevation:2},
-  navIcon:{fontSize:19,lineHeight:22},
-  navText:{color:'#8f99aa',marginTop:2,fontSize:10,fontWeight:'800',textAlign:'center',includeFontPadding:false},
-  navTextActive:{color:'#ffffff'},
-  chatHeader:{flexDirection:'row',alignItems:'center',backgroundColor:'rgba(20,25,34,0.97)',borderRadius:16,padding:12,marginBottom:8,borderWidth:1,borderColor:'#303a4a'},
-  chatBadge:{color:'#fff',backgroundColor:'#467ff1',fontWeight:'900',paddingHorizontal:10,paddingVertical:6,borderRadius:12},
-  chatBox:{backgroundColor:'rgba(13,18,27,0.98)',borderRadius:16,padding:10,borderWidth:1,borderColor:'#303a4a',minHeight:280,maxHeight:520},
-  chatMessage:{backgroundColor:'#252b35',borderRadius:13,padding:10,marginBottom:8,maxWidth:'92%'},
-  chatMine:{alignSelf:'flex-end',backgroundColor:'#30466f'},
-  chatAuthor:{color:'#fff',fontWeight:'900',fontSize:12},
-  chatTime:{color:'#8992a2',fontSize:10},
-  chatText:{color:'#fff',fontSize:15,lineHeight:20,marginTop:4},
-  chatComposer:{flexDirection:'row',gap:8,alignItems:'flex-end',marginTop:9,marginBottom:10},
-  chatInput:{flex:1,backgroundColor:'#171b23',color:'#fff',borderRadius:12,padding:12,fontSize:15,minHeight:48,maxHeight:110},
-  chatSend:{flex:0,minWidth:88},
   reportCard:{backgroundColor:'rgba(25,29,38,0.94)',borderRadius:14,padding:12,marginBottom:8,borderWidth:1,borderColor:'#2b3240'},
   reportOverlay:{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'flex-end'},
   reportSheet:{backgroundColor:'#191d26',borderTopLeftRadius:26,borderTopRightRadius:26,maxHeight:'94%',paddingTop:8,borderWidth:1,borderColor:'#303745'},
