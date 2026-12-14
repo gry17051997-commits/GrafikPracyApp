@@ -895,3 +895,11 @@ test('weekly setup modal is declared and wired to its existing create and dismis
   assert.match(app, /setWeekSetupWarehouse\(value\)/);
   assert.match(app, /setDismissedWeekSetupKey\(iso\(date\)\)/);
 });
+
+test('all AppRuntime style references have matching StyleSheet definitions', () => {
+  const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const styleBlock = app.slice(app.indexOf('const S = StyleSheet.create'));
+  const used = [...new Set([...app.matchAll(/\\bS\\.([A-Za-z_$][\\w$]*)/g)].map(match => match[1]))];
+  const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
+  assert.deepEqual(used.filter(name => !declared.includes(name)), []);
+});
