@@ -875,10 +875,10 @@ test('employee chat is completely removed from app navigation and screen renderi
 });
 
 
-test('weekly summary tab has a real screen component and employee totals', () => {
+test('weekly summary tab renders inline without a missing summary variable', () => {
   const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
-  assert.match(app, /const summary = \(/);
-  assert.match(app, /tab==='summary' \? summary/);
+  assert.match(app, /tab==='summary' \? \(\s*<ScrollView/);
+  assert.doesNotMatch(app, /tab==='summary' \? summary/);
   assert.match(app, /selectedSummaryKeys\.map\(key=>/);
   assert.match(app, /item\.money/);
   assert.match(app, /Kalendarz przepracowanych dni/);
