@@ -28,7 +28,7 @@ function FleetVehicleCard({vehicle}) {
  const [address,setAddress]=useState('Ustalanie adresu…');
  const mapRef=useRef(null),loaded=useRef(false);
  const lat=Number(vehicle.latitude),lon=Number(vehicle.longitude);
- const valid=Number.isFinite(lat)&&Number.isFinite(lon);
+ const valid=vehicle.latitude!=null&&vehicle.longitude!=null&&vehicle.latitude!==''&&vehicle.longitude!==''&&Number.isFinite(lat)&&Number.isFinite(lon);
  const observed=serverMillis(vehicle.observed_at||vehicle.updatedAt);
  const stale=observed>0&&Date.now()-observed>180000;
  useEffect(()=>{
