@@ -375,11 +375,25 @@ test('Android GPS mini map uses Leaflet and the same OpenStreetMap tiles as the 
   assert.match(dashboard, /window\.updateMiniMapPoint=function/);
   assert.match(dashboard, /window\.setMiniMapSize=function/);
   assert.match(dashboard, /source=\{\{html:MINI_MAP_HTML,baseUrl:'https:\/\/www\.openstreetmap\.org\/'\}\}/);
-  assert.match(dashboard, /key="gps-mini-map"/);
+  assert.match(dashboard, /function FleetVehicleCard\(\{vehicle\}\)/);
+  assert.match(dashboard, /key=\{'fleet-map-'/);
+  assert.match(dashboard, /fleet\.map\(vehicle=>/);
+  assert.match(dashboard, /vehicle\.registration\|\|vehicle\.name/);
   assert.match(dashboard, /window\.updateMiniMapPoint&&window\.updateMiniMapPoint/);
   assert.doesNotMatch(dashboard, /source=\{\{uri:nativeMapUrl\}\}/);
   assert.doesNotMatch(dashboard, /nativeMapUrl/);
 });
+test('fleet GPS endpoint returns all active vehicles to every authenticated non-guest user', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/vehicles'");
+  const end = server.indexOf("\n});", start) + 4;
+  const route = server.slice(start, end);
+  assert.match(route, /req\.user\.role==='guest'/);
+  assert.match(route, /FROM vehicles v LEFT JOIN gps_current g ON g\.vehicle_id=v\.id WHERE v\.active=true/);
+  assert.doesNotMatch(route, /WHERE a\.user_id=\$1/);
+});
+
 test('live GPS map keeps its WebView mounted and updates map data without reloading HTML', async () => {
   const fs = await import('node:fs/promises');
   const dashboard = await fs.readFile(new URL('../LiveLocationDashboard.js', import.meta.url), 'utf8');
