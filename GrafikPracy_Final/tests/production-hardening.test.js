@@ -658,7 +658,7 @@ test('warehouse map locations include configured coordinates and Google Maps lin
     'ECE':{latitude:51.01,longitude:16.01,radius:250},
     'UNKNOWN':{latitude:51.02,longitude:16.02}
   });
-  assert.equal(locations.length,10);
+  assert.equal(locations.length,11);
   assert.equal(locations.find(x=>x.name==='PNT A').latitude,51);
   assert.equal(locations.find(x=>x.name==='PNT A').longitude,16);
   assert.equal(locations.find(x=>x.name==='PNT A').mapUrl,'https://maps.app.goo.gl/7AE6U1L3m8qJDAiWA');
@@ -676,14 +676,17 @@ const warehouseDistanceForTest=(a,b)=>{
 
 test('warehouse detection zones are expanded where possible and never overlap', () => {
   const locations=getWarehouseLocations({});
-  for (let i=0;i<locations.length;i++) {
-    for (let j=i+1;j<locations.length;j++) {
-      const a=locations[i],b=locations[j];
+  const circularZones=locations.filter(location=>!location.boundary);
+  for (let i=0;i<circularZones.length;i++) {
+    for (let j=i+1;j<circularZones.length;j++) {
+      const a=circularZones[i],b=circularZones[j];
       const meters=warehouseDistanceForTest(a,b);
       assert.ok(a.radius+b.radius < meters, a.name+' and '+b.name+' zones must not overlap');
     }
   }
-  assert.ok(locations.find(x=>x.name==='GLP').radius>=300);
+  assert.ok(locations.some(x=>x.name==='GLP B' && x.boundary?.length===5));
+  assert.ok(locations.some(x=>x.name==='GLP C' && x.boundary?.length===5));
+  assert.equal(locations.some(x=>x.name==='GLP'),false);
   assert.ok(locations.find(x=>x.name==='ECE').radius>=280);
 });
 
@@ -724,7 +727,7 @@ test('live and trip maps render configured warehouse pins and map links', () => 
 
 test('all ten warehouse coordinates are available by default without manual calibration', () => {
   const locations = getWarehouseLocations({});
-  assert.equal(locations.length, 10);
+  assert.equal(locations.length, 11);
   for (const [name, point] of Object.entries(DEFAULT_WAREHOUSE_GEO)) {
     const actual = locations.find(location => location.name === name);
     assert.ok(actual, name + ' should be rendered on maps');
@@ -813,4 +816,15 @@ test('Android trip detail map uses hardware WebView, resizes after load and has 
   assert.match(panel, /document\.createElementNS/);
   assert.match(panel, /<iframe title="Mapa wybranego przejazdu" srcDoc=/);
   assert.doesNotMatch(panel, /leafletScript|cdn\.jsdelivr\.net\/npm\/leaflet|unpkg\.com\/leaflet/);
+});
+
+test('GLP B and GLP C use separate exact KML polygon boundaries and generic GLP is removed', () => {
+  const locations=getWarehouseLocations({});
+  const glpB=locations.find(location=>location.name==='GLP B');
+  const glpC=locations.find(location=>location.name==='GLP C');
+  assert.ok(glpB?.boundary?.length===5);
+  assert.ok(glpC?.boundary?.length===5);
+  assert.equal(locations.some(location=>location.name==='GLP'),false);
+  assert.equal(findNearestWarehouse({latitude:50.994642057813245,longitude:16.94825338255272})?.name,'GLP B');
+  assert.equal(findNearestWarehouse({latitude:50.995952345633995,longitude:16.94560910214745})?.name,'GLP C');
 });
