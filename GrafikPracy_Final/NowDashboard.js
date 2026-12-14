@@ -24,51 +24,54 @@ const reverseGeocode=async loc=>{const lat=Number(loc?.latitude),lon=Number(loc?
 const mapUrl=loc=>{const lat=Number(loc?.latitude),lon=Number(loc?.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lon))return null;return 'https://www.maptiler.com/maps/streets-v4/?key='+encodeURIComponent(MAPTILER_KEY)+'#15/'+lat+'/'+lon;};
 const MINI_MAP_HTML=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;width:100%;min-height:100%;margin:0;padding:0;background:#101722;overflow:hidden}.leaflet-control-attribution{font-size:8px}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>const map=L.map("map",{zoomControl:false,attributionControl:true,preferCanvas:true}).setView([51,16.8],15);let tileUrl="https://tile.openstreetmap.org/{z}/{x}/{y}.png";let tiles=L.tileLayer(tileUrl,{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);let fallback=false;tiles.on("tileerror",function(){if(!fallback){fallback=true;map.removeLayer(tiles);tileUrl="https://a.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png";tiles=L.tileLayer(tileUrl,{maxZoom:20,attribution:"© OpenStreetMap"}).addTo(map)}});let marker=null;function resize(){requestAnimationFrame(()=>map.invalidateSize(true))}window.setMiniMapSize=function(w,h){const el=document.getElementById("map");if(el&&w>0&&h>0){el.style.width=Math.round(w)+"px";el.style.height=Math.round(h)+"px";resize();setTimeout(resize,150)}};window.updateMiniMapPoint=function(lat,lon){lat=Number(lat);lon=Number(lon);if(!Number.isFinite(lat)||!Number.isFinite(lon))return;if(marker)marker.setLatLng([lat,lon]);else marker=L.circleMarker([lat,lon],{radius:8,color:"#fff",weight:3,fillColor:"#2878ff",fillOpacity:1}).addTo(map);map.setView([lat,lon],map.getZoom()||15,{animate:false});resize()};map.whenReady(()=>{resize();setTimeout(resize,250)});window.addEventListener("resize",resize);</script></body></html>`;
 
+function FleetVehicleCard({vehicle}) {
+ const [address,setAddress]=useState('Ustalanie adresu…');
+ const mapRef=useRef(null),loaded=useRef(false);
+ const lat=Number(vehicle.latitude),lon=Number(vehicle.longitude);
+ const valid=Number.isFinite(lat)&&Number.isFinite(lon);
+ const observed=serverMillis(vehicle.observed_at||vehicle.updatedAt);
+ const stale=observed>0&&Date.now()-observed>180000;
+ useEffect(()=>{
+   let cancelled=false;
+   if(!valid){setAddress('Brak odebranej pozycji GPS');return;}
+   setAddress('Ustalanie adresu…');
+   const timer=setTimeout(async()=>{const result=await reverseGeocode({latitude:lat,longitude:lon});if(!cancelled)setAddress(result||'Nie udało się ustalić adresu');},250);
+   return()=>{cancelled=true;clearTimeout(timer);};
+ },[valid,vehicle.latitude,vehicle.longitude]);
+ const updatePoint=()=>{if(!loaded.current||!mapRef.current||!valid)return;mapRef.current.injectJavaScript('window.updateMiniMapPoint&&window.updateMiniMapPoint('+lat+','+lon+'); true;');};
+ const openMap=async()=>{if(!valid)return;try{await Linking.openURL('https://www.openstreetmap.org/?mlat='+encodeURIComponent(lat)+'&mlon='+encodeURIComponent(lon)+'#map=16/'+encodeURIComponent(lat)+'/'+encodeURIComponent(lon));}catch{}};
+ return <View style={S.locationCard}>
+   <Text style={S.vehicleTitle}>{vehicle.registration||vehicle.name||'Pojazd '+vehicle.id}</Text>
+   <Text style={S.locationStatus}>{!valid?'🔴 BRAK LOKALIZACJI':stale?'🟠 LOKALIZACJA NIEAKTUALNA':Number(vehicle.speed||0)*3.6>5?'🚚 AUTO W RUCHU':'🅿️ AUTO NA POSTOJU'}</Text>
+   <Text style={S.locationCoords}>{address}</Text>
+   {valid&&<Text style={S.locationMeta}>{lat.toFixed(5)}, {lon.toFixed(5)} · Aktualizacja {observed?new Date(observed).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'}):'brak danych'} · ±{Math.round(Number(vehicle.accuracy||0))} m</Text>}
+   <View style={S.miniMap}>
+    {valid?(Platform.OS==='web'?<iframe title={'Mapa '+(vehicle.registration||vehicle.id)} style={{width:'100%',height:'100%',border:0,display:'block'}} src={mapUrl(vehicle)}/>:<WebView key={'fleet-map-'+String(vehicle.id)} ref={mapRef} originWhitelist={['https://*']} mixedContentMode="compatibility" source={{html:MINI_MAP_HTML,baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled scrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)mapRef.current?.injectJavaScript('window.setMiniMapSize&&window.setMiniMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadStart={()=>{loaded.current=false;}} onLoadEnd={()=>{loaded.current=true;mapRef.current?.injectJavaScript('window.setMiniMapSize&&window.setMiniMapSize(window.innerWidth,window.innerHeight); true;');updatePoint();}} onError={()=>{loaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#0d121b'}}/>):<Text style={S.locationEmpty}>Mapa pojawi się po odebraniu pozycji GPS.</Text>}
+   </View>
+   {valid&&<TouchableOpacity accessibilityRole="button" onPress={openMap} style={S.openMapButton}><Text style={S.openMapButtonText}>🗺️ OTWÓRZ MAPĘ NA ŻYWO</Text></TouchableOpacity>}
+ </View>;
+}
+
 export default function NowDashboard({weeks,rotation,warehouse,times,personColors,weekConfigs,cloudUser,vehicleRegistration,people}) {
-  const personName=key=>people?.[key]?.name||people?.[key]||DEFAULT_PEOPLE[key]||key||'Nieznany pracownik';
- const [location,setLocation]=useState(null);
- const [locationError,setLocationError]=useState('');
- const [locationAddress,setLocationAddress]=useState('Ustalanie adresu…');
- const nativeMapRef=useRef(null),nativeMapLoaded=useRef(false);
- const updateNativeMapCenter=()=>{const lat=Number(location?.latitude),lon=Number(location?.longitude);if(!nativeMapLoaded.current||!nativeMapRef.current||!Number.isFinite(lat)||!Number.isFinite(lon))return;nativeMapRef.current.injectJavaScript("window.updateMiniMapPoint&&window.updateMiniMapPoint("+lat+","+lon+"); true;");};
- useEffect(()=>{updateNativeMapCenter();},[location?.latitude,location?.longitude]);
+ const personName=key=>people?.[key]?.name||people?.[key]||DEFAULT_PEOPLE[key]||key||'Nieznany pracownik';
+ const [fleet,setFleet]=useState([]);
+ const [fleetError,setFleetError]=useState('');
  useSecondTicker(1000);
  const gpsRefreshTick=useSecondTicker(10000);
  useEffect(()=>{
    let cancelled=false;
    const load=async()=>{
      try{
-       if(cloudUser?.role==='locator'){
-         const selected=await (await import('./apiClient')).apiGetMyGps();
-         if(cancelled)return;
-         if(!selected){setLocation(null);setLocationError('Brak przypisanego auta lub brak odebranej pozycji GPS.');return;}
-         const point={...selected,updatedAt:selected.observed_at};
-         setLocation(point);
-         const observed=serverMillis(point.updatedAt);
-         setLocationError(observed>0 && Date.now()-observed>180000?'Lokalizacja nieaktualna':'');
-         return;
-       }
        const rows=await apiGetGps();
        if(cancelled)return;
-       const requested=idFor(vehicleRegistration);
-       const selected=rows.filter(x=>requested? idFor(x.registration||x.id)===requested:true).sort((x,y)=>serverMillis(y.observed_at)-serverMillis(x.observed_at))[0]||null;
-       if(!selected){setLocationError('API nie zwróciło lokalizacji. Zachowuję ostatnią znaną pozycję.');return;}
-       const point={...selected,updatedAt:selected.observed_at};
-       setLocation(point);
-       setLocationError(Date.now()-serverMillis(point.updatedAt)>180000?'Lokalizacja nieaktualna':'');
-     }catch(e){if(!cancelled){setLocationError('Brak połączenia z API. Zachowuję ostatnią znaną pozycję; sprawdź czas jej aktualizacji.');}}
+       const ordered=(Array.isArray(rows)?rows:[]).slice().sort((a,b)=>String(a.registration||a.name||a.id).localeCompare(String(b.registration||b.name||b.id),'pl'));
+       setFleet(ordered);
+       setFleetError(ordered.length?'':'Brak aktywnych pojazdów w bazie floty.');
+     }catch(e){if(!cancelled)setFleetError('Nie udało się pobrać lokalizacji floty: '+String(e?.message||'błąd połączenia'));}
    };
    load();
    return()=>{cancelled=true;};
- },[cloudUser?.uid,cloudUser?.role,vehicleRegistration,gpsRefreshTick]);
- useEffect(()=>{
-   let cancelled=false;
-   if(!location){setLocationAddress('Brak adresu lokalizacji');return;}
-   setLocationAddress('Ustalanie adresu…');
-   const timer=setTimeout(async()=>{const address=await reverseGeocode(location);if(!cancelled)setLocationAddress(address||'Nie udało się ustalić adresu');},350);
-   return()=>{cancelled=true;clearTimeout(timer);};
- },[location?.latitude?Math.round(Number(location.latitude)*10000):null,location?.longitude?Math.round(Number(location.longitude)*10000):null]);
-
+ },[cloudUser?.uid,cloudUser?.role,gpsRefreshTick]);
  const info=useMemo(()=>{
    const now=new Date(),base=monday(now),all=[];
    for(let wo=0;wo<3;wo++){
@@ -122,15 +125,9 @@ export default function NowDashboard({weeks,rotation,warehouse,times,personColor
      </View>)}
    </>}
 
-   <View style={S.sectionHeader}><Text style={S.sectionTitle}>📍 Lokalizacja auta</Text></View>
-   <View style={S.locationCard}>
-     <Text style={S.locationStatus}>{location?(locationError?'🟠 '+locationError:(Number(location.speed||0)*3.6>5?'🚚 AUTO W RUCHU':'🅿️ AUTO NA POSTOJU')):'🔴 BRAK LOKALIZACJI'}</Text>
-     {location&&<><Text style={S.locationCoords}>{locationAddress}</Text><Text style={S.locationMeta}>{Number(location.latitude).toFixed(5)}, {Number(location.longitude).toFixed(5)} · Aktualizacja {new Date(serverMillis(location.updatedAt)).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · ±{Math.round(Number(location.accuracy||0))} m</Text></>}
-     <View style={S.miniMap}>
-       {location?(Platform.OS==='web'?<iframe title="mini-mapa-lokalizacji" style={{width:'100%',height:'100%',border:0,display:'block'}} src={mapUrl(location)}/>:<WebView ref={nativeMapRef} key="gps-mini-map" originWhitelist={['https://*']} mixedContentMode="compatibility" source={{html:MINI_MAP_HTML,baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled scrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)nativeMapRef.current?.injectJavaScript('window.setMiniMapSize&&window.setMiniMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadStart={()=>{nativeMapLoaded.current=false;}} onLoadEnd={()=>{nativeMapLoaded.current=true;nativeMapRef.current?.injectJavaScript('window.setMiniMapSize&&window.setMiniMapSize(window.innerWidth,window.innerHeight); true;');updateNativeMapCenter();}} onError={()=>{nativeMapLoaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#0d121b'}}/>):<Text style={S.locationEmpty}>Mapa pojawi się po odebraniu pozycji GPS.</Text>}
-     </View>
-     {location&&<TouchableOpacity accessibilityRole="button" accessibilityLabel="Otwórz aktualną pozycję na mapie" onPress={openMap} style={S.openMapButton}><Text style={S.openMapButtonText}>🗺️ OTWÓRZ MAPĘ NA ŻYWO</Text></TouchableOpacity>}
-   </View>
+   <View style={S.sectionHeader}><Text style={S.sectionTitle}>📍 Lokalizacja floty</Text></View>
+   {fleetError&&!fleet.length?<View style={S.empty}><Text style={S.emptyText}>{fleetError}</Text></View>:null}
+   {fleet.map(vehicle=><FleetVehicleCard key={String(vehicle.id)} vehicle={vehicle}/>)}
  </ScrollView>;
 }
 
@@ -145,5 +142,5 @@ const S=StyleSheet.create({
  nextTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},nextName:{color:'#fff',fontSize:23,fontWeight:'900'},personDot:{fontSize:20},
  nextMeta:{color:'#c7cfdd',fontSize:14,marginTop:6},startsIn:{color:'#8fb0ff',fontSize:14,fontWeight:'900',marginTop:12},
  smallCard:{backgroundColor:'rgba(20,25,34,.97)',borderRadius:14,padding:13,marginBottom:8,borderWidth:1,borderColor:'#2b313d',flexDirection:'row',alignItems:'center'},smallName:{color:'#fff',fontSize:16,fontWeight:'900'},smallMeta:{color:'#9fa8b8',fontSize:12,marginTop:4},smallShift:{color:'#8fb0ff',fontSize:11,fontWeight:'900'},
- empty:{backgroundColor:'rgba(20,25,34,.97)',borderRadius:16,padding:18,borderWidth:1,borderColor:'#2b313d'},emptyText:{color:'#aeb6c4',fontSize:14},locationCard:{backgroundColor:'rgba(20,25,34,.97)',borderRadius:18,padding:12,borderWidth:1,borderColor:'#303a4a',marginBottom:12},locationStatus:{color:'#fff',fontSize:16,fontWeight:'900'},locationCoords:{color:'#c7cfdd',fontSize:14,fontWeight:'800',marginTop:5},locationMeta:{color:'#8f99aa',fontSize:12,marginTop:4},miniMap:{height:180,width:'100%',alignSelf:'stretch',borderRadius:14,overflow:'hidden',backgroundColor:'#0d121b',borderWidth:1,borderColor:'#2b313d',marginTop:10},openMapButton:{backgroundColor:'#3f78ed',borderRadius:12,padding:13,alignItems:'center',marginTop:10},openMapButtonText:{color:'#fff',fontWeight:'900',fontSize:14},locationEmpty:{color:'#8f99aa',fontSize:13,textAlign:'center',padding:18}
+ empty:{backgroundColor:'rgba(20,25,34,.97)',borderRadius:16,padding:18,borderWidth:1,borderColor:'#2b313d'},emptyText:{color:'#aeb6c4',fontSize:14},vehicleTitle:{color:'#fff',fontSize:18,fontWeight:'900',marginBottom:6},locationCard:{backgroundColor:'rgba(20,25,34,.97)',borderRadius:18,padding:12,borderWidth:1,borderColor:'#303a4a',marginBottom:12},locationStatus:{color:'#fff',fontSize:16,fontWeight:'900'},locationCoords:{color:'#c7cfdd',fontSize:14,fontWeight:'800',marginTop:5},locationMeta:{color:'#8f99aa',fontSize:12,marginTop:4},miniMap:{height:180,width:'100%',alignSelf:'stretch',borderRadius:14,overflow:'hidden',backgroundColor:'#0d121b',borderWidth:1,borderColor:'#2b313d',marginTop:10},openMapButton:{backgroundColor:'#3f78ed',borderRadius:12,padding:13,alignItems:'center',marginTop:10},openMapButtonText:{color:'#fff',fontWeight:'900',fontSize:14},locationEmpty:{color:'#8f99aa',fontSize:13,textAlign:'center',padding:18}
 });
