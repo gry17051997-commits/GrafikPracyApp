@@ -3752,6 +3752,64 @@ const settings = (
     </Modal>
   );
 
+  const recoveryLedgerDialog = (
+    <Modal
+      visible={!!recoveryCorrection}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setRecoveryCorrection(null)}
+    >
+      <View style={S.overlay}>
+        <View style={[S.modal,{maxWidth:460}]}>
+          <Text style={S.modalTitle}>Korekta salda</Text>
+          <Text style={S.helpLine}>
+            {recoveryCorrection ? (PEOPLE[recoveryCorrection]?.name || recoveryCorrection) : ''}
+          </Text>
+          <Text style={S.fieldLabel}>Zmiana salda (np. 1 lub -1)</Text>
+          <TextInput
+            value={recoveryCorrectionValue}
+            onChangeText={setRecoveryCorrectionValue}
+            keyboardType="numbers-and-punctuation"
+            placeholder="1"
+            placeholderTextColor="#777"
+            style={S.input}
+          />
+          <Text style={S.fieldLabel}>Powód korekty</Text>
+          <TextInput
+            value={recoveryCorrectionReason}
+            onChangeText={setRecoveryCorrectionReason}
+            placeholder="Wpisz powód"
+            placeholderTextColor="#777"
+            style={S.input}
+          />
+          <TouchableOpacity
+            style={S.generateFull}
+            onPress={() => {
+              const amount = Number(String(recoveryCorrectionValue).replace(',', '.'));
+              if (!Number.isFinite(amount) || amount === 0) {
+                Alert.alert('Nieprawidłowa wartość', 'Podaj liczbę różną od zera.');
+                return;
+              }
+              if (!String(recoveryCorrectionReason || '').trim()) {
+                Alert.alert('Brak powodu', 'Wpisz powód korekty, aby zachować go w historii.');
+                return;
+              }
+              adjustRecoveryBalance(recoveryCorrection, amount, recoveryCorrectionReason.trim());
+              setRecoveryCorrection(null);
+              setRecoveryCorrectionValue('1');
+              setRecoveryCorrectionReason('');
+            }}
+          >
+            <Text style={S.btnText}>ZAPISZ KOREKTĘ</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={S.closeBtn} onPress={() => setRecoveryCorrection(null)}>
+            <Text style={S.btnText}>ANULUJ</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+
   const reportAlarmDialog = (
     <Modal visible={reportAlarm} transparent={false} animationType="fade" onRequestClose={()=>{}}>
       <View style={{flex:1,backgroundColor:'#0b0f17',padding:28,justifyContent:'center',alignItems:'center'}}>
