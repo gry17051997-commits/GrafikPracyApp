@@ -4263,7 +4263,7 @@ const S = StyleSheet.create({
   debtTitle:{color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7},
   debtPositive:{color:'#ffbd66',fontWeight:'900'},
   recoveryApprove:{backgroundColor:'#2e7d5b',borderRadius:12,padding:13,marginTop:10,alignItems:'center',borderWidth:1,borderColor:'#49a878'},
-  recoveryApproveText:{color:'#fff',fontWeight:'900',fontSize:12,textAlign:'center'},,
+  recoveryApproveText:{color:'#fff',fontWeight:'900',fontSize:12,textAlign:'center'},
 
   actionText:{color:'#8fb4ff',fontSize:12,fontWeight:'800',paddingVertical:5,paddingHorizontal:7},
   actions:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'flex-end',gap:7,marginTop:8,borderTopWidth:1,borderTopColor:'#303745',paddingTop:6},
