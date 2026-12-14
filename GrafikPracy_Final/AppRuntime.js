@@ -2929,46 +2929,6 @@ export default function App() {
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
   }).filter(Boolean);
 
-  const summary = (
-    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
-      {header}
-      <View style={S.summaryHero}>
-        <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>
-        <Text style={S.summaryTitle}>Podsumowanie tygodnia</Text>
-        <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
-      </View>
-      {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
-        <TouchableOpacity style={[S.chip,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
-        {PERSON_KEYS.map(key=><TouchableOpacity key={key} style={[S.chip,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
-      </View>}
-      {selectedSummaryKeys.map(key=>{
-        const item=totals[key]||{shifts:0,hours:0,money:0};
-        return <View key={key} style={[S.reportCard,{borderLeftWidth:4,borderLeftColor:personColor(key)}]}>
-          <Text style={S.summaryTitle}>{PEOPLE[key]?.name||key}</Text>
-          <View style={S.summaryStats}>
-            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.shifts}</Text><Text style={S.summaryLabel}>ZMIAN</Text></View>
-            <View style={S.summaryDivider}/>
-            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.hours} h</Text><Text style={S.summaryLabel}>GODZIN</Text></View>
-            <View style={S.summaryDivider}/>
-            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.money} zł</Text><Text style={S.summaryLabel}>WYPŁATA</Text></View>
-          </View>
-        </View>;
-      })}
-      <Text style={S.section}>Kalendarz przepracowanych dni</Text>
-      {currentWeek.map((day,index)=>{
-        const assigned=day.shifts.filter(shift=>shift.person && (summaryViewPerson==='all'||shift.person===summaryViewPerson));
-        return <View key={day.dayIndex} style={[S.option,{alignItems:'center',borderLeftWidth:4,borderLeftColor:assigned.length?personColor(assigned[0].person):'#475569'}]}>
-          <View style={{flex:1}}>
-            <Text style={S.optionText}>{DAYS[index]} · {shortDate(addDays(weekStart,index))}</Text>
-            <Text style={S.muted}>{assigned.length?assigned.map(shift=>PEOPLE[shift.person]?.name||shift.person).join(' / '):'WOLNE'}</Text>
-          </View>
-          <Text style={[S.dayBadge,{backgroundColor:assigned.length?'#2563eb':'#475569',color:'#fff'}]}>{assigned.length?'PRACA':'WOLNE'}</Text>
-        </View>;
-      })}
-      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
-    </ScrollView>
-  );
-
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
@@ -4096,7 +4056,43 @@ const settings = (
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? summary : cloudRole==='locator' ? locatorSettings : settings}
+          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+      {header}
+      <View style={S.summaryHero}>
+        <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>
+        <Text style={S.summaryTitle}>Podsumowanie tygodnia</Text>
+        <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
+      </View>
+      {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
+        <TouchableOpacity style={[S.chip,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
+        {PERSON_KEYS.map(key=><TouchableOpacity key={key} style={[S.chip,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
+      </View>}
+      {selectedSummaryKeys.map(key=>{
+        const item=totals[key]||{shifts:0,hours:0,money:0};
+        return <View key={key} style={[S.reportCard,{borderLeftWidth:4,borderLeftColor:personColor(key)}]}>
+          <Text style={S.summaryTitle}>{PEOPLE[key]?.name||key}</Text>
+          <View style={S.summaryStats}>
+            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.shifts}</Text><Text style={S.summaryLabel}>ZMIAN</Text></View>
+            <View style={S.summaryDivider}/>
+            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.hours} h</Text><Text style={S.summaryLabel}>GODZIN</Text></View>
+            <View style={S.summaryDivider}/>
+            <View style={S.summaryStat}><Text style={S.summaryValue}>{item.money} zł</Text><Text style={S.summaryLabel}>WYPŁATA</Text></View>
+          </View>
+        </View>;
+      })}
+      <Text style={S.section}>Kalendarz przepracowanych dni</Text>
+      {currentWeek.map((day,index)=>{
+        const assigned=day.shifts.filter(shift=>shift.person && (summaryViewPerson==='all'||shift.person===summaryViewPerson));
+        return <View key={day.dayIndex} style={[S.option,{alignItems:'center',borderLeftWidth:4,borderLeftColor:assigned.length?personColor(assigned[0].person):'#475569'}]}>
+          <View style={{flex:1}}>
+            <Text style={S.optionText}>{DAYS[index]} · {shortDate(addDays(weekStart,index))}</Text>
+            <Text style={S.muted}>{assigned.length?assigned.map(shift=>PEOPLE[shift.person]?.name||shift.person).join(' / '):'WOLNE'}</Text>
+          </View>
+          <Text style={[S.dayBadge,{backgroundColor:assigned.length?'#2563eb':'#475569',color:'#fff'}]}>{assigned.length?'PRACA':'WOLNE'}</Text>
+        </View>;
+      })}
+      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
+    </ScrollView>) : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
