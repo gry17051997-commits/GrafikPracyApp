@@ -4055,6 +4055,8 @@ const settings = (
             <Text style={S.cloudStatusText}>☁️ {cloudRole==='admin'?'Administrator':cloudRole==='locator'?'Lokalizator':'Pracownik'} · {cloudUser.email}</Text>
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
+
+          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? summary : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
@@ -4065,7 +4067,6 @@ const settings = (
               </TouchableOpacity>
             )}
           </View>}
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? summary : cloudRole==='locator' ? locatorSettings : settings}
           {editModal}
           {employeeDialog}
           {colorModal}
@@ -4106,6 +4107,18 @@ const settings = (
 }
 
 const S = StyleSheet.create({
+  nav:{flexShrink:0,backgroundColor:'rgba(9,12,18,0.98)',borderTopWidth:1,borderTopColor:'#303a4a',paddingHorizontal:4,paddingTop:5,paddingBottom:4},
+  navDock:{width:'100%',flexDirection:'row',alignItems:'stretch',justifyContent:'space-around'},
+  navBtn:{flex:1,minWidth:0,minHeight:54,alignItems:'center',justifyContent:'center',paddingHorizontal:2,paddingVertical:5,borderRadius:10},
+  navActive:{backgroundColor:'rgba(63,120,237,0.18)'},
+  navIcon:{fontSize:21,lineHeight:25,textAlign:'center'},
+  navText:{color:'#9aa4b5',fontSize:10,fontWeight:'700',textAlign:'center',marginTop:1},
+  navTextActive:{color:'#ffffff'},
+  webNav:{flexShrink:0,width:'100%',flexDirection:'row',alignItems:'stretch',justifyContent:'space-around',backgroundColor:'rgba(9,12,18,0.98)',borderTopWidth:1,borderTopColor:'#303a4a',paddingHorizontal:4,paddingTop:5,paddingBottom:5},
+  webNavBtn:{flex:1,minWidth:0,minHeight:58,alignItems:'center',justifyContent:'center',paddingHorizontal:2,paddingVertical:5,borderRadius:10},
+  webNavActive:{backgroundColor:'rgba(63,120,237,0.18)'},
+  webNavIcon:{fontSize:21,lineHeight:25,textAlign:'center'},
+  webNavText:{color:'#9aa4b5',fontSize:10,fontWeight:'700',textAlign:'center',marginTop:1},
   background:{flex:1,backgroundColor:'#090c12'},
   scrim:{flex:1,backgroundColor:'rgba(6,9,14,0.88)'},
   container:{flex:1,backgroundColor:'transparent'},
