@@ -41,6 +41,10 @@ jobs:
       - name: Run regression tests
         run: npm test
 
+      - name: Test central GPS authorization and 3GF API contract
+        working-directory: .
+        run: node --test backend/gpsAccess.test.js
+
       - name: Verify central API configuration
         run: |
           test -n "$EXPO_PUBLIC_API_URL"
