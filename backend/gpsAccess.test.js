@@ -27,3 +27,25 @@ test('stale GPS observations cannot replace the current vehicle position', async
   assert.match(server,/WHERE gps_current\.observed_at < EXCLUDED\.observed_at/);
   assert.match(server,/currentUpdated:Number\(currentResult\.rowCount\)>0/);
 });
+
+
+test('3GF vehicle list is scoped to active locator assignments', async()=>{
+  const fs=await import('node:fs/promises');
+  const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
+  assert.match(server,/req\.user\.role==='locator'[\s\S]{0,700}EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
+  assert.match(server,/Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate/);
+});
+
+test('GPS trip list returns verified vehicle identity expected by 3GF', async()=>{
+  const fs=await import('node:fs/promises');
+  const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:/);
+  assert.match(server,/app\.get\('\/api\/gps\/:vehicleId\/trips'[\s\S]*?Cache-Control/);
+});
+
+test('GPS trip details return vehicle identity for response isolation', async()=>{
+  const fs=await import('node:fs/promises');
+  const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip\}\)/);
+  assert.match(server,/return res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,matchedSegments:/);
+});
