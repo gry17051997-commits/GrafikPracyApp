@@ -782,7 +782,7 @@ test('schedule template pack contains six distinct visual themes and a separate 
 });
 test('app release version and Android versionCode are valid', () => {
   const appConfig = JSON.parse(fs.readFileSync(new URL('../app.json', import.meta.url), 'utf8'));
-  assert.match(appConfig.expo.version, /^\\d+\\.\\d+$/);
+  assert.match(appConfig.expo.version, /^\d+\.\d+$/);
   assert.ok(Number.isInteger(appConfig.expo.android.versionCode));
   assert.ok(appConfig.expo.android.versionCode > 0);
 });
