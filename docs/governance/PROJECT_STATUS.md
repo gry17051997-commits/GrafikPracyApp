@@ -1,0 +1,39 @@
+# Status projektu: Grafik Pracy
+Aktualizacja: 2026-12-15
+Gałąź raportowa: `governance/ecosystem-audit-2026-12-15`
+Gałąź produkcyjna: `main`
+
+## Aktualny etap
+Audyt i porządkowanie ekosystemu. Kod produkcyjny nie jest refaktoryzowany, a main pozostaje nietknięty.
+
+## Źródła prawdy
+- Kod i historia: repozytorium GitHub.
+- Raport audytu: [ECOSYSTEM_AUDIT_2026-12-15.md](ECOSYSTEM_AUDIT_2026-12-15.md).
+- Rejestr zadań: GitHub Issues.
+- Główne repozytorium: https://github.com/gry17051997-commits/GrafikPracyApp
+
+## Stan bieżący
+- Expo app: `GrafikPracy_Final/`.
+- Android package: `pl.grafikpracy.app`.
+- app.json: version 1.47, versionCode 50.
+- Backend centralny: Express/PostgreSQL w `backend/`.
+- API: `https://grafik-pracy-api-fra.onrender.com`.
+- Firebase project: `grafik-pracy-c9006`.
+- Gałęzie: 117.
+- Najważniejsze ryzyka: wspólny Firebase Hosting site z 3GF, nieudany test regresyjny 36/78, nieudany ostatni Deploy Web i Diagnostic APK na SHA fa07cb63, duży AppRuntime.js.
+
+## Zadania rejestrowane
+- [#101 Rozdzielenie Firebase Hosting](https://github.com/gry17051997-commits/GrafikPracyApp/issues/101)
+- [#102 Zielony zestaw testów i walidacja APK](https://github.com/gry17051997-commits/GrafikPracyApp/issues/102)
+
+## PR do triage
+- [#100 Mapa szczegółów przejazdu](https://github.com/gry17051997-commits/GrafikPracyApp/pull/100)
+- [#92 Standardy rozwoju](https://github.com/gry17051997-commits/GrafikPracyApp/pull/92)
+- [#88 Historia tras](https://github.com/gry17051997-commits/GrafikPracyApp/pull/88)
+- [#77 Godziny i magazyn dla każdej zmiany, Draft i baza nie-main](https://github.com/gry17051997-commits/GrafikPracyApp/pull/77)
+
+## Zasady wydania
+Nie publikować APK ani WWW przed zielonymi testami, buildem APK i eksportem WWW dla tego samego SHA oraz końcową kontrolą. Nie wykonywać deployu przed rozdzieleniem site ID Firebase.
+
+## Następny krok
+Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Firebase Hosting i naprawić test 36 bez zmiany polityki dostępu.
