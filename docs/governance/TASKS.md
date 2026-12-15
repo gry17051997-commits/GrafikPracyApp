@@ -40,3 +40,5 @@ Aktualizacja: 2026-12-15
 - [ ] [#117 Modułowa refaktoryzacja AppRuntime.js](https://github.com/gry17051997-commits/GrafikPracyApp/issues/117) • pierwszy etap: Draft PR [#118](https://github.com/gry17051997-commits/GrafikPracyApp/pull/118), ekstrakcja czystych helperów recovery ledger; CI do potwierdzenia.
 
 - [ ] [#119 Utwardzić CORS i limity logowania centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/119) • najpierw ustalić domeny produkcyjne i `trust proxy` na Render; bez zmian produkcyjnych przed weryfikacją.
+
+- [ ] [#120 Atomowy bootstrap pierwszego administratora](https://github.com/gry17051997-commits/GrafikPracyApp/issues/120) • zabezpieczyć równoległe pierwsze rejestracje transakcją/advisory lock.
