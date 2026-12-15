@@ -40,3 +40,6 @@ Nie publikować APK ani WWW przed zielonymi testami, buildem APK i eksportem WWW
 Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Firebase Hosting i naprawić test 36 bez zmiany polityki dostępu.
 
 - [#104 Ograniczenie zduplikowanych buildów diagnostycznych CI](https://github.com/gry17051997-commits/GrafikPracyApp/issues/104)
+
+- [#105 Magazynowa segmentacja tras GPS w centralnym API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/105)
+- [#106 Przekazanie kierowcy po postoju w SP3](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106)
