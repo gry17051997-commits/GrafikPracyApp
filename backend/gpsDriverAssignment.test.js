@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
+import {DEFAULT_WAREHOUSE_GEO} from '../GrafikPracy_Final/warehouseLocations.js';
+
+const sp3=DEFAULT_WAREHOUSE_GEO.SP3;
+const schedule={
+  shifts:{
+    'shift_2026-10-12_1':{person:'P',startTime:'06:00',endTime:'16:00'},
+    'shift_2026-10-12_2':{person:'M',startTime:'16:00',endTime:'02:00'}
+  },
+  config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+};
+const query=async sql=>{
+  if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-10-12',payload:schedule}]};
+  if(sql.includes("collection_name='settings'"))return {rows:[{payload:{personColors:{P:'#4f8cff',M:'#8f6cff'}}}]};
+  return {rows:[]};
+};
+const previous=(overrides={})=>({
+  driver_key:'P',
+  driver_name:'Paweł Błoński',
+  driver_color:'#4f8cff',
+  shift_date:'2026-10-12',
+  shift_number:1,
+  shift_started_at:'2026-10-12T04:00:00.000Z',
+  shift_ended_at:'2026-10-12T14:00:00.000Z',
+  latitude:sp3.latitude,
+  longitude:sp3.longitude,
+  speed:null,
+  observed_at:'2026-10-12T13:44:30.000Z',
+  ...overrides
+});
+const current=(overrides={})=>({latitude:sp3.latitude,longitude:sp3.longitude,speed:null,...overrides});
+
+test('driver stays with previous worker when the scheduled change occurs away from SP3',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80,speed:null},
+    previousPoint:previous({latitude:51.01,longitude:16.80}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+  assert.equal(result.shiftDate,'2026-10-12');
+  assert.equal(result.shiftNumber,1);
+});
+
+test('driver changes to the active scheduled worker after two consecutive stationary fixes at SP3',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:current({speed:12}),
+    previousPoint:previous({speed:12}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftNumber,2);
+  assert.equal(result.driverColor,'#8f6cff');
+});
+
+test('the next worker is assigned at SP3 up to thirty minutes before shift start',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T13:45:00Z'),{
+    point:current(),
+    previousPoint:previous({observed_at:'2026-10-12T13:44:30.000Z'}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftNumber,2);
+  assert.equal(result.shiftStartedAt,'2026-10-12T14:00:00.000Z');
+});
+
+test('a single GPS fix entering SP3 is not enough to hand over the driver',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:current(),
+    previousPoint:previous({latitude:51.01,longitude:16.80}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+});
+
+test('two points inside SP3 do not hand over if the vehicle moved between them',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:current({latitude:sp3.latitude+0.0003}),
+    previousPoint:previous(),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+});
+
+test('stale GPS points do not confirm a new SP3 stop',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:current(),
+    previousPoint:previous({observed_at:'2026-10-12T13:50:00.000Z'}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+});
+
+test('without a previous assignment the active scheduled worker can be attributed',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},
+    previousPoint:null,
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+});
