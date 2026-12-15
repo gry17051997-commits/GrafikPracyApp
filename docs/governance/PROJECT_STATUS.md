@@ -91,3 +91,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 
 - PR #110 na SHA `1f6567b3`: PR Validation SUCCESS, APK release zbudowany, zweryfikowany i przesłany jako artifact; CodeQL SUCCESS; Central API 54/54. Diagnostic APK ma osobny błąd Maven 429, a Android Runtime Diagnostics pozostaje w kolejce. PR nadal Draft.
 - [Wynik PR Validation](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/49430176855)
+
+- [#114 Dokładnie jeden administrator](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114) dodany do backlogu bezpieczeństwa.
