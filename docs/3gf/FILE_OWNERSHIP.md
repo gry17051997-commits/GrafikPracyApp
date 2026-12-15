@@ -37,3 +37,12 @@ To mapa docelowa i decyzja migracyjna. Nie przenosić plików wyłącznie na pod
 5. UI mapy i historii;
 6. deep links;
 7. usunięcie martwych duplikatów dopiero po potwierdzeniu, że nie są używane.
+
+## Aktualizacja mapy własności: 2026-12-15
+Historyczne ustalenia powyżej wymagają korekty:
+- Android package 3GF jest już unikalny: `pl.grafikpracy.threegf`; Grafik Pracy używa `pl.grafikpracy.app`.
+- Aktualny `backend/tripHistory.js` w GrafikPracyApp i 3GF nie ma już identycznej zawartości. Centralny moduł nie ma obecnie `buildWarehouseStops()` ani integracji `warehouseGeo`; kopia 3GF ma te funkcje. Nie wolno zakładać identycznych SHA ani kopiować pliku bez adaptacji.
+- `backend/server.js` GrafikPracyApp jest aktywnym centralnym API. `3gf/backend/server.js` oraz `3gf/render.yaml` są kopią/konfiguracją potencjalnie nieużywanego backendu. Potwierdzić stan Render przed wyłączeniem lub usunięciem.
+- 3GF frontend już oczekuje `warehouseStops`, a central API obecnie zwraca pustą tablicę. Patrz issue #105 i #68.
+- 3GF UI deklaruje przekazanie kierowcy po postoju w SP3, ale centralny resolver tego nie realizuje. Patrz issue #106 i #69.
+- Aktualne `LocationService.js` 3GF zawiera trwałą kolejkę offline i foreground/background tracking; nie należy traktować tego modułu jako jeszcze nieprzeniesionego.
