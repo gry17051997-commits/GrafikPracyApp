@@ -190,7 +190,7 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - PR #110 nie jest scalony ani wdrożony.
 
 ## Addendum 11: konsolidacja poprawek GPS
-- PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) został przekierowany bezpośrednio na `main` i zawiera zmiany z wcześniejszych PR #107 i #108 oraz idempotencję GPS #109.
+- PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) został przekierowany bezpośrednio na `main` i zawiera zmiany z wcześniejszych PR #107 i #108 oraz idempotencję GPS #109. PR #107 i #108 zamknięto jako zastąpione, bez merge; ich gałęzie pozostają zachowane.
 - Zakres jednego PR: magazynowa segmentacja tras, przekazanie kierowcy SP3, ochrona kolejki offline przed duplikatami.
 - PR pozostaje Draft i nie jest scalony. Wymaga pełnego CI i końcowego QA.
 
