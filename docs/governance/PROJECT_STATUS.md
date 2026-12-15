@@ -77,7 +77,7 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - PR Validation: uruchomienia były anulowane wskutek kolejnych pushy do PR. Wymaga jednego kompletnego przebiegu na stabilnym SHA.
 - Nie wykonano merge, deployu API, WWW ani publikacji APK.
 
-- Central API Check na SHA `0bb445df`: **54/54 testy, 0 błędów**. PR Validation Web/Android nadal w toku.
+- Central API Check na SHA `1f6567b3`: **54/54 testy, 0 błędów**. PR Validation Web/Android nadal w toku.
 
 - [Inwentarz otwartych Pull Requestów](OPEN_PR_INVENTORY_2026-12-15.md)
 
