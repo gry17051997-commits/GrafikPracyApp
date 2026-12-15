@@ -63,3 +63,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - Aktualny commit wymaga zielonych testów backendu, PR Validation, APK, CodeQL oraz końcowego QA. Brak merge i deploymentu.
 
 - [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
+
+- [#111 Refaktoryzacja AppRuntime.js](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111) zapisany jako kolejny etap po poprawkach GPS.
