@@ -34,6 +34,7 @@ import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiReje
 import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
+import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -400,25 +401,6 @@ export default function App() {
   const [proposals,setProposals] = useState([]);
   const [myPerson,setMyPerson] = useState('P');
   const [guestMode,setGuestMode] = useState(false);
-  const normalizeRecoveryBalances = (value, keys=PERSON_KEYS) => {
-    const source = value && typeof value === 'object' ? value : {};
-    return Object.fromEntries(keys.map(key => {
-      const n = Number(source[key] ?? 0);
-      return [key, Number.isFinite(n) && n >= 0 ? n : 0];
-    }));
-  };
-
-  const normalizeRecoveryLedger = (value, keys=PERSON_KEYS) => {
-    if (!Array.isArray(value)) return [];
-    return value.filter(entry =>
-      entry && typeof entry === 'object'
-      && keys.includes(entry.person)
-      && Number.isFinite(Number(entry.delta))
-      && Number(entry.delta) !== 0
-      && typeof entry.reason === 'string'
-      && String(entry.id || '').length > 0
-    ).slice(0,500);
-  };
 
   const readOnly = guestMode || (CENTRAL_API_ENABLED && !!cloudUser && cloudRole !== 'admin');
 
