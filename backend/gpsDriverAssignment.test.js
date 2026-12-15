@@ -106,7 +106,8 @@ test('central GPS ingestion supplies the preceding chronological fix and SP3 war
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
   assert.match(server,/WHERE vehicle_id=\$1 AND observed_at < \$2 ORDER BY observed_at DESC,id DESC LIMIT 1/);
-  assert.match(server,/resolveGpsDriverAssignment\(q,observed,\{point:\{latitude:lat,longitude:lon,speed\},previousPoint,warehouseGeo\}\)/);
+  assert.match(server,/driver_key IS NOT NULL ORDER BY observed_at DESC,id DESC LIMIT 1/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed,\{point:\{latitude:lat,longitude:lon,speed\},previousPoint,previousAssignedPoint,warehouseGeo\}\)/);
 });
 
 
