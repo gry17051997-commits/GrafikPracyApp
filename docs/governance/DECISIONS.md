@@ -32,3 +32,5 @@ Nie usuwamy gałęzi na podstawie wieku, nazwy ani samego podobieństwa. Wymagan
 ## ADR-008: Bezpieczna refaktoryzacja
 Status: przyjęta
 Refaktoryzacja AppRuntime.js i modułów backendowych etapami, z testami regresyjnymi. Nie scalać starych gałęzi w całości.
+
+Zwykłe postoje poza magazynami nie są osobnymi zdarzeniami historii i nie wpływają na segmentację trasy; ich łączny czas pozostaje w statystyce `stopSeconds`. Osobne zdarzenia historii tworzą wyłącznie postoje magazynowe spełniające próg 10 minut.
