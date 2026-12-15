@@ -161,3 +161,12 @@ Porównanie starszych gałęzi z main wykazało:
 
 ### Rejestry
 Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozostają w GitHub Issues.
+
+## Addendum 8: rozpoczęcie naprawy P0 #105
+- Utworzono gałąź `fix/central-warehouse-trip-segmentation-2026-12-15` od aktualnego `main`.
+- Otworzono Draft PR [#107](https://github.com/gry17051997-commits/GrafikPracyApp/pull/107).
+- Dodano do centralnego backendu segmentację tras zależną od `warehouseGeo`, zdarzenia `warehouse_stop` i próg postoju co najmniej 10 minut.
+- Endpoint listy tras zwraca teraz wyliczone `warehouseStops`; lista i szczegóły używają tej samej logiki magazynowej.
+- Próg ruchu jest zgodny z regułą: prędkość 5 km/h i niższa jest traktowana jako postój.
+- Dodano testy logiki i test kontraktu endpointu. Pierwsze uruchomienia CI wykryły błędy w samych testach/ich asercjach; zostały poprawione i uruchomiono ponowne workflowy. Wynik najnowszego SHA wymaga jeszcze potwierdzenia.
+- PR pozostaje Draft, nie ma merge i nie ma deploymentu. Issue #105 nie zamykamy do czasu przejścia testów i przeglądu.
