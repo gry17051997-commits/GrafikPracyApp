@@ -43,3 +43,7 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 
 - [#105 Magazynowa segmentacja tras GPS w centralnym API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/105)
 - [#106 Przekazanie kierowcy po postoju w SP3](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106)
+
+## Rejestry
+- [Rejestr zadań](TASKS.md)
+- [Rejestr decyzji architektonicznych](DECISIONS.md)
