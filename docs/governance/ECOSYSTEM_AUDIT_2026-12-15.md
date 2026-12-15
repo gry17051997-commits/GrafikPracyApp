@@ -111,3 +111,14 @@ Na podstawie pełnej listy refs GitHub:
   - `feature/trip-history-rebuild-2026-12-06` i `feature/trip-history-release-final-2026-12-06` (8a86ae8f). Ten sam commit; zachować nazwę używaną przez aktywny PR #88, drugą oznaczyć jako kandydat do archiwizacji.
 - Najwięcej gałęzi ma prefiks `fix/` (52), a następnie `feature/` (12). To potwierdza potrzebę klasyfikacji, ale nie jest powodem do masowego kasowania.
 - Identyczny SHA commitów jest silniejszym dowodem duplikacji niż sama podobna nazwa. Mimo to przed usunięciem sprawdzić, czy gałąź nie jest używana przez PR, workflow lub zewnętrzny link.
+
+## Addendum 4: przegląd punktów wejścia centralnego API
+Odczyt aktualnego `backend/server.js` potwierdził:
+- Globalne `app.use(cors())` bez allowlisty originów.
+- Publiczny endpoint `POST /api/auth/register`.
+- Pierwsze konto w pustej tabeli `users` otrzymuje automatycznie rolę admin.
+- Endpoint `POST /api/auth/login` nie ma dedykowanego limitera prób w widocznym middleware.
+- Istnieją limitery in-memory dla wybranych operacji schedule/proposal/public schedule, ale nie są podłączone do rejestracji/logowania.
+- Hasła są hashowane scrypt, a weryfikacja korzysta z `timingSafeEqual`; tego mechanizmu nie zastępować bez potrzeby.
+- To nie dowodzi, że produkcyjna baza jest pusta lub że konto admina jest obecnie zagrożone. Wymaga sprawdzenia konfiguracji i stanu kont przed zmianą.
+- Utworzono issue [#103](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103) na kontrolowany bootstrap admina, CORS allowlist, ochronę logowania/rejestracji i testy.
