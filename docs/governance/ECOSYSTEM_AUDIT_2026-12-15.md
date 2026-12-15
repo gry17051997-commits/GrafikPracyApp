@@ -198,3 +198,8 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 
 ## Addendum 12: plan refaktoryzacji monolitu
 - AppRuntime.js ma ok. 269 KB. Utworzono issue [#111](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111) na etapową ekstrakcję modułów po stabilizacji GPS i CI.
+
+## Addendum 13: walidacja centralnego GPS
+- Na aktualnym SHA PR #110 centralny workflow backendu zakończył się sukcesem: **53/53 testy**.
+- Potwierdzono testami: inny magazyn jako warunek zakończenia trasy, postój początkowy poza czasem trasy, próg dokładnie 10 minut, 5 km/h jako postój, SP3-only handover, okno 30 minut, północ, DST Europe/Warsaw, zachowanie ostatniego przypisanego kierowcy i idempotencję pointId.
+- PR Validation, Diagnostic APK i CodeQL dla aktualnego SHA są nadal w toku. Brak merge i deploymentu.
