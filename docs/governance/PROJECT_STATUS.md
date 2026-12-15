@@ -93,3 +93,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [Wynik PR Validation](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/49430176855)
 
 - [#114 Dokładnie jeden administrator](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114) dodany do backlogu bezpieczeństwa.
+
+- [PR #115: CI deduplikacja buildów i cache Gradle](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115) jest Draft, bez zmian aplikacji; czeka na CI.
