@@ -62,7 +62,7 @@ function pointView(row) {
   };
 }
 
-function summarizeTrip(rows,vehicleId,includePoints,driverKey='') {
+function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehouseStopSeconds=0) {
   const points=rows.map(pointView);
   const first=points[0],last=points[points.length-1];
   const startMs=asMillis(first.observedAt),endMs=asMillis(last.observedAt);
@@ -103,7 +103,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='') {
       stops.push({startedAt:stopStart,endedAt:last.observedAt,durationSeconds:Math.round((endMs-stopBegin)/1000),latitude:last.latitude,longitude:last.longitude});
     }
   }
-  const elapsedSeconds=Math.max(0,Math.round((endMs-startMs)/1000));
+  const elapsedSeconds=Math.max(0,Math.round((endMs-startMs)/1000)-Math.max(0,Number(excludedWarehouseStopSeconds)||0));
   const drivingSeconds=Math.min(elapsedSeconds,Math.round(drivingMs/1000));
   const distanceKm=distance/1000;
   const movingAverage=drivingSeconds>0?distanceKm/(drivingSeconds/3600):(speedCount?speedSum/speedCount:0);
@@ -203,7 +203,8 @@ export function buildTrips(rows,{
   const groups=[];
   const isAtWarehouse=point=>!!findNearestWarehouse(point,warehouseGeo);
   let current=[],stationary=[],previous=null,splitAfterWarehouseStop=false;
-  const flush=()=>{if(current.length)groups.push(current);current=[];};
+  let stationaryWarehouseStopHandled=false,excludeCurrentStationaryStop=false,currentExcludedStopSeconds=0;
+  const flush=()=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds});current=[];currentExcludedStopSeconds=0;};
   const stationaryDuration=()=>stationary.length<2?0:
     asMillis(stationary[stationary.length-1].observed_at)-asMillis(stationary[0].observed_at);
   const isWarehouseStop=()=>stationary.length>=2
@@ -221,15 +222,21 @@ export function buildTrips(rows,{
     if(rowDriver!==previousDriver
       ||String(previous.shift_date||'')!==String(row.shift_date||'')
       ||String(previous.shift_number||'')!==String(row.shift_number||'')){
-      if(stationary.length&&!splitAfterWarehouseStop)current.push(...stationary);
-      flush();stationary=[];splitAfterWarehouseStop=false;
+      if(stationary.length&&!splitAfterWarehouseStop){
+        if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
+        current.push(...stationary);
+      }
+      flush();stationary=[];splitAfterWarehouseStop=false;stationaryWarehouseStopHandled=false;excludeCurrentStationaryStop=false;
       current=[row];previous=row;continue;
     }
     const previousTime=asMillis(previous.observed_at),rowTime=asMillis(row.observed_at);
     const gap=previousTime==null?0:rowTime-previousTime;
     if(gap>gapMs&&!sameShift&&!requireWarehouseEndpoints){
-      if(stationary.length&&!splitAfterWarehouseStop&&stationaryDuration()<stationarySplitMs)current.push(...stationary);
-      flush();stationary=[];splitAfterWarehouseStop=false;
+      if(stationary.length&&!splitAfterWarehouseStop){
+        if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
+        if(stationaryDuration()<stationarySplitMs||excludeCurrentStationaryStop)current.push(...stationary);
+      }
+      flush();stationary=[];splitAfterWarehouseStop=false;stationaryWarehouseStopHandled=false;excludeCurrentStationaryStop=false;
       current=[row];previous=row;continue;
     }
     const movement=gap>0&&gap<=MAX_SEGMENT_GAP_MS?distanceMeters(previous,row):0;
@@ -237,34 +244,55 @@ export function buildTrips(rows,{
     const isMoving=measuredSpeed!=null?measuredSpeed>MIN_MOVING_SPEED_KMH:movement>=12;
     if(isMoving){
       if(stationary.length){
-        if(!splitAfterWarehouseStop)current.push(...stationary);
-        else current=[stationary[stationary.length-1]];
+        if(!splitAfterWarehouseStop){
+          if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
+          current.push(...stationary);
+        }else current=[stationary[stationary.length-1]];
         stationary=[];
+        stationaryWarehouseStopHandled=false;
+        excludeCurrentStationaryStop=false;
       }
       splitAfterWarehouseStop=false;
       current.push(row);
     }else if(current.length||stationary.length){
       stationary.push(row);
-      if(!splitAfterWarehouseStop&&isWarehouseStop()){
-        // Close the arriving leg at the first stationary fix. The full dwell is separate.
-        current.push(stationary[0]);
-        flush();
-        splitAfterWarehouseStop=true;
+      if(!splitAfterWarehouseStop&&!stationaryWarehouseStopHandled&&isWarehouseStop()){
+        stationaryWarehouseStopHandled=true;
+        const stopWarehouse=findNearestWarehouse(stationary[0],warehouseGeo)?.name||null;
+        const startWarehouse=current.length?findNearestWarehouse(current[0],warehouseGeo)?.name||null:null;
+        if(!startWarehouse||stopWarehouse!==startWarehouse){
+          // A different warehouse completes the arriving leg at the first stationary fix.
+          if(current.length)current.push(stationary[0]);
+          flush();
+          splitAfterWarehouseStop=true;
+        }else if(current.length<=1){
+          // The first warehouse dwell is the trip origin; begin the route after the dwell.
+          current=[stationary[stationary.length-1]];
+          currentExcludedStopSeconds=0;
+          splitAfterWarehouseStop=true;
+        }else{
+          // A dwell at the same warehouse as the trip origin is visible as an event,
+          // but does not complete the trip. Exclude its full duration when the cluster ends.
+          excludeCurrentStationaryStop=true;
+        }
       }
     }
     previous=row;
   }
-  if(stationary.length&&!splitAfterWarehouseStop)current.push(...stationary);
-  if(current.length)groups.push(current);
+  if(stationary.length&&!splitAfterWarehouseStop){
+    if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
+    current.push(...stationary);
+  }
+  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds});
   return groups
-    .filter(group=>group.length>=2)
-    .map(group=>summarizeTrip(group,vehicleId,includePoints,String(group[0].driver_key||group[0].driverKey||'').toUpperCase()))
+    .filter(group=>group.rows.length>=2)
+    .map(group=>summarizeTrip(group.rows,vehicleId,includePoints,String(group.rows[0].driver_key||group.rows[0].driverKey||'').toUpperCase(),group.excludedStopSeconds))
     .filter(trip=>trip.distanceMetersExact>=MIN_TRIP_DISTANCE_METERS)
     .filter(trip=>!requireWarehouseEndpoints||!!findNearestWarehouse(trip.start,warehouseGeo))
     .map(trip=>{
       const startWarehouse=findNearestWarehouse(trip.start,warehouseGeo)?.name||null;
       const endWarehouse=findNearestWarehouse(trip.end,warehouseGeo)?.name||null;
-      return {...trip,startWarehouse,endWarehouse,completed:!!endWarehouse};
+      return {...trip,startWarehouse,endWarehouse,completed:!!endWarehouse&&endWarehouse!==startWarehouse};
     })
     .reverse();
 }
