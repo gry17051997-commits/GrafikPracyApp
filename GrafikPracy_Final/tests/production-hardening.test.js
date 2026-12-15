@@ -905,3 +905,127 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
   const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
   assert.deepEqual(used.filter(name => !declared.includes(name)), []);
 });
+
+
+test('Grafik Pracy Firebase Hosting deployment requires a distinct dedicated site target', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID'));
+  assert.ok(workflow.includes('FIREBASE_HOSTING_SITE_ID'));
+  assert.ok(workflow.includes('firebase hosting:sites:list'));
+  assert.ok(workflow.includes("c.hosting.target='grafik-pracy'"));
+  assert.ok(workflow.includes("hosting:{'grafik-pracy':[site]}"));
+  assert.ok(workflow.includes('firebase deploy --only hosting:grafik-pracy'));
+  assert.ok(workflow.includes('Upload web artifact'));
+  assert.ok(workflow.indexOf('Upload web artifact') < workflow.indexOf('Prepare isolated Firebase service account'));
+  assert.ok(!workflow.includes('firebase deploy --only hosting --project'));
+});
+
+test('Grafik Pracy APK is automatically released only after app.json changes', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  const pushBlock = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('permissions:'));
+  assert.ok(workflow.includes('workflow_dispatch:'));
+  assert.ok(pushBlock.includes('"GrafikPracy_Final/app.json"'));
+  assert.ok(!pushBlock.includes('"GrafikPracy_Final/**"'));
+  assert.ok(!pushBlock.includes('tests/'));
+});
+
+
+test('Grafik Pracy APK release gate requires a new versionName and strictly higher Android versionCode', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('fetch-depth: 0'));
+  assert.ok(workflow.includes('Verify release version and Android versionCode increase'));
+  assert.ok(workflow.includes('CURRENT_CODE'));
+  assert.ok(workflow.includes('OLD_CODE'));
+  assert.ok(workflow.includes('[ "$CURRENT_CODE" -le "$OLD_CODE" ]'));
+  assert.ok(workflow.includes('Release must increase versionName and Android versionCode'));
+});
+
+
+test('Grafik Pracy Hosting deploy requires explicit site approval', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED'));
+  assert.ok(workflow.includes('[ "$GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED" != "grafik-pracy" ]'));
+  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED=grafik-pracy'));
+});
+
+
+test('Grafik Pracy APK release gate supports manual retries but refuses an existing release tag', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('git -C "$GITHUB_WORKSPACE" log -2 --format=%H -- GrafikPracy_Final/app.json'));
+  assert.ok(workflow.includes('gh release view "$RELEASE_TAG"'));
+  assert.ok(workflow.includes('Refusing to overwrite a published APK'));
+});
+
+
+test('APK release workflow is restricted to main', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("if: github.ref == 'refs/heads/main'"));
+});
+
+
+test('APK release gate requires versionName to increase semantically', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('sort -V'));
+  assert.ok(workflow.includes('CURRENT_VERSION" != "$HIGHEST_VERSION"'));
+});
+
+
+test('APK release verifies an in-place upgrade from the latest published release before publishing', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('gh api "repos/$GITHUB_REPOSITORY/releases/latest"'));
+  assert.ok(workflow.includes('gh release download "$LATEST_TAG" --pattern app-release.apk'));
+  assert.ok(workflow.includes('Install latest release and upgrade to current version on Android emulator'));
+  assert.ok(workflow.includes('Latest-release upgrade verified'));
+  assert.ok(workflow.indexOf('Install latest release and upgrade to current version on Android emulator') < workflow.indexOf('Publish APK as latest GitHub Release'));
+  assert.ok(workflow.indexOf('Upload APK artifact') < workflow.indexOf('Publish APK as latest GitHub Release'));
+  assert.ok(!workflow.includes('releases/download/v1.4.0'));
+});
+
+
+test('workflow-only and test-only changes have a lightweight regression-validation path', async () => {
+  const fs = await import('node:fs/promises');
+  const full = await fs.readFile(new URL('../../.github/workflows/pr-validation.yml', import.meta.url), 'utf8');
+  const light = await fs.readFile(new URL('../../.github/workflows/workflow-validation.yml', import.meta.url), 'utf8');
+  const paths = full.slice(full.indexOf('    paths:'), full.indexOf('permissions:'));
+  assert.ok(paths.includes('!GrafikPracy_Final/tests/**'));
+  assert.ok(paths.includes('!GrafikPracy_Final/**/*.test.js'));
+  assert.ok(paths.includes('.github/workflows/**'));
+  assert.ok(light.includes('.github/workflows/**'));
+  assert.ok(light.includes('GrafikPracy_Final/tests/**'));
+  assert.ok(light.includes('backend/**/*.test.js'));
+  assert.ok(light.includes('npm test'));
+  assert.ok(light.includes('node --test backend/*.test.js'));
+  assert.ok(!light.includes('Build release APK'));
+});
+
+
+test('lightweight workflow validation parses every GitHub Actions YAML file', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/workflow-validation.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('YAML.load_file(file, aliases: true)'));
+});
+
+
+test('APK release workflow runs regression suites before building or publishing', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('name: Run production regression tests'));
+  assert.ok(workflow.includes('run: npm test'));
+  assert.ok(workflow.includes('node --test backend/*.test.js'));
+});
+
+
+test('APK release verifies central API health before building the release candidate', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('name: Verify central API health'));
+  assert.ok(workflow.includes('$EXPO_PUBLIC_API_URL/api/health'));
+});
