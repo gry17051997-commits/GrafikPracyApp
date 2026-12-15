@@ -138,10 +138,12 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   const previousAt=asMillis(previousPoint?.observed_at||previousPoint?.observedAt);
   const consecutive=previousAt!=null&&previousAt<observed&&observed-previousAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
   const consecutiveFromLastAssigned=previousAt==null&&previousAssignedAt!=null&&previousAssignedAt<observed&&observed-previousAssignedAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
-  const stationaryAtSp3=currentAtSp3&&(
-    (previousAtSp3&&consecutive&&distanceMeters(point,previousPoint)<=MAX_STATIONARY_DRIFT_METERS)
-    ||(!previousPoint&&consecutiveFromLastAssigned&&findNearestWarehouse(previousAssignedPoint,warehouseGeo)?.name==='SP3'&&distanceMeters(point,previousAssignedPoint)<=MAX_STATIONARY_DRIFT_METERS)
-  );
+  const handoverReference=previousPoint||previousAssignedPoint;
+  const handoverReferenceAt=previousAt??previousAssignedAt;
+  const handoverReferenceAtSp3=previousAtSp3||(!previousPoint&&!!previousAssignedPoint&&findNearestWarehouse(previousAssignedPoint,warehouseGeo)?.name==='SP3');
+  const handoverConsecutive=handoverReferenceAt!=null&&handoverReferenceAt<observed&&observed-handoverReferenceAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
+  const stationaryAtSp3=currentAtSp3&&handoverReferenceAtSp3&&handoverConsecutive
+    &&distanceMeters(point,handoverReference)<=MAX_STATIONARY_DRIFT_METERS;
 
   const lastAssigned=previous||previousAssignment(previousAssignedPoint);
   let selected=null;
