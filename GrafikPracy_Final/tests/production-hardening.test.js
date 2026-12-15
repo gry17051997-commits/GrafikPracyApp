@@ -984,8 +984,8 @@ test('APK release verifies an in-place upgrade from the latest published release
   assert.ok(workflow.includes('gh release download "$LATEST_TAG" --pattern app-release.apk'));
   assert.ok(workflow.includes('Install latest release and upgrade to current version on Android emulator'));
   assert.ok(workflow.includes('Latest-release upgrade verified'));
-  assert.ok(workflow.indexOf('Install latest release and upgrade to current version on Android emulator') < workflow.indexOf('Publish APK as GitHub Release'));
-  assert.ok(workflow.indexOf('Upload APK artifact') < workflow.indexOf('Publish APK as GitHub Release'));
+  assert.ok(workflow.indexOf('Install latest release and upgrade to current version on Android emulator') < workflow.indexOf('Publish APK as latest GitHub Release'));
+  assert.ok(workflow.indexOf('Upload APK artifact') < workflow.indexOf('Publish APK as latest GitHub Release'));
   assert.ok(!workflow.includes('releases/download/v1.4.0'));
 });
 
