@@ -35,6 +35,7 @@ import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {monday, addDays, iso, shortDate, fullDate} from './scheduleDates';
+import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -79,38 +80,9 @@ const DEFAULT_TIMES = {
 };
 
 
-function emptyWeek(warehouse='PNT B') {
-  return DAYS.map((_,i) => ({
-    dayIndex:i,
-    warehouse,
-    shifts:[
-      {id:`${i}-1`,shift:1,person:null,warehouse,locked:false,manual:false},
-      {id:`${i}-2`,shift:2,person:null,warehouse,locked:false,manual:false}
-    ]
-  }));
-}
 
-function generateWeek(rotation='P', warehouse='PNT B') {
-  const first = rotation === 'P' ? 'P' : 'M';
-  const second = first === 'P' ? 'M' : 'P';
-  const w = emptyWeek(warehouse);
 
-  const pairs = [
-    [0, first, second],
-    [1, second, first],
-    [2, first, second],
-    [3, second, first],
-    [4, first, second],
-    [5, second, first]
-  ];
 
-  pairs.forEach(([day,a,b]) => {
-    w[day].shifts[0].person = a;
-    w[day].shifts[1].person = b;
-  });
-
-  return w;
-}
 
 
 const APP_VERSION = appConfig.expo.version;
@@ -152,30 +124,13 @@ function AppUpdateBanner({update, onDismiss}) {
   );
 }
 
-function cloneWeek(w) {
-  return (w || []).map(d => ({
-    ...d,
-    shifts:(d.shifts || []).map(s => ({...s}))
-  }));
-}
 
-function shiftTime(times, slot, shift=null) {
-  const start = shift?.startTime || (slot === 1 ? times.s1 : times.s2);
-  const end = shift?.endTime || (slot === 1 ? times.e1 : times.e2);
-  return `${start}–${end}`;
-}
 
-function hexToRgb(hex) {
-  const h = hex.replace('#','');
-  const n = parseInt(h,16);
-  return {r:(n>>16)&255,g:(n>>8)&255,b:n&255};
-}
 
-function contrastText(hex) {
-  const {r,g,b} = hexToRgb(hex);
-  const lum = (0.299*r + 0.587*g + 0.114*b) / 255;
-  return lum > 0.62 ? '#11151c' : '#ffffff';
-}
+
+
+
+
 
 export default function App() {
   const [customPeople,setCustomPeople] = useState({});
