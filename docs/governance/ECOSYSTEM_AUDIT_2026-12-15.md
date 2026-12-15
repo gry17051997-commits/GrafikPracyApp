@@ -180,3 +180,11 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - Jeśli kolejna zmiana zaczyna się w ciągu 30 minut i pojazd stoi na SP3, przypisywany jest kolejny kierowca.
 - Dodano testy resolvera i integracji ingestu. Wyniki CI dla najnowszego SHA są w toku.
 - PR #108 nie jest scalony i nie powoduje deploymentu.
+
+## Addendum 10: idempotencja kolejki offline GPS
+- 3GF `LocationService.js` generuje stabilny `pointId` dla każdego pomiaru, zapisuje go w kolejce i ponawia ten sam payload po timeoutach.
+- Centralny `POST /api/gps` wcześniej ignorował `pointId` i za każdym retry wykonywał nowy INSERT do `gps_history`. `gps_current` ma monotoniczny UPSERT, ale nie zabezpiecza historii przed duplikatami.
+- To może tworzyć powielone punkty i fałszywe postoje/segmenty tras.
+- Utworzono issue [#109](https://github.com/gry17051997-commits/GrafikPracyApp/issues/109) oraz 3GF issue [#70](https://github.com/gry17051997-commits/3gf/issues/70).
+- Implementacja jest w Draft PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110), opartym na PR #108. Dodaje nullable point_id, partial unique index i `ON CONFLICT DO NOTHING`, bez przepisywania starych danych.
+- PR #110 nie jest scalony ani wdrożony.
