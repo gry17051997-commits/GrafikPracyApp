@@ -52,7 +52,7 @@ Audyt wstępny zapisany na gałęzi audytowej. Brak zmian w kodzie aplikacji i b
 ## Addendum: audyt gałęzi, PR i kontroli dostępu (15.12.2026)
 
 ### Gałęzie
-- Aktualny wynik paginowanego wyszukiwania: 120 gałęzi, w tym `main` i gałąź audytowa.
+- Aktualny wynik paginowanego wyszukiwania: 121 gałęzi, w tym `main` i gałąź audytowa.
 - Nie wykonywać masowego usuwania. Gałęzie z grudnia obejmują m.in. szablony grafików, historię tras, magazyny, godziny zmian, mapy i przypisania kierowców.
 - Porównanie z main potwierdza, że ważne gałęzie są rozbieżne i mają niewielkie, ale znaczące zmiany w konkretnych plikach. Przykłady:
   - `feat/schedule-display-templates-jpg-2026-12-12`: 3 commity ahead, zmiany AppRuntime.js.
@@ -104,7 +104,7 @@ To jest audyt read-only plus dokumentacja na gałęzi audytowej. Nie zmieniono m
 
 ## Addendum 3: grupowanie końcówek gałęzi
 Na podstawie pełnej listy refs GitHub:
-- 120 gałęzi, 114 unikalnych SHA commitów.
+- 121 gałęzi, 114 unikalnych SHA commitów.
 - 3 grupy gałęzi wskazują dokładnie ten sam commit:
   - `backup/2026-10-13-maptiler-working` i `fix/android-live-map-webview-2026-10-13` (e57f02bc). Zachować backup MapTiler; druga nazwa jest kandydatem do późniejszego archiwum/usunięcia.
   - `diagnostic/app-bootstrap-runtime` i `fix/production-hardening-2026-09-28` (f664198d). Jedną z gałęzi można rozważyć do archiwizacji po sprawdzeniu PR i linków.
