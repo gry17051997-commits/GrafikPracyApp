@@ -56,3 +56,8 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - PR [#110: idempotent GPS ingest](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) jest Draft i oparty na PR #108. Nie scalono ani nie wdrożono.
 
 - [Mapa architektury ekosystemu](ARCHITECTURE_MAP.md)
+
+## Skonsolidowany PR GPS
+- [PR #110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) jest Draft, bazuje na `main` i obejmuje łącznie problemy #105, #106 oraz #109.
+- PR #107 i #108 są wcześniejszymi etapami roboczymi i będą oznaczone jako zastąpione po przejściu walidacji PR #110.
+- Aktualny commit wymaga zielonych testów backendu, PR Validation, APK, CodeQL oraz końcowego QA. Brak merge i deploymentu.
