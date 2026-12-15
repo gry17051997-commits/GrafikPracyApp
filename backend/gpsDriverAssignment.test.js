@@ -218,3 +218,22 @@ test('an unassigned immediate sample can still confirm SP3 handover using the la
   assert.equal(result.driverKey,'M');
   assert.equal(result.shiftNumber,2);
 });
+
+
+test('unchanged previous assignment is returned without rebuilding schedule timestamps',async()=>{
+  let settingsCalls=0;
+  const trackedQuery=async sql=>{
+    if(sql.includes("collection_name='settings'"))settingsCalls++;
+    return query(sql);
+  };
+  const oldAssignment=previous({latitude:51.01,longitude:16.80});
+  const result=await resolveGpsDriverAssignment(trackedQuery,new Date('2026-10-12T14:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},
+    previousPoint:oldAssignment,
+    previousAssignedPoint:oldAssignment,
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+  assert.equal(result.shiftStartedAt,oldAssignment.shift_started_at);
+  assert.equal(settingsCalls,0);
+});
