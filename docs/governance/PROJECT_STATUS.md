@@ -65,3 +65,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
 
 - [#111 Refaktoryzacja AppRuntime.js](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111) zapisany jako kolejny etap po poprawkach GPS.
+
+- Central API Check dla PR #110: **53/53 testy backendu zaliczone**. Pełny PR Validation i APK dla aktualnego SHA nadal w toku.
