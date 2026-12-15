@@ -219,3 +219,6 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - PR Validation dla tego samego SHA jest w toku i obejmuje web export oraz budowę/verify APK. Nie scalono ani nie wdrożono.
 
 - [Inwentarz otwartych Pull Requestów](OPEN_PR_INVENTORY_2026-12-15.md)
+
+## Addendum 15: wersjonowanie kontraktu API
+- Utworzono centralne issue [#112](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112) na wersjonowanie kontraktu i testy zgodności API z 3GF.
