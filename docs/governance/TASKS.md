@@ -6,7 +6,7 @@ Aktualizacja: 2026-12-15
 - [ ] [#102 Zielony zestaw testów i walidacja APK](https://github.com/gry17051997-commits/GrafikPracyApp/issues/102)
 - [ ] [#103 Bezpieczeństwo rejestracji, CORS i logowania API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103)
 - [ ] [#105 Magazynowa segmentacja tras GPS w centralnym API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/105) • PR roboczy [#107](https://github.com/gry17051997-commits/GrafikPracyApp/pull/107), CI w toku
-- [ ] [#106 Przekazanie kierowcy dopiero po postoju w SP3](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106) • PR roboczy [#108](https://github.com/gry17051997-commits/GrafikPracyApp/pull/108), CI w toku
+- [ ] [#106 Przekazanie kierowcy dopiero po postoju w SP3](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106) • skonsolidowany PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110)
 - [ ] [#109 Idempotencja ingestu GPS po pointId](https://github.com/gry17051997-commits/GrafikPracyApp/issues/109) • PR roboczy [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110), CI w toku
 
 ## P1: utrzymanie i jakość
