@@ -254,3 +254,7 @@ Na SHA `1f6567b3`:
 - Diagnostic APK: FAILURE wyłącznie przez Maven Central HTTP 429 dla Gson po 3 próbach; nie jest to błąd kodu. Główny PR Validation APK mimo tego zbudował się i przeszedł weryfikację.
 - Android Runtime Diagnostics: QUEUED.
 - Brak merge, release i deploymentu.
+
+## Addendum 20: singleton administratora
+- Aktualny `POST /api/users` pozwala adminowi tworzyć kolejne konta admin, a `PATCH /api/users/:uid` pozwala promować użytkowników. To nie spełnia wymagania jednego administratora.
+- Utworzono issue [#114](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114). Najpierw należy sprawdzić produkcyjne konta w PostgreSQL, dopiero potem dodać ograniczenie i procedurę transferu.
