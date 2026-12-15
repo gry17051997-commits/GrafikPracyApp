@@ -913,7 +913,7 @@ test('central GPS history contract exposes warehouse events and idempotent point
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
   assert.match(server, /warehouseStops\}\)/);
-  assert.match(server, /pointId\}\)/);
+  assert.match(server, /pointId,inserted,duplicate:!inserted/);
   assert.match(server, /duplicate:!inserted/);
   assert.match(schema, /gps_history_vehicle_point_idx/);
 });
