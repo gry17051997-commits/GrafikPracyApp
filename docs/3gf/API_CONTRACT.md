@@ -77,3 +77,12 @@ Nowe endpointy można wprowadzać pod `/api/v1/telematics`, ale nie usuwać istn
 - Nie przesyłać sekretów w deep linkach.
 - Błędy sieci nie mogą automatycznie usuwać przypisania urządzenia.
 - Dane lokalizacyjne są wrażliwe i wymagają ograniczonego dostępu oraz retencji.
+
+## Aktualizacja stanu implementacji: 2026-12-15
+Ta sekcja ma pierwszeństwo przed historycznymi opisami powyżej.
+- Aktywny klient 3GF kieruje się do centralnego API `https://grafik-pracy-api-fra.onrender.com`; build APK pobiera origin z sekretu `EXPO_PUBLIC_API_URL`.
+- Endpoint listy tras w centralnym backendzie ma zakresy `recent` (30 dni) i `older` (starsze niż 30 dni), a szczegóły trasy odczytują do 400 dni. Historyczny opis „ostatnie 7 dni” nie odzwierciedla aktualnej implementacji.
+- Centralny endpoint listy tras obecnie zwraca `warehouseStops: []` i nie przekazuje `warehouseGeo` do generatora tras. To jest znany brak, śledzony w issue #105.
+- Aktualny centralny API zapisuje metadane kierowcy/zmiany do `gps_history`, ale nie implementuje przekazania kierowcy po postoju w SP3. To jest śledzone w issue #106.
+- Kontrakt docelowy musi zachować obecne pola klienta: `vehicleId`, `registration`, `trips`, `warehouseStops`, a szczegóły trasy: `trip`, `matchedSegments`, `matched`.
+- Przed zmianą kontraktu uruchomić testy klienta 3GF i centralnego backendu na jednym SHA/PR.
