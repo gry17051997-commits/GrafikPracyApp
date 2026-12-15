@@ -3,8 +3,8 @@ Snapshot: 2026-12-15
 
 - Repository: `https://github.com/gry17051997-commits/GrafikPracyApp`
 - Default branch tip: `fa07cb63c72e935d9a4eabaf4041853d88317f36`
-- Total branches: **120**
-- Unique tip commits: **117**
+- Total branches: **121**
+- Unique tip commits: **118**
 - Duplicate tip groups: **3**
 - Duplicate branch refs: **6**
 
@@ -25,6 +25,7 @@ This is a point-in-time inventory of branch names and commit tips. It does not i
 | `build/admin-crud-fallback-apk` | `9ba81de7` | build | unique |
 | `build/android-apk-test` | `c141b5a7` | build | unique |
 | `checkpoint/app-starts-2026-09-28` | `70a7877c` | checkpoint | unique |
+| `chore/ci-dedupe-gradle-cache-2026-12-15` | `f073d8a3` | chore | unique |
 | `deepseek-audit-2026-09-29` | `666970fa` | root | unique |
 | `deploy/per-shift-hours-main-2026-12-03` | `ae3fd244` | deploy | unique |
 | `diagnostic/android-black-screen` | `1d66f9dc` | diagnostic | unique |
@@ -88,7 +89,7 @@ This is a point-in-time inventory of branch names and commit tips. It does not i
 | `fix/gps-trip-continuity-map-matching` | `759c6693` | fix | unique |
 | `fix/gps-users-mainline-2026-09-28` | `0108cc91` | fix | unique |
 | `fix/gps-users-runtime-from-kafel-2026-09-28` | `5ec22ea1` | fix | unique |
-| `fix/idempotent-gps-ingest-2026-12-15` | `6345e5e7` | fix | unique |
+| `fix/idempotent-gps-ingest-2026-12-15` | `1f6567b3` | fix | unique |
 | `fix/offline-first-delta-sync` | `a908b784` | fix | unique |
 | `fix/production-gps-admin-2026-10-03` | `a408b50d` | fix | unique |
 | `fix/production-hardening-2026-09-28` | `f664198d` | fix | DUP-02 |
@@ -113,7 +114,7 @@ This is a point-in-time inventory of branch names and commit tips. It does not i
 | `fix/web-runtime-native-guards` | `b82f858d` | fix | unique |
 | `gemini-audit-package` | `26d279ce` | root | unique |
 | `governance/development-standards-2026-12` | `7b4f4766` | governance | unique |
-| `governance/ecosystem-audit-2026-12-15` | `e75afecd` | governance | AUDIT |
+| `governance/ecosystem-audit-2026-12-15` | `063d5869` | governance | AUDIT |
 | `grafik-pracy-2.0` | `e47da69a` | root | unique |
 | `gry17051997-commits-patch-1` | `502054f0` | root | unique |
 | `integration/emergent-ui` | `f5ed6d20` | integration | unique |
