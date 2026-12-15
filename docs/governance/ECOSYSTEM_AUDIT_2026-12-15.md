@@ -150,3 +150,14 @@ Potwierdzono, że frontend 3GF korzysta z centralnego API Grafiku Pracy, a nie z
 ### Geometria magazynów
 - Pliki `warehouseLocations.js` w obu repozytoriach różnią się tylko linkiem mapy SP3. Współrzędne, granice i promienie są identyczne w aktualnym main.
 - Oznacza to, że można użyć tej samej geometrii w centralnym backendzie bez kopiowania nieaktualnych granic. Nadal trzeba pobierać aktualne nadpisania `warehouseGeo` z dokumentu `warehouseZones/main`.
+
+## Addendum 7: decyzje dotyczące odzyskiwania funkcji
+Porównanie starszych gałęzi z main wykazało:
+- Aktualny main już ma edytowalne godziny dla poszczególnych zmian (`shift.startTime`, `shift.endTime`) i edytor zmiany. Gałąź `feature/per-shift-hours-warehouse-2026-12-03` jest 107 commitów za main i nie jest źródłem do merge. Funkcjonalność jest już obecna w main.
+- Aktualny main ma wiele szablonów tabel, list, kart i podsumowań, a także eksport JPG/PDF. Gałąź `feat/schedule-display-templates-jpg-2026-12-12` jest 79 commitów za main i zawiera starszą, uboższą listę szablonów. Nie scalać.
+- Gałąź `fix/auto-map-warehouse-users-2026-12` jest 81 commitów za main. Nie kopiować całego AppRuntime ani dashboardów. Sprawdzać wyłącznie małe, nadal aktualne poprawki.
+- Starsze gałęzie mapy/historii GPS w 3GF również są za main i część ich UI została już zastąpiona. Nie przywracać ich bez testu porównawczego na urządzeniu.
+- Wniosek: w tych obszarach odzyskiwanie zmian nie jest obecnie priorytetem. Priorytetem jest naprawa aktywnego centralnego API, aby frontend 3GF otrzymywał prawidłowe zdarzenia i przypisanie kierowcy.
+
+### Rejestry
+Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozostają w GitHub Issues.
