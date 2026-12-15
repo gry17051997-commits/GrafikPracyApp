@@ -203,3 +203,11 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - Na aktualnym SHA PR #110 centralny workflow backendu zakończył się sukcesem: **53/53 testy**.
 - Potwierdzono testami: inny magazyn jako warunek zakończenia trasy, postój początkowy poza czasem trasy, próg dokładnie 10 minut, 5 km/h jako postój, SP3-only handover, okno 30 minut, północ, DST Europe/Warsaw, zachowanie ostatniego przypisanego kierowcy i idempotencję pointId.
 - PR Validation, Diagnostic APK i CodeQL dla aktualnego SHA są nadal w toku. Brak merge i deploymentu.
+
+## Addendum 11: bieżący status walidacji PR #110
+- Wspólny Draft PR #110 zawiera segmentację tras według magazynów, przekazanie kierowcy w SP3 oraz idempotencję ingestu pointId.
+- Dodatkowe przypadki brzegowe zostały objęte testami: postój na magazynie początkowym nie kończy trasy; postój na magazynie innym niż początkowy kończy trasę po co najmniej 10 minutach; punkty geofence są testowane na rzeczywistych wielokątach; brak metadanych w pojedynczym punkcie nie powinien gubić ostatniego przypisania kierowcy.
+- Central API Check przeszedł na SHA `c4239b3d`; CodeQL również success.
+- PR Validation oraz Android Runtime Diagnostics były wielokrotnie anulowane przez szybkie pushowanie kolejnych poprawek. Nie uznawać ich za zaliczone.
+- Diagnostic APK nadal kompiluje się na SHA `c4239b3d`; build, weryfikacja ZIP i upload nie zostały jeszcze potwierdzone.
+- PR pozostaje Draft i nie jest scalony. Brak deployu.
