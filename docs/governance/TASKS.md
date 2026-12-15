@@ -38,7 +38,7 @@ Aktualizacja: 2026-12-15
 - [ ] [#117 Modułowa refaktoryzacja AppRuntime.js (267.8 KB / 4303 linii)](https://github.com/gry17051997-commits/GrafikPracyApp/issues/117) • najpierw mapa zależności i testy charakterystyki, następnie wydzielanie modułów etapami.
 
 - [ ] [#117 Modułowa refaktoryzacja AppRuntime.js](https://github.com/gry17051997-commits/GrafikPracyApp/issues/117) • etap 1: Draft PR [#118](https://github.com/gry17051997-commits/GrafikPracyApp/pull/118), helpery recovery ledger; CI PASS, testy, web export i release APK zweryfikowane. Bez merge do testu urządzenia i końcowej kontroli.
-- [ ] [#121 Helpery dat grafiku](https://github.com/gry17051997-commits/GrafikPracyApp/issues/121) • Draft PR [#123](https://github.com/gry17051997-commits/GrafikPracyApp/pull/123), wydzielenie helperów dat, generatora tygodnia i prezentacji z AppRuntime; testy po ekstrakcji dat i helperów tygodnia PASS, smoke API PASS, WWW bundle PASS, Android prebuild PASS, CodeQL PASS; release APK w toku; PR Draft, bez merge.
+- [ ] [#121 Helpery dat grafiku](https://github.com/gry17051997-commits/GrafikPracyApp/issues/121) • Draft PR [#123](https://github.com/gry17051997-commits/GrafikPracyApp/pull/123), wydzielenie helperów dat, generatora tygodnia i prezentacji z AppRuntime; testy po ekstrakcji dat i helperów tygodnia PASS, smoke API PASS, WWW bundle PASS, Android prebuild PASS, CodeQL PASS; release APK build, weryfikacja, upgrade in-place i upload artefaktu PASS; CodeQL PASS; PR Draft, bez merge.
 
 - [ ] [#119 Utwardzić CORS i limity logowania centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/119) • najpierw ustalić domeny produkcyjne i `trust proxy` na Render; bez zmian produkcyjnych przed weryfikacją.
 
