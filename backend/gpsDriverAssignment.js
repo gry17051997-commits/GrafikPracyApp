@@ -10,7 +10,7 @@ const DEFAULT_PEOPLE = {
   L:{name:'Łukasz Kołodziej',color:'#35c98a'}
 };
 const HANDOVER_WINDOW_MS=30*60*1000;
-const MAX_CONSECUTIVE_GPS_GAP_MS=30*60*1000;
+const MAX_CONSECUTIVE_GPS_GAP_MS=3*60*1000;
 const MAX_STATIONARY_DRIFT_METERS=12;
 const parseHM=value=>{
   const match=String(value||'').match(/^(\d{1,2}):(\d{2})$/);
