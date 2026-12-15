@@ -93,3 +93,35 @@ Ta sekcja ma pierwszeństwo przed historycznymi opisami powyżej.
 - A duplicate retry returns HTTP 200 with `duplicate: true` and is safe for the 3GF queue to acknowledge.
 - Legacy clients that omit pointId remain supported, but do not get retry idempotency.
 - Tracking issue: [GrafikPracyApp #109](https://github.com/gry17051997-commits/GrafikPracyApp/issues/109), [3GF #70](https://github.com/gry17051997-commits/3gf/issues/70).
+
+
+## Kandydat kontraktu po PR #110 (jeszcze nie wdrożony na main)
+Poniższe zachowanie jest implementowane w Draft PR #110. Do czasu merge i deployu produkcyjny API zachowuje stan opisany w sekcji „Aktualizacja stanu implementacji”.
+
+### Lista tras i postoje magazynowe
+- Backend przekazuje zapisane `warehouseGeo` do generatora historii tras.
+- Trasa rozpoczyna się na magazynie i kończy dopiero po przyjeździe do innego magazynu oraz potwierdzonym postoju co najmniej 10 minut.
+- Postój w magazynie początkowym nie kończy trasy i nie jest doliczany do czasu przejazdu.
+- Postoje magazynowe są zwracane osobno w `warehouseStops` z nazwą magazynu, początkiem, końcem i czasem postoju.
+- Zwykłe postoje poza magazynami nie kończą trasy i nie tworzą osobnych zdarzeń historii; ich czas jest uwzględniony w `stopSeconds`.
+- Trasa nie kończy się, gdy pojazd zatrzyma się poza geofence magazynu.
+- Próg postoju GPS wykorzystuje prędkość do 5 km/h. To próg detekcji postoju trasy, nie warunek przekazania kierowcy.
+
+### Przekazanie kierowcy na SP3
+- Zmiana kierowcy następuje wyłącznie po potwierdzonym postoju w SP3.
+- Handover wymaga dwóch kolejnych punktów w geofence SP3, oddalonych maksymalnie o 3 minuty i 12 metrów.
+- Nie wprowadzono dodatkowego progu prędkości dla handover.
+- Jeśli kolejna zmiana zaczyna się w ciągu 30 minut, pojazd może otrzymać przypisanie następnego kierowcy po potwierdzonym postoju.
+- Poza SP3 pozostaje przypisany poprzedni kierowca, także po planowym końcu zmiany.
+- Jeśli bieżący punkt GPS nie ma metadanych kierowcy, backend zachowuje ostatnie znane przypisanie.
+
+### Idempotencja zapisu GPS
+- 3GF przesyła stabilne `pointId` dla każdego pomiaru i zachowuje je przy retry.
+- Central API zapisuje `point_id` z unikalnością per pojazd.
+- Powtórzenie tego samego punktu zwraca HTTP 200 z `duplicate: true`, bez duplikowania historii.
+- Starsze klienty bez `pointId` nadal są obsługiwane, ale nie mają gwarancji idempotencji retry.
+
+### Status wersjonowania
+- Endpointy istniejące pozostają kompatybilne; PR #110 nie wprowadza jeszcze nagłówka ani prefiksu `/api/v1`.
+- Wersjonowanie, fixture payloadów i testy zgodności są śledzone w [GrafikPracyApp #112](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112) oraz [3GF #72](https://github.com/gry17051997-commits/3gf/issues/72).
+- PR #110 pozostaje Draft; nie ma deploymentu centralnego API.
