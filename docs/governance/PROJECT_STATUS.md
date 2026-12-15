@@ -82,3 +82,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [Inwentarz otwartych Pull Requestów](OPEN_PR_INVENTORY_2026-12-15.md)
 
 - [#112 Wersjonowany kontrakt centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112) dodany do backlogu architektury.
+
+- [#113 Ograniczenie odczytu assignments](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113) dodany po audycie uprawnień API.
