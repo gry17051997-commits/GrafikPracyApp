@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute} from '../warehouseLocations.js';
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
+import {normalizeRecoveryBalances, normalizeRecoveryLedger} from '../recoveryLedger.js';
 import {buildTrips} from '../../backend/tripHistory.js';
 import {
   canAssignPersonToDay,
@@ -902,4 +903,28 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
   const used = [...new Set([...app.matchAll(/\\bS\\.([A-Za-z_$][\\w$]*)/g)].map(match => match[1]))];
   const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
   assert.deepEqual(used.filter(name => !declared.includes(name)), []);
+});
+
+
+test('recovery balance normalization supports dynamic employees and rejects invalid or negative values', () => {
+  const normalized = normalizeRecoveryBalances({P:'2.5',M:-4,L:'bad',X:7}, ['P','M','L','X']);
+  assert.deepEqual(normalized, {P:2.5,M:0,L:0,X:7});
+  assert.deepEqual(normalizeRecoveryBalances(null, ['P','M']), {P:0,M:0});
+});
+
+test('recovery ledger normalization preserves valid entries, filters malformed entries and caps history at 500', () => {
+  const valid = {id:'entry-1',person:'X',delta:'2',reason:'korekta'};
+  const invalid = [
+    null,
+    {id:'no-person',delta:1,reason:'x'},
+    {id:'no-reason',person:'P',delta:1},
+    {id:'zero',person:'P',delta:0,reason:'x'},
+    {id:'bad-delta',person:'P',delta:'bad',reason:'x'},
+    {id:'',person:'P',delta:1,reason:'x'}
+  ];
+  const normalized = normalizeRecoveryLedger([valid,...invalid], ['P','M','L','X']);
+  assert.deepEqual(normalized, [valid]);
+  const many = Array.from({length:520}, (_,i)=>({id:'e'+i,person:'P',delta:1,reason:'test'}));
+  assert.equal(normalizeRecoveryLedger(many).length, 500);
+  assert.deepEqual(normalizeRecoveryLedger({not:'an array'}), []);
 });
