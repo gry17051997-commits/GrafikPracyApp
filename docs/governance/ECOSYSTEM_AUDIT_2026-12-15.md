@@ -195,3 +195,6 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - PR pozostaje Draft i nie jest scalony. Wymaga pełnego CI i końcowego QA.
 
 - [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
+
+## Addendum 12: plan refaktoryzacji monolitu
+- AppRuntime.js ma ok. 269 KB. Utworzono issue [#111](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111) na etapową ekstrakcję modułów po stabilizacji GPS i CI.
