@@ -211,7 +211,7 @@ test('the last assigned driver is preserved when the immediate previous GPS samp
 test('an unassigned immediate sample can still confirm SP3 handover using the last assigned driver',async()=>{
   const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
     point:current(),
-    previousPoint:previous({driver_key:null,driver_name:null,driver_color:null,shift_date:null,shift_number:null,shift_started_at:null,shift_ended_at:null}),
+    previousPoint:previous({driver_key:null,driver_name:null,driver_color:null,shift_date:null,shift_number:null,shift_started_at:null,shift_ended_at:null,observed_at:'2026-10-12T14:29:30.000Z'}),
     previousAssignedPoint:previous({observed_at:'2026-10-12T14:29:30.000Z'}),
     warehouseGeo:{}
   });
