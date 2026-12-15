@@ -28,3 +28,5 @@ Aktualizacja: 2026-12-15
 - [ ] [#113 Ograniczyć odczyt assignments do ról i przypisanych urządzeń](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113)
 
 - [ ] [#114 Wymusić dokładnie jednego administratora centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114)
+
+- [ ] [#104 CI: ograniczyć duplikację buildów, PR #115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115)
