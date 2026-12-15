@@ -653,7 +653,7 @@ test('central GPS history schema persists immutable driver and shift attribution
   const server=await fs.readFile(new URL('../../backend/server.js',import.meta.url),'utf8');
   assert.match(schema,/ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT/);
   assert.match(schema,/shift_started_at TIMESTAMPTZ/);
-  assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed,\{point:\{latitude:lat,longitude:lon,speed\},previousPoint,warehouseGeo\}\)/);
   assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });
 
