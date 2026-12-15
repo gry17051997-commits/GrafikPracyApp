@@ -30,3 +30,5 @@ Aktualizacja: 2026-12-15
 - [ ] [Issue #71: rozdzielenie LocationService i aktywnego runtime](https://github.com/gry17051997-commits/3gf/issues/71) • PR #80 i #81 mają pełne PR Validation oraz CodeQL PASS. Pozostaje test fizyczny GPS, kontrakt API, refaktor mapy/historii i audyt zależności AppRuntime.
 - [ ] [PR #80: helpery geo, kolejka offline, options i recovery](https://github.com/gry17051997-commits/3gf/pull/80) • Draft, CI PASS, bez merge/deploy/publikacji.
 - [ ] [PR #81: lifecycle tracking policy](https://github.com/gry17051997-commits/3gf/pull/81) • Draft, pełne CI i CodeQL PASS, release APK zweryfikowany, upgrade in-place PASS, artefakt Actions przesłany, bez publikacji. Test fizyczny GPS nadal wymagany.
+- [ ] [PR #82: kontrakt API 3GF](https://github.com/gry17051997-commits/3gf/pull/82) • Draft, testy dodane, brak potwierdzonego CI/CodeQL.
+- [ ] [PR #83: helpery danych mapy tras](https://github.com/gry17051997-commits/3gf/pull/83) • Draft, moduł izolowany, niepodłączony do UI, brak potwierdzonego CI/CodeQL.
