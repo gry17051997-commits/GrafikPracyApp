@@ -48,3 +48,48 @@ Zakres: audyt wstępny, bez zmian w kodzie produkcyjnym.
 
 ## Status
 Audyt wstępny zapisany na gałęzi audytowej. Brak zmian w kodzie aplikacji i brak wdrożeń.
+
+## Addendum: audyt gałęzi, PR i kontroli dostępu (15.12.2026)
+
+### Gałęzie
+- Aktualny wynik paginowanego wyszukiwania: 117 gałęzi, w tym `main` i gałąź audytowa.
+- Nie wykonywać masowego usuwania. Gałęzie z grudnia obejmują m.in. szablony grafików, historię tras, magazyny, godziny zmian, mapy i przypisania kierowców.
+- Porównanie z main potwierdza, że ważne gałęzie są rozbieżne i mają niewielkie, ale znaczące zmiany w konkretnych plikach. Przykłady:
+  - `feat/schedule-display-templates-jpg-2026-12-12`: 3 commity ahead, zmiany AppRuntime.js.
+  - `feature/trip-history-release-final-2026-12-06`: 9 commitów ahead, zmiany TripHistoryPanel.js i backendu map matching/historii.
+  - `fix/auto-map-warehouse-users-2026-12`: 16 commitów ahead, zmiany dashboardów i app.json.
+  - `feature/per-shift-hours-warehouse-2026-12-03`: 7 commitów ahead, AppRuntime i testy.
+  - `feature/central-gps-driver-history-integration`: 19 commitów ahead, zawiera dodatkowy gpsDriverAssignment.js i zmiany API.
+- Wnioski z porównań nie oznaczają, że gałęzie można scalać w całości. Przed odzyskaniem zmian sprawdzić aktualny diff względem main i cherry-pickować logiczne, testowalne porcje.
+
+### Otwarte Pull Requesty
+- Wyszukiwanie zwróciło liczne otwarte PR, w tym PR #100 (mapa szczegółów przejazdu), #92 (standardy rozwoju), #88 (historia tras) i #77 (indywidualne godziny/magazyn zmian).
+- PR #77 jest Draft i ma bazę `feature/schedule-list-view-sharing`, a nie `main`. Nie scalać bez uprzedniego ustalenia zależności.
+- PR #92 wprowadza dokument standardów; istnieje odpowiednik PR #41 w 3GF. Uzgodnić jeden standard i nie utrzymywać dwóch sprzecznych kopii.
+- PR #100 wymaga CI i walidacji na Android/Web przed scaleniem.
+- Przed scaleniem każdego PR ponownie sprawdzić base SHA, head SHA, testy i konflikty, ponieważ stan main zmienia się niezależnie.
+
+### Firebase Hosting
+- Oba repozytoria mają `.firebaserc` z tym samym projektem `grafik-pracy-c9006`.
+- Oba workflow `web.yml` generują tymczasowy root `firebase.json` z sekcją `hosting`, ale nie ustawiają odrębnego targetu ani site ID.
+- To potwierdza wysokie ryzyko, że deployment jednego repozytorium opublikuje pliki drugiej aplikacji w tym samym domyślnym site.
+- Przed kolejnym wdrożeniem ustalić dwa istniejące/nowe site ID i przypisać jawne targety. Najpierw odczyt konfiguracji Firebase, bez tworzenia zasobów lub zmian produkcyjnych.
+
+### Konfiguracja Android/EAS
+- Aktualny main ma Android package `pl.grafikpracy.app` i versionCode 50.
+- Wspólny EAS projectId z 3GF nie jest sam w sobie dowodem konfliktu, ale wymaga rozdzielenia projektów lub udokumentowanego uzasadnienia.
+- PR #23 w 3GF zawierał odłączenie EAS projectId, ale jego app.json ma historyczne version 1.2.8/versionCode 29. Nie przenosić tej konfiguracji w całości do obecnego 3GF.
+- AppRuntime pozostaje monolitem ok. 269 KB.
+
+### Kontrola dostępu GitHub
+- Odczyt rulesets: brak rulesets w GrafikPracyApp; w 3GF aktywny jest ruleset Copilot Code Review dla default branch.
+- Odczyt branch protection endpoint zwrócił 403 dla obu repozytoriów. Nie można zatem potwierdzić, czy klasyczna ochrona main jest skonfigurowana.
+- Zalecenie: włączyć ochronę main, wymagane PR i wymagane zielone testy po sprawdzeniu dostępnych ustawień konta.
+
+### CI i publikacje
+- Ostatni odczyt runów: GrafikPracyApp ma nieudany Deploy Web #666 i Diagnostic APK #725 na SHA fa07cb63; test regresyjny 36 z 78 nie przeszedł.
+- 3GF ma udany APK #290 na SHA 1a5de247 i udany Deploy Web #143 na SHA 670aadc1. Są to różne SHA, więc nie dowodzą, że ten sam commit przeszedł oba procesy.
+- Nie publikować nowego wydania do czasu uzyskania spójnego zielonego zestawu testów i artefaktów dla jednego SHA.
+
+### Stan
+To jest audyt read-only plus dokumentacja na gałęzi audytowej. Nie zmieniono main, nie usunięto gałęzi, nie scalono PR i nie wykonano deploymentu.
