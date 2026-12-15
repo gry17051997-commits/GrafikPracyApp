@@ -383,15 +383,17 @@ test('Android GPS mini map uses Leaflet and the same OpenStreetMap tiles as the 
   assert.doesNotMatch(dashboard, /source=\{\{uri:nativeMapUrl\}\}/);
   assert.doesNotMatch(dashboard, /nativeMapUrl/);
 });
-test('fleet GPS endpoint returns all active vehicles to every authenticated non-guest user', async () => {
+test('fleet GPS endpoint returns all active vehicles to admin/employee and assigned vehicles to locator', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
   const start = server.indexOf("app.get('/api/gps/vehicles'");
   const end = server.indexOf("\n});", start) + 4;
   const route = server.slice(start, end);
-  assert.match(route, /req\.user\.role==='guest'/);
-  assert.match(route, /FROM vehicles v LEFT JOIN gps_current g ON g\.vehicle_id=v\.id WHERE v\.active=true/);
-  assert.doesNotMatch(route, /WHERE a\.user_id=\$1/);
+  assert.match(route, /!\['admin','employee','locator'\]\.includes\(req\.user\.role\)/);
+  assert.match(route, /const sql=req\.user\.role==='locator'/);
+  assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
+  assert.match(route, /WHERE v\.active=true ORDER BY v\.registration/);
+  assert.doesNotMatch(route, /req\.user\.role==='guest'/);
 });
 
 test('live GPS map keeps its WebView mounted and updates map data without reloading HTML', async () => {
