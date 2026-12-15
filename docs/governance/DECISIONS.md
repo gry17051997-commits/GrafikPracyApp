@@ -15,7 +15,7 @@ Zmiana przypisanego kierowcy ma następować po spełnieniu warunku przekazania 
 
 ## ADR-004: Segmentacja tras magazynowych
 Status: wymaga wdrożenia
-Trasa zaczyna się na magazynie i kończy po przyjeździe do magazynu oraz postoju co najmniej 10 minut. Postój jest osobnym zdarzeniem i nie jest wliczany do czasu trasy. Trasy poniżej 500 m są pomijane. Szczegóły i testy w issue #105.
+Trasa zaczyna się na magazynie i kończy dopiero po przyjeździe do innego magazynu niż początkowy oraz postoju co najmniej 10 minut. Postój w magazynie początkowym nie kończy trasy, ale jest osobnym zdarzeniem i jego czas jest wyłączony z czasu trasy. Postój docelowy jest osobnym zdarzeniem i nie jest wliczany do czasu trasy. Trasy poniżej 500 m są pomijane. Szczegóły i testy w issue #105.
 
 ## ADR-005: Rozdzielenie Firebase Hosting
 Status: blokada przed następnym deployem
