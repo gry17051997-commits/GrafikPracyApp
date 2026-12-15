@@ -22,3 +22,5 @@ Aktualizacja: 2026-12-15
 
 ## Status implementacji GPS
 - [ ] #105, #106, #109: implementacja zbiorcza w Draft PR #110. Testy API na ostatnim potwierdzonym SHA przeszły, końcowa walidacja APK/WWW nadal trwa.
+
+- [ ] [#112 Wprowadzić wersjonowany kontrakt centralnego API dla 3GF](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112)
