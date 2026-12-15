@@ -34,6 +34,7 @@ import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiReje
 import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
+import {monday, addDays, iso, shortDate, fullDate} from './scheduleDates';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -77,21 +78,6 @@ const DEFAULT_TIMES = {
   12: {s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
 };
 
-const monday = d => {
-  const x = new Date(d);
-  const n = x.getDay();
-  x.setDate(x.getDate() + (n === 0 ? -6 : 1 - n));
-  x.setHours(0,0,0,0);
-  return x;
-};
-const addDays = (d,n) => {
-  const x = new Date(d);
-  x.setDate(x.getDate()+n);
-  return x;
-};
-const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const shortDate = d => `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}`;
-const fullDate = d => `${shortDate(d)}.${d.getFullYear()}`;
 
 function emptyWeek(warehouse='PNT B') {
   return DAYS.map((_,i) => ({
