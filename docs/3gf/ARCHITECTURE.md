@@ -70,9 +70,11 @@ Nie wdrażać osobnego backendu z repozytorium 3gf. Plik `3gf/render.yaml` opisu
 
 ## 5. Identyfikator aplikacji Android
 
-Aktualny `GrafikPracy_Final/app.json` w repozytorium 3gf ma `android.package = pl.grafikpracy.app`, taki sam jak Grafik Pracy. Takie aplikacje nie mogą być zainstalowane obok siebie jako dwie niezależne aplikacje Android: będą kolidować jako ten sam pakiet.
+Aktualne identyfikatory Android są już rozdzielone:
+- Grafik Pracy: `pl.grafikpracy.app`.
+- 3GF: `pl.grafikpracy.threegf`.
 
-Przed wydaniem niezależnego 3gf trzeba nadać mu unikalny identyfikator, np. `pl.grafikpracy.threegf` (propozycja do sprawdzenia), oddzielną nazwę, ikonę i własny numer wersji. Nie zmieniać identyfikatora obecnej aplikacji Grafik Pracy.
+Aplikacje mogą być zainstalowane obok siebie. Nie zmieniać tych identyfikatorów, ponieważ użytkownicy mają już zainstalowane aplikacje. Wspólny EAS project ID pozostaje osobnym zagadnieniem do weryfikacji, szczególnie pod kątem kanałów OTA i runtimeVersion.
 
 ## 6. Logowanie i przekazywanie kontekstu
 
@@ -170,3 +172,11 @@ Ten dokument powstał 2026-11-22. Poniższe fakty zastępują nieaktualne opisy 
 - Lokalna kopia `3gf/backend/tripHistory.js` ma segmentację magazynową, ale centralny backend jej obecnie nie używa. Wymaga to poprawki #105.
 - Przekazanie kierowcy po postoju w SP3 jest deklarowane przez UI 3GF, ale nie jest realizowane przez aktywny centralny resolver. Wymaga to poprawki #106.
 - Retencja/zakres odczytu historii w aktualnym centralnym API jest 30 dni (recent), starsze dane osobnym filtrem, szczegóły do 400 dni; historyczny zapis o 7 dniach nie jest aktualny.
+
+
+## 13. Aktualny stan infrastruktury (2026-12-15)
+- GrafikPracyApp jest właścicielem centralnego Express API i PostgreSQL.
+- 3GF jest właścicielem przechwytywania GPS, Android foreground tracking i offline queue; komunikuje się z centralnym API.
+- Oba repozytoria wskazują Firebase project `grafik-pracy-c9006`. Workflowy obecnie deployują do domyślnej witryny Hosting bez odrębnych targetów, więc jedna aplikacja może nadpisać drugą. Wymagane osobne Hosting sites/targets przed deploymentem.
+- `3gf/render.yaml` deklaruje osobny backend i bazę, ale ich rzeczywiste istnienie i użycie w Render nie zostało potwierdzone. Nie usuwać ani nie wyłączać zasobów przed odczytem konta Render.
+- Wspólny EAS project ID pozostaje do weryfikacji. Nie zmieniać przed sprawdzeniem kanałów OTA i istniejących buildów.
