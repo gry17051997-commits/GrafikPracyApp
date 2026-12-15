@@ -64,7 +64,9 @@ test('buildTrips ignores prolonged non-warehouse stops in trip statistics', () =
   assert.equal(trips.length, 1);
   assert.equal(trips[0].id, 'trip-20');
   assert.equal(trips[0].stops.length, 0);
-  assert.ok(trips[0].durationSeconds > 34 * 60);\n  assert.ok(trips[0].drivingSeconds < 34 * 60);\n  assert.ok(trips[0].stopSeconds > 34 * 60);
+  assert.ok(trips[0].durationSeconds > 34 * 60);
+  assert.ok(trips[0].drivingSeconds < 34 * 60);
+  assert.ok(trips[0].stopSeconds > 34 * 60);
 });
 
 test('buildTrips handles newest-first database results without losing chronology', () => {
