@@ -905,3 +905,28 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
   const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
   assert.deepEqual(used.filter(name => !declared.includes(name)), []);
 });
+
+
+test('Grafik Pracy Firebase Hosting deployment requires a distinct dedicated site target', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID'));
+  assert.ok(workflow.includes('FIREBASE_HOSTING_SITE_ID'));
+  assert.ok(workflow.includes('firebase hosting:sites:list'));
+  assert.ok(workflow.includes("c.hosting.target='grafik-pracy'"));
+  assert.ok(workflow.includes("hosting:{'grafik-pracy':[site]}"));
+  assert.ok(workflow.includes('firebase deploy --only hosting:grafik-pracy'));
+  assert.ok(workflow.includes('Upload web artifact'));
+  assert.ok(workflow.indexOf('Upload web artifact') < workflow.indexOf('Prepare isolated Firebase service account'));
+  assert.ok(!workflow.includes('firebase deploy --only hosting --project'));
+});
+
+test('Grafik Pracy APK is automatically released only after app.json changes', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  const pushBlock = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('permissions:'));
+  assert.ok(workflow.includes('workflow_dispatch:'));
+  assert.ok(pushBlock.includes('"GrafikPracy_Final/app.json"'));
+  assert.ok(!pushBlock.includes('"GrafikPracy_Final/**"'));
+  assert.ok(!pushBlock.includes('tests/'));
+});
