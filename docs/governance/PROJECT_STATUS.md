@@ -59,7 +59,7 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 
 ## Skonsolidowany PR GPS
 - [PR #110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) jest Draft, bazuje na `main` i obejmuje łącznie problemy #105, #106 oraz #109.
-- PR #107 i #108 są wcześniejszymi etapami roboczymi i będą oznaczone jako zastąpione po przejściu walidacji PR #110.
+- PR #107 i #108 zamknięto jako zastąpione przez PR #110; ich gałęzie pozostają zachowane.
 - Aktualny commit wymaga zielonych testów backendu, PR Validation, APK, CodeQL oraz końcowego QA. Brak merge i deploymentu.
 
 - [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
