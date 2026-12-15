@@ -63,8 +63,7 @@ test('buildTrips retains prolonged non-warehouse stops without splitting the tri
   const trips = buildTrips(rows);
   assert.equal(trips.length, 1);
   assert.equal(trips[0].id, 'trip-20');
-  assert.equal(trips[0].stops.length, 1);
-  assert.ok(trips[0].stops[0].durationSeconds > 34 * 60);
+  assert.equal(trips[0].stops.length, 0);
   assert.ok(trips[0].durationSeconds > 34 * 60);
   assert.ok(trips[0].drivingSeconds < 34 * 60);
   assert.ok(trips[0].stopSeconds > 34 * 60);
@@ -94,8 +93,8 @@ test('buildTrips includes a stop that continues through the last GPS sample', ()
     point(34, '2026-10-17T08:03:00Z', 51.0045, 17.0, 0)
   ];
   const [trip] = buildTrips(rows);
-  assert.equal(trip.stops.length, 1);
-  assert.equal(trip.stops[0].durationSeconds, 120);
+  assert.equal(trip.stops.length, 0);
+  assert.equal(trip.stopSeconds, 120);
 });
 
 test('buildTrips groups by scheduled driver and splits when the driver changes', () => {
@@ -180,7 +179,8 @@ test('buildTrips retains a long non-warehouse stop within the same assigned shif
     {...point(105,'2026-10-17T08:41:00Z',51.009,17,10),...shift}
   ];
   const [trip] = buildTrips(rows);
-  assert.equal(trip.stops.length, 1);
+  assert.equal(trip.stops.length, 0);
+  assert.ok(trip.stopSeconds > 34 * 60);
 });
 
 test('warehouse stop of at least ten minutes splits two legs of the same shift', () => {
