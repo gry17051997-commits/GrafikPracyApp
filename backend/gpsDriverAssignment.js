@@ -1,3 +1,5 @@
+import {findNearestWarehouse} from '../GrafikPracy_Final/warehouseLocations.js';
+
 const DEFAULT_TIMES = {
   10: {s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
   12: {s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
@@ -7,6 +9,9 @@ const DEFAULT_PEOPLE = {
   M:{name:'Mateusz Liber',color:'#8f6cff'},
   L:{name:'Łukasz Kołodziej',color:'#35c98a'}
 };
+const HANDOVER_WINDOW_MS=30*60*1000;
+const MAX_CONSECUTIVE_GPS_GAP_MS=30*60*1000;
+const MAX_STATIONARY_DRIFT_METERS=12;
 const parseHM=value=>{
   const match=String(value||'').match(/^(\d{1,2}):(\d{2})$/);
   if(!match)return null;
@@ -46,24 +51,53 @@ const localParts=value=>{
     hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
   }).formatToParts(value);
   const out=Object.fromEntries(parts.map(p=>[p.type,p.value]));
-  return {key:dateKey(Number(out.year),Number(out.month),Number(out.day)),
-    millis:Date.UTC(Number(out.year),Number(out.month)-1,Number(out.day),Number(out.hour),Number(out.minute),Number(out.second))};
+  return {
+    key:dateKey(Number(out.year),Number(out.month),Number(out.day)),
+    millis:Date.UTC(Number(out.year),Number(out.month)-1,Number(out.day),Number(out.hour),Number(out.minute),Number(out.second))
+  };
 };
-export async function resolveGpsDriverAssignment(dbQuery, observedAt) {
-  const local=localParts(observedAt);
-  const todayWeek=mondayKey(local.key);
-  const yesterday=shiftDate(local.key,-1);
-  const yesterdayWeek=mondayKey(yesterday);
-  const weekKeys=[...new Set([todayWeek,yesterdayWeek])];
+const asMillis=value=>{
+  const result=value instanceof Date?value.getTime():new Date(value).getTime();
+  return Number.isFinite(result)?result:null;
+};
+const radians=value=>value*Math.PI/180;
+const distanceMeters=(a,b)=>{
+  if(!a||!b)return Infinity;
+  const lat1=Number(a.latitude),lon1=Number(a.longitude),lat2=Number(b.latitude),lon2=Number(b.longitude);
+  if([lat1,lon1,lat2,lon2].some(value=>!Number.isFinite(value)))return Infinity;
+  const dLat=radians(lat2-lat1),dLon=radians(lon2-lon1);
+  const h=Math.sin(dLat/2)**2+Math.cos(radians(lat1))*Math.cos(radians(lat2))*Math.sin(dLon/2)**2;
+  return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
+};
+const emptyAssignment=()=>({driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null});
+const previousAssignment=previousPoint=>{
+  const driverKey=String(previousPoint?.driver_key||previousPoint?.driverKey||'').trim();
+  if(!driverKey)return null;
+  return {
+    driverKey,
+    driverName:previousPoint.driver_name||previousPoint.driverName||driverKey,
+    driverColor:previousPoint.driver_color||previousPoint.driverColor||'#64748b',
+    shiftDate:previousPoint.shift_date?String(previousPoint.shift_date).slice(0,10):(previousPoint.shiftDate||null),
+    shiftNumber:previousPoint.shift_number==null?(previousPoint.shiftNumber==null?null:Number(previousPoint.shiftNumber)):Number(previousPoint.shift_number),
+    shiftStartedAt:previousPoint.shift_started_at?new Date(previousPoint.shift_started_at).toISOString():(previousPoint.shiftStartedAt||null),
+    shiftEndedAt:previousPoint.shift_ended_at?new Date(previousPoint.shift_ended_at).toISOString():(previousPoint.shiftEndedAt||null)
+  };
+};
+
+export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,previousPoint=null,warehouseGeo={}}={}) {
+  const observed=asMillis(observedAt);
+  if(observed==null)return previousAssignment(previousPoint)||emptyAssignment();
+  const local=localParts(new Date(observed));
+  const dayKeys=[shiftDate(local.key,-1),local.key,shiftDate(local.key,1)];
+  const weekKeys=[...new Set(dayKeys.map(mondayKey))];
   const scheduleRows=await dbQuery(
     "SELECT doc_id,payload FROM documents WHERE collection_name='schedules' AND doc_id=ANY($1::text[])",
     [weekKeys]
   );
   const schedules=new Map(scheduleRows.rows.map(row=>[row.doc_id,row.payload||{}]));
   const candidates=[];
-  for(const dayKey of [yesterday,local.key]){
-    const weekKey=mondayKey(dayKey);
-    const schedule=schedules.get(weekKey);
+  for(const dayKey of dayKeys){
+    const schedule=schedules.get(mondayKey(dayKey));
     if(!schedule)continue;
     const config=schedule.config||{};
     const hours=Number(config.hours)||10;
@@ -72,29 +106,63 @@ export async function resolveGpsDriverAssignment(dbQuery, observedAt) {
       const shift=schedule.shifts?.['shift_'+dayKey+'_'+number];
       const person=String(shift?.person||'').trim();
       if(!person)continue;
-      const start=parseHM(number===1?shift.startTime||times.s1:shift.startTime||times.s2);
-      let end=parseHM(number===1?shift.endTime||times.e1:shift.endTime||times.e2);
+      const start=parseHM(shift.startTime||(number===1?times.s1:times.s2));
+      const end=parseHM(shift.endTime||(number===1?times.e1:times.e2));
       if(start==null||end==null)continue;
-      const [y,m,d]=dayKey.split('-').map(Number);
-      const startAt=Date.UTC(y,m-1,d,Math.floor(start/60),start%60);
-      let endAt=Date.UTC(y,m-1,d,Math.floor(end/60),end%60);
-      if(end<=start)endAt+=86400000;
-      if(local.millis>=startAt&&local.millis<endAt){
-        const endDay=end<=start?shiftDate(dayKey,1):dayKey;
-        candidates.push({person,dayKey,number,startAt,endAt,config,
-          startAtUtc:zonedLocalToEpoch(dayKey,start),
-          endAtUtc:zonedLocalToEpoch(endDay,end)});
-      }
+      const startAt=Date.UTC(...dayKey.split('-').map(Number).map((value,index)=>index===1?value-1:value),Math.floor(start/60),start%60);
+      let endAt=Date.UTC(...dayKey.split('-').map(Number).map((value,index)=>index===1?value-1:value),Math.floor(end/60),end%60);
+      let endDay=dayKey;
+      if(end<=start){endAt+=86400000;endDay=shiftDate(dayKey,1);}
+      candidates.push({
+        driverKey:person,
+        dayKey,
+        number,
+        startAt,
+        endAt,
+        startAtUtc:zonedLocalToEpoch(dayKey,start),
+        endAtUtc:zonedLocalToEpoch(endDay,end)
+      });
     }
   }
-  candidates.sort((a,b)=>b.startAt-a.startAt);
-  const selected=candidates[0];
-  if(!selected)return {driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
+  const scheduled=candidates
+    .filter(candidate=>local.millis>=candidate.startAt&&local.millis<candidate.endAt)
+    .sort((a,b)=>b.startAt-a.startAt)[0]||null;
+  const upcoming=candidates
+    .filter(candidate=>candidate.startAt>local.millis&&candidate.startAt-local.millis<=HANDOVER_WINDOW_MS)
+    .sort((a,b)=>a.startAt-b.startAt)[0]||null;
+
+  const previous=previousAssignment(previousPoint);
+  const currentAtSp3=!!point&&findNearestWarehouse(point,warehouseGeo)?.name==='SP3';
+  const previousAtSp3=!!previousPoint&&findNearestWarehouse(previousPoint,warehouseGeo)?.name==='SP3';
+  const previousAt=asMillis(previousPoint?.observed_at||previousPoint?.observedAt);
+  const consecutive=previousAt!=null&&previousAt<observed&&observed-previousAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
+  const stationaryAtSp3=currentAtSp3&&previousAtSp3&&consecutive
+    &&distanceMeters(point,previousPoint)<=MAX_STATIONARY_DRIFT_METERS;
+
+  let selected=null;
+  if(previous){
+    if(stationaryAtSp3){
+      // A scheduled handover is confirmed only when two consecutive fixes show
+      // the vehicle remaining at SP3. A geofence pass-through is not sufficient.
+      selected=upcoming||scheduled||previous;
+    }else{
+      // Do not change the driver merely because the clock crossed a shift boundary.
+      selected=previous;
+    }
+  }else{
+    // Initial attribution can use the active shift. An upcoming worker is only
+    // assigned early when the vehicle is already stationary at SP3.
+    selected=scheduled||(stationaryAtSp3?upcoming:null);
+  }
+
+  if(!selected)return emptyAssignment();
+  if(selected===previous)return previous;
+
   const settingsResult=await dbQuery("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id='main' LIMIT 1");
   const settings=settingsResult.rows[0]?.payload||{};
-  const person=selected.person;
   const custom=settings.customPeople&&typeof settings.customPeople==='object'?settings.customPeople:{};
   const profile={...DEFAULT_PEOPLE,...custom};
+  const person=selected.driverKey;
   return {
     driverKey:person,
     driverName:profile[person]?.name||person,
