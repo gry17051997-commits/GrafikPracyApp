@@ -237,3 +237,43 @@ test('unchanged previous assignment is returned without rebuilding schedule time
   assert.equal(result.shiftStartedAt,oldAssignment.shift_started_at);
   assert.equal(settingsCalls,0);
 });
+
+
+
+test('overnight shift ending at the spring DST gap remains active until the first valid local instant',async()=>{
+  const springSchedule={
+    shifts:{'shift_2026-03-28_2':{person:'M',startTime:'16:00',endTime:'02:00'}},
+    config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+  };
+  const springQuery=async sql=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-03-23',payload:springSchedule}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{}}]};
+    return {rows:[]};
+  };
+  const result=await resolveGpsDriverAssignment(springQuery,new Date('2026-03-29T00:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},previousPoint:null,warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftEndedAt,'2026-03-29T01:00:00.000Z');
+});
+
+test('overnight shift ending at the autumn repeated hour uses the second 02:00 and remains active during the first 02:00',async()=>{
+  const autumnSchedule={
+    shifts:{'shift_2026-10-24_2':{person:'M',startTime:'16:00',endTime:'02:00'}},
+    config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+  };
+  const autumnQuery=async sql=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-10-19',payload:autumnSchedule}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{}}]};
+    return {rows:[]};
+  };
+  const result=await resolveGpsDriverAssignment(autumnQuery,new Date('2026-10-25T00:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},previousPoint:null,warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftEndedAt,'2026-10-25T01:00:00.000Z');
+  const afterEnd=await resolveGpsDriverAssignment(autumnQuery,new Date('2026-10-25T01:15:00Z'),{
+    point:{latitude:51.01,longitude:16.80},previousPoint:null,warehouseGeo:{}
+  });
+  assert.equal(afterEnd.driverKey,null);
+});
