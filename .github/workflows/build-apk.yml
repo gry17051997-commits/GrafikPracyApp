@@ -48,6 +48,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run production regression tests
+        run: npm test
+
+      - name: Run central API regression tests
+        working-directory: .
+        run: node --test backend/*.test.js
+
       - name: Read app version
         id: app_version
         run: |
