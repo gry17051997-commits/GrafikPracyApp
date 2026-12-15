@@ -278,3 +278,14 @@ test('central API returns warehouse stop events and uses the same warehouse-awar
   assert.match(server,/requireWarehouseEndpoints:true/);
   assert.match(server,/warehouseStops\}\)/);
 });
+
+
+test('speed of exactly five kmh is stationary for warehouse dwell detection',()=>{
+  const rows=[
+    point(420,'2026-10-17T08:00:00Z',50.9990,16.9680,5/3.6),
+    point(421,'2026-10-17T08:10:00Z',50.9990,16.9680,5/3.6)
+  ];
+  const stops=buildWarehouseStops(rows);
+  assert.equal(stops.length,1);
+  assert.equal(stops[0].durationSeconds,600);
+});
