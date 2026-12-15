@@ -54,3 +54,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - PR [#108: SP3 driver handover](https://github.com/gry17051997-commits/GrafikPracyApp/pull/108) jest Draft i oparty na PR #107. Nie scalono ani nie wdrożono.
 
 - PR [#110: idempotent GPS ingest](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) jest Draft i oparty na PR #108. Nie scalono ani nie wdrożono.
+
+- [Mapa architektury ekosystemu](ARCHITECTURE_MAP.md)
