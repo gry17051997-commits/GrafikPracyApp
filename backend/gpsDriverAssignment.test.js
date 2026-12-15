@@ -100,3 +100,11 @@ test('without a previous assignment the active scheduled worker can be attribute
   });
   assert.equal(result.driverKey,'M');
 });
+
+
+test('central GPS ingestion supplies the preceding chronological fix and SP3 warehouse geometry',async()=>{
+  const fs=await import('node:fs/promises');
+  const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
+  assert.match(server,/WHERE vehicle_id=\$1 AND observed_at < \$2 ORDER BY observed_at DESC,id DESC LIMIT 1/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed,\{point:\{latitude:lat,longitude:lon,speed\},previousPoint,warehouseGeo\}\)/);
+});
