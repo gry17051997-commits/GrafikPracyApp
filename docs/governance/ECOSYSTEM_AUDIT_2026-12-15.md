@@ -101,3 +101,13 @@ To jest audyt read-only plus dokumentacja na gałęzi audytowej. Nie zmieniono m
 - Ostatni workflow main #666 ma inny problem testowy: test 36/78 nadal oczekuje starego warunku guest. To oddzielny błąd testu na aktualnym main i ma osobny issue #102.
 - Issue #101 śledzi rozdzielenie Firebase Hosting; issue #102 śledzi przywrócenie zielonego CI i APK.
 - Nie wykonywać merge PR #100, #88, #77 ani #92 podczas porządkowania bez osobnego review i walidacji.
+
+## Addendum 3: grupowanie końcówek gałęzi
+Na podstawie pełnej listy refs GitHub:
+- 117 gałęzi, 114 unikalnych SHA commitów.
+- 3 grupy gałęzi wskazują dokładnie ten sam commit:
+  - `backup/2026-10-13-maptiler-working` i `fix/android-live-map-webview-2026-10-13` (e57f02bc). Zachować backup MapTiler; druga nazwa jest kandydatem do późniejszego archiwum/usunięcia.
+  - `diagnostic/app-bootstrap-runtime` i `fix/production-hardening-2026-09-28` (f664198d). Jedną z gałęzi można rozważyć do archiwizacji po sprawdzeniu PR i linków.
+  - `feature/trip-history-rebuild-2026-12-06` i `feature/trip-history-release-final-2026-12-06` (8a86ae8f). Ten sam commit; zachować nazwę używaną przez aktywny PR #88, drugą oznaczyć jako kandydat do archiwizacji.
+- Najwięcej gałęzi ma prefiks `fix/` (52), a następnie `feature/` (12). To potwierdza potrzebę klasyfikacji, ale nie jest powodem do masowego kasowania.
+- Identyczny SHA commitów jest silniejszym dowodem duplikacji niż sama podobna nazwa. Mimo to przed usunięciem sprawdzić, czy gałąź nie jest używana przez PR, workflow lub zewnętrzny link.
