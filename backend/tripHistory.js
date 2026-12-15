@@ -67,7 +67,8 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
   const first=points[0],last=points[points.length-1];
   const startMs=asMillis(first.observedAt),endMs=asMillis(last.observedAt);
   let distance=0,drivingMs=0,maxSpeed=0,speedSum=0,speedCount=0;
-  let previous=null;
+  const stops=[];
+  let stopStart=null,previous=null;
   for(const point of points){
     if(point.speedKmh!=null){
       maxSpeed=Math.max(maxSpeed,point.speedKmh);
@@ -84,8 +85,23 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
         distance+=segmentDistance;
         drivingMs+=dt;
       }
+      const stopped=point.speedKmh!=null&&point.speedKmh<3;
+      if(stopped&&stopStart==null)stopStart=point.observedAt;
+      if(!stopped&&stopStart!=null){
+        const stopEnd=asMillis(previous.observedAt),stopBegin=asMillis(stopStart);
+        if(stopEnd!=null&&stopBegin!=null&&stopEnd-stopBegin>=120000){
+          stops.push({startedAt:stopStart,endedAt:previous.observedAt,durationSeconds:Math.round((stopEnd-stopBegin)/1000),latitude:previous.latitude,longitude:previous.longitude});
+        }
+        stopStart=null;
+      }
     }
     previous=point;
+  }
+  if(stopStart!=null&&last){
+    const stopBegin=asMillis(stopStart);
+    if(stopBegin!=null&&endMs-stopBegin>=120000){
+      stops.push({startedAt:stopStart,endedAt:last.observedAt,durationSeconds:Math.round((endMs-stopBegin)/1000),latitude:last.latitude,longitude:last.longitude});
+    }
   }
   const elapsedSeconds=Math.max(0,Math.round((endMs-startMs)/1000)-Math.max(0,Number(excludedWarehouseStopSeconds)||0));
   const drivingSeconds=Math.min(elapsedSeconds,Math.round(drivingMs/1000));
@@ -115,7 +131,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
     averageSpeedKmh:Number(movingAverage.toFixed(1)),
     averageIncludingStopsKmh:Number(wholeAverage.toFixed(1)),
     maxSpeedKmh:Number(maxSpeed.toFixed(1)),
-    stops:[]
+    stops
   };
   if(includePoints)trip.points=points;
   return trip;
