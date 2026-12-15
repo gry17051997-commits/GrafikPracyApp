@@ -134,10 +134,14 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   const previous=previousAssignment(previousPoint)||previousAssignment(previousAssignedPoint);
   const currentAtSp3=!!point&&findNearestWarehouse(point,warehouseGeo)?.name==='SP3';
   const previousAtSp3=!!previousPoint&&findNearestWarehouse(previousPoint,warehouseGeo)?.name==='SP3';
+  const previousAssignedAt=asMillis(previousAssignedPoint?.observed_at||previousAssignedPoint?.observedAt);
   const previousAt=asMillis(previousPoint?.observed_at||previousPoint?.observedAt);
   const consecutive=previousAt!=null&&previousAt<observed&&observed-previousAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
-  const stationaryAtSp3=currentAtSp3&&previousAtSp3&&consecutive
-    &&distanceMeters(point,previousPoint)<=MAX_STATIONARY_DRIFT_METERS;
+  const consecutiveFromLastAssigned=previousAt==null&&previousAssignedAt!=null&&previousAssignedAt<observed&&observed-previousAssignedAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
+  const stationaryAtSp3=currentAtSp3&&(
+    (previousAtSp3&&consecutive&&distanceMeters(point,previousPoint)<=MAX_STATIONARY_DRIFT_METERS)
+    ||(!previousPoint&&consecutiveFromLastAssigned&&findNearestWarehouse(previousAssignedPoint,warehouseGeo)?.name==='SP3'&&distanceMeters(point,previousAssignedPoint)<=MAX_STATIONARY_DRIFT_METERS)
+  );
 
   const lastAssigned=previous||previousAssignment(previousAssignedPoint);
   let selected=null;
