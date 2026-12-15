@@ -1,3 +1,4 @@
+// Czyste helpery grafiku. Zachowują dotychczasowe zachowanie AppRuntime.js.
 export function emptyWeek(warehouse='PNT B') {
   return Array.from({length:7},(_,i)=>({dayIndex:i,warehouse,shifts:[
     {id:String(i)+'-1',shift:1,person:null,warehouse,locked:false,manual:false},
