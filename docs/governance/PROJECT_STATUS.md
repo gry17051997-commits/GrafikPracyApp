@@ -99,3 +99,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - Test 36 produkcyjnego hardening był nieaktualny; poprawiono go w PR #115 bez zmiany polityki dostępu endpointu floty.
 
 - [Bramka końcowej weryfikacji wydania](RELEASE_GATE.md)
+
+- PR #115 dodatkowo zabezpiecza przed auto-publikacją: test-only i workflow-only zmiany nie uruchamiają APK release ani WWW deploy.
