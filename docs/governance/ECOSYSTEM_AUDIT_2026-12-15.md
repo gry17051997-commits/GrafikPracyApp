@@ -296,3 +296,6 @@ Odczyt workspace `My Workspace`:
 
 ### Następny krok
 Dokończyć przegląd PR i wybranych diffów funkcjonalnych; następnie przygotować małe, odwracalne PR-y refaktoryzacyjne po testach charakterystyki. Rozdzielenie Firebase Hosting pozostaje blokadą przed następnym wdrożeniem WWW.
+
+## Addendum 23: blokada przypadkowych publikacji przy zmianach CI
+- PR #115 dodaje wykluczenia test-only i workflow-only ścieżek z automatycznych triggerów `build-apk.yml` i `web.yml`. Ręczne `workflow_dispatch` pozostaje. Dzięki temu merge samej korekty CI nie opublikuje APK ani WWW.
