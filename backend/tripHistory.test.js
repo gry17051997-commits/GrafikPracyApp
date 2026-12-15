@@ -336,7 +336,7 @@ test('the initial origin warehouse dwell is excluded and the route completes at 
 test('a same-origin warehouse dwell does not complete the route, but the next different warehouse does',()=>{
   const rows=[
     point(520,'2026-10-17T08:00:00Z',50.9989,16.9647,10),
-    point(521,'2026-10-17T08:02:00Z',50.9947,16.9484,10),
+    point(521,'2026-10-17T08:02:00Z',50.9960,16.9630,10),
     point(522,'2026-10-17T08:04:00Z',50.9989,16.9647,10),
     point(523,'2026-10-17T08:05:00Z',50.9989,16.9647,0),
     point(524,'2026-10-17T08:15:00Z',50.9989,16.9647,0),
