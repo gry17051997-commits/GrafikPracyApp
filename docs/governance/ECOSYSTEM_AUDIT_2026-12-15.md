@@ -243,3 +243,14 @@ Na podstawie aktualnego kodu GrafikPracyApp `main`:
 - PublicScheduleView domyślnie pokazuje wybranego pracownika i ma przełącznik widoku wszystkich pracowników. Strona nie ma pozostałych zakładek aplikacji.
 - LiveLocationDashboard pobiera całą flotę do `fleet`, a mapa rysuje wszystkie pozycje z tablicy `vehicles`; karta szczegółowa i historia poniżej dotyczą jednego wybranego pojazdu.
 - Te funkcje są już obecne w kodzie main. Nie zostały zmienione w PR #110 i nie były przez ten audyt publikowane w nowym APK.
+
+## Addendum 19: pełna walidacja PR #110
+Na SHA `1f6567b3`:
+- Central API Check: SUCCESS, 54/54 testy.
+- PR Validation: SUCCESS, testy produkcyjne, smoke test live API/login, Expo config, Web export, native Android project, release APK build, ZIP verification i upload artifact.
+- Zweryfikowany APK artifact: `Grafik-Pracy-Standard-APK`, retencja 14 dni.
+- CodeQL Advanced: SUCCESS.
+- Build Gemini audit package: SUCCESS.
+- Diagnostic APK: FAILURE wyłącznie przez Maven Central HTTP 429 dla Gson po 3 próbach; nie jest to błąd kodu. Główny PR Validation APK mimo tego zbudował się i przeszedł weryfikację.
+- Android Runtime Diagnostics: QUEUED.
+- Brak merge, release i deploymentu.
