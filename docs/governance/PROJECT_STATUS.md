@@ -78,3 +78,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - Nie wykonano merge, deployu API, WWW ani publikacji APK.
 
 - Central API Check na SHA `0bb445df`: **54/54 testy, 0 błędów**. PR Validation Web/Android nadal w toku.
+
+- [Inwentarz otwartych Pull Requestów](OPEN_PR_INVENTORY_2026-12-15.md)
