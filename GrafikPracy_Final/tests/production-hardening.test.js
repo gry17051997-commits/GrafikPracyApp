@@ -956,7 +956,7 @@ test('Grafik Pracy Hosting deploy requires explicit site approval', async () => 
 test('Grafik Pracy APK release gate supports manual retries but refuses an existing release tag', async () => {
   const fs = await import('node:fs/promises');
   const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('git log -2 --format=%H -- GrafikPracy_Final/app.json'));
+  assert.ok(workflow.includes('git -C "$GITHUB_WORKSPACE" log -2 --format=%H -- GrafikPracy_Final/app.json'));
   assert.ok(workflow.includes('gh release view "$RELEASE_TAG"'));
   assert.ok(workflow.includes('Refusing to overwrite a published APK'));
 });
