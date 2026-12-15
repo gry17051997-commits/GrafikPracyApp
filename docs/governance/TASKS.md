@@ -26,3 +26,5 @@ Aktualizacja: 2026-12-15
 - [ ] [#112 Wprowadzić wersjonowany kontrakt centralnego API dla 3GF](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112)
 
 - [ ] [#113 Ograniczyć odczyt assignments do ról i przypisanych urządzeń](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113)
+
+- [ ] [#114 Wymusić dokładnie jednego administratora centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114)
