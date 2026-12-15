@@ -186,7 +186,8 @@ export function buildWarehouseStops(rows,{warehouseGeo={},minimumStopMs=WAREHOUS
 
 /**
  * Split history into warehouse-to-warehouse legs.
- * A leg is completed only after a stationary dwell of at least ten minutes at a warehouse.
+ * A leg is completed only after a stationary dwell of at least ten minutes at a different warehouse.
+ * A dwell at the origin warehouse is shown separately and excluded from route time, but does not complete the leg.
  * With requireWarehouseEndpoints=true, legs starting outside a known warehouse are excluded;
  * unfinished legs that started at a warehouse remain visible with completed=false.
  */
