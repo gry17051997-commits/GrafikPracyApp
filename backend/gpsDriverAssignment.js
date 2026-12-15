@@ -84,9 +84,9 @@ const previousAssignment=previousPoint=>{
   };
 };
 
-export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,previousPoint=null,warehouseGeo={}}={}) {
+export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,previousPoint=null,previousAssignedPoint=previousPoint,warehouseGeo={}}={}) {
   const observed=asMillis(observedAt);
-  if(observed==null)return previousAssignment(previousPoint)||emptyAssignment();
+  if(observed==null)return previousAssignment(previousPoint)||previousAssignment(previousAssignedPoint)||emptyAssignment();
   const local=localParts(new Date(observed));
   const dayKeys=[shiftDate(local.key,-1),local.key,shiftDate(local.key,1)];
   const weekKeys=[...new Set(dayKeys.map(mondayKey))];
@@ -131,7 +131,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
     .filter(candidate=>candidate.startAt>local.millis&&candidate.startAt-local.millis<=HANDOVER_WINDOW_MS)
     .sort((a,b)=>a.startAt-b.startAt)[0]||null;
 
-  const previous=previousAssignment(previousPoint);
+  const previous=previousAssignment(previousPoint)||previousAssignment(previousAssignedPoint);
   const currentAtSp3=!!point&&findNearestWarehouse(point,warehouseGeo)?.name==='SP3';
   const previousAtSp3=!!previousPoint&&findNearestWarehouse(previousPoint,warehouseGeo)?.name==='SP3';
   const previousAt=asMillis(previousPoint?.observed_at||previousPoint?.observedAt);
