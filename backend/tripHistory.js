@@ -85,7 +85,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='') {
         distance+=segmentDistance;
         drivingMs+=dt;
       }
-      const stopped=point.speedKmh!=null&&point.speedKmh<=MIN_MOVING_SPEED_KMH;
+      const stopped=point.speedKmh!=null&&point.speedKmh<3;
       if(stopped&&stopStart==null)stopStart=point.observedAt;
       if(!stopped&&stopStart!=null){
         const stopEnd=asMillis(previous.observedAt),stopBegin=asMillis(stopStart);
