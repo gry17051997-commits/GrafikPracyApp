@@ -222,3 +222,9 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 
 ## Addendum 15: wersjonowanie kontraktu API
 - Utworzono centralne issue [#112](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112) na wersjonowanie kontraktu i testy zgodności API z 3GF.
+
+## Addendum 16: audyt uprawnień endpointów
+- Przegląd tras centralnego API wykazał, że `GET /api/assignments` wymaga tylko auth i zwraca wszystkie aktywne przypisania pojazd/telefon/użytkownik. Utworzono issue [#113](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113), aby ustalić potrzebny zakres dostępu.
+- `DELETE /api/store/:collection/:id` nie wywołuje `assertCollectionName`, w przeciwieństwie do pozostałych metod store. Dopisano to do issue #103.
+- `/api/public/schedule` jest celowo publiczny i read-only zgodnie z wymaganiem publicznych linków; endpoint ma limit odczytu. Nie zmieniać tej dostępności bez decyzji użytkownika.
+- `/api/gps/device` i `/api/gps` są publiczne na poziomie Express, ale wymagają aktywnego device token hash w bazie.
