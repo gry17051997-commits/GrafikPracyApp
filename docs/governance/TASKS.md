@@ -30,3 +30,5 @@ Aktualizacja: 2026-12-15
 - [ ] [#114 Wymusić dokładnie jednego administratora centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/114)
 
 - [ ] [#104 CI: ograniczyć duplikację buildów, PR #115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115)
+
+- [ ] [#102 Test 36 role-based fleet access, poprawka w PR #115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115)
