@@ -81,8 +81,10 @@ ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_date DATE;
 ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_number SMALLINT;
 ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_started_at TIMESTAMPTZ;
 ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS shift_ended_at TIMESTAMPTZ;
+ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS point_id TEXT;
 
 CREATE INDEX IF NOT EXISTS gps_history_vehicle_time_idx ON gps_history(vehicle_id, observed_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS gps_history_vehicle_point_idx ON gps_history(vehicle_id, point_id) WHERE point_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS schedules (
   week_id TEXT PRIMARY KEY,
