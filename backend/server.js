@@ -2,6 +2,8 @@ import express from 'express';
 import {matchGpsPoints} from './mapMatching.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
 import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
+import {registerUserTransaction} from './authRegistration.js';
+import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -122,15 +124,23 @@ app.post('/api/auth/register',async(req,res)=>{
   const password=String(req.body?.password||'');
   const displayName=String(req.body?.displayName||email.split('@')[0]||'').trim();
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100)return res.status(400).json({error:'INVALID_REGISTRATION'});
-  const count=await q('SELECT COUNT(*)::int AS n FROM users');
-  const role=Number(count.rows[0].n)===0?'admin':'employee';
   try{
-    const uid=id();
-    const r=await q('INSERT INTO users(id,email,password_hash,display_name,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[uid,email,hashPassword(password),displayName,role]);
     const token=randomToken();
-    await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),uid,SESSION_DAYS]);
-    res.status(201).json({token,user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    const user=await registerUserTransaction({
+      pool,
+      userId:id(),
+      email,
+      passwordHash:hashPassword(password),
+      displayName,
+      tokenHash:hashToken(token),
+      sessionDays:SESSION_DAYS
+    });
+    res.status(201).json({token,user:publicUser(user)});
+  }catch(e){
+    if(e?.code==='23505')return res.status(409).json({error:'USER_ALREADY_EXISTS'});
+    console.error('Registration failed',e);
+    res.status(500).json({error:'REGISTRATION_FAILED'});
+  }
 });
 
 app.post('/api/auth/login',async(req,res)=>{
@@ -225,6 +235,7 @@ app.post('/api/users',auth,admin,async(req,res)=>{
   const displayName=String(b.displayName||'').trim();
   const personKey=String(b.personKey||'');
   const role=String(b.role||'employee');
+  if(!canCreateUserWithRole(role))return res.status(400).json({error:'ADMIN_ROLE_RESERVED'});
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
   try{
     const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
@@ -243,6 +254,16 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
   const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
   const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
   if(uid===req.user.id&&nextRole!=='admin')return res.status(400).json({error:'CANNOT_DEMOTE_SELF'});
+  if(!canChangeUserRole(u.role,nextRole))return res.status(400).json({error:'ADMIN_ROLE_RESERVED'});
+  const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
+  if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
+    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+    if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'LAST_ADMIN_REQUIRED'});
+  }
+  if(u.role==='admin'&&u.disabled&&nextRole==='admin'&&!nextDisabled){
+    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+    if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'ADMIN_ALREADY_EXISTS'});
+  }
   if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
   if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
   if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
@@ -253,6 +274,13 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
   if(req.params.uid===req.user.id)return res.status(400).json({error:'CANNOT_DELETE_SELF'});
+  const current=await q('SELECT role,disabled FROM users WHERE id=$1',[req.params.uid]);
+  if(!current.rows[0])return res.status(404).json({error:'USER_NOT_FOUND'});
+  const target=current.rows[0];
+  if(target.role==='admin'&&!target.disabled){
+    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+    if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'LAST_ADMIN_REQUIRED'});
+  }
   await q('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[req.params.uid]);
   res.json({ok:true});
 });
@@ -302,7 +330,7 @@ app.delete('/api/phones/:id',auth,admin,async(req,res)=>{
   res.json({ok:true});
 });
 
-app.get('/api/assignments',auth,async(_req,res)=>{
+app.get('/api/assignments',auth,admin,async(_req,res)=>{
   const r=await q('SELECT a.*,v.registration,v.name AS vehicle_name,p.name AS phone_name,u.display_name AS user_name FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id JOIN phones p ON p.id=a.phone_id LEFT JOIN users u ON u.id=a.user_id WHERE a.active=true ORDER BY v.registration');
   res.json({assignments:r.rows});
 });
@@ -680,10 +708,13 @@ app.post('/api/store/:collection',auth,async(req,res)=>{
   }catch(e){res.status(400).json({error:e.message});}
 });
 app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
-  const existing=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-  if(existing.rows[0]&&!canStoreWrite(req.params.collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
-  await q('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-  res.json({ok:true});
+  try{
+    assertCollectionName(req.params.collection);
+    const existing=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
+    if(existing.rows[0]&&!canStoreWrite(req.params.collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    await q('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
+    res.json({ok:true});
+  }catch(e){res.status(400).json({error:e.message});}
 });
 
 app.use((err,_req,res,_next)=>{
