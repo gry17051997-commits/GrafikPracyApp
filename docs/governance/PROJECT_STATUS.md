@@ -19,7 +19,7 @@ Audyt i porządkowanie ekosystemu. Kod produkcyjny nie jest refaktoryzowany, a m
 - Backend centralny: Express/PostgreSQL w `backend/`.
 - API: `https://grafik-pracy-api-fra.onrender.com`.
 - Firebase project: `grafik-pracy-c9006`.
-- Gałęzie: 120 (117 unikalnych tipów, 3 grupy duplikatów).
+- Gałęzie: 121 (117 unikalnych tipów, 3 grupy duplikatów).
 - Najważniejsze ryzyka: wspólny Firebase Hosting site z 3GF, nieudany test regresyjny 36/78, nieudany ostatni Deploy Web i Diagnostic APK na SHA fa07cb63, duży AppRuntime.js.
 
 ## Zadania rejestrowane
