@@ -2,13 +2,14 @@
 Snapshot: 2026-12-15
 
 - Repository: `https://github.com/gry17051997-commits/GrafikPracyApp`
-- Open PRs returned: **43**
+- Open PRs returned: **44**
 - This is an inventory only, not approval to merge.
 - Branch head/base details must be checked on the linked PR before merge. Stacked PRs and non-main base branches require dependency review.
 - Draft PRs are not ready to merge.
 
 | PR | Title | Status | Updated |
 |---|---|---|---|
+| [#115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115) | ci: deduplicate diagnostic APK builds and cache Gradle | Draft | 2026-12-15T00:47:14Z |
 | [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) | fix: stabilize central GPS history, warehouse trips and SP3 handover | Draft | 2026-12-15T00:41:32Z |
 | [#100](https://github.com/gry17051997-commits/GrafikPracyApp/pull/100) | Napraw mapę w szczegółach przejazdu | Ready | 2026-12-12T23:59:31Z |
 | [#92](https://github.com/gry17051997-commits/GrafikPracyApp/pull/92) | docs: introduce mandatory development standards | Ready | 2026-12-10T00:46:16Z |
