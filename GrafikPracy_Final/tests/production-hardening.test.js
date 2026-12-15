@@ -905,3 +905,15 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
   const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
   assert.deepEqual(used.filter(name => !declared.includes(name)), []);
 });
+
+
+test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
+  assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
+  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /pointId\}\)/);
+  assert.match(server, /duplicate:!inserted/);
+  assert.match(schema, /gps_history_vehicle_point_idx/);
+});
