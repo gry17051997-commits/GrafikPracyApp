@@ -84,3 +84,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [#112 Wersjonowany kontrakt centralnego API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112) dodany do backlogu architektury.
 
 - [#113 Ograniczenie odczytu assignments](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113) dodany po audycie uprawnień API.
+
+- Diagnostic APK dla PR #110: nieudany wyłącznie z powodu HTTP 429 Maven Central przy pobieraniu Gson; testy, syntax check i Expo prebuild przeszły. PR Validation nadal buduje APK.
