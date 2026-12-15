@@ -52,7 +52,7 @@ Audyt wstępny zapisany na gałęzi audytowej. Brak zmian w kodzie aplikacji i b
 ## Addendum: audyt gałęzi, PR i kontroli dostępu (15.12.2026)
 
 ### Gałęzie
-- Aktualny wynik paginowanego wyszukiwania: 117 gałęzi, w tym `main` i gałąź audytowa.
+- Aktualny wynik paginowanego wyszukiwania: 120 gałęzi, w tym `main` i gałąź audytowa.
 - Nie wykonywać masowego usuwania. Gałęzie z grudnia obejmują m.in. szablony grafików, historię tras, magazyny, godziny zmian, mapy i przypisania kierowców.
 - Porównanie z main potwierdza, że ważne gałęzie są rozbieżne i mają niewielkie, ale znaczące zmiany w konkretnych plikach. Przykłady:
   - `feat/schedule-display-templates-jpg-2026-12-12`: 3 commity ahead, zmiany AppRuntime.js.
@@ -104,7 +104,7 @@ To jest audyt read-only plus dokumentacja na gałęzi audytowej. Nie zmieniono m
 
 ## Addendum 3: grupowanie końcówek gałęzi
 Na podstawie pełnej listy refs GitHub:
-- 117 gałęzi, 114 unikalnych SHA commitów.
+- 120 gałęzi, 114 unikalnych SHA commitów.
 - 3 grupy gałęzi wskazują dokładnie ten sam commit:
   - `backup/2026-10-13-maptiler-working` i `fix/android-live-map-webview-2026-10-13` (e57f02bc). Zachować backup MapTiler; druga nazwa jest kandydatem do późniejszego archiwum/usunięcia.
   - `diagnostic/app-bootstrap-runtime` i `fix/production-hardening-2026-09-28` (f664198d). Jedną z gałęzi można rozważyć do archiwizacji po sprawdzeniu PR i linków.
@@ -193,3 +193,5 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) został przekierowany bezpośrednio na `main` i zawiera zmiany z wcześniejszych PR #107 i #108 oraz idempotencję GPS #109.
 - Zakres jednego PR: magazynowa segmentacja tras, przekazanie kierowcy SP3, ochrona kolejki offline przed duplikatami.
 - PR pozostaje Draft i nie jest scalony. Wymaga pełnego CI i końcowego QA.
+
+- [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
