@@ -32,6 +32,12 @@ export default function AdminUsersPanel({cloudUser}) {
   const create=()=>{setError('');setForm({email:'',password:'',displayName:'',personKey:'',role:'employee'});setModal({mode:'create'});};
   const edit=u=>{setError('');setForm({email:u.email||'',password:'',displayName:u.displayName||'',personKey:u.role==='employee'?(u.personKey||''):'',role:ROLES.includes(u.role)?u.role:'employee'});setModal({mode:'edit',user:u});};
   const close=()=>{if(!busy)setModal(null);};
+  const activeAdminCount=users.filter(u=>u.role==='admin'&&!u.disabled).length;
+  const roleOptions=modal?.mode==='create'
+    ? ROLES.filter(role=>role!=='admin')
+    : modal?.user?.role==='admin'
+      ? ROLES
+      : ROLES.filter(role=>role!=='admin');
 
   const save=async()=>{
     if(!modal)return;
@@ -82,6 +88,7 @@ export default function AdminUsersPanel({cloudUser}) {
       <TouchableOpacity onPress={create} disabled={!!busy} style={{backgroundColor:'#3f78ed',borderRadius:11,paddingVertical:10,paddingHorizontal:12}}><Text style={{color:'#fff',fontWeight:'900'}}>＋ DODAJ</Text></TouchableOpacity>
     </View>
     {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>⚠️ {error}</Text>}
+    {activeAdminCount>1&&<Text style={{color:'#fbbf24',fontSize:13,lineHeight:19,marginBottom:8,fontWeight:'800'}}>⚠️ Wykryto {activeAdminCount} aktywnych administratorów. Zachowaj jedno aktywne konto, a pozostałe zmień na pracowników lub lokalizatorów.</Text>}
     <TouchableOpacity onPress={()=>setShowDisabled(v=>!v)} disabled={!!busy} style={{backgroundColor:'#252b36',borderRadius:10,paddingVertical:9,paddingHorizontal:12,marginBottom:9}}>
       <Text style={{color:'#cbd5e1',fontWeight:'900'}}>{showDisabled?'Ukryj nieaktywne konta':'Pokaż nieaktywne konta'}</Text>
     </TouchableOpacity>
@@ -132,7 +139,7 @@ export default function AdminUsersPanel({cloudUser}) {
             <Text style={{color:'#c7ccd6',fontSize:12,fontWeight:'800',marginBottom:5}}>Przypisanie</Text>
             <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{['',...KEYS].map(k=><TouchableOpacity key={k} onPress={()=>setForm(f=>({...f,personKey:k}))} style={{backgroundColor:form.personKey===k?'#3f78ed':'#252b35',borderRadius:10,padding:10}}><Text style={{color:'#fff',fontWeight:'800'}}>{k||'BRAK'}</Text></TouchableOpacity>)}</View>
             <Text style={{color:'#c7ccd6',fontSize:12,fontWeight:'800',marginBottom:5}}>Rola</Text>
-            <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{ROLES.map(role=><TouchableOpacity key={role} disabled={modal?.user?.uid===cloudUser?.uid&&role!=='admin'} onPress={()=>setForm(f=>({...f,role,personKey:role==='employee'?f.personKey:''}))} style={{backgroundColor:form.role===role?'#3f78ed':'#252b35',borderRadius:10,padding:10,opacity:(modal?.user?.uid===cloudUser?.uid&&role!=='admin')?.45:1}}><Text style={{color:'#fff',fontWeight:'800'}}>{role==='admin'?'👑 ADMIN':role==='locator'?'📍 LOKALIZATOR':'👤 PRACOWNIK'}</Text></TouchableOpacity>)}</View>
+            <View style={{flexDirection:'row',gap:6,marginBottom:10}}>{roleOptions.map(role=><TouchableOpacity key={role} disabled={modal?.user?.uid===cloudUser?.uid&&role!=='admin'} onPress={()=>setForm(f=>({...f,role,personKey:role==='employee'?f.personKey:''}))} style={{backgroundColor:form.role===role?'#3f78ed':'#252b35',borderRadius:10,padding:10,opacity:(modal?.user?.uid===cloudUser?.uid&&role!=='admin')?.45:1}}><Text style={{color:'#fff',fontWeight:'800'}}>{role==='admin'?'👑 ADMIN':role==='locator'?'📍 LOKALIZATOR':'👤 PRACOWNIK'}</Text></TouchableOpacity>)}</View>
             {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>{error}</Text>}
             <View style={{flexDirection:'row',gap:8}}><TouchableOpacity onPress={close} disabled={!!busy} style={{flex:1,backgroundColor:'#303744',borderRadius:12,padding:13,alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'900'}}>ANULUJ</Text></TouchableOpacity><TouchableOpacity onPress={save} disabled={!!busy} style={{flex:1,backgroundColor:'#3f78ed',borderRadius:12,padding:13,alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'900'}}>{busy?'ZAPISUJĘ…':'ZAPISZ'}</Text></TouchableOpacity></View>
           </ScrollView>
