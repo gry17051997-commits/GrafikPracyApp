@@ -122,3 +122,11 @@ Odczyt aktualnego `backend/server.js` potwierdził:
 - Hasła są hashowane scrypt, a weryfikacja korzysta z `timingSafeEqual`; tego mechanizmu nie zastępować bez potrzeby.
 - To nie dowodzi, że produkcyjna baza jest pusta lub że konto admina jest obecnie zagrożone. Wymaga sprawdzenia konfiguracji i stanu kont przed zmianą.
 - Utworzono issue [#103](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103) na kontrolowany bootstrap admina, CORS allowlist, ochronę logowania/rejestracji i testy.
+
+## Addendum 5: duplikacja workflow CI
+- `diagnostic-apk.yml` GrafikPracyApp uruchamia się na każdym push do main i każdym PR, bez paths filter.
+- `android-apk.yml` uruchamia testy runtime na PR.
+- `pr-validation.yml` wykonuje własne testy i walidację Android/Web.
+- `build-apk.yml` wykonuje produkcyjny APK build po push do main.
+- To powoduje nakładanie się kosztownych zadań. 3GF ma `diagnostic-apk.yml` i `android-apk.yml` ustawione manual-only, więc konfiguracje repozytoriów nie są spójne.
+- Utworzono issue [#104](https://github.com/gry17051997-commits/GrafikPracyApp/issues/104), aby uprościć CI bez usuwania pokrycia testowego.
