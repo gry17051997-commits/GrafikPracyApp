@@ -355,8 +355,11 @@ app.post('/api/gps',async(req,res)=>{
   const altitude=Number.isFinite(Number(b.altitude))?Number(b.altitude):null;
   const speed=Number.isFinite(Number(b.speed))?Number(b.speed):null;
   const heading=Number.isFinite(Number(b.heading))?Number(b.heading):null;
+  const previousResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,latitude,longitude,speed,observed_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
+  const previousPoint=previousResult.rows[0]||null;
+  const warehouseGeo=await getWarehouseGeo();
   let driverAssignment;
-  try{driverAssignment=await resolveGpsDriverAssignment(q,observed);}
+  try{driverAssignment=await resolveGpsDriverAssignment(q,observed,{point:{latitude:lat,longitude:lon,speed},previousPoint,warehouseGeo});}
   catch(error){
     console.error('GPS driver attribution failed; preserving telemetry as unassigned',error);
     driverAssignment={driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
