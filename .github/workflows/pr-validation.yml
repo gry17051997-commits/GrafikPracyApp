@@ -54,6 +54,9 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Production hardening tests
         run: npm test
+      - name: Central API regression tests
+        working-directory: .
+        run: node --test backend/*.test.js
       - name: Validate central API configuration
         run: node -e "const u=process.env.EXPO_PUBLIC_API_URL; if (u !== \"https://grafik-pracy-api-fra.onrender.com\") process.exit(1); console.log(\"Central API URL configured:\", u)"
       - name: Smoke test live central API and login route
