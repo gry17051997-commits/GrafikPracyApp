@@ -1,3 +1,4 @@
+// One transaction-scoped lock serializes first-account bootstrap across API instances.
 const FIRST_ADMIN_BOOTSTRAP_LOCK_KEY = 824756129;
 
 export async function registerUserTransaction({pool,userId,email,passwordHash,displayName,tokenHash,sessionDays}) {
