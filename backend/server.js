@@ -360,12 +360,26 @@ app.post('/api/gps',async(req,res)=>{
   const pointId=rawPointId||null;
   const previousResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,latitude,longitude,speed,observed_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
   const previousPoint=previousResult.rows[0]||null;
+  let previousAssignedPoint=previousPoint;
+  if(!previousPoint?.driver_key){
+    const assignedResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 AND driver_key IS NOT NULL ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
+    previousAssignedPoint=assignedResult.rows[0]||null;
+  }
   const warehouseGeo=await getWarehouseGeo();
   let driverAssignment;
-  try{driverAssignment=await resolveGpsDriverAssignment(q,observed,{point:{latitude:lat,longitude:lon,speed},previousPoint,warehouseGeo});}
+  try{driverAssignment=await resolveGpsDriverAssignment(q,observed,{point:{latitude:lat,longitude:lon,speed},previousPoint,previousAssignedPoint,warehouseGeo});}
   catch(error){
-    console.error('GPS driver attribution failed; preserving telemetry as unassigned',error);
-    driverAssignment={driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
+    console.error('GPS driver attribution failed; preserving previous driver assignment when available',error);
+    const fallback=previousPoint?.driver_key?previousPoint:previousAssignedPoint;
+    driverAssignment={
+      driverKey:fallback?.driver_key||null,
+      driverName:fallback?.driver_name||null,
+      driverColor:fallback?.driver_color||null,
+      shiftDate:fallback?.shift_date?String(fallback.shift_date).slice(0,10):null,
+      shiftNumber:fallback?.shift_number==null?null:Number(fallback.shift_number),
+      shiftStartedAt:fallback?.shift_started_at?new Date(fallback.shift_started_at).toISOString():null,
+      shiftEndedAt:fallback?.shift_ended_at?new Date(fallback.shift_ended_at).toISOString():null
+    };
   }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
