@@ -19,7 +19,7 @@ Audyt i porządkowanie ekosystemu. Kod produkcyjny nie jest refaktoryzowany, a m
 - Backend centralny: Express/PostgreSQL w `backend/`.
 - API: `https://grafik-pracy-api-fra.onrender.com`.
 - Firebase project: `grafik-pracy-c9006`.
-- Gałęzie: 117.
+- Gałęzie: 120 (117 unikalnych tipów, 3 grupy duplikatów).
 - Najważniejsze ryzyka: wspólny Firebase Hosting site z 3GF, nieudany test regresyjny 36/78, nieudany ostatni Deploy Web i Diagnostic APK na SHA fa07cb63, duży AppRuntime.js.
 
 ## Zadania rejestrowane
@@ -61,3 +61,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [PR #110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) jest Draft, bazuje na `main` i obejmuje łącznie problemy #105, #106 oraz #109.
 - PR #107 i #108 są wcześniejszymi etapami roboczymi i będą oznaczone jako zastąpione po przejściu walidacji PR #110.
 - Aktualny commit wymaga zielonych testów backendu, PR Validation, APK, CodeQL oraz końcowego QA. Brak merge i deploymentu.
+
+- [Pełny inwentarz gałęzi](BRANCH_INVENTORY_2026-12-15.md)
