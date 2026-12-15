@@ -95,7 +95,7 @@ Audyt wstępny zapisany na gałęzi audytowej. Brak zmian w kodzie aplikacji i b
 To jest audyt read-only plus dokumentacja na gałęzi audytowej. Nie zmieniono main, nie usunięto gałęzi, nie scalono PR i nie wykonano deploymentu.
 
 ## Addendum 2: status PR i CI (15.12.2026)
-- Wyszukiwanie zwróciło 42 otwarte PR w repozytorium. To wymaga triage, a nie automatycznego scalania.
+- Wyszukiwanie zwróciło 43 otwarte PR w repozytorium. To wymaga triage, a nie automatycznego scalania.
 - PR #100 `fix/trip-history-detail-map-1.39` ma zielone CodeQL i cztery testy runtime, ale nie przechodzi `Validate Web + Android + Stage 3` ani build diagnostycznego APK. Przyczyną testu regresyjnego jest rozbieżność wersji: oczekiwano `1.37`, gałąź zawiera `1.39`. Gałąź jest również oparta na starszym stanie niż obecny main 1.47. Nie scalać w obecnej postaci.
 - PR #100 zawiera poprawki mapy szczegółów, które należy porównać z aktualnym main i PR #62 w 3GF. Wartościową część można odzyskać selektywnie po odświeżeniu gałęzi.
 - Ostatni workflow main #666 ma inny problem testowy: test 36/78 nadal oczekuje starego warunku guest. To oddzielny błąd testu na aktualnym main i ma osobny issue #102.
@@ -217,3 +217,5 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - Zwykłe postoje poza magazynami nie są osobnymi zdarzeniami historii; ich łączny czas pozostaje w `stopSeconds`.
 - Postoje magazynowe są osobnymi zdarzeniami `warehouseStops`; trasa kończy się dopiero na innym magazynie niż początkowy.
 - PR Validation dla tego samego SHA jest w toku i obejmuje web export oraz budowę/verify APK. Nie scalono ani nie wdrożono.
+
+- [Inwentarz otwartych Pull Requestów](OPEN_PR_INVENTORY_2026-12-15.md)
