@@ -211,3 +211,9 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - PR Validation oraz Android Runtime Diagnostics były wielokrotnie anulowane przez szybkie pushowanie kolejnych poprawek. Nie uznawać ich za zaliczone.
 - Diagnostic APK nadal kompiluje się na SHA `c4239b3d`; build, weryfikacja ZIP i upload nie zostały jeszcze potwierdzone.
 - PR pozostaje Draft i nie jest scalony. Brak deployu.
+
+## Addendum 14: potwierdzenie testów po doprecyzowaniu postojów
+- Na SHA `0bb445df` Central API Check zakończył się sukcesem: **54/54 testy, 0 błędów**.
+- Zwykłe postoje poza magazynami nie są osobnymi zdarzeniami historii; ich łączny czas pozostaje w `stopSeconds`.
+- Postoje magazynowe są osobnymi zdarzeniami `warehouseStops`; trasa kończy się dopiero na innym magazynie niż początkowy.
+- PR Validation dla tego samego SHA jest w toku i obejmuje web export oraz budowę/verify APK. Nie scalono ani nie wdrożono.
