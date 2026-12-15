@@ -1021,3 +1021,11 @@ test('APK release workflow runs regression suites before building or publishing'
   assert.ok(workflow.includes('run: npm test'));
   assert.ok(workflow.includes('node --test backend/*.test.js'));
 });
+
+
+test('APK release verifies central API health before building the release candidate', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('name: Verify central API health'));
+  assert.ok(workflow.includes('$EXPO_PUBLIC_API_URL/api/health'));
+});
