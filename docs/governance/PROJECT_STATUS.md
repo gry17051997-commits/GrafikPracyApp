@@ -25,6 +25,7 @@ Audyt i porządkowanie ekosystemu. Kod produkcyjny nie jest refaktoryzowany, a m
 ## Zadania rejestrowane
 - [#101 Rozdzielenie Firebase Hosting](https://github.com/gry17051997-commits/GrafikPracyApp/issues/101)
 - [#102 Zielony zestaw testów i walidacja APK](https://github.com/gry17051997-commits/GrafikPracyApp/issues/102)
+- [#103 Bezpieczeństwo rejestracji, CORS i logowania API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103)
 
 ## PR do triage
 - [#100 Mapa szczegółów przejazdu](https://github.com/gry17051997-commits/GrafikPracyApp/pull/100)
