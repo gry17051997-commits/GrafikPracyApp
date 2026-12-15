@@ -293,3 +293,41 @@ test('speed of exactly five kmh is stationary for warehouse dwell detection',()=
   assert.equal(stops.length,1);
   assert.equal(stops[0].durationSeconds,600);
 });
+
+
+test('a same-origin warehouse dwell is excluded from route time but does not complete the route',()=>{
+  const rows=[
+    point(500,'2026-10-17T08:00:00Z',50.9989,16.9647,10),
+    point(501,'2026-10-17T08:02:00Z',50.9947,16.9484,10),
+    point(502,'2026-10-17T08:04:00Z',50.9989,16.9647,10),
+    point(503,'2026-10-17T08:05:00Z',50.9989,16.9647,0),
+    point(504,'2026-10-17T08:15:00Z',50.9989,16.9647,0)
+  ];
+  const trips=buildTrips(rows,{requireWarehouseEndpoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].startWarehouse,'PNT A');
+  assert.equal(trips[0].endWarehouse,'PNT A');
+  assert.equal(trips[0].completed,false);
+  assert.equal(trips[0].durationSeconds,300);
+  assert.equal(trips[0].drivingSeconds,300);
+});
+
+test('the initial origin warehouse dwell is excluded and the route completes at a different warehouse',()=>{
+  const rows=[
+    point(510,'2026-10-17T08:00:00Z',50.9989,16.9647,10),
+    point(511,'2026-10-17T08:01:00Z',50.9989,16.9647,0),
+    point(512,'2026-10-17T08:11:00Z',50.9989,16.9647,0),
+    point(513,'2026-10-17T08:12:00Z',50.9989,16.9647,10),
+    point(514,'2026-10-17T08:14:00Z',50.9947,16.9484,10),
+    point(515,'2026-10-17T08:15:00Z',50.9947,16.9484,0),
+    point(516,'2026-10-17T08:25:00Z',50.9947,16.9484,0)
+  ];
+  const trips=buildTrips(rows,{requireWarehouseEndpoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].startWarehouse,'PNT A');
+  assert.equal(trips[0].endWarehouse,'GLP B');
+  assert.equal(trips[0].completed,true);
+  assert.equal(trips[0].startedAt,'2026-10-17T08:11:00.000Z');
+  assert.equal(trips[0].endedAt,'2026-10-17T08:15:00.000Z');
+  assert.equal(trips[0].durationSeconds,240);
+});
