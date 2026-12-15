@@ -930,3 +930,29 @@ test('central GPS history contract exposes warehouse events and idempotent point
   assert.match(server, /duplicate:!inserted/);
   assert.match(schema, /gps_history_vehicle_point_idx/);
 });
+
+
+test('central API atomically bootstraps the first administrator and enforces a single active admin', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const panel = await fs.readFile(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
+  assert.match(server, /registerUserTransaction\(/);
+  assert.match(server, /canCreateUserWithRole\(role\)/);
+  assert.match(server, /canChangeUserRole\(u\.role,nextRole\)/);
+  assert.match(server, /LAST_ADMIN_REQUIRED/);
+  assert.match(server, /ADMIN_ALREADY_EXISTS/);
+  assert.match(server, /app\.get\('\/api\/assignments',auth,admin/);
+  assert.match(panel, /roleOptions=modal\?\.mode==='create'/);
+  assert.match(panel, /activeAdminCount=users\.filter\(u=>u\.role==='admin'&&!u\.disabled\)\.length/);
+  assert.match(panel, /Wykryto \{activeAdminCount\} aktywnych administratorów/);
+  assert.doesNotMatch(panel, /\{ROLES\.map\(role=>/);
+});
+
+test('central API validates the document collection allowlist on deletion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.delete('/api/store/:collection/:id'");
+  const end = server.indexOf('\n});', start) + 4;
+  assert.ok(start >= 0 && end > start);
+  assert.match(server.slice(start,end), /assertCollectionName\(req\.params\.collection\)/);
+});
