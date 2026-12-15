@@ -1,0 +1,18 @@
+# Rejestr zadań: Grafik Pracy
+Aktualizacja: 2026-12-15
+
+## P0: blokady bezpieczeństwa i poprawności danych
+- [ ] [#101 Rozdzielenie Firebase Hosting](https://github.com/gry17051997-commits/GrafikPracyApp/issues/101)
+- [ ] [#102 Zielony zestaw testów i walidacja APK](https://github.com/gry17051997-commits/GrafikPracyApp/issues/102)
+- [ ] [#103 Bezpieczeństwo rejestracji, CORS i logowania API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103)
+- [ ] [#105 Magazynowa segmentacja tras GPS w centralnym API](https://github.com/gry17051997-commits/GrafikPracyApp/issues/105)
+- [ ] [#106 Przekazanie kierowcy dopiero po postoju w SP3](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106)
+
+## P1: utrzymanie i jakość
+- [ ] [#104 Ograniczenie zduplikowanych buildów GitHub Actions](https://github.com/gry17051997-commits/GrafikPracyApp/issues/104)
+
+## Zasady
+- Każde zadanie ma właściciela, zakres, testy akceptacyjne i warunek wydania w GitHub Issue.
+- Ten plik jest indeksem, a nie drugim niezależnym źródłem szczegółów.
+- Zmiana statusu zadania wymaga aktualizacji GitHub Issue i tego indeksu.
+- Nie wykonywać deployu produkcyjnego przed testami i końcową kontrolą.
