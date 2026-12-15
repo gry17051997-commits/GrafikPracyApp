@@ -271,6 +271,12 @@ export function buildTrips(rows,{
           current=[stationary[stationary.length-1]];
           currentExcludedStopSeconds=0;
           splitAfterWarehouseStop=true;
+        }else if(!current.some(point=>findNearestWarehouse(point,warehouseGeo)?.name!==stopWarehouse)){
+          // The history query may start with a warehouse dwell and a few noisy
+          // fixes around its boundary. Do not retain those as the route origin.
+          current=[stationary[stationary.length-1]];
+          currentExcludedStopSeconds=0;
+          splitAfterWarehouseStop=true;
         }else{
           // A dwell at the same warehouse as the trip origin is visible as an event,
           // but does not complete the trip. Exclude its full duration when the cluster ends.
