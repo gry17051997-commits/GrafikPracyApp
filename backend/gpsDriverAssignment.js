@@ -139,15 +139,16 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   const stationaryAtSp3=currentAtSp3&&previousAtSp3&&consecutive
     &&distanceMeters(point,previousPoint)<=MAX_STATIONARY_DRIFT_METERS;
 
+  const lastAssigned=previous||previousAssignment(previousAssignedPoint);
   let selected=null;
-  if(previous){
+  if(lastAssigned){
     if(stationaryAtSp3){
       // A scheduled handover is confirmed only when two consecutive fixes show
       // the vehicle remaining at SP3. A geofence pass-through is not sufficient.
-      selected=scheduled&&scheduled.driverKey!==previous.driverKey?scheduled:(upcoming||scheduled||previous);
+      selected=scheduled&&scheduled.driverKey!==lastAssigned.driverKey?scheduled:(upcoming||scheduled||lastAssigned);
     }else{
       // Do not change the driver merely because the clock crossed a shift boundary.
-      selected=previous;
+      selected=lastAssigned;
     }
   }else{
     // Initial attribution can use the active shift. An upcoming worker is only
@@ -156,7 +157,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   }
 
   if(!selected)return emptyAssignment();
-  if(selected===previous)return previous;
+  if(selected===lastAssigned)return lastAssigned;
 
   const settingsResult=await dbQuery("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id='main' LIMIT 1");
   const settings=settingsResult.rows[0]?.payload||{};
