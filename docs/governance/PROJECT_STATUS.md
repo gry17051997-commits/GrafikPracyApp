@@ -38,3 +38,5 @@ Nie publikować APK ani WWW przed zielonymi testami, buildem APK i eksportem WWW
 
 ## Następny krok
 Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Firebase Hosting i naprawić test 36 bez zmiany polityki dostępu.
+
+- [#104 Ograniczenie zduplikowanych buildów diagnostycznych CI](https://github.com/gry17051997-commits/GrafikPracyApp/issues/104)
