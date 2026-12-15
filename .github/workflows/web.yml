@@ -74,6 +74,14 @@ jobs:
               raise SystemExit('Nie udało się potwierdzić wstrzyknięcia layoutu mobilnego')
           PY
 
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grafik-Pracy-Web
+          path: GrafikPracy_Final/dist
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Prepare Firebase Hosting configuration
         working-directory: .
         run: |
@@ -91,27 +99,53 @@ jobs:
           }
           EOF
 
-      - name: Prepare Firebase service account
+      - name: Prepare isolated Firebase service account
+        id: firebase_credentials
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID: ${{ secrets.GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID }}
+          FIREBASE_HOSTING_SITE_ID: ${{ secrets.FIREBASE_HOSTING_SITE_ID }}
         run: |
-          test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo "Brak sekretu FIREBASE_SERVICE_ACCOUNT"; exit 1; }
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] || [ -z "$GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID" ] || [ -z "$FIREBASE_HOSTING_SITE_ID" ]; then
+            echo "Firebase deployment skipped: configure service account and both distinct Hosting site IDs."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID" = "$FIREBASE_HOSTING_SITE_ID" ] || [ "$GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID" = "grafik-pracy-c9006" ] || [ "$FIREBASE_HOSTING_SITE_ID" = "grafik-pracy-c9006" ]; then
+            echo "::error::Firebase Hosting site IDs must be distinct and cannot use the project default site."
+            exit 1
+          fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
           node -e "JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/firebase-service-account.json','utf8')); console.log('JSON konta serwisowego: OK')"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set dedicated Grafik Pracy Hosting target
+        if: steps.firebase_credentials.outputs.enabled == 'true'
+        working-directory: .
+        env:
+          GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID: ${{ secrets.GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID }}
+        run: |
+          node -e "const fs=require('fs'); const project='grafik-pracy-c9006'; const site=process.env.GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID; const p='firebase.json'; const c=JSON.parse(fs.readFileSync(p,'utf8')); c.hosting.target='grafik-pracy'; delete c.hosting.site; fs.writeFileSync(p,JSON.stringify(c,null,2)+'\\n'); fs.writeFileSync('.firebaserc',JSON.stringify({projects:{default:project},targets:{[project]:{hosting:{'grafik-pracy':[site]}}}},null,2)+'\\n'); console.log('Dedicated Grafik Pracy Hosting target configured.')"
 
       - name: Install Firebase CLI
+        if: steps.firebase_credentials.outputs.enabled == 'true'
         working-directory: .
         run: npm install -g firebase-tools
 
-      - name: Deploy to Firebase Hosting
+      - name: Verify both Firebase Hosting sites exist
+        if: steps.firebase_credentials.outputs.enabled == 'true'
         working-directory: .
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: firebase deploy --only hosting --project grafik-pracy-c9006 --non-interactive
+          GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID: ${{ secrets.GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID }}
+          FIREBASE_HOSTING_SITE_ID: ${{ secrets.FIREBASE_HOSTING_SITE_ID }}
+        run: |
+          firebase hosting:sites:list --project grafik-pracy-c9006 --json > "$RUNNER_TEMP/firebase-hosting-sites.json"
+          node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/firebase-hosting-sites.json','utf8')); const sites=data.result?.sites||data.sites||[]; const ids=sites.map(site=>site.site||String(site.name||'').split('/').pop()); for (const id of [process.env.GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID,process.env.FIREBASE_HOSTING_SITE_ID]) if(!ids.includes(id)) throw new Error('Firebase Hosting site does not exist: '+id); console.log('Both dedicated Hosting sites exist and are distinct.')"
 
-      - name: Upload web artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Grafik-Pracy-Web
-          path: GrafikPracy_Final/dist
-          if-no-files-found: error
+      - name: Deploy to dedicated Grafik Pracy Hosting
+        if: steps.firebase_credentials.outputs.enabled == 'true'
+        working-directory: .
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
+        run: firebase deploy --only hosting:grafik-pracy --project grafik-pracy-c9006 --non-interactive
