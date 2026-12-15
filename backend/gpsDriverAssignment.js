@@ -144,7 +144,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
     if(stationaryAtSp3){
       // A scheduled handover is confirmed only when two consecutive fixes show
       // the vehicle remaining at SP3. A geofence pass-through is not sufficient.
-      selected=upcoming||scheduled||previous;
+      selected=scheduled&&scheduled.driverKey!==previous.driverKey?scheduled:(upcoming||scheduled||previous);
     }else{
       // Do not change the driver merely because the clock crossed a shift boundary.
       selected=previous;
