@@ -159,3 +159,14 @@ Nowe endpointy powinny być w `/api/v1/telematics` albo zachować dotychczasowe 
 - brak 3gf nie blokuje Grafiku Pracy;
 - istnieją testy API, logiki tras i uprawnień;
 - produkcyjne wdrożenie ma plan rollbacku.
+
+## Aktualizacja stanu wdrożenia: 2026-12-15
+Ten dokument powstał 2026-11-22. Poniższe fakty zastępują nieaktualne opisy identyfikatorów i statusu migracji:
+- Architekturę centralnego API + PostgreSQL wdrożono: klient 3GF wskazuje centralny endpoint Grafiku Pracy.
+- Aktualny package Android 3GF to `pl.grafikpracy.threegf`, a Grafik Pracy to `pl.grafikpracy.app`. Obie aplikacje mają różne identyfikatory i mogą być instalowane obok siebie.
+- Aktualne wersje odczytane z main: Grafik Pracy 1.47/versionCode 50; 3GF 1.4.9/versionCode 50.
+- Oba projekty nadal mają wspólny EAS projectId; wymaga to odrębnej decyzji i sprawdzenia kanałów/aktualizacji OTA.
+- 3GF ma własną kopię backendu i `render.yaml`, ale workflow WWW oraz klient API wskazują centralny backend. Nie uruchamiać lokalnego backendu 3GF jako drugiej produkcyjnej usługi.
+- Lokalna kopia `3gf/backend/tripHistory.js` ma segmentację magazynową, ale centralny backend jej obecnie nie używa. Wymaga to poprawki #105.
+- Przekazanie kierowcy po postoju w SP3 jest deklarowane przez UI 3GF, ale nie jest realizowane przez aktywny centralny resolver. Wymaga to poprawki #106.
+- Retencja/zakres odczytu historii w aktualnym centralnym API jest 30 dni (recent), starsze dane osobnym filtrem, szczegóły do 400 dni; historyczny zapis o 7 dniach nie jest aktualny.
