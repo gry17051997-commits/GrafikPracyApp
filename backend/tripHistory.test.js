@@ -331,3 +331,25 @@ test('the initial origin warehouse dwell is excluded and the route completes at 
   assert.equal(trips[0].endedAt,'2026-10-17T08:15:00.000Z');
   assert.equal(trips[0].durationSeconds,240);
 });
+
+
+test('a same-origin warehouse dwell does not complete the route, but the next different warehouse does',()=>{
+  const rows=[
+    point(520,'2026-10-17T08:00:00Z',50.9989,16.9647,10),
+    point(521,'2026-10-17T08:02:00Z',50.9947,16.9484,10),
+    point(522,'2026-10-17T08:04:00Z',50.9989,16.9647,10),
+    point(523,'2026-10-17T08:05:00Z',50.9989,16.9647,0),
+    point(524,'2026-10-17T08:15:00Z',50.9989,16.9647,0),
+    point(525,'2026-10-17T08:16:00Z',50.9947,16.9484,10),
+    point(526,'2026-10-17T08:18:00Z',50.9947,16.9484,10),
+    point(527,'2026-10-17T08:19:00Z',50.9947,16.9484,0),
+    point(528,'2026-10-17T08:29:00Z',50.9947,16.9484,0)
+  ];
+  const trips=buildTrips(rows,{requireWarehouseEndpoints:true,includePoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].startWarehouse,'PNT A');
+  assert.equal(trips[0].endWarehouse,'GLP B');
+  assert.equal(trips[0].completed,true);
+  assert.equal(trips[0].startedAt,'2026-10-17T08:15:00.000Z');
+  assert.equal(trips[0].endedAt,'2026-10-17T08:19:00.000Z');
+});
