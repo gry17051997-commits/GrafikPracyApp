@@ -130,3 +130,23 @@ Odczyt aktualnego `backend/server.js` potwierdził:
 - `build-apk.yml` wykonuje produkcyjny APK build po push do main.
 - To powoduje nakładanie się kosztownych zadań. 3GF ma `diagnostic-apk.yml` i `android-apk.yml` ustawione manual-only, więc konfiguracje repozytoriów nie są spójne.
 - Utworzono issue [#104](https://github.com/gry17051997-commits/GrafikPracyApp/issues/104), aby uprościć CI bez usuwania pokrycia testowego.
+
+## Addendum 6: krytyczne rozbieżności aktywnego API 3GF
+Potwierdzono, że frontend 3GF korzysta z centralnego API Grafiku Pracy, a nie z `3gf/backend/server.js`.
+- 3GF `apiClient.js` odczytuje `EXPO_PUBLIC_API_URL`; workflow WWW wskazuje jawnie centralny endpoint `https://grafik-pracy-api-fra.onrender.com`. APK pobiera adres z sekretu `EXPO_PUBLIC_API_URL`.
+- 3GF `apiGetGpsTrips()` oczekuje `warehouseStops`, a `TripHistoryPanel.js` buduje oś czasu z tras i zdarzeń magazynowych.
+- Aktywny centralny API Grafik Pracy zwraca jednak `warehouseStops: []` i wywołuje `buildTrips()` bez `warehouseGeo` oraz bez `requireWarehouseEndpoints`. Szczegóły przejazdu również nie używają geometrii magazynów.
+- 3GF ma lokalną kopię `backend/tripHistory.js` z segmentacją magazynową i `buildWarehouseStops()`, ale ten kod nie jest wywoływany przez aktywne API. `render.yaml` deklaruje osobny backend 3GF, ale nie jest to endpoint używany przez workflow WWW i nie potwierdzono aktywności usługi.
+- Lokalna implementacja 3GF ma próg `stationaryDuration() > 10 min` w podziale trasy, podczas gdy zdarzenie postoju jest kwalifikowane przez `>= 10 min`. Wymaganie użytkownika to co najmniej 10 minut, więc warunki muszą być identyczne.
+- Utworzono [issue #105](https://github.com/gry17051997-commits/GrafikPracyApp/issues/105) oraz [issue #68](https://github.com/gry17051997-commits/3gf/issues/68).
+
+### Przekazanie kierowcy
+- Aktywny centralny API wywołuje `resolveGpsDriverAssignment(q, observed)` bez poprzedniego punktu GPS.
+- Resolver centralny przypisuje kierowcę na podstawie zmiany z grafiku i nie sprawdza przyjazdu/postoju w SP3.
+- Ekran 3GF informuje jednak, że przypisanie zmienia się wyłącznie po wykryciu postoju w SP3.
+- Stara implementacja 3GF ma testy opisujące to zachowanie, ale korzysta ze starej tabeli `schedules`, więc nie może być skopiowana bez adaptacji do centralnego modelu `documents`.
+- Utworzono [issue #106](https://github.com/gry17051997-commits/GrafikPracyApp/issues/106) oraz [issue #69](https://github.com/gry17051997-commits/3gf/issues/69).
+
+### Geometria magazynów
+- Pliki `warehouseLocations.js` w obu repozytoriach różnią się tylko linkiem mapy SP3. Współrzędne, granice i promienie są identyczne w aktualnym main.
+- Oznacza to, że można użyć tej samej geometrii w centralnym backendzie bez kopiowania nieaktualnych granic. Nadal trzeba pobierać aktualne nadpisania `warehouseGeo` z dokumentu `warehouseZones/main`.
