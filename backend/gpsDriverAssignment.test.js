@@ -46,7 +46,7 @@ test('driver stays with previous worker when the scheduled change occurs away fr
 test('driver changes to the active scheduled worker after two consecutive stationary fixes at SP3',async()=>{
   const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
     point:current({speed:12}),
-    previousPoint:previous({speed:12}),
+    previousPoint:previous({speed:12,observed_at:'2026-10-12T14:29:30.000Z'}),
     warehouseGeo:{}
   });
   assert.equal(result.driverKey,'M');
