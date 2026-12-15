@@ -108,3 +108,89 @@ test('central GPS ingestion supplies the preceding chronological fix and SP3 war
   assert.match(server,/WHERE vehicle_id=\$1 AND observed_at < \$2 ORDER BY observed_at DESC,id DESC LIMIT 1/);
   assert.match(server,/resolveGpsDriverAssignment\(q,observed,\{point:\{latitude:lat,longitude:lon,speed\},previousPoint,warehouseGeo\}\)/);
 });
+
+
+test('the previous driver remains assigned after midnight until the vehicle stops at SP3',async()=>{
+  const overnightSchedule={
+    shifts:{
+      'shift_2026-10-12_1':{person:'P',startTime:'06:00',endTime:'16:00'},
+      'shift_2026-10-12_2':{person:'M',startTime:'16:00',endTime:'02:00'},
+      'shift_2026-10-13_1':{person:'L',startTime:'06:00',endTime:'16:00'}
+    },
+    config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+  };
+  const overnightQuery=async sql=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-10-12',payload:overnightSchedule}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{}}]};
+    return {rows:[]};
+  };
+  const previousM=previous({
+    driver_key:'M',driver_name:'Mateusz Liber',shift_date:'2026-10-12',shift_number:2,
+    observed_at:'2026-10-13T04:29:30.000Z',
+    shift_started_at:'2026-10-12T14:00:00.000Z',
+    shift_ended_at:'2026-10-13T00:00:00.000Z',
+    latitude:51.01,longitude:16.80
+  });
+  const result=await resolveGpsDriverAssignment(overnightQuery,new Date('2026-10-13T04:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},
+    previousPoint:previousM,
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftDate,'2026-10-12');
+  assert.equal(result.shiftNumber,2);
+});
+
+test('the next-day worker takes over after a confirmed SP3 stop',async()=>{
+  const overnightSchedule={
+    shifts:{
+      'shift_2026-10-12_1':{person:'P',startTime:'06:00',endTime:'16:00'},
+      'shift_2026-10-12_2':{person:'M',startTime:'16:00',endTime:'02:00'},
+      'shift_2026-10-13_1':{person:'L',startTime:'06:00',endTime:'16:00'}
+    },
+    config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+  };
+  const overnightQuery=async sql=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-10-12',payload:overnightSchedule}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{personColors:{L:'#35c98a'}}}]};
+    return {rows:[]};
+  };
+  const previousM=previous({
+    driver_key:'M',driver_name:'Mateusz Liber',shift_date:'2026-10-12',shift_number:2,
+    observed_at:'2026-10-13T04:29:30.000Z',
+    shift_started_at:'2026-10-12T14:00:00.000Z',
+    shift_ended_at:'2026-10-13T00:00:00.000Z'
+  });
+  const result=await resolveGpsDriverAssignment(overnightQuery,new Date('2026-10-13T04:30:00Z'),{
+    point:current(),previousPoint:previousM,warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'L');
+  assert.equal(result.shiftDate,'2026-10-13');
+  assert.equal(result.shiftNumber,1);
+});
+
+test('SP3 handover uses Europe/Warsaw local time correctly after the spring DST change',async()=>{
+  const dstSchedule={
+    shifts:{
+      'shift_2026-03-29_1':{person:'P',startTime:'06:00',endTime:'16:00'},
+      'shift_2026-03-29_2':{person:'M',startTime:'16:00',endTime:'02:00'}
+    },
+    config:{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}}
+  };
+  const dstQuery=async sql=>{
+    if(sql.includes("collection_name='schedules'"))return {rows:[{doc_id:'2026-03-23',payload:dstSchedule}]};
+    if(sql.includes("collection_name='settings'"))return {rows:[{payload:{}}]};
+    return {rows:[]};
+  };
+  const previousP=previous({
+    shift_date:'2026-03-29',
+    observed_at:'2026-03-29T14:29:30.000Z',
+    shift_started_at:'2026-03-29T04:00:00.000Z',
+    shift_ended_at:'2026-03-29T14:00:00.000Z'
+  });
+  const result=await resolveGpsDriverAssignment(dstQuery,new Date('2026-03-29T14:30:00Z'),{
+    point:current(),previousPoint:previousP,warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftStartedAt,'2026-03-29T14:00:00.000Z');
+});
