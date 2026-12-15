@@ -228,3 +228,10 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - `DELETE /api/store/:collection/:id` nie wywołuje `assertCollectionName`, w przeciwieństwie do pozostałych metod store. Dopisano to do issue #103.
 - `/api/public/schedule` jest celowo publiczny i read-only zgodnie z wymaganiem publicznych linków; endpoint ma limit odczytu. Nie zmieniać tej dostępności bez decyzji użytkownika.
 - `/api/gps/device` i `/api/gps` są publiczne na poziomie Express, ale wymagają aktywnego device token hash w bazie.
+
+## Addendum 17: ograniczenie Maven Central 429
+- W PR #110 równolegle uruchomiły się Diagnostic APK i PR Validation, oba wykonujące Gradle build.
+- Diagnostic APK zakończył się błędem po trzech próbach pobrania `com.google.code.gson:gson:2.9.1`; Maven Central zwrócił HTTP 429 Too Many Requests.
+- Syntax check, testy frontendowe, Expo config, prebuild i konfiguracja JS bundle zakończyły się sukcesem. Nie powstał APK z tego joba, bo build nie mógł pobrać zależności.
+- To ograniczenie zewnętrznego repozytorium i nadmiarowych równoległych buildów, nie wykryty błąd kodu.
+- Issue #104 uzupełniono o manual-only Diagnostic APK i cache Gradle. PR Validation nadal wykonuje wymagany APK build.
