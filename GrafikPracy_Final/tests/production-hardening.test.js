@@ -905,3 +905,28 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
   const declared = [...styleBlock.matchAll(/^\\s*([A-Za-z_$][\\w$]*)\\s*:/gm)].map(match => match[1]);
   assert.deepEqual(used.filter(name => !declared.includes(name)), []);
 });
+
+
+test('fleet GPS endpoint allows only known roles and scopes locator vehicles to active assignments', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/vehicles'");
+  const end = server.indexOf("\n});", start) + 4;
+  const route = server.slice(start, end);
+  assert.match(route, /!\['admin','employee','locator'\]\.includes\(req\.user\.role\)/);
+  assert.match(route, /req\.user\.role==='locator'/);
+  assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
+  assert.match(route, /WHERE v\.active=true ORDER BY v\.registration/);
+  assert.doesNotMatch(route, /req\.user\.role==='guest'/);
+});
+
+test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
+  assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
+  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /pointId,inserted,duplicate:!inserted/);
+  assert.match(server, /duplicate:!inserted/);
+  assert.match(schema, /gps_history_vehicle_point_idx/);
+});
