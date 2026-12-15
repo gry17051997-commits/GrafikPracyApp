@@ -86,3 +86,10 @@ Ta sekcja ma pierwszeństwo przed historycznymi opisami powyżej.
 - Aktualny centralny API zapisuje metadane kierowcy/zmiany do `gps_history`, ale nie implementuje przekazania kierowcy po postoju w SP3. To jest śledzone w issue #106.
 - Kontrakt docelowy musi zachować obecne pola klienta: `vehicleId`, `registration`, `trips`, `warehouseStops`, a szczegóły trasy: `trip`, `matchedSegments`, `matched`.
 - Przed zmianą kontraktu uruchomić testy klienta 3GF i centralnego backendu na jednym SHA/PR.
+
+### Idempotent GPS upload
+- 3GF sends a stable `pointId` for every GPS sample and retains it across retries from the offline queue.
+- Central API PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110) adds `gps_history.point_id`, a partial unique index on `(vehicle_id, point_id)`, and `ON CONFLICT DO NOTHING`.
+- A duplicate retry returns HTTP 200 with `duplicate: true` and is safe for the 3GF queue to acknowledge.
+- Legacy clients that omit pointId remain supported, but do not get retry idempotency.
+- Tracking issue: [GrafikPracyApp #109](https://github.com/gry17051997-commits/GrafikPracyApp/issues/109), [3GF #70](https://github.com/gry17051997-commits/3gf/issues/70).
