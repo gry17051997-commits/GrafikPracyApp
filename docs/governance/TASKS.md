@@ -17,3 +17,5 @@ Aktualizacja: 2026-12-15
 - Ten plik jest indeksem, a nie drugim niezależnym źródłem szczegółów.
 - Zmiana statusu zadania wymaga aktualizacji GitHub Issue i tego indeksu.
 - Nie wykonywać deployu produkcyjnego przed testami i końcową kontrolą.
+
+- [ ] [#111 Rozbić AppRuntime.js na moduły bez zmiany zachowania](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111)
