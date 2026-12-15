@@ -123,3 +123,13 @@ Nie zatrzymywać prac programistycznych dla zwykłych decyzji. Wymagany udział 
 - przekazania brakujących sekretów/konfiguracji, jeśli workflow lub serwer ich nie ma.
 
 Nie wpisywać sekretów do repozytorium.
+
+## Aktualizacja planu względem stanu main: 2026-12-15
+Ten dokument jest historycznym planem migracji z 2026-11-22. Wiele etapów zostało już wykonanych, a poniższe punkty są aktualnym stanem:
+- 3GF ma unikalny Android package `pl.grafikpracy.threegf`; etap unikalnej tożsamości Android został wykonany.
+- 3GF korzysta z centralnego API Grafiku Pracy; etap jednego API został wdrożony na poziomie klienta.
+- 3GF ma offline queue i foreground/background tracking w `LocationService.js`.
+- Centralny backend ma monotoniczny UPSERT bieżącej pozycji GPS.
+- Nadal do naprawy: segmentacja tras na podstawie geometrii magazynów i zdarzenia warehouse_stop w centralnym API (#105), przekazanie kierowcy dopiero po postoju w SP3 (#106), rozdzielenie Firebase Hosting (#101/#66), ochrona auth/CORS (#103), weryfikacja EAS i Render (#67).
+- Aktualny kontrakt historii ma zakres recent 30 dni i older, a szczegóły do 400 dni; nie stosować historycznego założenia 7 dni bez osobnej decyzji.
+- Nie wykonywać ponownie już zakończonych etapów migracji. Używać issue #101-#106 i #66-#69 jako aktywnego planu wykonawczego.
