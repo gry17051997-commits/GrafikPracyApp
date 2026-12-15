@@ -19,3 +19,6 @@ Aktualizacja: 2026-12-15
 - Nie wykonywać deployu produkcyjnego przed testami i końcową kontrolą.
 
 - [ ] [#111 Rozbić AppRuntime.js na moduły bez zmiany zachowania](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111)
+
+## Status implementacji GPS
+- [ ] #105, #106, #109: implementacja zbiorcza w Draft PR #110. Testy API na ostatnim potwierdzonym SHA przeszły, końcowa walidacja APK/WWW nadal trwa.
