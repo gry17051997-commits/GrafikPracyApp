@@ -45,7 +45,7 @@ jobs:
 
       - name: Test central GPS authorization and 3GF API contract
         working-directory: .
-        run: node --test backend/gpsAccess.test.js
+        run: node --test backend/*.test.js
 
       - name: Verify central API configuration
         run: |
