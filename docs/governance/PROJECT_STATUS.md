@@ -67,3 +67,12 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [#111 Refaktoryzacja AppRuntime.js](https://github.com/gry17051997-commits/GrafikPracyApp/issues/111) zapisany jako kolejny etap po poprawkach GPS.
 
 - Central API Check dla PR #110: **53/53 testy backendu zaliczone**. Pełny PR Validation i APK dla aktualnego SHA nadal w toku.
+
+## Aktualizacja implementacji GPS (15.12.2026)
+- Zintegrowane poprawki centralnego GPS są w Draft PR [#110](https://github.com/gry17051997-commits/GrafikPracyApp/pull/110), gałąź `fix/idempotent-gps-ingest-2026-12-15`.
+- Najnowszy commit sprawdzony: `c4239b3d`.
+- Central API Check: success; testy backendu przechodzą.
+- CodeQL: success dla tego SHA.
+- Diagnostic APK: nadal w trakcie kompilacji, nie ma jeszcze potwierdzonego artefaktu.
+- PR Validation: uruchomienia były anulowane wskutek kolejnych pushy do PR. Wymaga jednego kompletnego przebiegu na stabilnym SHA.
+- Nie wykonano merge, deployu API, WWW ani publikacji APK.
