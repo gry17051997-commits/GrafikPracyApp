@@ -942,3 +942,12 @@ test('Grafik Pracy APK release gate requires a new versionName and strictly high
   assert.ok(workflow.includes('[ "$CURRENT_CODE" -le "$OLD_CODE" ]'));
   assert.ok(workflow.includes('Release must change versionName and increase Android versionCode'));
 });
+
+
+test('Grafik Pracy Hosting deploy requires explicit site approval', async () => {
+  const fs = await import('node:fs/promises');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED'));
+  assert.ok(workflow.includes('[ "$GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED" != "grafik-pracy" ]'));
+  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED=grafik-pracy'));
+});
