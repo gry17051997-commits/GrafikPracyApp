@@ -482,7 +482,7 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
   if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
   if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const tripId=String(req.params.tripId||'');
-  const match=tripId.match(/^trip-(\\d+)$/);
+  const match=tripId.match(/^trip-(\d+)$/);
   if(!match)return res.status(400).json({error:'INVALID_TRIP_ID'});
   const anchorResult=await q('SELECT observed_at FROM gps_history WHERE id=$1 AND vehicle_id=$2 AND observed_at>=NOW()-INTERVAL \'400 days\'',[match[1],vehicle.id]);
   if(!anchorResult.rows[0])return res.status(404).json({error:'TRIP_NOT_FOUND'});
