@@ -163,7 +163,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   }
 
   if(!selected)return emptyAssignment();
-  if(selected===lastAssigned)return lastAssigned;
+  if(selected.driverKey===lastAssigned?.driverKey&&selected.dayKey===lastAssigned?.shiftDate&&selected.number===lastAssigned?.shiftNumber)return lastAssigned;
 
   const settingsResult=await dbQuery("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id='main' LIMIT 1");
   const settings=settingsResult.rows[0]?.payload||{};
