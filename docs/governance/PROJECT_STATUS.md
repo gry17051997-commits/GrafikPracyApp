@@ -97,3 +97,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [PR #115: CI deduplikacja buildów i cache Gradle](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115) jest Draft, bez zmian aplikacji; czeka na CI.
 
 - Test 36 produkcyjnego hardening był nieaktualny; poprawiono go w PR #115 bez zmiany polityki dostępu endpointu floty.
+
+- [Bramka końcowej weryfikacji wydania](RELEASE_GATE.md)
