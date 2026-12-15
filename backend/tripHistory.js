@@ -72,20 +72,20 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='') {
   for(const point of points){
     if(point.speedKmh!=null){
       maxSpeed=Math.max(maxSpeed,point.speedKmh);
-      if(point.speedKmh>=MIN_MOVING_SPEED_KMH){speedSum+=point.speedKmh;speedCount++;}
+      if(point.speedKmh>MIN_MOVING_SPEED_KMH){speedSum+=point.speedKmh;speedCount++;}
     }
     if(previous){
       const a=asMillis(previous.observedAt),b=asMillis(point.observedAt);
       const dt=b-a,segmentDistance=distanceMeters(previous,point);
       const derivedSpeed=dt>0?segmentDistance/(dt/1000)*3.6:Infinity;
       const validSegment=dt>0&&dt<=MAX_SEGMENT_GAP_MS&&segmentDistance<=2000&&derivedSpeed<=200;
-      const measuredMoving=(previous.speedKmh??0)>=MIN_MOVING_SPEED_KMH||(point.speedKmh??0)>=MIN_MOVING_SPEED_KMH;
-      const inferredMoving=previous.speedKmh==null&&point.speedKmh==null&&derivedSpeed>=MIN_MOVING_SPEED_KMH;
+      const measuredMoving=(previous.speedKmh??0)>MIN_MOVING_SPEED_KMH||(point.speedKmh??0)>MIN_MOVING_SPEED_KMH;
+      const inferredMoving=previous.speedKmh==null&&point.speedKmh==null&&derivedSpeed>MIN_MOVING_SPEED_KMH;
       if(validSegment&&(measuredMoving||inferredMoving)){
         distance+=segmentDistance;
         drivingMs+=dt;
       }
-      const stopped=point.speedKmh!=null&&point.speedKmh<3;
+      const stopped=point.speedKmh!=null&&point.speedKmh<=MIN_MOVING_SPEED_KMH;
       if(stopped&&stopStart==null)stopStart=point.observedAt;
       if(!stopped&&stopStart!=null){
         const stopEnd=asMillis(previous.observedAt),stopBegin=asMillis(stopStart);
@@ -171,7 +171,7 @@ export function buildWarehouseStops(rows,{warehouseGeo={},minimumStopMs=WAREHOUS
     const dt=pt==null?0:t-pt;
     const movement=previous&&dt>0&&dt<=MAX_WAREHOUSE_SAMPLE_GAP_MS?distanceMeters(previous,row):Infinity;
     const measured=speedKmh(row.speed);
-    const stationary=measured!=null?measured<MIN_MOVING_SPEED_KMH:(movement<=12);
+    const stationary=measured!=null?measured<=MIN_MOVING_SPEED_KMH:(movement<=12);
     const sameWarehouse=!!match&&!!warehouse&&match.name===warehouse.name;
     if(!match||!stationary||(cluster.length&&(!sameWarehouse||dt>MAX_WAREHOUSE_SAMPLE_GAP_MS)))flush();
     if(match&&stationary){
@@ -234,7 +234,7 @@ export function buildTrips(rows,{
     }
     const movement=gap>0&&gap<=MAX_SEGMENT_GAP_MS?distanceMeters(previous,row):0;
     const measuredSpeed=speedKmh(row.speed);
-    const isMoving=measuredSpeed!=null?measuredSpeed>=MIN_MOVING_SPEED_KMH:movement>=12;
+    const isMoving=measuredSpeed!=null?measuredSpeed>MIN_MOVING_SPEED_KMH:movement>=12;
     if(isMoving){
       if(stationary.length){
         if(!splitAfterWarehouseStop)current.push(...stationary);
