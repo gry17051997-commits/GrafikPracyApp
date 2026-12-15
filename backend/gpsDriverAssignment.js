@@ -30,20 +30,32 @@ const mondayKey=key=>{
   x.setUTCDate(x.getUTCDate()+(day===0?-6:1-day));
   return dateKey(x.getUTCFullYear(),x.getUTCMonth()+1,x.getUTCDate());
 };
-const zonedLocalToEpoch=(key,minute)=>{
+const localWallMillis=epoch=>{
+  const parts=new Intl.DateTimeFormat('en-GB',{
+    timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+  }).formatToParts(new Date(epoch));
+  const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+  return Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day),Number(values.hour),Number(values.minute),Number(values.second));
+};
+const zonedLocalToEpoch=(key,minute,disambiguation='earlier')=>{
   const [y,m,d]=key.split('-').map(Number);
   const target=Date.UTC(y,m-1,d,Math.floor(minute/60),minute%60);
-  let guess=target;
-  for(let i=0;i<3;i++){
-    const parts=new Intl.DateTimeFormat('en-GB',{
-      timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',
-      hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
-    }).formatToParts(new Date(guess));
-    const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));
-    const represented=Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day),Number(values.hour),Number(values.minute),Number(values.second));
-    guess+=target-represented;
-  }
-  return guess;
+  // Sample both sides of the target so DST gaps and repeated local times are explicit.
+  const offsets=[-36,-12,0,12,36].map(hours=>{
+    const sample=target+hours*3600000;
+    return localWallMillis(sample)-sample;
+  });
+  const candidates=[...new Set(offsets)].map(offset=>target-offset);
+  const exact=candidates.filter(epoch=>localWallMillis(epoch)===target).sort((a,b)=>a-b);
+  if(exact.length)return disambiguation==='later'?exact[exact.length-1]:exact[0];
+  // A local time inside the spring-forward gap does not exist. Use the first
+  // real local instant after the gap instead of oscillating between offsets.
+  const next=candidates.map(epoch=>({epoch,wall:localWallMillis(epoch)}))
+    .filter(candidate=>candidate.wall>target)
+    .sort((a,b)=>a.wall-b.wall||a.epoch-b.epoch)[0];
+  if(next)return next.epoch;
+  return Math.max(...candidates);
 };
 const localParts=value=>{
   const parts=new Intl.DateTimeFormat('en-GB',{
@@ -120,16 +132,16 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
         startAt,
         endAt,
         startAtUtc:zonedLocalToEpoch(dayKey,start),
-        endAtUtc:zonedLocalToEpoch(endDay,end)
+        endAtUtc:zonedLocalToEpoch(endDay,end,'later')
       });
     }
   }
   const scheduled=candidates
-    .filter(candidate=>local.millis>=candidate.startAt&&local.millis<candidate.endAt)
-    .sort((a,b)=>b.startAt-a.startAt)[0]||null;
+    .filter(candidate=>observed>=candidate.startAtUtc&&observed<candidate.endAtUtc)
+    .sort((a,b)=>b.startAtUtc-a.startAtUtc)[0]||null;
   const upcoming=candidates
-    .filter(candidate=>candidate.startAt>local.millis&&candidate.startAt-local.millis<=HANDOVER_WINDOW_MS)
-    .sort((a,b)=>a.startAt-b.startAt)[0]||null;
+    .filter(candidate=>candidate.startAtUtc>observed&&candidate.startAtUtc-observed<=HANDOVER_WINDOW_MS)
+    .sort((a,b)=>a.startAtUtc-b.startAtUtc)[0]||null;
 
   const previous=previousAssignment(previousPoint)||previousAssignment(previousAssignedPoint);
   const currentAtSp3=!!point&&findNearestWarehouse(point,warehouseGeo)?.name==='SP3';
