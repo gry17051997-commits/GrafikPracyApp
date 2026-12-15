@@ -269,3 +269,30 @@ Na SHA `1f6567b3`:
 
 ## Addendum 22: nieaktualny test autoryzacji floty
 - PR #115 zawiera poprawkę testu 36, który oczekiwał starej roli guest. Aktualny backend dopuszcza admin/employee/locator i filtruje locatora do przypisanych pojazdów. Polityki dostępu nie zmieniano.
+
+
+## Addendum 3: wznowienie audytu, porównanie gałęzi i Render (15.12.2026)
+
+### Potwierdzone zasoby Render
+Odczyt workspace `My Workspace`:
+- `grafik-pracy-api-fra`: web service, repozytorium `GrafikPracyApp`, branch `main`, root `backend`, Frankfurt, plan Free, URL `https://grafik-pracy-api-fra.onrender.com`.
+- `grafik-pracy-api`: web service, to samo repozytorium/branch/root, Oregon, plan Free, URL `https://grafik-pracy-api.onrender.com`.
+- Lista instancji PostgreSQL Render: brak instancji.
+- Nie znaleziono usługi Render wdrażanej z repozytorium 3GF.
+- Nie zmieniono usług, środowisk, baz ani deploymentów. Nie wyłączać starszej usługi Oregon bez sprawdzenia użycia adresu przez klientów.
+
+### Status PR i CI
+- Centralny PR #110 pozostaje Draft. Central API Check: SUCCESS; PR Validation: SUCCESS (w tym web export i APK build/verify); CodeQL: SUCCESS. Android Runtime Diagnostics pozostawał queued podczas ostatniego odczytu. Diagnostic APK zakończył się FAILURE wyłącznie przez Maven Central HTTP 429 podczas pobierania Gson, po 3 próbach. Nie jest to błąd kompilacji źródeł aplikacji.
+- PR #115 (CI deduplication/cache) pozostaje Draft, ale PR Validation, CodeQL i build pakietu audytowego zakończyły się SUCCESS; APK w PR Validation został zbudowany i zweryfikowany.
+- 3GF PR #73 (resize mapy szczegółów) pozostaje Draft; PR Validation i CodeQL były in_progress podczas ostatniego odczytu.
+- Żaden z powyższych PR nie został scalony ani wdrożony w ramach wznowienia audytu.
+
+### Porównanie gałęzi do aktualnego main
+- Gałęzie GPS/historii tras są rozbieżne i bazują na starszych commitach. Przykładowo 3GF `fix/warehouse-stop-trip-splitting-and-map-2026-12-10` ma 10 commitów ahead i 102 behind; Grafik `feature/central-gps-driver-history-integration` ma 19 ahead i 100 behind.
+- Gałąź 3GF `fix/gps-history-build-and-central-api-contract` ma 36 ahead i 158 behind. Jej ostatni commit zawierał korektę JSX z literalnym znakiem `\\n`; nie przenosić tej gałęzi w całości.
+- Gałąź Grafik `feature/per-shift-hours-warehouse-2026-12-03` ma 7 ahead i 107 behind; jej dodatkowe testy dotyczą edycji godzin i magazynu dla pojedynczej zmiany. Przed odzyskaniem funkcji trzeba porównać bieżący main i aktualne UI.
+- Gałąź 3GF `fix/3gf-gps-long-running-stability` ma 20 ahead i 87 behind; część zmian dotyczy diagnostyki podpisu i ścieżek builda, a niekoniecznie stabilności GPS. Nie scalać jej całościowo.
+- Wnioski: odzyskiwać pojedyncze funkcje i testy po aktualizacji do bieżącego main, nie wykonywać merge/cherry-pick całych historycznych gałęzi.
+
+### Następny krok
+Dokończyć przegląd PR i wybranych diffów funkcjonalnych; następnie przygotować małe, odwracalne PR-y refaktoryzacyjne po testach charakterystyki. Rozdzielenie Firebase Hosting pozostaje blokadą przed następnym wdrożeniem WWW.
