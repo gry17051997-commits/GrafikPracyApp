@@ -350,6 +350,7 @@ test('a same-origin warehouse dwell does not complete the route, but the next di
   assert.equal(trips[0].startWarehouse,'PNT A');
   assert.equal(trips[0].endWarehouse,'GLP B');
   assert.equal(trips[0].completed,true);
-  assert.equal(trips[0].startedAt,'2026-10-17T08:15:00.000Z');
+  assert.equal(trips[0].startedAt,'2026-10-17T08:00:00.000Z');
   assert.equal(trips[0].endedAt,'2026-10-17T08:19:00.000Z');
+  assert.equal(trips[0].durationSeconds,540);
 });
