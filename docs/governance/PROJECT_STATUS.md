@@ -47,3 +47,6 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 ## Rejestry
 - [Rejestr zadań](TASKS.md)
 - [Rejestr decyzji architektonicznych](DECISIONS.md)
+
+## Aktywne prace kodowe
+- PR [#107: warehouse-aware GPS trip segmentation](https://github.com/gry17051997-commits/GrafikPracyApp/pull/107) jest otwarty jako Draft. Zmiany dotyczą wyłącznie centralnego backendu i testów. CI jest w toku. Nie scalono i nie wdrożono.
