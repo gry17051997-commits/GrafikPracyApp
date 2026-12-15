@@ -170,3 +170,13 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - Próg ruchu jest zgodny z regułą: prędkość 5 km/h i niższa jest traktowana jako postój.
 - Dodano testy logiki i test kontraktu endpointu. Pierwsze uruchomienia CI wykryły błędy w samych testach/ich asercjach; zostały poprawione i uruchomiono ponowne workflowy. Wynik najnowszego SHA wymaga jeszcze potwierdzenia.
 - PR pozostaje Draft, nie ma merge i nie ma deploymentu. Issue #105 nie zamykamy do czasu przejścia testów i przeglądu.
+
+## Addendum 9: rozpoczęcie naprawy przekazania kierowcy
+- Utworzono gałąź `fix/central-sp3-driver-handover-2026-12-15` na bazie PR #107.
+- Otworzono Draft PR [#108](https://github.com/gry17051997-commits/GrafikPracyApp/pull/108), którego bazą jest gałąź PR #107, aby zmiany można było walidować warstwowo.
+- Resolver centralny otrzymuje poprzedni chronologiczny punkt GPS i aktualną geometrię SP3.
+- Handover jest potwierdzany na podstawie dwóch kolejnych punktów w geofence SP3, które wskazują pozostawanie pojazdu w miejscu. Nie dodano progu prędkości.
+- Poprzedni kierowca pozostaje przypisany poza SP3, także po planowym końcu zmiany.
+- Jeśli kolejna zmiana zaczyna się w ciągu 30 minut i pojazd stoi na SP3, przypisywany jest kolejny kierowca.
+- Dodano testy resolvera i integracji ingestu. Wyniki CI dla najnowszego SHA są w toku.
+- PR #108 nie jest scalony i nie powoduje deploymentu.
