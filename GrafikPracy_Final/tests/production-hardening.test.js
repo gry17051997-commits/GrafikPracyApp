@@ -956,3 +956,25 @@ test('central API validates the document collection allowlist on deletion', asyn
   assert.ok(start >= 0 && end > start);
   assert.match(server.slice(start,end), /assertCollectionName\(req\.params\.collection\)/);
 });
+
+
+test('GPS trip detail queries only a bounded time window around its first point', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
+  const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
+  const route = server.slice(start,end);
+  assert.ok(route.includes('tripId.match(/^trip-(\\d+)$/)'));
+  assert.ok(route.includes("INTERVAL '18 hours'"));
+  assert.ok(route.includes("LIMIT 40000"));
+  assert.ok(!route.includes("LIMIT 300000"));
+  assert.ok(route.includes("observed_at>=NOW()-INTERVAL \\'400 days\\'"));
+});
+
+test('GPS trip history and archive queries use bounded retention windows and practical point limits', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  assert.ok(server.includes("observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'"));
+  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 120000'));
+  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 30000'));
+});
