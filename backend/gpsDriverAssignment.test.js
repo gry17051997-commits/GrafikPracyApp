@@ -194,3 +194,26 @@ test('SP3 handover uses Europe/Warsaw local time correctly after the spring DST 
   assert.equal(result.driverKey,'M');
   assert.equal(result.shiftStartedAt,'2026-03-29T14:00:00.000Z');
 });
+
+
+test('the last assigned driver is preserved when the immediate previous GPS sample is unassigned',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:{latitude:51.01,longitude:16.80},
+    previousPoint:previous({driver_key:null,driver_name:null,driver_color:null,shift_date:null,shift_number:null,shift_started_at:null,shift_ended_at:null,latitude:51.01,longitude:16.80}),
+    previousAssignedPoint:previous({latitude:51.01,longitude:16.80}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'P');
+  assert.equal(result.shiftNumber,1);
+});
+
+test('an unassigned immediate sample can still confirm SP3 handover using the last assigned driver',async()=>{
+  const result=await resolveGpsDriverAssignment(query,new Date('2026-10-12T14:30:00Z'),{
+    point:current(),
+    previousPoint:previous({driver_key:null,driver_name:null,driver_color:null,shift_date:null,shift_number:null,shift_started_at:null,shift_ended_at:null}),
+    previousAssignedPoint:previous({observed_at:'2026-10-12T14:29:30.000Z'}),
+    warehouseGeo:{}
+  });
+  assert.equal(result.driverKey,'M');
+  assert.equal(result.shiftNumber,2);
+});
