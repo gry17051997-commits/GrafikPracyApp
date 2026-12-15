@@ -152,7 +152,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   }else{
     // Initial attribution can use the active shift. An upcoming worker is only
     // assigned early when the vehicle is already stationary at SP3.
-    selected=scheduled||(stationaryAtSp3?upcoming:null)||previousAssignment(previousAssignedPoint);
+    selected=stationaryAtSp3?(scheduled||upcoming||previousAssignment(previousAssignedPoint)):(previousAssignment(previousAssignedPoint)||scheduled);
   }
 
   if(!selected)return emptyAssignment();
