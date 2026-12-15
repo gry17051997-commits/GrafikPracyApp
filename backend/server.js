@@ -6,6 +6,7 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
+import {registerUserTransaction} from './authRegistration.js';
 
 const {Pool}=pg;
 const app=express();
@@ -117,15 +118,24 @@ app.post('/api/auth/register',async(req,res)=>{
   const password=String(req.body?.password||'');
   const displayName=String(req.body?.displayName||email.split('@')[0]||'').trim();
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100)return res.status(400).json({error:'INVALID_REGISTRATION'});
-  const count=await q('SELECT COUNT(*)::int AS n FROM users');
-  const role=Number(count.rows[0].n)===0?'admin':'employee';
+  const uid=id();
+  const token=randomToken();
   try{
-    const uid=id();
-    const r=await q('INSERT INTO users(id,email,password_hash,display_name,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[uid,email,hashPassword(password),displayName,role]);
-    const token=randomToken();
-    await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),uid,SESSION_DAYS]);
-    res.status(201).json({token,user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    const user=await registerUserTransaction({
+      pool,
+      userId:uid,
+      email,
+      passwordHash:hashPassword(password),
+      displayName,
+      tokenHash:hashToken(token),
+      sessionDays:SESSION_DAYS
+    });
+    res.status(201).json({token,user:publicUser(user)});
+  }catch(e){
+    if(e?.code==='23505')return res.status(409).json({error:'USER_ALREADY_EXISTS'});
+    console.error('registration failed',e);
+    return res.status(500).json({error:'REGISTRATION_FAILED'});
+  }
 });
 
 app.post('/api/auth/login',async(req,res)=>{
