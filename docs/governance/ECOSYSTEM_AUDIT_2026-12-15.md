@@ -235,3 +235,11 @@ Dodano `TASKS.md` i `DECISIONS.md` w gałęzi audytowej. Szczegóły zadań pozo
 - Syntax check, testy frontendowe, Expo config, prebuild i konfiguracja JS bundle zakończyły się sukcesem. Nie powstał APK z tego joba, bo build nie mógł pobrać zależności.
 - To ograniczenie zewnętrznego repozytorium i nadmiarowych równoległych buildów, nie wykryty błąd kodu.
 - Issue #104 uzupełniono o manual-only Diagnostic APK i cache Gradle. PR Validation nadal wykonuje wymagany APK build.
+
+## Addendum 18: weryfikacja wcześniejszych wymagań UI w main
+Na podstawie aktualnego kodu GrafikPracyApp `main`:
+- Zakładka Czat nie występuje już w nawigacji; raporty zostały przeniesione do sekcji historii raportów.
+- Publiczne linki do grafików są generowane w AppRuntime jako `?pracownik=P`, `?pracownik=M`, `?pracownik=L`. App.js przekazuje klucz do PublicScheduleView.
+- PublicScheduleView domyślnie pokazuje wybranego pracownika i ma przełącznik widoku wszystkich pracowników. Strona nie ma pozostałych zakładek aplikacji.
+- LiveLocationDashboard pobiera całą flotę do `fleet`, a mapa rysuje wszystkie pozycje z tablicy `vehicles`; karta szczegółowa i historia poniżej dotyczą jednego wybranego pojazdu.
+- Te funkcje są już obecne w kodzie main. Nie zostały zmienione w PR #110 i nie były przez ten audyt publikowane w nowym APK.
