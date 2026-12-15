@@ -266,3 +266,6 @@ Na SHA `1f6567b3`:
 
 ## Addendum 21: PR #115 na ograniczenie duplikacji CI
 - Otworzono Draft PR [#115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115). Diagnostic APK i Android Runtime Diagnostics stają się manual-only, PR Validation dostaje cache Gradle/npm i npm ci. Produkcyjny build-apk pozostaje bez zmian.
+
+## Addendum 22: nieaktualny test autoryzacji floty
+- PR #115 zawiera poprawkę testu 36, który oczekiwał starej roli guest. Aktualny backend dopuszcza admin/employee/locator i filtruje locatora do przypisanych pojazdów. Polityki dostępu nie zmieniano.
