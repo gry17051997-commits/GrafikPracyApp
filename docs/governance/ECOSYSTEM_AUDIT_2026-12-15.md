@@ -263,3 +263,6 @@ Na SHA `1f6567b3`:
 - Linki `?pracownik=P/M/L` nie są hasłem ani sekretem, zgodnie z wymaganiem.
 - Endpoint publiczny zwraca cały grafik, a widok pracownika filtruje go w przeglądarce; przełącznik pozwala pokazać wszystkich.
 - W praktyce każda osoba posiadająca dowolny link może przełączyć widok i zobaczyć wszystkie zmiany. To konsekwencja wymaganego publicznego przełącznika „wszyscy”, nie błąd implementacji. Nie zmieniać bez decyzji użytkownika.
+
+## Addendum 21: PR #115 na ograniczenie duplikacji CI
+- Otworzono Draft PR [#115](https://github.com/gry17051997-commits/GrafikPracyApp/pull/115). Diagnostic APK i Android Runtime Diagnostics stają się manual-only, PR Validation dostaje cache Gradle/npm i npm ci. Produkcyjny build-apk pozostaje bez zmian.
