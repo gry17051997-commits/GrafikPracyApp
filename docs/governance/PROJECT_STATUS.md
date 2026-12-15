@@ -86,3 +86,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 - [#113 Ograniczenie odczytu assignments](https://github.com/gry17051997-commits/GrafikPracyApp/issues/113) dodany po audycie uprawnień API.
 
 - Diagnostic APK dla PR #110: nieudany wyłącznie z powodu HTTP 429 Maven Central przy pobieraniu Gson; testy, syntax check i Expo prebuild przeszły. PR Validation nadal buduje APK.
+
+- Zweryfikowano w main: Czat usunięty z nawigacji, publiczne linki `?pracownik=P/M/L` z przełącznikiem widoku wszystkich oraz mapa Live Location pokazująca całą flotę. Karta szczegółowa pozostaje dla jednego wybranego pojazdu.
