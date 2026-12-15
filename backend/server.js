@@ -254,6 +254,9 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
   const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
   const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
   if(uid===req.user.id&&nextRole!=='admin')return res.status(400).json({error:'CANNOT_DEMOTE_SELF'});
+  if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
+  if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
+  if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
   if(!canChangeUserRole(u.role,nextRole))return res.status(400).json({error:'ADMIN_ROLE_RESERVED'});
   const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
   if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
@@ -264,9 +267,6 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
     const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
     if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'ADMIN_ALREADY_EXISTS'});
   }
-  if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
-  if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
-  if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
   try{
     const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
     res.json({user:publicUser(r.rows[0])});
