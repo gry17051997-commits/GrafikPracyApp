@@ -136,8 +136,6 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   const previousAtSp3=!!previousPoint&&findNearestWarehouse(previousPoint,warehouseGeo)?.name==='SP3';
   const previousAssignedAt=asMillis(previousAssignedPoint?.observed_at||previousAssignedPoint?.observedAt);
   const previousAt=asMillis(previousPoint?.observed_at||previousPoint?.observedAt);
-  const consecutive=previousAt!=null&&previousAt<observed&&observed-previousAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
-  const consecutiveFromLastAssigned=previousAt==null&&previousAssignedAt!=null&&previousAssignedAt<observed&&observed-previousAssignedAt<=MAX_CONSECUTIVE_GPS_GAP_MS;
   const handoverReference=previousPoint||previousAssignedPoint;
   const handoverReferenceAt=previousAt??previousAssignedAt;
   const handoverReferenceAtSp3=previousAtSp3||(!previousPoint&&!!previousAssignedPoint&&findNearestWarehouse(previousAssignedPoint,warehouseGeo)?.name==='SP3');
@@ -145,7 +143,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   const stationaryAtSp3=currentAtSp3&&handoverReferenceAtSp3&&handoverConsecutive
     &&distanceMeters(point,handoverReference)<=MAX_STATIONARY_DRIFT_METERS;
 
-  const lastAssigned=previous||previousAssignment(previousAssignedPoint);
+  const lastAssigned=previous;
   let selected=null;
   if(lastAssigned){
     if(stationaryAtSp3){
@@ -163,7 +161,7 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
   }
 
   if(!selected)return emptyAssignment();
-  if(selected.driverKey===lastAssigned?.driverKey&&selected.dayKey===lastAssigned?.shiftDate&&selected.number===lastAssigned?.shiftNumber)return lastAssigned;
+  if(lastAssigned&&(selected===lastAssigned||(selected.driverKey===lastAssigned.driverKey&&selected.dayKey===lastAssigned.shiftDate&&selected.number===lastAssigned.shiftNumber)))return lastAssigned;
 
   const settingsResult=await dbQuery("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id='main' LIMIT 1");
   const settings=settingsResult.rows[0]?.payload||{};
