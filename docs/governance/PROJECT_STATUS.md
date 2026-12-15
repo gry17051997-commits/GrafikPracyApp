@@ -50,3 +50,5 @@ Dokończyć porównanie gałęzi i PR, następnie zweryfikować konfigurację Fi
 
 ## Aktywne prace kodowe
 - PR [#107: warehouse-aware GPS trip segmentation](https://github.com/gry17051997-commits/GrafikPracyApp/pull/107) jest otwarty jako Draft. Zmiany dotyczą wyłącznie centralnego backendu i testów. CI jest w toku. Nie scalono i nie wdrożono.
+
+- PR [#108: SP3 driver handover](https://github.com/gry17051997-commits/GrafikPracyApp/pull/108) jest Draft i oparty na PR #107. Nie scalono ani nie wdrożono.
