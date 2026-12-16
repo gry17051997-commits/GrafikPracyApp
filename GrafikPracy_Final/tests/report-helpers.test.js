@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compactWarehouse,parseReportDurationMinutes,formatReportDuration} from '../reportHelpers.js';
+import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM} from '../reportHelpers.js';
 
 test('compactWarehouse preserves the existing whitespace removal and uppercase behavior',()=>{
   assert.equal(compactWarehouse('  glp   b '),'GLPB');
