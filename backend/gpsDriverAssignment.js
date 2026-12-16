@@ -85,7 +85,7 @@ const emptyAssignment=()=>({driverKey:null,driverName:null,driverColor:null,shif
 const normalizeShiftDate=value=>{
   if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString().slice(0,10):null;
   const text=String(value||'').trim();
-  const iso=text.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+  const iso=text.match(/^(\d{4}-\d{2}-\d{2})/);
   if(iso)return iso[1];
   const parsed=new Date(text);
   return Number.isFinite(parsed.getTime())?parsed.toISOString().slice(0,10):null;
