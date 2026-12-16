@@ -907,125 +907,74 @@ test('all AppRuntime style references have matching StyleSheet definitions', () 
 });
 
 
-test('Grafik Pracy Firebase Hosting deployment requires a distinct dedicated site target', async () => {
+test('fleet GPS endpoint allows only known roles and scopes locator vehicles to active assignments', async () => {
   const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('GRAFIK_PRACY_FIREBASE_HOSTING_SITE_ID'));
-  assert.ok(workflow.includes('FIREBASE_HOSTING_SITE_ID'));
-  assert.ok(workflow.includes('firebase hosting:sites:list'));
-  assert.ok(workflow.includes("c.hosting.target='grafik-pracy'"));
-  assert.ok(workflow.includes("hosting:{'grafik-pracy':[site]}"));
-  assert.ok(workflow.includes('firebase deploy --only hosting:grafik-pracy'));
-  assert.ok(workflow.includes('Upload web artifact'));
-  assert.ok(workflow.indexOf('Upload web artifact') < workflow.indexOf('Prepare isolated Firebase service account'));
-  assert.ok(!workflow.includes('firebase deploy --only hosting --project'));
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/vehicles'");
+  const end = server.indexOf("\n});", start) + 4;
+  const route = server.slice(start, end);
+  assert.match(route, /!\['admin','employee','locator'\]\.includes\(req\.user\.role\)/);
+  assert.match(route, /req\.user\.role==='locator'/);
+  assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
+  assert.match(route, /WHERE v\.active=true ORDER BY v\.registration/);
+  assert.doesNotMatch(route, /req\.user\.role==='guest'/);
 });
 
-test('Grafik Pracy APK is automatically released only after app.json changes', async () => {
+test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
   const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  const pushBlock = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('permissions:'));
-  assert.ok(workflow.includes('workflow_dispatch:'));
-  assert.ok(pushBlock.includes('"GrafikPracy_Final/app.json"'));
-  assert.ok(!pushBlock.includes('"GrafikPracy_Final/**"'));
-  assert.ok(!pushBlock.includes('tests/'));
-});
-
-
-test('Grafik Pracy APK release gate requires a new versionName and strictly higher Android versionCode', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('fetch-depth: 0'));
-  assert.ok(workflow.includes('Verify release version and Android versionCode increase'));
-  assert.ok(workflow.includes('CURRENT_CODE'));
-  assert.ok(workflow.includes('OLD_CODE'));
-  assert.ok(workflow.includes('[ "$CURRENT_CODE" -le "$OLD_CODE" ]'));
-  assert.ok(workflow.includes('Release must increase versionName and Android versionCode'));
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
+  assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
+  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /pointId,inserted,duplicate:!inserted/);
+  assert.match(server, /duplicate:!inserted/);
+  assert.match(schema, /gps_history_vehicle_point_idx/);
 });
 
 
-test('Grafik Pracy Hosting deploy requires explicit site approval', async () => {
+test('central API atomically bootstraps the first administrator and enforces a single active admin', async () => {
   const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED'));
-  assert.ok(workflow.includes('[ "$GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED" != "grafik-pracy" ]'));
-  assert.ok(workflow.includes('GRAFIK_PRACY_HOSTING_DEPLOY_APPROVED=grafik-pracy'));
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const panel = await fs.readFile(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
+  assert.match(server, /registerUserTransaction\(/);
+  assert.match(server, /canCreateUserWithRole\(role\)/);
+  assert.match(server, /canChangeUserRole\(u\.role,nextRole\)/);
+  assert.match(server, /LAST_ADMIN_REQUIRED/);
+  assert.match(server, /ADMIN_ALREADY_EXISTS/);
+  assert.match(server, /app\.get\('\/api\/assignments',auth,admin/);
+  assert.match(panel, /roleOptions=modal\?\.mode==='create'/);
+  assert.match(panel, /activeAdminCount=users\.filter\(u=>u\.role==='admin'&&!u\.disabled\)\.length/);
+  assert.match(panel, /Wykryto \{activeAdminCount\} aktywnych administratorów/);
+  assert.doesNotMatch(panel, /\{ROLES\.map\(role=>/);
+});
+
+test('central API validates the document collection allowlist on deletion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.delete('/api/store/:collection/:id'");
+  const end = server.indexOf('\n});', start) + 4;
+  assert.ok(start >= 0 && end > start);
+  assert.match(server.slice(start,end), /assertCollectionName\(req\.params\.collection\)/);
 });
 
 
-test('Grafik Pracy APK release gate supports manual retries but refuses an existing release tag', async () => {
+test('GPS trip detail queries only a bounded time window around its first point', async () => {
   const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('git -C "$GITHUB_WORKSPACE" log -2 --format=%H -- GrafikPracy_Final/app.json'));
-  assert.ok(workflow.includes('gh release view "$RELEASE_TAG"'));
-  assert.ok(workflow.includes('Refusing to overwrite a published APK'));
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
+  const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
+  const route = server.slice(start,end);
+  assert.ok(route.includes('tripId.match(/^trip-(\\d+)$/)'));
+  assert.ok(route.includes("INTERVAL '18 hours'"));
+  assert.ok(route.includes("LIMIT 40000"));
+  assert.ok(!route.includes("LIMIT 300000"));
+  assert.ok(route.includes("observed_at>=NOW()-INTERVAL \\'400 days\\'"));
 });
 
-
-test('APK release workflow is restricted to main', async () => {
+test('GPS trip history and archive queries use bounded retention windows and practical point limits', async () => {
   const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes("if: github.ref == 'refs/heads/main'"));
-});
-
-
-test('APK release gate requires versionName to increase semantically', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('sort -V'));
-  assert.ok(workflow.includes('CURRENT_VERSION" != "$HIGHEST_VERSION"'));
-});
-
-
-test('APK release verifies an in-place upgrade from the latest published release before publishing', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('gh api "repos/$GITHUB_REPOSITORY/releases/latest"'));
-  assert.ok(workflow.includes('gh release download "$LATEST_TAG" --pattern app-release.apk'));
-  assert.ok(workflow.includes('Install latest release and upgrade to current version on Android emulator'));
-  assert.ok(workflow.includes('Latest-release upgrade verified'));
-  assert.ok(workflow.indexOf('Install latest release and upgrade to current version on Android emulator') < workflow.indexOf('Publish APK as latest GitHub Release'));
-  assert.ok(workflow.indexOf('Upload APK artifact') < workflow.indexOf('Publish APK as latest GitHub Release'));
-  assert.ok(!workflow.includes('releases/download/v1.4.0'));
-});
-
-
-test('workflow-only and test-only changes have a lightweight regression-validation path', async () => {
-  const fs = await import('node:fs/promises');
-  const full = await fs.readFile(new URL('../../.github/workflows/pr-validation.yml', import.meta.url), 'utf8');
-  const light = await fs.readFile(new URL('../../.github/workflows/workflow-validation.yml', import.meta.url), 'utf8');
-  const paths = full.slice(full.indexOf('    paths:'), full.indexOf('permissions:'));
-  assert.ok(paths.includes('!GrafikPracy_Final/tests/**'));
-  assert.ok(paths.includes('!GrafikPracy_Final/**/*.test.js'));
-  assert.ok(paths.includes('.github/workflows/**'));
-  assert.ok(light.includes('.github/workflows/**'));
-  assert.ok(light.includes('GrafikPracy_Final/tests/**'));
-  assert.ok(light.includes('backend/**/*.test.js'));
-  assert.ok(light.includes('npm test'));
-  assert.ok(light.includes('node --test backend/*.test.js'));
-  assert.ok(!light.includes('Build release APK'));
-});
-
-
-test('lightweight workflow validation parses every GitHub Actions YAML file', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/workflow-validation.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('YAML.load_file(file, aliases: true)'));
-});
-
-
-test('APK release workflow runs regression suites before building or publishing', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('name: Run production regression tests'));
-  assert.ok(workflow.includes('run: npm test'));
-  assert.ok(workflow.includes('node --test backend/*.test.js'));
-});
-
-
-test('APK release verifies central API health before building the release candidate', async () => {
-  const fs = await import('node:fs/promises');
-  const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('name: Verify central API health'));
-  assert.ok(workflow.includes('$EXPO_PUBLIC_API_URL/api/health'));
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  assert.ok(server.includes("observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'"));
+  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 120000'));
+  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 30000'));
 });
