@@ -39,3 +39,5 @@ jobs:
       - name: Run application regression tests
         working-directory: GrafikPracy_Final
         run: npm test
+      - name: Run central API regression tests
+        run: node --test backend/*.test.js
