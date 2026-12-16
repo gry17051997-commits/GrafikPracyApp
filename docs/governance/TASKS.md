@@ -37,9 +37,10 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
 - [ ] [#71 Refaktoryzacja GPS, mapy i historii tras](https://github.com/gry17051997-commits/3gf/issues/71)  
   PR #94 naprawił otwieranie linku do trasy, PR #95 dodał filtry historii. Pozostały refaktor mapy i testy fizycznego urządzenia.
 - [ ] [#72 Kontrakt API 3GF z centralnym backendem](https://github.com/gry17051997-commits/3gf/issues/72)  
-  PR #93 dodał testy kontraktowe. Pozostały fixture JSON i pełne testy integracyjne idempotentnych retry GPS.
+  PR #93 dodał testy kontraktowe; PR #97 dodaje fixture JSON i testy builderów. Pozostaje pełny test integracyjny idempotentnych retry GPS z PostgreSQL.
 - [x] PR #95: filtry tras po okresie, kierowcy i zmianie. PR Validation, Central API Check, CodeQL, web export, release APK i test upgrade PASS.
-- [ ] PR #96: poprawka workflow-validation w 3GF; dedykowany Workflow and Test Validation PASS, pełne PR Validation i APK build w toku.
+- [x] 3GF PR #96: poprawka workflow-validation i walidacji na push main. PR Validation, APK build/verification, upgrade i CodeQL PASS; scalony.
+- [ ] 3GF PR #97: fixture JSON dla GPS API. Testy, web export i CodeQL PASS; APK build/verification i upgrade in progress.
 
 ## Zasady
 
@@ -48,3 +49,6 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
 - Nie publikować APK bez wzrostu versionName/versionCode i weryfikacji podpisu oraz aktualizacji in-place.
 - Nie wdrażać WWW bez potwierdzonych site ID i zgody wdrożeniowej.
 - Nie dodawać płatnych usług ani kosztownych zależności.
+
+- [x] Grafik Pracy PR #139: poprawka workflow-validation YAML i push trigger. Post-merge Workflow Validation, CodeQL i Full Project Audit PASS.
+- [ ] Grafik Pracy PR #141: ekstrakcja `timestampMillis` z AppRuntime. Testy i Web export PASS; Android APK i CodeQL w toku.
