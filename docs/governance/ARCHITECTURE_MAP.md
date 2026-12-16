@@ -52,5 +52,6 @@ Stan zweryfikowany: 2026-12-16.
 - Entry path: `index.js -> App.js -> TelematicsApp.js`.
 - `TelematicsApp.js` odpowiada za sesję, tracking lifecycle i ekran live.
 - `LocationService.js` korzysta z osobnych policy modules: `locationLifecyclePolicy.js`, `locationOptions.js`, `locationQueuePolicy.js`, `locationRecoveryPolicy.js` i `locationGeo.js`.
-- `TripHistoryPanel.js` prezentuje trasy, postoje magazynowe i szczegóły. Obsługuje deep link przez `initialTripId`; PR #95 rozwija filtry okresu, kierowcy i zmiany.
+- `TripHistoryPanel.js` prezentuje trasy, postoje magazynowe i szczegóły. Obsługuje deep link przez `initialTripId` oraz filtry okresu, kierowcy i zmiany przez `tripHistoryFilters.js`.
+- `backend/tripHistory.js` zwraca `shiftDate`/`shiftNumber` i metadane kierowcy postoju magazynowego, aby filtry historii nie musiały zmieniać algorytmu GPS.
 - `AppRuntime.js` w 3GF nie jest aktywnym entry pointem; nie usuwać go bez przebudowy testów i workflow, które nadal go czytają.
