@@ -82,6 +82,14 @@ const distanceMeters=(a,b)=>{
   return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
 };
 const emptyAssignment=()=>({driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null});
+const normalizeShiftDate=value=>{
+  if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString().slice(0,10):null;
+  const text=String(value||'').trim();
+  const iso=text.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+  if(iso)return iso[1];
+  const parsed=new Date(text);
+  return Number.isFinite(parsed.getTime())?parsed.toISOString().slice(0,10):null;
+};
 const previousAssignment=previousPoint=>{
   const driverKey=String(previousPoint?.driver_key||previousPoint?.driverKey||'').trim();
   if(!driverKey)return null;
@@ -89,7 +97,7 @@ const previousAssignment=previousPoint=>{
     driverKey,
     driverName:previousPoint.driver_name||previousPoint.driverName||driverKey,
     driverColor:previousPoint.driver_color||previousPoint.driverColor||'#64748b',
-    shiftDate:previousPoint.shift_date?String(previousPoint.shift_date).slice(0,10):(previousPoint.shiftDate||null),
+    shiftDate:normalizeShiftDate(previousPoint.shift_date??previousPoint.shiftDate),
     shiftNumber:previousPoint.shift_number==null?(previousPoint.shiftNumber==null?null:Number(previousPoint.shiftNumber)):Number(previousPoint.shift_number),
     shiftStartedAt:previousPoint.shift_started_at?new Date(previousPoint.shift_started_at).toISOString():(previousPoint.shiftStartedAt||null),
     shiftEndedAt:previousPoint.shift_ended_at?new Date(previousPoint.shift_ended_at).toISOString():(previousPoint.shiftEndedAt||null)
