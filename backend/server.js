@@ -2,6 +2,9 @@ import express from 'express';
 import {matchGpsPoints} from './mapMatching.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
 import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
+import {registerUserTransaction} from './authRegistration.js';
+import {normalizeGpsPayload} from './gpsPayload.js';
+import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -41,6 +44,11 @@ const validPerson=v=>['','P','M','L'].includes(v);
 const publicUser=r=>({uid:r.id,email:r.email,displayName:r.display_name,personKey:r.person_key||'',role:r.role,disabled:!!r.disabled});
 
 async function q(text,params=[]){return pool.query(text,params);}
+async function getWarehouseGeo(){
+  const result=await q("SELECT payload FROM documents WHERE collection_name='warehouseZones' AND doc_id='main' LIMIT 1").catch(()=>({rows:[]}));
+  const value=result.rows[0]?.payload?.warehouseGeo;
+  return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+}
 async function auth(req,res,next){
   try{
     const raw=String(req.headers.authorization||'');
@@ -117,15 +125,23 @@ app.post('/api/auth/register',async(req,res)=>{
   const password=String(req.body?.password||'');
   const displayName=String(req.body?.displayName||email.split('@')[0]||'').trim();
   if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100)return res.status(400).json({error:'INVALID_REGISTRATION'});
-  const count=await q('SELECT COUNT(*)::int AS n FROM users');
-  const role=Number(count.rows[0].n)===0?'admin':'employee';
   try{
-    const uid=id();
-    const r=await q('INSERT INTO users(id,email,password_hash,display_name,role) VALUES($1,$2,$3,$4,$5) RETURNING *',[uid,email,hashPassword(password),displayName,role]);
     const token=randomToken();
-    await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),uid,SESSION_DAYS]);
-    res.status(201).json({token,user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    const user=await registerUserTransaction({
+      pool,
+      userId:id(),
+      email,
+      passwordHash:hashPassword(password),
+      displayName,
+      tokenHash:hashToken(token),
+      sessionDays:SESSION_DAYS
+    });
+    res.status(201).json({token,user:publicUser(user)});
+  }catch(e){
+    if(e?.code==='23505')return res.status(409).json({error:'USER_ALREADY_EXISTS'});
+    console.error('Registration failed',e);
+    res.status(500).json({error:'REGISTRATION_FAILED'});
+  }
 });
 
 app.post('/api/auth/login',async(req,res)=>{
@@ -213,43 +229,106 @@ app.get('/api/users',auth,admin,async(_req,res)=>{
   const r=await q('SELECT * FROM users ORDER BY lower(display_name),lower(email)');
   res.json({users:r.rows.map(publicUser)});
 });
+async function createManagedUser({body,adminId}){
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const b=body||{};
+    const email=String(b.email||'').trim().toLowerCase();
+    const password=String(b.password||'');
+    const displayName=String(b.displayName||'').trim();
+    const personKey=String(b.personKey||'');
+    const role=String(b.role||'employee');
+    if(!canCreateUserWithRole(role)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
+    if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey)){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
+    const exists=await client.query('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
+    if(exists.rows[0]){await client.query('ROLLBACK');return {status:409,error:'USER_ALREADY_EXISTS'};}
+    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
+    await client.query('COMMIT');
+    return {user:publicUser(user.rows[0])};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
+    throw error;
+  }finally{client.release();}
+}
 app.post('/api/users',auth,admin,async(req,res)=>{
-  const b=req.body||{};
-  const email=String(b.email||'').trim().toLowerCase();
-  const password=String(b.password||'');
-  const displayName=String(b.displayName||'').trim();
-  const personKey=String(b.personKey||'');
-  const role=String(b.role||'employee');
-  if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
   try{
-    const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
-    if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
-    const r=await q('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
-    res.status(201).json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    const result=await createManagedUser({body:req.body,adminId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.status(201).json({user:result.user});
+  }catch(error){console.error('User creation failed',error);res.status(500).json({error:'USER_CREATION_FAILED'});}
 });
-app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
-  const uid=req.params.uid,b=req.body||{};
-  const current=await q('SELECT * FROM users WHERE id=$1',[uid]);
-  if(!current.rows[0])return res.status(404).json({error:'USER_NOT_FOUND'});
-  const u=current.rows[0];
-  const nextRole=b.role!==undefined?String(b.role):u.role;
-  const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
-  const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
-  const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
-  if(uid===req.user.id&&nextRole!=='admin')return res.status(400).json({error:'CANNOT_DEMOTE_SELF'});
-  if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
-  if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
-  if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
+async function updateUserWithAdminGuard({uid,body,actorId}){
+  const client=await pool.connect();
   try{
-    const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
-    res.json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const current=await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[uid]);
+    if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
+    const u=current.rows[0],b=body||{};
+    const nextRole=b.role!==undefined?String(b.role):u.role;
+    const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
+    const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
+    const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
+    if(uid===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
+    if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
+    if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
+    if(nextRole!=='employee'&&nextPerson!==''){await client.query('ROLLBACK');return {status:400,error:'PERSON_NOT_ALLOWED'};}
+    if(!canChangeUserRole(u.role,nextRole)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
+    const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
+    if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
+    }
+    if(u.role==='admin'&&u.disabled&&nextRole==='admin'&&!nextDisabled){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'ADMIN_ALREADY_EXISTS'};}
+    }
+    const updated=await client.query('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
+    await client.query('COMMIT');
+    return {user:publicUser(updated.rows[0])};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
+    throw error;
+  }finally{client.release();}
+}
+async function disableUserWithAdminGuard({uid,actorId}){
+  if(uid===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const current=await client.query('SELECT role,disabled FROM users WHERE id=$1 FOR UPDATE',[uid]);
+    if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
+    const target=current.rows[0];
+    if(target.role==='admin'&&!target.disabled){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
+    }
+    await client.query('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[uid]);
+    await client.query('COMMIT');
+    return {ok:true};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    throw error;
+  }finally{client.release();}
+}
+app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
+  try{
+    const result=await updateUserWithAdminGuard({uid:req.params.uid,body:req.body,actorId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.json({user:result.user});
+  }catch(error){console.error('User update failed',error);res.status(500).json({error:'USER_UPDATE_FAILED'});}
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
-  if(req.params.uid===req.user.id)return res.status(400).json({error:'CANNOT_DELETE_SELF'});
-  await q('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[req.params.uid]);
-  res.json({ok:true});
+  try{
+    const result=await disableUserWithAdminGuard({uid:req.params.uid,actorId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.json({ok:true});
+  }catch(error){console.error('User disable failed',error);res.status(500).json({error:'USER_DISABLE_FAILED'});}
 });
 
 app.get('/api/vehicles',auth,async(_req,res)=>{
@@ -263,7 +342,11 @@ app.post('/api/vehicles',auth,admin,async(req,res)=>{
   try{
     const r=await q('INSERT INTO vehicles(id,registration,name) VALUES($1,$2,$3) RETURNING *',[id(),registration,name]);
     res.status(201).json({vehicle:r.rows[0]});
-  }catch(e){res.status(409).json({error:'VEHICLE_ALREADY_EXISTS'});}
+  }catch(e){
+    if(e?.code==='23505')return res.status(409).json({error:'VEHICLE_ALREADY_EXISTS'});
+    console.error('Vehicle creation failed',e);
+    res.status(500).json({error:'VEHICLE_CREATION_FAILED'});
+  }
 });
 app.patch('/api/vehicles/:id',auth,admin,async(req,res)=>{
   const r=await q('UPDATE vehicles SET registration=COALESCE($2,registration),name=COALESCE($3,name),active=COALESCE($4,active),updated_at=NOW() WHERE id=$1 RETURNING *',[req.params.id,req.body?.registration?String(req.body.registration).trim().toUpperCase():null,req.body?.name,req.body?.active]);
@@ -271,8 +354,15 @@ app.patch('/api/vehicles/:id',auth,admin,async(req,res)=>{
   res.json({vehicle:r.rows[0]});
 });
 app.delete('/api/vehicles/:id',auth,admin,async(req,res)=>{
-  await q('DELETE FROM vehicles WHERE id=$1',[req.params.id]);
-  res.json({ok:true});
+  try{
+    const r=await q('DELETE FROM vehicles WHERE id=$1 RETURNING id',[req.params.id]);
+    if(!r.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+    res.json({ok:true});
+  }catch(error){
+    if(error?.code==='23503')return res.status(409).json({error:'VEHICLE_IN_USE'});
+    console.error('Vehicle deletion failed',error);
+    res.status(500).json({error:'VEHICLE_DELETE_FAILED'});
+  }
 });
 
 app.get('/api/phones',auth,admin,async(_req,res)=>{
@@ -297,7 +387,7 @@ app.delete('/api/phones/:id',auth,admin,async(req,res)=>{
   res.json({ok:true});
 });
 
-app.get('/api/assignments',auth,async(_req,res)=>{
+app.get('/api/assignments',auth,admin,async(_req,res)=>{
   const r=await q('SELECT a.*,v.registration,v.name AS vehicle_name,p.name AS phone_name,u.display_name AS user_name FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id JOIN phones p ON p.id=a.phone_id LEFT JOIN users u ON u.id=a.user_id WHERE a.active=true ORDER BY v.registration');
   res.json({assignments:r.rows});
 });
@@ -342,25 +432,38 @@ app.post('/api/gps',async(req,res)=>{
   const token=String(req.headers['x-device-token']||'').trim();
   const v=await deviceVehicle(token);
   if(!v)return res.status(401).json({error:'DEVICE_NOT_ASSIGNED'});
-  const b=req.body||{};
-  const lat=Number(b.latitude),lon=Number(b.longitude);
-  if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<-90||lat>90||lon<-180||lon>180)return res.status(400).json({error:'INVALID_COORDINATES'});
-  const observed=new Date(Number.isFinite(Number(b.observedAt))?Number(b.observedAt):Date.now());
-  const accuracy=Number.isFinite(Number(b.accuracy))?Number(b.accuracy):null;
-  const altitude=Number.isFinite(Number(b.altitude))?Number(b.altitude):null;
-  const speed=Number.isFinite(Number(b.speed))?Number(b.speed):null;
-  const heading=Number.isFinite(Number(b.heading))?Number(b.heading):null;
+  const normalized=normalizeGpsPayload(req.body||{});
+  if(!normalized.ok)return res.status(400).json({error:normalized.error});
+  const {latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observed,pointId}=normalized;
+  const previousResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,latitude,longitude,speed,observed_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
+  const previousPoint=previousResult.rows[0]||null;
+  let previousAssignedPoint=previousPoint;
+  if(!previousPoint?.driver_key){
+    const assignedResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 AND driver_key IS NOT NULL ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
+    previousAssignedPoint=assignedResult.rows[0]||null;
+  }
+  const warehouseGeo=await getWarehouseGeo();
   let driverAssignment;
-  try{driverAssignment=await resolveGpsDriverAssignment(q,observed);}
+  try{driverAssignment=await resolveGpsDriverAssignment(q,observed,{point:{latitude:lat,longitude:lon,speed},previousPoint,previousAssignedPoint,warehouseGeo});}
   catch(error){
-    console.error('GPS driver attribution failed; preserving telemetry as unassigned',error);
-    driverAssignment={driverKey:null,driverName:null,driverColor:null,shiftDate:null,shiftNumber:null,shiftStartedAt:null,shiftEndedAt:null};
+    console.error('GPS driver attribution failed; preserving previous driver assignment when available',error);
+    const fallback=previousPoint?.driver_key?previousPoint:previousAssignedPoint;
+    driverAssignment={
+      driverKey:fallback?.driver_key||null,
+      driverName:fallback?.driver_name||null,
+      driverColor:fallback?.driver_color||null,
+      shiftDate:fallback?.shift_date?String(fallback.shift_date).slice(0,10):null,
+      shiftNumber:fallback?.shift_number==null?null:Number(fallback.shift_number),
+      shiftStartedAt:fallback?.shift_started_at?new Date(fallback.shift_started_at).toISOString():null,
+      shiftEndedAt:fallback?.shift_ended_at?new Date(fallback.shift_ended_at).toISOString():null
+    };
   }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
-  await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',[v.id,lat,lon,accuracy,altitude,speed,heading,observed,driverAssignment.driverKey,driverAssignment.driverName,driverAssignment.driverColor,driverAssignment.shiftDate,driverAssignment.shiftNumber,driverAssignment.shiftStartedAt,driverAssignment.shiftEndedAt]);
+  const historyResult=await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,point_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (vehicle_id,point_id) WHERE point_id IS NOT NULL DO NOTHING RETURNING id',[v.id,lat,lon,accuracy,altitude,speed,heading,observed,driverAssignment.driverKey,driverAssignment.driverName,driverAssignment.driverColor,driverAssignment.shiftDate,driverAssignment.shiftNumber,driverAssignment.shiftStartedAt,driverAssignment.shiftEndedAt,pointId]);
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
-  res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),currentUpdated:Number(currentResult.rowCount)>0});
+  const inserted=Number(historyResult.rowCount)>0;
+  res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId,inserted,duplicate:!inserted,currentUpdated:Number(currentResult.rowCount)>0});
 });
 app.get('/api/gps/mine',auth,async(req,res)=>{
   const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id AND v.active=true LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE a.user_id=$1 AND a.active=true ORDER BY a.updated_at DESC LIMIT 1',[req.user.id]);
@@ -399,10 +502,13 @@ app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
   if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
   if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const older=req.query.range==='older';
-  const timeClause=older?"observed_at < NOW()-INTERVAL '30 days'":"observed_at >= NOW()-INTERVAL '30 days'";
-  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 60000`,[vehicle.id]);
-  const {buildTrips}=await import('./tripHistory.js');
-  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips:buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false}),warehouseStops:[]});
+  const timeClause=older?"observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'":"observed_at >= NOW()-INTERVAL '30 days'";
+  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 120000`,[vehicle.id]);
+  const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
+  const warehouseGeo=await getWarehouseGeo();
+  const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true});
+  const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
+  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
 });
 const clearGpsTripHistory=async(req,res)=>{
   const vehicleId=String(req.params.vehicleId||'');
@@ -424,12 +530,18 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
   const vehicle=vehicleResult.rows[0];
   if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
   if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '400 days' ORDER BY observed_at DESC LIMIT 300000",[vehicle.id]);
+  const tripId=String(req.params.tripId||'');
+  const match=tripId.match(/^trip-(\d+)$/);
+  if(!match)return res.status(400).json({error:'INVALID_TRIP_ID'});
+  const anchorResult=await q('SELECT observed_at FROM gps_history WHERE id=$1 AND vehicle_id=$2 AND observed_at>=NOW()-INTERVAL \'400 days\'',[match[1],vehicle.id]);
+  if(!anchorResult.rows[0])return res.status(404).json({error:'TRIP_NOT_FOUND'});
+  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at BETWEEN $2::timestamptz-INTERVAL '18 hours' AND $2::timestamptz+INTERVAL '18 hours' AND observed_at>=NOW()-INTERVAL '400 days' ORDER BY observed_at DESC LIMIT 40000",[vehicle.id,anchorResult.rows[0].observed_at]);
   const {buildTrips}=await import('./tripHistory.js');
-  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true}).find(x=>x.id===req.params.tripId);
+  const warehouseGeo=await getWarehouseGeo();
+  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,warehouseGeo,requireWarehouseEndpoints:true}).find(x=>x.id===tripId);
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
   if(req.query.matched==='1'){
-    const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId:req.params.tripId});
+    const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId});
     return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
   }
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
@@ -650,10 +762,13 @@ app.post('/api/store/:collection',auth,async(req,res)=>{
   }catch(e){res.status(400).json({error:e.message});}
 });
 app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
-  const existing=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-  if(existing.rows[0]&&!canStoreWrite(req.params.collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
-  await q('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-  res.json({ok:true});
+  try{
+    assertCollectionName(req.params.collection);
+    const existing=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
+    if(existing.rows[0]&&!canStoreWrite(req.params.collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    await q('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
+    res.json({ok:true});
+  }catch(e){res.status(400).json({error:e.message});}
 });
 
 app.use((err,_req,res,_next)=>{

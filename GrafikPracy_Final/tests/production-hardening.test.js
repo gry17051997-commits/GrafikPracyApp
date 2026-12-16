@@ -653,7 +653,7 @@ test('central GPS history schema persists immutable driver and shift attribution
   const server=await fs.readFile(new URL('../../backend/server.js',import.meta.url),'utf8');
   assert.match(schema,/ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT/);
   assert.match(schema,/shift_started_at TIMESTAMPTZ/);
-  assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed,/);
   assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });
 
@@ -1028,4 +1028,75 @@ test('APK release verifies central API health before building the release candid
   const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
   assert.ok(workflow.includes('name: Verify central API health'));
   assert.ok(workflow.includes('$EXPO_PUBLIC_API_URL/api/health'));
+});
+
+
+test('fleet GPS endpoint allows only known roles and scopes locator vehicles to active assignments', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/vehicles'");
+  const end = server.indexOf("\n});", start) + 4;
+  const route = server.slice(start, end);
+  assert.match(route, /!\['admin','employee','locator'\]\.includes\(req\.user\.role\)/);
+  assert.match(route, /req\.user\.role==='locator'/);
+  assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
+  assert.match(route, /WHERE v\.active=true ORDER BY v\.registration/);
+  assert.doesNotMatch(route, /req\.user\.role==='guest'/);
+});
+
+test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
+  assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
+  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /pointId,inserted,duplicate:!inserted/);
+  assert.match(server, /duplicate:!inserted/);
+  assert.match(schema, /gps_history_vehicle_point_idx/);
+});
+
+test('central API atomically bootstraps the first administrator and enforces a single active admin', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const panel = await fs.readFile(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
+  assert.match(server, /registerUserTransaction\(/);
+  assert.match(server, /canCreateUserWithRole\(role\)/);
+  assert.match(server, /canChangeUserRole\(u\.role,nextRole\)/);
+  assert.match(server, /LAST_ADMIN_REQUIRED/);
+  assert.match(server, /ADMIN_ALREADY_EXISTS/);
+  assert.match(server, /app\.get\('\/api\/assignments',auth,admin/);
+  assert.match(panel, /roleOptions=modal\?\.mode==='create'/);
+  assert.match(panel, /activeAdminCount=users\.filter\(u=>u\.role==='admin'&&!u\.disabled\)\.length/);
+  assert.match(panel, /Wykryto \{activeAdminCount\} aktywnych administratorów/);
+  assert.doesNotMatch(panel, /\{ROLES\.map\(role=>/);
+});
+
+test('central API validates the document collection allowlist on deletion', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.delete('/api/store/:collection/:id'");
+  const end = server.indexOf('\n});', start) + 4;
+  assert.ok(start >= 0 && end > start);
+  assert.match(server.slice(start,end), /assertCollectionName\(req\.params\.collection\)/);
+});
+
+test('GPS trip detail queries only a bounded time window around its first point', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const start = server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
+  const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
+  const route = server.slice(start,end);
+  assert.ok(route.includes('tripId.match(/^trip-(\\d+)$/)'));
+  assert.ok(route.includes("INTERVAL '18 hours'"));
+  assert.ok(route.includes("LIMIT 40000"));
+  assert.ok(!route.includes("LIMIT 300000"));
+  assert.ok(route.includes("observed_at>=NOW()-INTERVAL \\'400 days\\'"));
+});
+
+test('GPS trip history and archive queries use bounded retention windows and practical point limits', async () => {
+  const fs = await import('node:fs/promises');
+  const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  assert.ok(server.includes("observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'"));
+  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 120000'));
+  assert.ok(server.includes("observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000"));
 });

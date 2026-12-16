@@ -11,6 +11,7 @@ on:
       - '!GrafikPracy_Final/**/*.test.js'
       - '!GrafikPracy_Final/**/__tests__/**'
       - '!backend/**'
+      - '.github/workflows/**'
       - '.github/workflows/pr-validation.yml'
 
 

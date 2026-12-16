@@ -39,7 +39,7 @@ test('3GF vehicle list is scoped to active locator assignments', async()=>{
 test('GPS trip list returns verified vehicle identity expected by 3GF', async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:/);
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips,warehouseStops\}\)/);
   assert.match(server,/app\.get\('\/api\/gps\/:vehicleId\/trips'[\s\S]*?Cache-Control/);
 });
 
