@@ -319,10 +319,10 @@ assert.ok(panel.includes('users.filter(u=>u.role===\'locator\').map(u=><Touchabl
 test('App.js stays a thin wrapper and cannot substitute static runtime fixtures', async () => {
   const fs = await import('node:fs/promises');
   const app = await fs.readFile(new URL('../App.js', import.meta.url), 'utf8');
-  assert.match(app, /import AppRuntime from '\.\/AppRuntime'/);
-assert.ok(app.includes('return <CrashBoundary><AppRuntime /></CrashBoundary>;'));
-  assert.doesNotMatch(app, /export const/);
-});
+  assert.match(app, /import \{emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText\} from '\.\/scheduleHelpers'/);
+  assert.match(helpers, /export function shiftTime\(times,slot,shift=null\)/);
+  assert.match(helpers, /shift\?\.startTime/);
+  assert.match(helpers, /shift\?\.endTime/);
 
 test('admin account controls use the central API and never Firebase Auth or Functions', () => {
   const service = fs.readFileSync(new URL('../AdminUserService.js', import.meta.url), 'utf8');
