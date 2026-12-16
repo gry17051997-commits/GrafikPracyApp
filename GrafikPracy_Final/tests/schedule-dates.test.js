@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {monday, addDays, iso, shortDate, fullDate} from '../scheduleDates.js';
+import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from '../scheduleDates.js';
 
 test('monday returns the same Monday at local midnight', () => {
   const result = monday(new Date(2026, 11, 14, 17, 45, 12));
@@ -25,4 +25,13 @@ test('date formatters preserve the existing local YYYY-MM-DD and Polish labels',
   assert.equal(iso(date), '2027-01-05');
   assert.equal(shortDate(date), '05.01');
   assert.equal(fullDate(date), '05.01.2027');
+});
+
+test('timestampMillis normalizes numbers, ISO strings and timestamp objects', () => {
+  assert.equal(timestampMillis(123),123);
+  assert.equal(timestampMillis('2026-12-16T10:00:00.000Z'),Date.parse('2026-12-16T10:00:00.000Z'));
+  assert.equal(timestampMillis({toMillis:()=>456}),456);
+  assert.equal(timestampMillis({seconds:7}),7000);
+  assert.equal(timestampMillis(null),0);
+  assert.equal(timestampMillis('invalid'),0);
 });
