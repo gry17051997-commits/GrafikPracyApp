@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import pg from 'pg';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 
 const databaseUrl = process.env.GPS_TEST_DATABASE_URL || process.env.DATABASE_URL;
 
 test('PostgreSQL GPS retry stores one row and returns duplicate on repeated pointId', {skip: !databaseUrl}, async t => {
+  const {default: pg} = await import('pg');
   const pool = new pg.Pool({connectionString: databaseUrl});
   const client = await pool.connect();
   t.after(async () => {
