@@ -1129,7 +1129,7 @@ test('recovery ledger normalization preserves valid entries, filters malformed e
 test('AppRuntime delegates recovery normalization to the pure recovery ledger module', async () => {
   const fs = await import('node:fs/promises');
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
-  assert.match(app, /import \\{normalizeRecoveryBalances, normalizeRecoveryLedger\\} from '\\.\\/recoveryLedger'/);
-  assert.doesNotMatch(app, /const normalizeRecoveryBalances\\s*=/);
-  assert.doesNotMatch(app, /const normalizeRecoveryLedger\\s*=/);
+  assert.match(app, /import \{normalizeRecoveryBalances, normalizeRecoveryLedger\} from '\.\/recoveryLedger'/);
+  assert.doesNotMatch(app, /const normalizeRecoveryBalances\s*=/);
+  assert.doesNotMatch(app, /const normalizeRecoveryLedger\s*=/);
 });
