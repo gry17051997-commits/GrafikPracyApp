@@ -41,7 +41,7 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
 - [ ] [#71 Refaktoryzacja GPS, mapy i historii tras](https://github.com/gry17051997-commits/3gf/issues/71)  
   PR #94 naprawił otwieranie linku do trasy, PR #95 dodał filtry historii. Pozostały refaktor mapy i testy fizycznego urządzenia.
 - [ ] [#72 Kontrakt API 3GF z centralnym backendem](https://github.com/gry17051997-commits/3gf/issues/72)  
-  PR #93 dodał testy kontraktowe; PR #97 dodaje fixture JSON i testy builderów. Pozostaje pełny test integracyjny idempotentnych retry GPS z PostgreSQL.
+  PR #93 dodał testy kontraktowe; PR #97 dodał fixture JSON i testy builderów. Pozostaje pełny test integracyjny idempotentnych retry GPS z PostgreSQL.
 - [x] PR #95: filtry tras po okresie, kierowcy i zmianie. PR Validation, Central API Check, CodeQL, web export, release APK i test upgrade PASS.
 - [x] 3GF PR #96: poprawka workflow-validation i walidacji na push main. PR Validation, APK build/verification, upgrade i CodeQL PASS; scalony.
 - [x] 3GF PR #97: fixture JSON dla GPS API. Testy, Web export, Android APK, APK verification, upgrade in-place i CodeQL PASS; scalony commit `9cdac05248efd9ec305fb6f01e6347e54f50a874`.
