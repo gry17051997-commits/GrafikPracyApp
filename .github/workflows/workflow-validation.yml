@@ -1,6 +1,13 @@
 name: Workflow and Test Validation
 
 on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/**'
+      - 'GrafikPracy_Final/tests/**'
+      - 'GrafikPracy_Final/**/*.test.js'
+      - 'backend/**/*.test.js'
   pull_request:
     branches: ['main']
     paths:
@@ -13,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: grafik-pracy-workflow-validation-${{ github.event.pull_request.number }}
+  group: grafik-pracy-workflow-validation-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
