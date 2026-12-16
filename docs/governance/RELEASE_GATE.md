@@ -15,9 +15,11 @@
 
 ## Stan 2026-12-16
 
-- Main: `0dcce3e4c526caa8cd7feba689ee2812b002b962`.
+- Main: `a2b92c1c7f76188756454c0108988c4312d2b2d4`.
 - Wersja: 1.48 / versionCode 51.
 - PR #135 przeszedł testy aplikacji i API, eksport WWW, build APK i ZIP verification.
-- Full Project Audit, Deploy Web i CodeQL na main są zielone.
+- Po merge PR #139: Full Project Audit, Workflow and Test Validation oraz CodeQL na main są zielone.
 - Nie opublikowano nowego APK, ponieważ nie zwiększono wersji aplikacji.
 - Kolejne wydanie wymaga zwiększenia obu numerów i pełnej weryfikacji aktualizacji in-place.
+
+- PR #141 jest wyłącznie ekstrakcją helpera. Jego APK walidacyjny nie jest wydaniem i nie wolno publikować nowego APK bez wzrostu wersji.

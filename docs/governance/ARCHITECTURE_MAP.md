@@ -55,3 +55,10 @@ Stan zweryfikowany: 2026-12-16.
 - `TripHistoryPanel.js` prezentuje trasy, postoje magazynowe i szczegóły. Obsługuje deep link przez `initialTripId` oraz filtry okresu, kierowcy i zmiany przez `tripHistoryFilters.js`.
 - `backend/tripHistory.js` zwraca `shiftDate`/`shiftNumber` i metadane kierowcy postoju magazynowego, aby filtry historii nie musiały zmieniać algorytmu GPS.
 - `AppRuntime.js` w 3GF nie jest aktywnym entry pointem; nie usuwać go bez przebudowy testów i workflow, które nadal go czytają.
+
+
+## Dalsza ekstrakcja AppRuntime, 16.12.2026
+
+- PR #141 przenosi czysty helper `timestampMillis` do `scheduleDates.js`, bez zmiany formatu danych ani zachowania sortowania raportów.
+- Testy obejmują wartości liczbowe, daty ISO, obiekty Timestamp, sekundy Unix i niepoprawne wartości.
+- PR #141 nie jest jeszcze scalony. Nie traktować nowego helpera jako elementu `main` przed zakończeniem walidacji.
