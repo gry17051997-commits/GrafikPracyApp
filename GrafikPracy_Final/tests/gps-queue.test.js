@@ -37,3 +37,17 @@ test('late queued GPS samples cannot roll the current location backwards',()=>{
   assert.equal(shouldUpdateCurrentGps({observedAt:200},{observedAt:201}),true);
   assert.equal(shouldUpdateCurrentGps(null,{observedAt:1}),true);
 });
+
+test('LocationService persists queued GPS samples before sending and removes them only after acknowledgement',async()=>{
+  const fs=await import('node:fs/promises');
+  const service=await fs.readFile(new URL('../LocationService.js',import.meta.url),'utf8');
+  const enqueue=service.indexOf('await setLocationQueue(queue);');
+  const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken);');
+  const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
+  const acknowledge=service.indexOf('queue=removeGpsQueueItem(queue,item.pointId)');
+  const removePersist=service.indexOf('await setLocationQueue(queue);',acknowledge);
+  assert.ok(enqueue>=0&&flush>enqueue);
+  assert.ok(send>=0&&acknowledge>send&&removePersist>acknowledge);
+  assert.match(service,/LOCATION_QUEUE_KEY='grafik-pracy-location-queue-v1'/);
+  assert.match(service,/gpsQueueLength:queue\.length/);
+});
