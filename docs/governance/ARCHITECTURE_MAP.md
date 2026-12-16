@@ -35,3 +35,22 @@ Stan zweryfikowany: 2026-12-16.
 - Frankfurt jest aktywnym API origin.
 - Dodatkowa usługa Render w Oregonie nie jest traktowana jako produkcyjna, dopóki nie zostanie rozwiązany i zweryfikowany problem DNS bazy.
 - Firebase Hosting i wspólny EAS projectId wymagają odrębnej kontroli. Nie zmieniać identyfikatorów aplikacji Android.
+
+
+## Moduły aplikacji Grafik Pracy
+
+- `AppRuntime.js` nadal jest warstwą kompozycji głównych ekranów, ale czyste helpery zostały wydzielone:
+  - `scheduleDates.js`: poniedziałek tygodnia, dodawanie dni i formatowanie dat.
+  - `scheduleHelpers.js`: pusty tydzień, generator rotacji, kopiowanie zmian, czas zmian i kolory.
+  - `appUpdate.js`: porównywanie wersji aplikacji.
+  - `recoveryLedger.js`: normalizacja danych Recovery Ledger.
+- Moduły są objęte testami uruchamianymi przez standardowe `npm test`.
+- Następne ekstrakcje muszą zachować stan React, synchronizację, klucze AsyncStorage, ręczne zmiany i kontrakty API.
+
+## Aktywny runtime 3GF
+
+- Entry path: `index.js -> App.js -> TelematicsApp.js`.
+- `TelematicsApp.js` odpowiada za sesję, tracking lifecycle i ekran live.
+- `LocationService.js` korzysta z osobnych policy modules: `locationLifecyclePolicy.js`, `locationOptions.js`, `locationQueuePolicy.js`, `locationRecoveryPolicy.js` i `locationGeo.js`.
+- `TripHistoryPanel.js` prezentuje trasy, postoje magazynowe i szczegóły. Obsługuje deep link przez `initialTripId`; PR #95 rozwija filtry okresu, kierowcy i zmiany.
+- `AppRuntime.js` w 3GF nie jest aktywnym entry pointem; nie usuwać go bez przebudowy testów i workflow, które nadal go czytają.
