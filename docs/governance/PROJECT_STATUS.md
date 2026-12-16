@@ -2,8 +2,8 @@
 
 Aktualizacja: 2026-12-16  
 Gałąź produkcyjna Grafik Pracy: `main`  
-Commit GrafikPracyApp: `ecc79b0d3bc208ce46375acede241ced42a2429e`  
-Commit 3GF: `00314dc2c74179a586225fbc029025067f9ac6e5`
+Commit GrafikPracyApp: `c480cdc21e769a8b21a05496fbee7eb1b0abe340`  
+Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
 
 ## Grafik Pracy
 
@@ -33,7 +33,9 @@ Commit 3GF: `00314dc2c74179a586225fbc029025067f9ac6e5`
 - PR #94: obsługa `initialTripId` i otwierania udostępnionego linku do konkretnej trasy; scalony po PR Validation, APK build/upgrade i CodeQL.
 - Release **v1.4.11** został opublikowany automatycznie przez Build Android APK run #295 po sprawdzeniu wzrostu versionName/versionCode, testach regresyjnych, weryfikacji APK i podpisu oraz instalacji poprzedniego wydania i aktualizacji do bieżącej wersji na emulatorze Android.
 - Po merge PR #94 workflow Deploy Web zbudował i zweryfikował web bundle oraz przesłał artefakt CI. **Firebase deploy został pominięty** z powodu braku potwierdzonych odrębnych site ID i zgody wdrożeniowej. Nie było publikacji WWW.
-- PR #95: filtry historii tras po okresie, kierowcy i zmianie. Testy aplikacji, backendu, Central API Check i CodeQL są zielone; release APK build i weryfikacja upgrade pozostają w toku.
+- PR #95: filtry historii tras po okresie, kierowcy i zmianie. Scalony po testach aplikacji, backendu, Central API Check, CodeQL, eksporcie WWW, APK build, weryfikacji APK i upgrade in-place.
+- Po merge PR #95: Central API Check i CodeQL PASS; Deploy Web zakończył eksport WWW i kontrolę bundle, Firebase deploy został pominięty przez bramkę site ID/approval. Nie było publikacji WWW.
+- PR #96: naprawa workflow-validation YAML i uruchamianie walidacji na push main. PR Validation i CodeQL w toku; dedykowany Workflow and Test Validation PASS.
 - Issue #75 (bezpieczne wylogowanie przy błędzie zatrzymania GPS) zamknięte jako wykonane.
 - Issue #71 i #72 pozostają otwarte. Wymagają dalszych testów fizycznego urządzenia oraz pełnych fixture/integration tests kontraktu API.
 
@@ -44,7 +46,7 @@ Commit 3GF: `00314dc2c74179a586225fbc029025067f9ac6e5`
 - Fizyczne testy 3GF: praca GPS w tle, restart telefonu, przełączanie aplikacji, synchronizacja z central API.
 - Issue #72 wymaga jeszcze testów opartych na fixture JSON i pełnych testów integracyjnych ponowień GPS.
 - `AppRuntime.js` pozostaje duży. Dalsza refaktoryzacja etapowa, bez zmiany zachowania.
-- Pomocniczy check `.github/workflows/workflow-validation.yml` zwrócił failure bez utworzonych jobs na push. Główne PR Validation, Full Project Audit i CodeQL są zielone; przyczynę pomocniczego checka należy zbadać oddzielnie.
+- Pomocniczy check `.github/workflows/workflow-validation.yml` miał niepoprawny zapis YAML w poleceniu Ruby `run`. PR #96 i #139 zmieniają polecenie na block scalar oraz dodają push trigger. Dedykowane Workflow and Test Validation przechodzi; pełne PR Validation pozostaje w toku.
 
 ## Źródła prawdy
 
