@@ -35,7 +35,7 @@ import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
-import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from './scheduleDates';
+import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM} from './reportHelpers';
@@ -612,12 +612,7 @@ export default function App() {
     return unsub;
   },[cloudUser,cloudRole]);
 
-  const weekDateKey = (weekKey, dayOffset) => {
-    const match = String(weekKey).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!match) throw new Error('Invalid week key: ' + weekKey);
-    const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + dayOffset));
-    return d.getUTCFullYear() + '-' + String(d.getUTCMonth()+1).padStart(2,'0') + '-' + String(d.getUTCDate()).padStart(2,'0');
-  };
+
 
   const shiftMapToWeek = (shiftMap, fallbackWeek, weekKey) => {
     const base = cloneWeek(fallbackWeek || []);
