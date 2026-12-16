@@ -31,6 +31,7 @@ import {WAREHOUSE_MAP_LINKS} from './warehouseLocations';
 import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLocationTracking, stopVehicleLocationTracking, ensureVehicleLocationTracking, normalizeVehicleId, getLocationDeviceToken, setLocationDeviceToken, getLocationDiagnostics, LOCATION_CONFIG_KEY} from './LocationService';
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
+import {posthog} from './posthog';
 import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
@@ -228,6 +229,8 @@ export default function App() {
   const [weeklySummaryTimeDraft,setWeeklySummaryTimeDraft] = useState('20:00');
   const weeklySummaryAutoShareStartedRef = useRef(false);
   const exportRef = useRef(null);
+  const posthogIdentifiedRef = useRef(false);
+  const posthogPendingAuthEventRef = useRef(null);
   const scheduleGraphicRef = useRef(null);
   const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
@@ -1091,11 +1094,13 @@ export default function App() {
       if (locationTracking) {
         await stopVehicleLocationTracking();
         setLocationTracking(false);
+        posthog?.capture('vehicle_tracking_toggled',{enabled:false});
         Alert.alert('Lokalizacja','Nadajnik GPS został wyłączony.');
       } else {
         const result = await startVehicleLocationTracking({vehicleId:vehicleRegistration,registration:vehicleRegistration});
         if (result.ok) {
           setLocationTracking(true);
+          posthog?.capture('vehicle_tracking_toggled',{enabled:true});
           Alert.alert('Lokalizacja aktywna','Służbowy telefon będzie wysyłał pozycję w tle.');
         } else if (result.reason === 'background-permission') {
           Alert.alert('Lokalizacja','Android nie przyznał dostępu do lokalizacji w tle. Włącz „Zawsze zezwalaj” w ustawieniach aplikacji.');
@@ -1539,6 +1544,7 @@ export default function App() {
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'1');
       setRememberLogin(true);
       const user=await apiLogin(authEmail.trim(),authPassword);
+      posthogPendingAuthEventRef.current='user_signed_in';
       setCloudUser(user);
       setCloudRole(user?.role==='admin'?'admin':user?.role==='locator'?'locator':'employee');
       setGuestMode(false);
@@ -1557,6 +1563,7 @@ export default function App() {
       if(authPassword.length<6){setCloudError('Hasło musi mieć co najmniej 6 znaków.');return;}
       const data=await api('/auth/register',{method:'POST',body:{email,password:authPassword,displayName:email.split('@')[0]}});
       await AsyncStorage.setItem('grafik-pracy-api-token-v1',data.token);
+      posthogPendingAuthEventRef.current='user_signed_up';
       setCloudUser(data.user);
       setCloudRole(data.user?.role==='admin'?'admin':data.user?.role==='locator'?'locator':'employee');
       setGuestMode(false);
@@ -1567,12 +1574,36 @@ export default function App() {
     }finally{setAuthBusy(false);}
   };
 
+  // Identify once per signed-in user (login, registration or restored session) and reset on logout.
+  useEffect(() => {
+    const uid = cloudUser?.uid;
+    if (uid) {
+      posthog?.identify(String(uid), {email: cloudUser?.email || undefined, role: cloudUser?.role || undefined});
+      posthogIdentifiedRef.current = true;
+      // Sign-in/sign-up events fire here so they are attributed to the freshly identified user.
+      if (posthogPendingAuthEventRef.current) {
+        posthog?.capture(posthogPendingAuthEventRef.current, {role: cloudUser?.role || undefined});
+        posthog?.logger.info('cloud auth completed', {event: posthogPendingAuthEventRef.current, role: cloudUser?.role || undefined});
+        posthogPendingAuthEventRef.current = null;
+      }
+    } else if (posthogIdentifiedRef.current) {
+      posthog?.reset();
+      posthogIdentifiedRef.current = false;
+    }
+  },[cloudUser?.uid]);
+
+  // Manual screen tracking: the app has no router, so report each tab change.
+  useEffect(() => {
+    if (ready) posthog?.screen(String(tab));
+  },[ready,tab]);
+
   const cloudLogout = async () => {
     try{
       await stopVehicleLocationTracking();
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
       setRememberLogin(false);
       await apiLogout();
+      posthog?.capture('user_signed_out');
       setCloudUser(null);
       setCloudRole('employee');
       setCloudReady(true);
@@ -2027,6 +2058,7 @@ export default function App() {
       setRecoveryBalances(prev => ({...prev,[recoveryPerson]:(Number(prev[recoveryPerson])||0)+1}));
       appendRecoveryLedger(recoveryPerson,1,'off-recover',{dayIndex,shiftIndex});
     }
+    posthog?.capture('day_off_saved',{off_mode:offMode,has_replacement:!!offReplacement});
     if(offReplacement){
       Alert.alert('Zastępstwo zapisane', `${PEOPLE[offReplacement].name} zastępuje na tej zmianie.`);
     }
@@ -2073,9 +2105,10 @@ export default function App() {
     try {
       if(CENTRAL_API_ENABLED && db) await addDoc(collection(db,'proposals'),proposal);
       else setProposals(p=>[{id:`${Date.now()}`,...proposal},...p]);
+      posthog?.capture('swap_proposal_submitted',{week_key:wkKey,from_day:swapModal.dayIndex,to_day:swapTargetDay,is_admin:cloudRole==='admin'});
       setSwapModal(null); setSwapTarget('');
       Alert.alert('Wysłano','Propozycja zamiany czeka na zatwierdzenie administratora.');
-    } catch(e){ setCloudError('Nie udało się wysłać propozycji. Kod: ' + (e?.code || 'unknown')); }
+    } catch(e){ posthog?.logger.error('swap proposal submit failed', {code: e?.code || 'unknown'}); setCloudError('Nie udało się wysłać propozycji. Kod: ' + (e?.code || 'unknown')); }
   };
 
   const approveProposal = async proposal => {
@@ -2122,6 +2155,7 @@ export default function App() {
           cloudDirtyRef.current=Object.values(localDirtyShiftKeysRef.current).some(keys=>keys.length>0)||Object.keys(localDirtyWeekConfigRef.current).length>0;
         }
         setProposals(p=>p.map(item=>item.id===proposal.id?{...item,status:'approved'}:item));
+        posthog?.capture('swap_proposal_approved',{week_key:proposalWeekKey});
       } else {
         const source=weeks[proposalWeekKey];
         if(!source) throw new Error('schedule-missing');
@@ -2134,6 +2168,7 @@ export default function App() {
         const xp=x.person; x.person=y.person; y.person=xp; x.manual=true; y.manual=true;
         setWeeks(prev=>({...prev,[proposalWeekKey]:next}));
         setProposals(p=>p.map(item=>item.id===proposal.id?{...item,status:'approved'}:item));
+        posthog?.capture('swap_proposal_approved',{week_key:proposalWeekKey});
       }
     } catch(e){setCloudError('Nie udało się zatwierdzić zamiany. Kod: ' + (e?.code || 'unknown'));}
   };
@@ -2147,6 +2182,7 @@ export default function App() {
       } else {
         setProposals(p=>p.map(x=>x.id===id && x.status==='pending'?{...x,status:'rejected'}:x));
       }
+      posthog?.capture('swap_proposal_rejected');
     } catch(e){setCloudError('Nie udało się odrzucić propozycji. Kod: ' + (e?.code || e?.message || 'unknown'));}
   };
 
@@ -2431,7 +2467,9 @@ export default function App() {
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.jpg`;
       if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName);
       else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
-    } catch(e) { console.log(e); Alert.alert('Błąd','Nie udało się przygotować grafiku JPG.'); }
+      posthog?.capture('schedule_exported',{format:'jpg',destination:saveToDevice?'device':'share',scope:sharePerson==='all'?'all':'single_person'});
+      posthog?.logger.info('schedule export completed', {format:'jpg',destination:saveToDevice?'device':'share'});
+    } catch(e) { console.log(e); posthog?.logger.error('schedule export failed', {format:'jpg'}); Alert.alert('Błąd','Nie udało się przygotować grafiku JPG.'); }
   };
 
   const escapeHtml = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');
@@ -2466,7 +2504,9 @@ export default function App() {
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.pdf`;
       if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName);
       else await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
-    } catch(e){console.log(e);Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
+      posthog?.capture('schedule_exported',{format:'pdf',destination:saveToDevice?'device':'share',layout:shareFormat,scope:sharePerson==='all'?'all':'single_person'});
+      posthog?.logger.info('schedule export completed', {format:'pdf',destination:saveToDevice?'device':'share'});
+    } catch(e){console.log(e);posthog?.logger.error('schedule export failed', {format:'pdf'});Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
   };
 
   const listExport = (forExport=false, personFilter='all') => {

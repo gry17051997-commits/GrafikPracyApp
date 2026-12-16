@@ -4,6 +4,8 @@ import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import AppRuntime from './AppRuntime';
 import PublicScheduleView from './PublicScheduleView';
+import {PostHogProvider} from 'posthog-react-native';
+import {posthog} from './posthog';
 
 const DIAG_KEY = 'grafik-pracy-last-crash-v1';
 
@@ -37,6 +39,8 @@ class CrashBoundary extends React.Component {
   }
 
   componentDidCatch(error, info) {
+    // Render errors are swallowed by this boundary, so they never reach the global handler.
+    try { posthog?.captureException(error, {componentStack: String(info?.componentStack || '')}); } catch {}
     const diagnostic = formatError(error, info);
     this.setState({error: diagnostic});
     AsyncStorage.setItem(DIAG_KEY, diagnostic).catch(() => {});
@@ -81,10 +85,14 @@ class CrashBoundary extends React.Component {
   }
 }
 
+function WithPostHog({children}) {
+  return posthog ? <PostHogProvider client={posthog}>{children}</PostHogProvider> : children;
+}
+
 export default function App() {
   const publicPerson = Platform.OS === 'web' && typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('pracownik')
     : null;
-  if (['P','M','L'].includes(publicPerson)) return <PublicScheduleView personKey={publicPerson}/>;
-  return <CrashBoundary><AppRuntime /></CrashBoundary>;
+  if (['P','M','L'].includes(publicPerson)) return <WithPostHog><PublicScheduleView personKey={publicPerson}/></WithPostHog>;
+  return <WithPostHog><CrashBoundary><AppRuntime /></CrashBoundary></WithPostHog>;
 }

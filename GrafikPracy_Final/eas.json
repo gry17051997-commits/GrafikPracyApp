@@ -1,17 +1,29 @@
 {
   "build": {
     "preview": {
+      "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_tZYYKL5cjGjfsuNDReSUUzQgEm4rciTZJDKHsmBB6ZcJ",
+        "POSTHOG_HOST": "https://eu.i.posthog.com"
+      },
       "distribution": "internal",
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_tZYYKL5cjGjfsuNDReSUUzQgEm4rciTZJDKHsmBB6ZcJ",
+        "POSTHOG_HOST": "https://eu.i.posthog.com"
+      },
       "android": {
         "buildType": "app-bundle"
       }
     },
     "production-apk": {
+      "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_tZYYKL5cjGjfsuNDReSUUzQgEm4rciTZJDKHsmBB6ZcJ",
+        "POSTHOG_HOST": "https://eu.i.posthog.com"
+      },
       "distribution": "internal",
       "android": {
         "buildType": "apk"

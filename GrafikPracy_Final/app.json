@@ -35,6 +35,7 @@
     "owner": "kafel17",
     "plugins": [
       "expo-notifications",
+      "expo-localization",
       [
         "expo-location",
         {
