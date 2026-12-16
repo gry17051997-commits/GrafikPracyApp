@@ -35,7 +35,7 @@ import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
-import {monday, addDays, iso, shortDate, fullDate} from './scheduleDates';
+import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 
@@ -597,14 +597,6 @@ export default function App() {
     AsyncStorage.setItem(REPORT_HISTORY_KEY,JSON.stringify(reportHistory.slice(0,100))).catch(()=>{});
   },[ready,reportHistory]);
 
-  const timestampMillis = value => {
-    if (!value) return 0;
-    if (typeof value === 'number') return value;
-    if (typeof value === 'string') return Date.parse(value) || 0;
-    if (typeof value?.toMillis === 'function') return value.toMillis();
-    if (Number.isFinite(Number(value?.seconds))) return Number(value.seconds) * 1000;
-    return 0;
-  };
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
