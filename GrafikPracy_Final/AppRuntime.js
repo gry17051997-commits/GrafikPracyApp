@@ -38,6 +38,7 @@ import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedg
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
+import {compactWarehouse,parseReportDurationMinutes,formatReportDuration} from './reportHelpers';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -1045,25 +1046,6 @@ export default function App() {
   const parseHM = value => {
     const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
     return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
-  };
-
-  const compactWarehouse = value => String(value || '').replace(/\s+/g,'').toUpperCase();
-
-  const parseReportDurationMinutes = value => {
-    const text = String(value || '').toLowerCase().replace(',', '.');
-    const hm = text.match(/(\d+(?:\.\d+)?)\s*h(?:\s*(\d+)\s*min)?/);
-    if (hm) return Math.round(Number(hm[1]) * 60 + Number(hm[2] || 0));
-    const mm = text.match(/(\d+)\s*min/);
-    return mm ? Number(mm[1]) : 0;
-  };
-
-  const formatReportDuration = minutes => {
-    const m = Math.max(0, Math.round(Number(minutes) || 0));
-    const h = Math.floor(m / 60);
-    const min = m % 60;
-    if (h && min) return h + ' h ' + min + ' min';
-    if (h) return h + ' h';
-    return min + ' min';
   };
 
   const getLastReportForStatus = status => {
