@@ -35,6 +35,9 @@ import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
+import {monday, addDays, iso, shortDate, fullDate} from './scheduleDates';
+import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
+import {isNewerAppVersion} from './appUpdate';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -78,72 +81,9 @@ const DEFAULT_TIMES = {
   12: {s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
 };
 
-const monday = d => {
-  const x = new Date(d);
-  const n = x.getDay();
-  x.setDate(x.getDate() + (n === 0 ? -6 : 1 - n));
-  x.setHours(0,0,0,0);
-  return x;
-};
-const addDays = (d,n) => {
-  const x = new Date(d);
-  x.setDate(x.getDate()+n);
-  return x;
-};
-const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const shortDate = d => `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}`;
-const fullDate = d => `${shortDate(d)}.${d.getFullYear()}`;
-
-function emptyWeek(warehouse='PNT B') {
-  return DAYS.map((_,i) => ({
-    dayIndex:i,
-    warehouse,
-    shifts:[
-      {id:`${i}-1`,shift:1,person:null,warehouse,locked:false,manual:false},
-      {id:`${i}-2`,shift:2,person:null,warehouse,locked:false,manual:false}
-    ]
-  }));
-}
-
-function generateWeek(rotation='P', warehouse='PNT B') {
-  const first = rotation === 'P' ? 'P' : 'M';
-  const second = first === 'P' ? 'M' : 'P';
-  const w = emptyWeek(warehouse);
-
-  const pairs = [
-    [0, first, second],
-    [1, second, first],
-    [2, first, second],
-    [3, second, first],
-    [4, first, second],
-    [5, second, first]
-  ];
-
-  pairs.forEach(([day,a,b]) => {
-    w[day].shifts[0].person = a;
-    w[day].shifts[1].person = b;
-  });
-
-  return w;
-}
-
-
 const APP_VERSION = appConfig.expo.version;
 const APP_UPDATE_CHECK_KEY = 'grafik-pracy-app-update-check-v2';
 const APP_UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
-
-function isNewerAppVersion(remote, current) {
-  const parse = value => String(value || '').replace(/^v/i, '').split('.').map(part => Number.parseInt(part, 10) || 0);
-  const a = parse(remote);
-  const b = parse(current);
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const av = a[i] || 0;
-    const bv = b[i] || 0;
-    if (av > bv) return true;
-    if (av < bv) return false;
-  }
-  return false;
-}
 
 function AppUpdateBanner({update, onDismiss}) {
   if (!update) return null;
@@ -165,31 +105,6 @@ function AppUpdateBanner({update, onDismiss}) {
       </View>
     </View>
   );
-}
-
-function cloneWeek(w) {
-  return (w || []).map(d => ({
-    ...d,
-    shifts:(d.shifts || []).map(s => ({...s}))
-  }));
-}
-
-function shiftTime(times, slot, shift=null) {
-  const start = shift?.startTime || (slot === 1 ? times.s1 : times.s2);
-  const end = shift?.endTime || (slot === 1 ? times.e1 : times.e2);
-  return `${start}–${end}`;
-}
-
-function hexToRgb(hex) {
-  const h = hex.replace('#','');
-  const n = parseInt(h,16);
-  return {r:(n>>16)&255,g:(n>>8)&255,b:n&255};
-}
-
-function contrastText(hex) {
-  const {r,g,b} = hexToRgb(hex);
-  const lum = (0.299*r + 0.587*g + 0.114*b) / 255;
-  return lum > 0.62 ? '#11151c' : '#ffffff';
 }
 
 export default function App() {
