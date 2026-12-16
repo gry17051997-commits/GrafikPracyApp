@@ -44,7 +44,7 @@ test('GPS trip detail query has a bounded time window and point count', async ()
   const start=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
   const end=server.indexOf("app.get('/api/gps/:vehicleId/history'",start);
   const route=server.slice(start,end);
-  assert.match(route,/tripId\.match\(\/\^trip-\(\\d\+\)\$\//);
+  assert.ok(route.includes('tripId.match(/^trip-(\\\\d+)$/)'));
   assert.ok(route.includes("INTERVAL '18 hours'"));
   assert.ok(route.includes('LIMIT 40000'));
   assert.ok(!route.includes('LIMIT 300000'));
