@@ -15,18 +15,23 @@
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~54.0.0",
+    "expo-application": "~7.0.8",
+    "expo-clipboard": "~8.0.8",
+    "expo-device": "~8.0.10",
+    "expo-file-system": "~19.0.24",
+    "expo-localization": "~17.0.9",
+    "expo-location": "~19.0.8",
+    "expo-notifications": "~0.32.17",
     "expo-print": "~15.0.8",
     "expo-sharing": "~14.0.8",
+    "expo-task-manager": "~14.0.9",
+    "posthog-react-native": "^5.4.1",
     "react": "19.1.0",
     "react-dom": "^19.1.0",
     "react-native": "0.81.5",
+    "react-native-svg": "15.12.1",
     "react-native-view-shot": "4.0.3",
-    "expo-notifications": "~0.32.17",
-    "expo-clipboard": "~8.0.8",
     "react-native-web": "^0.21.0",
-    "expo-location": "~19.0.8",
-    "expo-task-manager": "~14.0.9",
-    "react-native-webview": "~13.15.0",
-    "expo-file-system": "~19.0.24"
+    "react-native-webview": "~13.15.0"
   }
 }
