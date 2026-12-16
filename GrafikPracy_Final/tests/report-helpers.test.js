@@ -23,3 +23,13 @@ test('formatReportDuration keeps Polish report duration formatting',()=>{
   assert.equal(formatReportDuration(-5),'0 min');
   assert.equal(formatReportDuration('invalid'),'0 min');
 });
+
+test('parseHM converts valid 24-hour clock values and rejects malformed input',()=>{
+  assert.equal(parseHM('00:00'),0);
+  assert.equal(parseHM('9:05'),545);
+  assert.equal(parseHM('23:59'),1439);
+  assert.equal(parseHM('24:00'),1440);
+  assert.equal(parseHM('9:5'),0);
+  assert.equal(parseHM('abc'),0);
+  assert.equal(parseHM(null),0);
+});
