@@ -71,11 +71,11 @@ async function updateLocalCurrentLocation(payload,result,cfg){
   let previous=null;
   try{const raw=await AsyncStorage.getItem(LOCATION_CURRENT_KEY);previous=raw?JSON.parse(raw):null;}catch{}
   if(!shouldUpdateCurrentGps(previous,payload))return;
-  const observedAt=Number(payload.observedAt)||Date.now();
-  const local={...payload,vehicleId:assignedVehicleId,registration:result.registration||cfg.registration||'',receivedAt:Date.now()};
+  const now=Date.now();
+  const local={...payload,vehicleId:assignedVehicleId,registration:result.registration||cfg.registration||'',receivedAt:now};
   const moved=previous?distanceMeters(previous,payload):Infinity;
   const historyAt=Number(previous?.historyAt||0);
-  local.historyAt=!previous||moved>=80||observedAt-historyAt>=120000?observedAt:historyAt;
+  local.historyAt=!previous||moved>=80||now-historyAt>=120000?now:historyAt;
   await AsyncStorage.setItem(LOCATION_CURRENT_KEY,JSON.stringify(local));
   await AsyncStorage.setItem(LOCATION_CONFIG_KEY,JSON.stringify({...cfg,enabled:true,vehicleId:assignedVehicleId,registration:local.registration}));
 }
