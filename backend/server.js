@@ -228,21 +228,36 @@ app.get('/api/users',auth,admin,async(_req,res)=>{
   const r=await q('SELECT * FROM users ORDER BY lower(display_name),lower(email)');
   res.json({users:r.rows.map(publicUser)});
 });
-app.post('/api/users',auth,admin,async(req,res)=>{
-  const b=req.body||{};
-  const email=String(b.email||'').trim().toLowerCase();
-  const password=String(b.password||'');
-  const displayName=String(b.displayName||'').trim();
-  const personKey=String(b.personKey||'');
-  const role=String(b.role||'employee');
-  if(!canCreateUserWithRole(role))return res.status(400).json({error:'ADMIN_ROLE_RESERVED'});
-  if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey))return res.status(400).json({error:'INVALID_USER'});
+async function createManagedUser({body,adminId}){
+  const client=await pool.connect();
   try{
-    const exists=await q('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
-    if(exists.rows[0])return res.status(409).json({error:'USER_ALREADY_EXISTS'});
-    const r=await q('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
-    res.status(201).json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const b=body||{};
+    const email=String(b.email||'').trim().toLowerCase();
+    const password=String(b.password||'');
+    const displayName=String(b.displayName||'').trim();
+    const personKey=String(b.personKey||'');
+    const role=String(b.role||'employee');
+    if(!canCreateUserWithRole(role)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
+    if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey)){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
+    const exists=await client.query('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
+    if(exists.rows[0]){await client.query('ROLLBACK');return {status:409,error:'USER_ALREADY_EXISTS'};}
+    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
+    await client.query('COMMIT');
+    return {user:publicUser(user.rows[0])};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
+    throw error;
+  }finally{client.release();}
+}
+app.post('/api/users',auth,admin,async(req,res)=>{
+  try{
+    const result=await createManagedUser({body:req.body,adminId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.status(201).json({user:result.user});
+  }catch(error){console.error('User creation failed',error);res.status(500).json({error:'USER_CREATION_FAILED'});}
 });
 async function updateUserWithAdminGuard({uid,body,actorId}){
   const client=await pool.connect();
