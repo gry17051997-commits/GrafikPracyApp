@@ -11,7 +11,8 @@ export function normalizeGpsPayload(body={},now=Date.now()) {
   }
   const observedRaw=body.observedAt;
   const hasObservedValue=observedRaw!==null&&observedRaw!==undefined&&String(observedRaw).trim()!=='';
-  const observedValue=hasObservedValue?Number(observedRaw):now;
+  const numericObserved=hasObservedValue?Number(observedRaw):now;
+  const observedValue=Number.isFinite(numericObserved)?numericObserved:Date.parse(String(observedRaw));
   if(!Number.isFinite(observedValue))return {ok:false,error:'INVALID_OBSERVED_AT'};
   const observed=new Date(observedValue);
   if(!Number.isFinite(observed.getTime()))return {ok:false,error:'INVALID_OBSERVED_AT'};
