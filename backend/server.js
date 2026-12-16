@@ -353,8 +353,15 @@ app.patch('/api/vehicles/:id',auth,admin,async(req,res)=>{
   res.json({vehicle:r.rows[0]});
 });
 app.delete('/api/vehicles/:id',auth,admin,async(req,res)=>{
-  await q('DELETE FROM vehicles WHERE id=$1',[req.params.id]);
-  res.json({ok:true});
+  try{
+    const r=await q('DELETE FROM vehicles WHERE id=$1 RETURNING id',[req.params.id]);
+    if(!r.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+    res.json({ok:true});
+  }catch(error){
+    if(error?.code==='23503')return res.status(409).json({error:'VEHICLE_IN_USE'});
+    console.error('Vehicle deletion failed',error);
+    res.status(500).json({error:'VEHICLE_DELETE_FAILED'});
+  }
 });
 
 app.get('/api/phones',auth,admin,async(_req,res)=>{
