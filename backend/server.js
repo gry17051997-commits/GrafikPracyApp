@@ -244,45 +244,75 @@ app.post('/api/users',auth,admin,async(req,res)=>{
     res.status(201).json({user:publicUser(r.rows[0])});
   }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
 });
-app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
-  const uid=req.params.uid,b=req.body||{};
-  const current=await q('SELECT * FROM users WHERE id=$1',[uid]);
-  if(!current.rows[0])return res.status(404).json({error:'USER_NOT_FOUND'});
-  const u=current.rows[0];
-  const nextRole=b.role!==undefined?String(b.role):u.role;
-  const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
-  const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
-  const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
-  if(uid===req.user.id&&nextRole!=='admin')return res.status(400).json({error:'CANNOT_DEMOTE_SELF'});
-  if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100)return res.status(400).json({error:'INVALID_USER'});
-  if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson))return res.status(400).json({error:'EMPLOYEE_PERSON_REQUIRED'});
-  if(nextRole!=='employee'&&nextPerson!=='')return res.status(400).json({error:'PERSON_NOT_ALLOWED'});
-  if(!canChangeUserRole(u.role,nextRole))return res.status(400).json({error:'ADMIN_ROLE_RESERVED'});
-  const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
-  if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
-    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
-    if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'LAST_ADMIN_REQUIRED'});
-  }
-  if(u.role==='admin'&&u.disabled&&nextRole==='admin'&&!nextDisabled){
-    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
-    if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'ADMIN_ALREADY_EXISTS'});
-  }
+async function updateUserWithAdminGuard({uid,body,actorId}){
+  const client=await pool.connect();
   try{
-    const r=await q('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
-    res.json({user:publicUser(r.rows[0])});
-  }catch(e){res.status(409).json({error:'USER_ALREADY_EXISTS'});}
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const current=await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[uid]);
+    if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
+    const u=current.rows[0],b=body||{};
+    const nextRole=b.role!==undefined?String(b.role):u.role;
+    const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
+    const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
+    const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
+    if(uid===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
+    if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
+    if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
+    if(nextRole!=='employee'&&nextPerson!==''){await client.query('ROLLBACK');return {status:400,error:'PERSON_NOT_ALLOWED'};}
+    if(!canChangeUserRole(u.role,nextRole)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
+    const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
+    if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
+    }
+    if(u.role==='admin'&&u.disabled&&nextRole==='admin'&&!nextDisabled){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'ADMIN_ALREADY_EXISTS'};}
+    }
+    const updated=await client.query('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
+    await client.query('COMMIT');
+    return {user:publicUser(updated.rows[0])};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
+    throw error;
+  }finally{client.release();}
+}
+async function disableUserWithAdminGuard({uid,actorId}){
+  if(uid===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    const current=await client.query('SELECT role,disabled FROM users WHERE id=$1 FOR UPDATE',[uid]);
+    if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
+    const target=current.rows[0];
+    if(target.role==='admin'&&!target.disabled){
+      const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
+      if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
+    }
+    await client.query('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[uid]);
+    await client.query('COMMIT');
+    return {ok:true};
+  }catch(error){
+    try{await client.query('ROLLBACK');}catch{}
+    throw error;
+  }finally{client.release();}
+}
+app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
+  try{
+    const result=await updateUserWithAdminGuard({uid:req.params.uid,body:req.body,actorId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.json({user:result.user});
+  }catch(error){console.error('User update failed',error);res.status(500).json({error:'USER_UPDATE_FAILED'});}
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
-  if(req.params.uid===req.user.id)return res.status(400).json({error:'CANNOT_DELETE_SELF'});
-  const current=await q('SELECT role,disabled FROM users WHERE id=$1',[req.params.uid]);
-  if(!current.rows[0])return res.status(404).json({error:'USER_NOT_FOUND'});
-  const target=current.rows[0];
-  if(target.role==='admin'&&!target.disabled){
-    const count=await q("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
-    if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n}))return res.status(409).json({error:'LAST_ADMIN_REQUIRED'});
-  }
-  await q('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[req.params.uid]);
-  res.json({ok:true});
+  try{
+    const result=await disableUserWithAdminGuard({uid:req.params.uid,actorId:req.user.id});
+    if(result.error)return res.status(result.status).json({error:result.error});
+    res.json({ok:true});
+  }catch(error){console.error('User disable failed',error);res.status(500).json({error:'USER_DISABLE_FAILED'});}
 });
 
 app.get('/api/vehicles',auth,async(_req,res)=>{
