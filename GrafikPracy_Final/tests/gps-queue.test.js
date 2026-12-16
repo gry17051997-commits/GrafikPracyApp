@@ -9,6 +9,8 @@ test('GPS queue payload has a stable retry identifier and normalized coordinates
   assert.equal(payload.observedAt,1765880000000);
   assert.match(payload.pointId,/^[A-Za-z0-9._:-]+$/);
   assert.ok(payload.pointId.length<=128);
+  const persisted=JSON.parse(JSON.stringify(payload));
+  assert.equal(persisted.pointId,payload.pointId);
 });
 
 test('GPS queue rejects missing or invalid coordinates',()=>{
