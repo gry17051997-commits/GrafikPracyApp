@@ -35,10 +35,11 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
 ## Otwarte priorytety 3GF
 
 - [ ] [#71 Refaktoryzacja GPS, mapy i historii tras](https://github.com/gry17051997-commits/3gf/issues/71)  
-  PR #94 naprawił otwieranie linku do trasy. PR #95 dodaje filtry historii; pełne CI i test fizycznego urządzenia pozostają do zakończenia.
+  PR #94 naprawił otwieranie linku do trasy, PR #95 dodał filtry historii. Pozostały refaktor mapy i testy fizycznego urządzenia.
 - [ ] [#72 Kontrakt API 3GF z centralnym backendem](https://github.com/gry17051997-commits/3gf/issues/72)  
   PR #93 dodał testy kontraktowe. Pozostały fixture JSON i pełne testy integracyjne idempotentnych retry GPS.
-- [ ] PR #95: filtry tras po okresie, kierowcy i zmianie. CI aplikacji, Central API Check i CodeQL PASS; Android release APK i test upgrade w toku.
+- [x] PR #95: filtry tras po okresie, kierowcy i zmianie. PR Validation, Central API Check, CodeQL, web export, release APK i test upgrade PASS.
+- [ ] PR #96: poprawka workflow-validation w 3GF; dedykowany Workflow and Test Validation PASS, pełne PR Validation i APK build w toku.
 
 ## Zasady
 
