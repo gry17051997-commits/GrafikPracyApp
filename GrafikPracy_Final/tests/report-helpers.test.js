@@ -33,3 +33,17 @@ test('parseHM converts valid 24-hour clock values and rejects malformed input',(
   assert.equal(parseHM('abc'),0);
   assert.equal(parseHM(null),0);
 });
+
+test('getLastReportForStatus filters by person and selects the newest matching report', () => {
+  const history = [
+    {id:'old',status:'W drodze',person:'P',createdAt:'2026-12-15T08:00:00.000Z'},
+    {id:'other',status:'W drodze',person:'M',createdAt:'2026-12-16T10:00:00.000Z'},
+    {id:'shared',status:'W drodze',createdAt:'2026-12-16T09:00:00.000Z'},
+    {id:'new',status:'W drodze',person:'P',createdAt:'2026-12-16T11:00:00.000Z'},
+    {id:'wrong-status',status:'Załadunek',person:'P',createdAt:'2026-12-16T12:00:00.000Z'}
+  ];
+  assert.equal(getLastReportForStatus(history,'W drodze','P')?.id,'new');
+  assert.equal(getLastReportForStatus(history,'W drodze','M')?.id,'other');
+  assert.equal(getLastReportForStatus(history,'Nieznany','P'),null);
+  assert.equal(getLastReportForStatus(null,'W drodze','P'),null);
+});
