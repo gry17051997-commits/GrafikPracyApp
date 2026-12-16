@@ -536,6 +536,7 @@ test('schedule list view and text sharing are wired into the weekly schedule', (
 test('each schedule shift supports independent warehouse and time overrides persisted in the cloud slot map', () => {
   const app = fs.readFileSync(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   const helpers = fs.readFileSync(new URL('../scheduleHelpers.js', import.meta.url), 'utf8');
+  assert.ok(app.includes("import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';"));
   assert.ok(helpers.includes("export function shiftTime(times,slot,shift=null)"));
   assert.ok(helpers.includes("shift?.startTime"));
   assert.ok(helpers.includes("shift?.endTime"));
