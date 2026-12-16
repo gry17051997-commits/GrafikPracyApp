@@ -9,8 +9,11 @@ export function normalizeGpsPayload(body={},now=Date.now()) {
   if(latitude===null||longitude===null||latitude < -90||latitude > 90||longitude < -180||longitude > 180) {
     return {ok:false,error:'INVALID_COORDINATES'};
   }
-  const observedValue=numberOrNull(body.observedAt);
-  const observed=new Date(observedValue===null?now:observedValue);
+  const observedRaw=body.observedAt;
+  const hasObservedValue=observedRaw!==null&&observedRaw!==undefined&&String(observedRaw).trim()!=='';
+  const observedValue=hasObservedValue?Number(observedRaw):now;
+  if(!Number.isFinite(observedValue))return {ok:false,error:'INVALID_OBSERVED_AT'};
+  const observed=new Date(observedValue);
   if(!Number.isFinite(observed.getTime()))return {ok:false,error:'INVALID_OBSERVED_AT'};
   const rawPointId=String(body.pointId??'').trim();
   if(rawPointId.length>128||(rawPointId&&!/^[A-Za-z0-9._:-]+$/.test(rawPointId))) {
