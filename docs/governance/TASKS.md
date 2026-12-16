@@ -2,6 +2,10 @@
 
 Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do historycznych gałęzi.
 
+- [x] Grafik Pracy PR #141: ekstrakcja helpera `timestampMillis` wraz z testami, scalona po pełnym CI.
+- [x] 3GF PR #97: wersjonowane fixture GPS API i testy builderów, scalone po pełnym CI i testach APK/upgrade.
+- [ ] 3GF issue #72: nadal wymagany rzeczywisty test integracyjny retry z PostgreSQL.
+
 ## Zakończone i zweryfikowane
 
 - [x] [#102 Testy regresyjne i walidacja aktualnego APK](https://github.com/gry17051997-commits/GrafikPracyApp/issues/102)  
@@ -40,7 +44,7 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
   PR #93 dodał testy kontraktowe; PR #97 dodaje fixture JSON i testy builderów. Pozostaje pełny test integracyjny idempotentnych retry GPS z PostgreSQL.
 - [x] PR #95: filtry tras po okresie, kierowcy i zmianie. PR Validation, Central API Check, CodeQL, web export, release APK i test upgrade PASS.
 - [x] 3GF PR #96: poprawka workflow-validation i walidacji na push main. PR Validation, APK build/verification, upgrade i CodeQL PASS; scalony.
-- [ ] 3GF PR #97: fixture JSON dla GPS API. Testy, web export i CodeQL PASS; APK build/verification i upgrade in progress.
+- [x] 3GF PR #97: fixture JSON dla GPS API. Testy, Web export, Android APK, APK verification, upgrade in-place i CodeQL PASS; scalony commit `9cdac05248efd9ec305fb6f01e6347e54f50a874`.
 
 ## Zasady
 
@@ -51,4 +55,4 @@ Aktualizacja: 2026-12-16. Statusy odnoszą się do aktualnego `main`, nie do his
 - Nie dodawać płatnych usług ani kosztownych zależności.
 
 - [x] Grafik Pracy PR #139: poprawka workflow-validation YAML i push trigger. Post-merge Workflow Validation, CodeQL i Full Project Audit PASS.
-- [ ] Grafik Pracy PR #141: ekstrakcja `timestampMillis` z AppRuntime. Testy i Web export PASS; Android APK i CodeQL w toku.
+- [x] Grafik Pracy PR #141: ekstrakcja `timestampMillis` z AppRuntime. Testy regresyjne, live API smoke/login, Web export, Android APK, APK verification i CodeQL PASS; scalony commit `8df4dab27505990a3205d34d164ceedbead402b9`.
