@@ -35,18 +35,18 @@ Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
 - Po merge PR #94 workflow Deploy Web zbudował i zweryfikował web bundle oraz przesłał artefakt CI. **Firebase deploy został pominięty** z powodu braku potwierdzonych odrębnych site ID i zgody wdrożeniowej. Nie było publikacji WWW.
 - PR #95: filtry historii tras po okresie, kierowcy i zmianie. Scalony po testach aplikacji, backendu, Central API Check, CodeQL, eksporcie WWW, APK build, weryfikacji APK i upgrade in-place.
 - Po merge PR #95: Central API Check i CodeQL PASS; Deploy Web zakończył eksport WWW i kontrolę bundle, Firebase deploy został pominięty przez bramkę site ID/approval. Nie było publikacji WWW.
-- PR #96: naprawa workflow-validation YAML i uruchamianie walidacji na push main. PR Validation i CodeQL w toku; dedykowany Workflow and Test Validation PASS.
+- PR #96 (3GF) i PR #139 (Grafik Pracy): poprawka workflow-validation YAML, push trigger na main i walidacja testów. Oba PR-y scalone; post-merge Workflow and Test Validation oraz CodeQL PASS. Full Project Audit Grafik Pracy PASS.
 - Issue #75 (bezpieczne wylogowanie przy błędzie zatrzymania GPS) zamknięte jako wykonane.
-- Issue #71 i #72 pozostają otwarte. Wymagają dalszych testów fizycznego urządzenia oraz pełnych fixture/integration tests kontraktu API.
+- Issue #71 i #72 pozostają otwarte. #72 ma teraz PR #97 z fixture JSON i testami builderów; pełny test integracyjny retry z PostgreSQL nadal wymaga wykonania.
 
 ## Ograniczenia i otwarte ryzyka
 
 - Firebase Hosting wymaga potwierdzenia osobnych site ID/targetów i jawnej zgody. Nie wdrażać do niezweryfikowanego targetu.
 - CORS wymaga allowlisty rzeczywistych originów; nie dodawać arbitralnych domen.
 - Fizyczne testy 3GF: praca GPS w tle, restart telefonu, przełączanie aplikacji, synchronizacja z central API.
-- Issue #72 wymaga jeszcze testów opartych na fixture JSON i pełnych testów integracyjnych ponowień GPS.
+- Issue #72: fixture JSON są przygotowane w PR #97; pozostał pełny test integracyjny ponowień GPS z PostgreSQL.
 - `AppRuntime.js` pozostaje duży. Dalsza refaktoryzacja etapowa, bez zmiany zachowania.
-- Pomocniczy check `.github/workflows/workflow-validation.yml` miał niepoprawny zapis YAML w poleceniu Ruby `run`. PR #96 i #139 zmieniają polecenie na block scalar oraz dodają push trigger. Dedykowane Workflow and Test Validation przechodzi; pełne PR Validation pozostaje w toku.
+- Pomocniczy check `.github/workflows/workflow-validation.yml` został naprawiony w PR #96 i #139. Po scaleniu walidacja workflow na main przechodzi w obu repozytoriach.
 
 ## Źródła prawdy
 
@@ -55,3 +55,12 @@ Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
 - Architektura: `docs/governance/ARCHITECTURE_MAP.md`.
 - Bramka wydania: `docs/governance/RELEASE_GATE.md`.
 - Nie traktować historycznych raportów z 15.12 jako aktualnego statusu bez ponownej weryfikacji.
+
+
+## Najnowsze kontrole po scaleniu 2026-12-16
+
+- Grafik Pracy main: `a2b92c1c7f76188756454c0108988c4312d2b2d4`; PR #139 scalony. Workflow and Test Validation, CodeQL i Full Project Audit: SUCCESS.
+- 3GF main: `c8f33d56435dfa8e5af4aa538d0ce697f13b5647`; PR #96 scalony. Workflow and Test Validation oraz CodeQL: SUCCESS.
+- 3GF PR #97 dodaje syntetyczne, wersjonowane fixture GPS API. Testy aplikacji/backendu, eksport WWW i CodeQL PASS; build APK oraz kontrola podpisu/upgrade nadal w toku.
+- Grafik Pracy PR #141 wydziela `timestampMillis` z `AppRuntime.js` do `scheduleDates.js`. Testy aplikacji/backendu, eksport WWW i walidacja workflow PASS; build APK i CodeQL nadal w toku.
+- Żaden z tych PR-ów nie zmienia wersji aplikacji ani nie publikuje APK/WWW.
