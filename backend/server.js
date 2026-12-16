@@ -341,7 +341,11 @@ app.post('/api/vehicles',auth,admin,async(req,res)=>{
   try{
     const r=await q('INSERT INTO vehicles(id,registration,name) VALUES($1,$2,$3) RETURNING *',[id(),registration,name]);
     res.status(201).json({vehicle:r.rows[0]});
-  }catch(e){res.status(409).json({error:'VEHICLE_ALREADY_EXISTS'});}
+  }catch(e){
+    if(e?.code==='23505')return res.status(409).json({error:'VEHICLE_ALREADY_EXISTS'});
+    console.error('Vehicle creation failed',e);
+    res.status(500).json({error:'VEHICLE_CREATION_FAILED'});
+  }
 });
 app.patch('/api/vehicles/:id',auth,admin,async(req,res)=>{
   const r=await q('UPDATE vehicles SET registration=COALESCE($2,registration),name=COALESCE($3,name),active=COALESCE($4,active),updated_at=NOW() WHERE id=$1 RETURNING *',[req.params.id,req.body?.registration?String(req.body.registration).trim().toUpperCase():null,req.body?.name,req.body?.active]);
