@@ -277,3 +277,11 @@ test('overnight shift ending at the autumn repeated hour uses the second 02:00 a
   });
   assert.equal(afterEnd.driverKey,null);
 });
+
+
+test('PostgreSQL DATE objects are normalized to ISO dates when preserving a previous GPS assignment',async()=>{
+  const result=await resolveGpsDriverAssignment(query,'invalid-observed-time',{
+    previousPoint:previous({shift_date:new Date('2026-12-15T00:00:00.000Z')})
+  });
+  assert.equal(result.shiftDate,'2026-12-15');
+});
