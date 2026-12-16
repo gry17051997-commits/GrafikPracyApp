@@ -28,6 +28,12 @@ test('GPS payload retains explicit zero speed and optional numeric measurements'
   assert.equal(result.pointId,'p-1');
 });
 
+test('GPS payload accepts legacy ISO timestamps without changing their instant',()=>{
+  const result=normalizeGpsPayload({latitude:51,longitude:16,observedAt:'2026-12-16T04:00:00.000Z'});
+  assert.equal(result.ok,true);
+  assert.equal(result.observed.toISOString(),'2026-12-16T04:00:00.000Z');
+});
+
 test('GPS payload rejects invalid coordinates, timestamps and point IDs',()=>{
   assert.equal(normalizeGpsPayload({latitude:91,longitude:0}).error,'INVALID_COORDINATES');
   assert.equal(normalizeGpsPayload({latitude:0,longitude:181}).error,'INVALID_COORDINATES');
