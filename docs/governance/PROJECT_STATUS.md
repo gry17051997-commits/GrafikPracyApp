@@ -2,8 +2,8 @@
 
 Aktualizacja: 2026-12-16  
 Gałąź produkcyjna Grafik Pracy: `main`  
-Commit GrafikPracyApp: `c480cdc21e769a8b21a05496fbee7eb1b0abe340`  
-Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
+Commit GrafikPracyApp: `8df4dab27505990a3205d34d164ceedbead402b9`  
+Commit 3GF: `9cdac05248efd9ec305fb6f01e6347e54f50a874`
 
 ## Grafik Pracy
 
@@ -15,7 +15,7 @@ Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
 - Frankfurt jest aktywnym API origin. Dodatkowa usługa w Oregonie nie jest traktowana jako produkcyjna, dopóki nie zostanie rozwiązany problem DNS bazy.
 - Aktualny main zawiera warehouse-to-warehouse GPS segmentation, warehouse stop events, próg 10 minut, minimum 500 m, SP3 handover, idempotentny GPS ingest oraz ograniczenia dostępu do przypisań.
 - Recovery Ledger helpery są wydzielone do `GrafikPracy_Final/recoveryLedger.js`.
-- PR #137 wydzielił `scheduleDates.js`, `scheduleHelpers.js` i `appUpdate.js`. `AppRuntime.js` zmniejszył się do ok. 265 KB / 4200 linii. Refaktoryzacja nadal wymaga etapów.
+- PR #137 wydzielił `scheduleDates.js`, `scheduleHelpers.js` i `appUpdate.js`. PR #141 wydzielił dodatkowo `timestampMillis` wraz z testami. `AppRuntime.js` nadal wymaga dalszych etapów refaktoryzacji.
 - PR #137: PR Validation, testy regresyjne, Expo Web export, Android release APK, weryfikacja APK i CodeQL zakończone sukcesem.
 - Po merge PR #137: Full Project Audit zakończony sukcesem.
 - Po merge PR #137 workflow Deploy Web zbudował i zweryfikował web bundle oraz przesłał artefakt CI. **Firebase deploy został pominięty**, ponieważ nie ma potwierdzonych odrębnych site ID i sekretu zgody wdrożeniowej. Nie było publikacji WWW.
@@ -37,7 +37,7 @@ Commit 3GF: `b35bc7a52b3a9be39acb4b7aa2e58d0a9033ffca`
 - Po merge PR #95: Central API Check i CodeQL PASS; Deploy Web zakończył eksport WWW i kontrolę bundle, Firebase deploy został pominięty przez bramkę site ID/approval. Nie było publikacji WWW.
 - PR #96 (3GF) i PR #139 (Grafik Pracy): poprawka workflow-validation YAML, push trigger na main i walidacja testów. Oba PR-y scalone; post-merge Workflow and Test Validation oraz CodeQL PASS. Full Project Audit Grafik Pracy PASS.
 - Issue #75 (bezpieczne wylogowanie przy błędzie zatrzymania GPS) zamknięte jako wykonane.
-- Issue #71 i #72 pozostają otwarte. #72 ma teraz PR #97 z fixture JSON i testami builderów; pełny test integracyjny retry z PostgreSQL nadal wymaga wykonania.
+- Issue #71 i #72 pozostają otwarte. PR #97 dodał fixture JSON i testy builderów; pełny test integracyjny retry z PostgreSQL nadal wymaga wykonania.
 
 ## Ograniczenia i otwarte ryzyka
 
