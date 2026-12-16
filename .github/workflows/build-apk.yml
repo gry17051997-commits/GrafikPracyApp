@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build-apk:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -89,16 +89,30 @@ jobs:
           fi
           echo "Release version increased: $OLD_VERSION/$OLD_CODE -> $CURRENT_VERSION/$CURRENT_CODE"
 
-      - name: Refuse to overwrite an existing APK release
+      - name: Select stable or test release channel
+        id: release_tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_TAG="v${{ steps.app_version.outputs.value }}"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::error::Release $RELEASE_TAG already exists. Refusing to overwrite a published APK."
-            exit 1
+          set -euo pipefail
+          VERSION="v${{ steps.app_version.outputs.value }}"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            RELEASE_TAG="$VERSION"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "::error::Release $RELEASE_TAG already exists. Refusing to overwrite a published APK."
+              exit 1
+            fi
+          else
+            RELEASE_TAG="test-${VERSION}-run-${GITHUB_RUN_NUMBER}"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "::error::Test release $RELEASE_TAG already exists."
+              exit 1
+            fi
           fi
-          echo "Release tag $RELEASE_TAG is unused."
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Selected release tag: $RELEASE_TAG"
 
       - name: Verify central API URL
         run: |
@@ -227,12 +241,13 @@ jobs:
       - name: Publish APK as latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.app_version.outputs.value }}
+          tag_name: ${{ steps.release_tag.outputs.tag }}
           name: Grafik Pracy v${{ steps.app_version.outputs.value }}
           body: "Oficjalna wersja APK aplikacji Grafik Pracy. Pobierz plik APK i zatwierdź instalację na Androidzie."
           files: GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk
-          make_latest: true
-          overwrite_files: true
+          prerelease: ${{ steps.release_tag.outputs.prerelease }}
+          make_latest: ${{ steps.release_tag.outputs.prerelease == 'false' }}
+          overwrite_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
