@@ -653,7 +653,7 @@ test('central GPS history schema persists immutable driver and shift attribution
   const server=await fs.readFile(new URL('../../backend/server.js',import.meta.url),'utf8');
   assert.match(schema,/ALTER TABLE gps_history ADD COLUMN IF NOT EXISTS driver_key TEXT/);
   assert.match(schema,/shift_started_at TIMESTAMPTZ/);
-  assert.match(server,/resolveGpsDriverAssignment\(q,observed\)/);
+  assert.match(server,/resolveGpsDriverAssignment\(q,observed,/);
   assert.ok(server.includes("app.patch('/api/gps/:vehicleId/points/:pointId'"));
 });
 
@@ -976,5 +976,5 @@ test('GPS trip history and archive queries use bounded retention windows and pra
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
   assert.ok(server.includes("observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'"));
   assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 120000'));
-  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 30000'));
+  assert.ok(server.includes("observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000"));
 });
