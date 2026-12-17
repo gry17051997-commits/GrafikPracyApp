@@ -102,7 +102,8 @@ async function getLocationQueueSegments(){
   }
 
   const legacyRaw=await AsyncStorage.getItem(LOCATION_QUEUE_KEY);
-  if(legacyRaw!==null&&!indexValid){
+  const indexedSegmentsMissing=indexValid&&indexedIds.some(id=>!segments.some(segment=>segment.id===id));
+  if(legacyRaw!==null&&(!indexValid||indexedSegmentsMissing)){
     let legacyItems;
     try{legacyItems=normalizeGpsQueue(JSON.parse(legacyRaw));}
     catch(error){
@@ -128,8 +129,10 @@ async function getLocationQueueSegments(){
     segments=next;
   }else if(legacyRaw!==null&&indexValid){
     await AsyncStorage.removeItem(LOCATION_QUEUE_KEY);
-  }else if(!indexValid&&segments.length){
-    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:segments.map(segment=>segment.id)}));
+  }
+  const actualIds=segments.map(segment=>segment.id);
+  if(!indexValid||JSON.stringify(indexedIds)!==JSON.stringify(actualIds)){
+    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:actualIds}));
   }
 
   const total=segments.reduce((sum,segment)=>sum+segment.items.length,0);
