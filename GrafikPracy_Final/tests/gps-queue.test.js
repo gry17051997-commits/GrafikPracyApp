@@ -23,7 +23,7 @@ test('GPS queue rejects overflow without dropping any persisted sample',()=>{
   const queue=Array.from({length:GPS_QUEUE_MAX_ITEMS},(_,i)=>({
     pointId:String(i),observedAt:i,latitude:51,longitude:17
   }));
-  const snapshot=structuredClone(queue);
+  const snapshot=JSON.parse(JSON.stringify(queue));
   const result=appendGpsQueue(queue,{pointId:'new',observedAt:GPS_QUEUE_MAX_ITEMS,latitude:51,longitude:17});
   assert.equal(result.capacityReached,true);
   assert.equal(result.accepted,false);
@@ -48,8 +48,10 @@ test('GPS queue append is idempotent for an already queued pointId',()=>{
 });
 
 test('GPS queue removes only acknowledged point identifiers',()=>{
-  const queue=[{pointId:'a'},{pointId:'b'},{pointId:'c'}];
-  assert.deepEqual(removeGpsQueueItem(queue,'b'),[{pointId:'a'},{pointId:'c'}]);
+  const queue=['a','b','c'].map((pointId,index)=>({
+    pointId,observedAt:index+1,latitude:51,longitude:17
+  }));
+  assert.deepEqual(removeGpsQueueItem(queue,'b'),[queue[0],queue[2]]);
 });
 
 test('late queued GPS samples cannot roll the current location backwards',()=>{
