@@ -116,11 +116,12 @@ async function getLocationQueueSegments(){
       throw new Error('GPS_QUEUE_LEGACY_RECOVERY_REQUIRED');
     }
     const existingIds=new Set(segments.flatMap(segment=>segment.items.map(item=>item.pointId)));
+    const existingSegmentIds=new Set(segments.map(segment=>segment.id));
     const missingItems=legacyItems.filter(item=>!existingIds.has(item.pointId));
     let next=segments;
     if(missingItems.length&&indexValid&&indexedSegmentsMissing){
       let offset=0;
-      for(const missingId of indexedIds.filter(id=>!existingIds.has(id))){
+      for(const missingId of indexedIds.filter(id=>!existingSegmentIds.has(id))){
         if(offset>=missingItems.length)break;
         const chunk=missingItems.slice(offset,offset+GPS_QUEUE_MAX_ITEMS);
         next.push({id:missingId,items:chunk});
