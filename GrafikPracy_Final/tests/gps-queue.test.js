@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendGpsQueue,appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueItem,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from '../gpsQueue.js';
+import {appendGpsQueue,appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueItem,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS,GPS_QUEUE_MAX_SEGMENTS} from '../gpsQueue.js';
 
 test('GPS queue payload has a stable retry identifier and normalized coordinates',()=>{
   const payload=createGpsQueuePayload({timestamp:1765880000000,coords:{latitude:51.1,longitude:17.2,accuracy:4,speed:2.5,heading:90}},1765880001000,()=>0.5);
@@ -84,6 +84,18 @@ test('GPS segmented queue removes acknowledged samples and retires only empty se
   assert.deepEqual(result.segments,[{id:'00000002',items:[b,c]}]);
 });
 
+test('GPS segmented queue stops at its explicit segment safety ceiling without evicting data',()=>{
+  const segments=Array.from({length:GPS_QUEUE_MAX_SEGMENTS},(_,i)=>({
+    id:String(i+1).padStart(8,'0'),
+    items:[{pointId:'p'+i,observedAt:i+1,latitude:51,longitude:17}]
+  }));
+  const snapshot=JSON.parse(JSON.stringify(segments));
+  const result=appendGpsQueueSegment(segments,{pointId:'overflow',observedAt:999999,latitude:51,longitude:17});
+  assert.equal(result.segmentLimitReached,true);
+  assert.deepEqual(result.segments,snapshot);
+  assert.deepEqual(segments,snapshot);
+});
+
 test('GPS segmented queue rejects malformed segments instead of filtering records',()=>{
   assert.throws(()=>normalizeGpsQueueSegments([{id:'00000001',items:[null]}]),/GPS_QUEUE_INVALID_ENTRY_0/);
   assert.throws(()=>normalizeGpsQueueSegments([{id:'00000001',items:Array.from({length:GPS_QUEUE_MAX_ITEMS+1},(_,i)=>({pointId:String(i),observedAt:i,latitude:51,longitude:17}))}]),/GPS_QUEUE_SEGMENT_OVER_LIMIT_0/);
@@ -112,5 +124,14 @@ test('LocationService persists segmented GPS samples before sending and removes 
   assert.match(service,/GPS_QUEUE_LEGACY_INVALID/);
   assert.match(service,/preserveQueueRaw/);
   assert.match(service,/gpsQueueSegmentCount/);
+  assert.match(service,/gpsQueueMissingSegments/);
   assert.doesNotMatch(service,/gpsQueueDroppedCount/);
+  const migrationWrite=service.indexOf('await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items))');
+  const migrationIndex=service.indexOf('await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:next.map(segment=>segment.id)}))');
+  const legacyDelete=service.indexOf('await AsyncStorage.removeItem(LOCATION_QUEUE_KEY)');
+  assert.ok(migrationWrite>=0&&migrationIndex>migrationWrite&&legacyDelete>migrationIndex);
+  const segmentWrite=service.indexOf('await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items))',service.indexOf('async function persistLocationQueueSegments'));
+  const indexWrite=service.indexOf('await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:nextIds}))');
+  const segmentDelete=service.indexOf('await AsyncStorage.removeItem(segmentStorageKey(segment.id))');
+  assert.ok(segmentWrite>=0&&indexWrite>segmentWrite&&segmentDelete>indexWrite);
 });
