@@ -118,14 +118,26 @@ async function getLocationQueueSegments(){
     const existingIds=new Set(segments.flatMap(segment=>segment.items.map(item=>item.pointId)));
     const missingItems=legacyItems.filter(item=>!existingIds.has(item.pointId));
     let next=segments;
-    for(let offset=0;offset<missingItems.length;offset+=GPS_QUEUE_MAX_ITEMS){
-      const chunk=missingItems.slice(offset,offset+GPS_QUEUE_MAX_ITEMS);
-      const nextNumber=next.reduce((max,segment)=>{
-        const match=/^(\\d+)$/.exec(segment.id);
-        return match?Math.max(max,Number(match[1])):max;
-      },0)+1;
-      next.push({id:String(nextNumber).padStart(8,'0'),items:chunk});
+    if(missingItems.length&&indexValid&&indexedSegmentsMissing){
+      let offset=0;
+      for(const missingId of indexedIds.filter(id=>!existingIds.has(id))){
+        if(offset>=missingItems.length)break;
+        const chunk=missingItems.slice(offset,offset+GPS_QUEUE_MAX_ITEMS);
+        next.push({id:missingId,items:chunk});
+        offset+=chunk.length;
+      }
+      const remaining=missingItems.slice(offset);
+      if(remaining.length){
+        const nextNumber=next.reduce((max,segment)=>{
+          const match=/^(\\d+)$/.exec(segment.id);
+          return match?Math.max(max,Number(match[1])):max;
+        },0)+1;
+        next.push({id:String(nextNumber).padStart(8,'0'),items:remaining});
+      }
+    }else if(missingItems.length){
+      next.push({id:'00000000',items:missingItems});
     }
+    next.sort((a,b)=>a.id.localeCompare(b.id));
     for(const segment of next){
       await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
     }
