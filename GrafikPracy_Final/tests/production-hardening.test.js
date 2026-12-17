@@ -1135,3 +1135,15 @@ test('AppRuntime delegates recovery normalization to the pure recovery ledger mo
   assert.doesNotMatch(app, /const normalizeRecoveryBalances\s*=/);
   assert.doesNotMatch(app, /const normalizeRecoveryLedger\s*=/);
 });
+
+test('Android bottom navigation uses measured safe-area insets instead of a fixed spacer', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(packageJson.dependencies['react-native-safe-area-context'], '~5.6.0');
+  assert.match(app, /SafeAreaProvider/);
+  assert.match(app, /useSafeAreaInsets/);
+  assert.match(app, /<SafeAreaView edges=\{\['top','left','right'\]\} style=\{S\.container\}>/);
+  assert.match(app, /<View style=\{\[S\.nav,\{paddingBottom:Math\.max\(insets\.bottom,4\)\}\]\}>/);
+  assert.match(app, /return <SafeAreaProvider><AppContent \/><\/SafeAreaProvider>/);
+});

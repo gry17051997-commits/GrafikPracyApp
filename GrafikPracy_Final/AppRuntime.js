@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {SafeAreaProvider, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
-  SafeAreaView,
   View,
   Text,
   TouchableOpacity,
@@ -108,7 +108,8 @@ function AppUpdateBanner({update, onDismiss}) {
   );
 }
 
-export default function App() {
+function AppContent() {
+  const insets = useSafeAreaInsets();
   const [customPeople,setCustomPeople] = useState({});
   const PEOPLE = useMemo(()=>({...DEFAULT_PEOPLE,...customPeople}),[customPeople]);
   const PERSON_KEYS = Object.keys(PEOPLE);
@@ -3914,7 +3915,7 @@ const settings = (
   return (
     <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
       <View style={S.scrim}>
-        <SafeAreaView style={S.container}>
+        <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
           {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
           {!!localStorageError && <View style={S.cloudBanner}><Text style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
@@ -3986,7 +3987,7 @@ const settings = (
           {recoveryLedgerDialog}
           {weekSetupDialog}
 
-          {Platform.OS!=='web' && <View style={S.nav}>
+          {Platform.OS!=='web' && <View style={[S.nav,{paddingBottom:Math.max(insets.bottom,4)}]}>
             <View style={S.navDock}>
               {[
                 ['teraz','🟢','Teraz'],
@@ -4168,3 +4169,6 @@ const S = StyleSheet.create({
   white:{color:'#f8fafc',fontSize:13,fontWeight:'800',minWidth:24},
 
 });
+export default function App() {
+  return <SafeAreaProvider><AppContent /></SafeAreaProvider>;
+}
