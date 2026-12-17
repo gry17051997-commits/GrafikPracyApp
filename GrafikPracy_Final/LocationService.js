@@ -3,7 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import {Platform, AppState} from 'react-native';
 import {API_BASE_URL, apiPostGps} from './apiClient';
-import {appendGpsQueue,createGpsQueuePayload,removeGpsQueueItem,shouldUpdateCurrentGps} from './gpsQueue';
+import {appendGpsQueue,createGpsQueuePayload,normalizeGpsQueue,removeGpsQueueItem,shouldUpdateCurrentGps} from './gpsQueue';
 
 export const LOCATION_TASK_NAME='grafik-pracy-vehicle-location-v2';
 export const LOCATION_CONFIG_KEY='grafik-pracy-location-config-v2';
@@ -61,8 +61,7 @@ const getLocationQueue=async()=>{
   const raw=await AsyncStorage.getItem(LOCATION_QUEUE_KEY);
   if(!raw)return [];
   const parsed=JSON.parse(raw);
-  if(!Array.isArray(parsed))throw new Error('GPS_QUEUE_INVALID_STORAGE');
-  return parsed.filter(item=>item&&typeof item.pointId==='string'&&item.pointId.length>0);
+  return normalizeGpsQueue(parsed);
 };
 const setLocationQueue=queue=>AsyncStorage.setItem(LOCATION_QUEUE_KEY,JSON.stringify(queue));
 
@@ -129,19 +128,37 @@ async function saveLocationInternal(location){
     queue=await getLocationQueue();
     const appended=appendGpsQueue(queue,payload);
     queue=appended.items;
-    await setLocationQueue(queue);
-    if(appended.dropped>0){
+    if(appended.capacityReached){
       const old=await getLocationDiagnostics();
-      await patchDiagnostics({gpsQueueDroppedCount:Number(old.gpsQueueDroppedCount||0)+appended.dropped});
+      await patchDiagnostics({
+        gpsQueueCapacityReached:true,
+        gpsQueueCapacityReachedAt:Date.now(),
+        gpsQueueRejectedCount:Number(old.gpsQueueRejectedCount||0)+1,
+        gpsQueueLength:queue.length,
+        gpsQueueOldestAt:Number(queue[0]?.observedAt)||null
+      });
+      return;
     }
-    await patchDiagnostics({gpsQueueLength:queue.length,gpsQueueOldestAt:Number(queue[0]?.observedAt)||null,lastQueuedPointAt:payload.observedAt});
+    if(appended.accepted)await setLocationQueue(queue);
+    await patchDiagnostics({
+      gpsQueueCapacityReached:false,
+      gpsQueueLength:queue.length,
+      gpsQueueOldestAt:Number(queue[0]?.observedAt)||null,
+      lastQueuedPointAt:appended.accepted?payload.observedAt:null
+    });
   }catch(error){
     const message=String(error?.message||error||'unknown');
     await patchDiagnostics({gpsQueueStorageError:message.slice(0,240),gpsQueueStorageErrorAt:Date.now()});
     console.log('LOCATION_QUEUE_STORAGE_ERROR',message);
     return;
   }
-  await flushLocationQueueInternal(cfg,deviceToken);
+  try{
+    await flushLocationQueueInternal(cfg,deviceToken);
+  }catch(error){
+    const message=String(error?.message||error||'unknown');
+    await patchDiagnostics({gpsQueueFlushError:message.slice(0,240),gpsQueueFlushErrorAt:Date.now()});
+    return;
+  }
 }
 function saveLocation(location){const run=saveQueue.then(()=>saveLocationInternal(location));saveQueue=run.catch(()=>{});return run;}
 
