@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendGpsQueue,createGpsQueuePayload,normalizeGpsQueue,removeGpsQueueItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from '../gpsQueue.js';
+import {appendGpsQueue,appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueItem,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from '../gpsQueue.js';
 
 test('GPS queue payload has a stable retry identifier and normalized coordinates',()=>{
   const payload=createGpsQueuePayload({timestamp:1765880000000,coords:{latitude:51.1,longitude:17.2,accuracy:4,speed:2.5,heading:90}},1765880001000,()=>0.5);
@@ -54,6 +54,41 @@ test('GPS queue removes only acknowledged point identifiers',()=>{
   assert.deepEqual(removeGpsQueueItem(queue,'b'),[queue[0],queue[2]]);
 });
 
+test('GPS queue automatically creates a new segment when the active segment reaches its limit',()=>{
+  const first=Array.from({length:3},(_,i)=>({
+    pointId:'p'+i,observedAt:i+1,latitude:51,longitude:17
+  }));
+  const payload={pointId:'p3',observedAt:4,latitude:51,longitude:17};
+  const result=appendGpsQueueSegment([{id:'00000001',items:first}],payload,3);
+  assert.equal(result.accepted,true);
+  assert.equal(result.createdSegment,true);
+  assert.deepEqual(result.segments.map(segment=>segment.id),['00000001','00000002']);
+  assert.equal(result.segments[0].items.length,3);
+  assert.deepEqual(result.segments[1].items,[payload]);
+});
+
+test('GPS segmented queue appends to the active segment until its limit',()=>{
+  const first={id:'00000001',items:[{pointId:'p1',observedAt:1,latitude:51,longitude:17}]};
+  const payload={pointId:'p2',observedAt:2,latitude:51,longitude:17};
+  const result=appendGpsQueueSegment([first],payload,3);
+  assert.equal(result.createdSegment,false);
+  assert.deepEqual(result.segments,[{id:'00000001',items:[...first.items,payload]}]);
+});
+
+test('GPS segmented queue removes acknowledged samples and retires only empty segments',()=>{
+  const a={pointId:'a',observedAt:1,latitude:51,longitude:17};
+  const b={pointId:'b',observedAt:2,latitude:51,longitude:17};
+  const c={pointId:'c',observedAt:3,latitude:51,longitude:17};
+  const result=removeGpsQueueSegmentItem([{id:'00000001',items:[a]},{id:'00000002',items:[b,c]}],'a');
+  assert.equal(result.removed,true);
+  assert.deepEqual(result.segments,[{id:'00000002',items:[b,c]}]);
+});
+
+test('GPS segmented queue rejects malformed segments instead of filtering records',()=>{
+  assert.throws(()=>normalizeGpsQueueSegments([{id:'00000001',items:[null]}]),/GPS_QUEUE_INVALID_ENTRY_0/);
+  assert.throws(()=>normalizeGpsQueueSegments([{id:'00000001',items:Array.from({length:GPS_QUEUE_MAX_ITEMS+1},(_,i)=>({pointId:String(i),observedAt:i,latitude:51,longitude:17}))}]),/GPS_QUEUE_SEGMENT_OVER_LIMIT_0/);
+});
+
 test('late queued GPS samples cannot roll the current location backwards',()=>{
   assert.equal(shouldUpdateCurrentGps({observedAt:200},{observedAt:199}),false);
   assert.equal(shouldUpdateCurrentGps({observedAt:200},{observedAt:200}),true);
@@ -61,19 +96,21 @@ test('late queued GPS samples cannot roll the current location backwards',()=>{
   assert.equal(shouldUpdateCurrentGps(null,{observedAt:1}),true);
 });
 
-test('LocationService persists queued GPS samples before sending and removes them only after acknowledgement',async()=>{
+test('LocationService persists segmented GPS samples before sending and removes them only after acknowledgement',async()=>{
   const fs=await import('node:fs/promises');
   const service=await fs.readFile(new URL('../LocationService.js',import.meta.url),'utf8');
-  const enqueue=service.indexOf('await setLocationQueue(queue);');
-  const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken);');
+  const enqueue=service.indexOf('await persistLocationQueueSegments(appended.segments,state.segments)');
+  const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken)');
   const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
-  const acknowledge=service.indexOf('queue=removeGpsQueueItem(queue,item.pointId)');
-  const removePersist=service.indexOf('await setLocationQueue(queue);',acknowledge);
+  const acknowledge=service.indexOf('removeGpsQueueSegmentItem(state.segments,item.pointId)');
+  const removePersist=service.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)');
   assert.ok(enqueue>=0&&flush>enqueue);
   assert.ok(send>=0&&acknowledge>send&&removePersist>acknowledge);
-  assert.match(service,/LOCATION_QUEUE_KEY='grafik-pracy-location-queue-v1'/);
-  assert.match(service,/gpsQueueLength:queue\.length/);
-  assert.match(service,/normalizeGpsQueue\(parsed\)/);
-  assert.match(service,/if\(appended\.capacityReached\)/);
+  assert.match(service,/LOCATION_QUEUE_INDEX_KEY='grafik-pracy-location-queue-index-v2'/);
+  assert.match(service,/LOCATION_QUEUE_SEGMENT_PREFIX='grafik-pracy-location-queue-segment-v2-'/);
+  assert.match(service,/getLocationQueueSegments/);
+  assert.match(service,/GPS_QUEUE_LEGACY_INVALID/);
+  assert.match(service,/preserveQueueRaw/);
+  assert.match(service,/gpsQueueSegmentCount/);
   assert.doesNotMatch(service,/gpsQueueDroppedCount/);
 });
