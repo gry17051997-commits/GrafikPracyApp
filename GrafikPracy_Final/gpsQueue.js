@@ -20,14 +20,35 @@ export function createGpsQueuePayload(location, now = Date.now(), random = Math.
   };
 }
 
+export function normalizeGpsQueue(queue) {
+  if (!Array.isArray(queue)) throw new Error('GPS_QUEUE_INVALID_STORAGE');
+  return queue.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        typeof item.pointId !== 'string' || !item.pointId.trim() ||
+        !Number.isFinite(Number(item.observedAt)) ||
+        !Number.isFinite(Number(item.latitude)) ||
+        !Number.isFinite(Number(item.longitude))) {
+      throw new Error('GPS_QUEUE_INVALID_ENTRY_' + index);
+    }
+    return item;
+  });
+}
+
 export function appendGpsQueue(queue, payload, maxItems = GPS_QUEUE_MAX_ITEMS) {
-  const next = [...(Array.isArray(queue) ? queue : []), payload];
-  const dropped = Math.max(0, next.length - maxItems);
-  return {items: dropped ? next.slice(dropped) : next, dropped};
+  const current = normalizeGpsQueue(queue);
+  const [nextPayload] = normalizeGpsQueue([payload]);
+  if (current.some(item => item.pointId === nextPayload.pointId)) {
+    return {items: current, dropped: 0, capacityReached: false, accepted: false, duplicate: true};
+  }
+  const limit = Math.max(1, Math.floor(Number(maxItems) || GPS_QUEUE_MAX_ITEMS));
+  if (current.length >= limit) {
+    return {items: current, dropped: 0, capacityReached: true, accepted: false, duplicate: false};
+  }
+  return {items: [...current, nextPayload], dropped: 0, capacityReached: false, accepted: true, duplicate: false};
 }
 
 export function removeGpsQueueItem(queue, pointId) {
-  return (Array.isArray(queue) ? queue : []).filter(item => item?.pointId !== pointId);
+  return normalizeGpsQueue(queue).filter(item => item.pointId !== pointId);
 }
 
 export function shouldUpdateCurrentGps(previous, next) {
