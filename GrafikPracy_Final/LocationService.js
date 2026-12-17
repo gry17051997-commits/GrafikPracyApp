@@ -61,7 +61,7 @@ const LOCATION_OPTIONS={
 };
 
 const segmentStorageKey=id=>LOCATION_QUEUE_SEGMENT_PREFIX+id;
-const recoveryStorageKey=()=>LOCATION_QUEUE_RECOVERY_PREFIX+Date.now();
+const recoveryStorageKey=()=>LOCATION_QUEUE_RECOVERY_PREFIX+Date.now()+'-'+Math.random().toString(36).slice(2,8);
 
 async function preserveQueueRaw(raw,reason){
   if(typeof raw!=='string')return;
@@ -75,11 +75,13 @@ async function getLocationQueueSegments(){
   const segmentKeys=keys.filter(key=>key.startsWith(LOCATION_QUEUE_SEGMENT_PREFIX)).sort();
   const indexRaw=await AsyncStorage.getItem(LOCATION_QUEUE_INDEX_KEY);
   let indexedIds=[];
+  let indexValid=false;
   if(indexRaw){
     try{
       const index=JSON.parse(indexRaw);
       if(index?.version!==2||!Array.isArray(index.segmentIds)||index.segmentIds.some(id=>typeof id!=='string'))throw new Error('GPS_QUEUE_INDEX_INVALID');
       indexedIds=index.segmentIds;
+      indexValid=true;
     }catch(error){
       await preserveQueueRaw(indexRaw,String(error?.message||error));
     }
@@ -100,21 +102,23 @@ async function getLocationQueueSegments(){
   }
 
   const legacyRaw=await AsyncStorage.getItem(LOCATION_QUEUE_KEY);
-  if(legacyRaw!==null&&!indexRaw&&!segments.length){
+  if(legacyRaw!==null&&!indexValid){
     let legacyItems;
     try{legacyItems=normalizeGpsQueue(JSON.parse(legacyRaw));}
     catch(error){
       await preserveQueueRaw(legacyRaw,'GPS_QUEUE_LEGACY_INVALID');
       throw new Error('GPS_QUEUE_LEGACY_RECOVERY_REQUIRED');
     }
+    const existingIds=new Set(segments.flatMap(segment=>segment.items.map(item=>item.pointId)));
+    const missingItems=legacyItems.filter(item=>!existingIds.has(item.pointId));
     let next=segments;
-    while(legacyItems.length){
-      const chunk=legacyItems.splice(0,GPS_QUEUE_MAX_ITEMS);
-      const appended=appendGpsQueueSegment(next,chunk[0]);
-      next=appended.segments;
-      for(const item of chunk.slice(1)){
-        next=appendGpsQueueSegment(next,item).segments;
-      }
+    for(let offset=0;offset<missingItems.length;offset+=GPS_QUEUE_MAX_ITEMS){
+      const chunk=missingItems.slice(offset,offset+GPS_QUEUE_MAX_ITEMS);
+      const nextNumber=next.reduce((max,segment)=>{
+        const match=/^(\\d+)$/.exec(segment.id);
+        return match?Math.max(max,Number(match[1])):max;
+      },0)+1;
+      next.push({id:String(nextNumber).padStart(8,'0'),items:chunk});
     }
     for(const segment of next){
       await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
@@ -122,7 +126,9 @@ async function getLocationQueueSegments(){
     await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:next.map(segment=>segment.id)}));
     await AsyncStorage.removeItem(LOCATION_QUEUE_KEY);
     segments=next;
-  }else if(!indexRaw&&segments.length){
+  }else if(legacyRaw!==null&&indexValid){
+    await AsyncStorage.removeItem(LOCATION_QUEUE_KEY);
+  }else if(!indexValid&&segments.length){
     await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:segments.map(segment=>segment.id)}));
   }
 
@@ -130,18 +136,25 @@ async function getLocationQueueSegments(){
   return {segments,total};
 }
 
-async function persistLocationQueueSegments(segments){
+async function persistLocationQueueSegments(segments,previousSegments=[]){
   const normalized=normalizeGpsQueueSegments(segments);
-  const previousKeys=await AsyncStorage.getAllKeys();
-  const previousIds=previousKeys.filter(key=>key.startsWith(LOCATION_QUEUE_SEGMENT_PREFIX)).map(key=>key.slice(LOCATION_QUEUE_SEGMENT_PREFIX.length));
-  for(const segment of normalized){
-    await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
-  }
+  const previous=normalizeGpsQueueSegments(previousSegments);
+  const previousById=new Map(previous.map(segment=>[segment.id,segment]));
   const activeIds=new Set(normalized.map(segment=>segment.id));
-  for(const id of previousIds){
-    if(!activeIds.has(id))await AsyncStorage.removeItem(segmentStorageKey(id));
+  for(const segment of normalized){
+    const old=previousById.get(segment.id);
+    if(!old||JSON.stringify(old.items)!==JSON.stringify(segment.items)){
+      await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
+    }
   }
-  await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:normalized.map(segment=>segment.id)}));
+  for(const segment of previous){
+    if(!activeIds.has(segment.id))await AsyncStorage.removeItem(segmentStorageKey(segment.id));
+  }
+  const previousIds=previous.map(segment=>segment.id);
+  const nextIds=normalized.map(segment=>segment.id);
+  if(JSON.stringify(previousIds)!==JSON.stringify(nextIds)){
+    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:nextIds}));
+  }
   await patchDiagnostics({
     gpsQueueLength:normalized.reduce((sum,segment)=>sum+segment.items.length,0),
     gpsQueueSegmentCount:normalized.length,
@@ -187,7 +200,7 @@ async function flushLocationQueueInternal(cfg,deviceToken){
     }
     const removed=removeGpsQueueSegmentItem(state.segments,item.pointId);
     if(!removed.removed)throw new Error('GPS_QUEUE_ACK_ITEM_NOT_FOUND');
-    await persistLocationQueueSegments(removed.segments);
+    await persistLocationQueueSegments(removed.segments,state.segments);
     state=await getLocationQueueSegments();
     await patchDiagnostics({lastUploadAt:Date.now(),lastUploadError:null,lastUploadErrorAt:null});
     try{
@@ -217,7 +230,7 @@ async function saveLocationInternal(location){
       await patchDiagnostics({gpsQueueSegmentLimitReached:true,gpsQueueSegmentLimitReachedAt:Date.now(),gpsQueueLength:state.total,gpsQueueSegmentCount:state.segments.length});
       return;
     }
-    if(appended.accepted)await persistLocationQueueSegments(appended.segments);
+    if(appended.accepted)await persistLocationQueueSegments(appended.segments,state.segments);
     await patchDiagnostics({
       gpsQueueCapacityReached:false,
       gpsQueueSegmentLimitReached:false,
