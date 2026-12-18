@@ -15,6 +15,7 @@ export const LOCATION_QUEUE_INDEX_KEY='grafik-pracy-location-queue-index-v2';
 const LOCATION_QUEUE_SEGMENT_PREFIX='grafik-pracy-location-queue-segment-v2-';
 const LOCATION_QUEUE_RECOVERY_PREFIX='grafik-pracy-location-queue-recovery-v2-';
 const LOCATION_OPTIONS_VERSION=3;
+const LOCATION_QUEUE_MAX_UPLOADS_PER_PASS=20;
 
 export const normalizeVehicleId=value=>String(value||'').trim().toUpperCase().replace(/[^A-Z0-9ĄĆĘŁŃÓŚŹŻ]+/gi,'_').slice(0,40)||'SLUZBOWY';
 
@@ -197,7 +198,8 @@ async function updateLocalCurrentLocation(payload,result,cfg){
 
 async function flushLocationQueueInternal(cfg,deviceToken){
   let state=await getLocationQueueSegments();
-  while(state.total){
+  let sent=0;
+  while(state.total&&sent<LOCATION_QUEUE_MAX_UPLOADS_PER_PASS){
     const item=state.segments[0].items[0];
     let result=null,lastError=null;
     for(let attempt=0;attempt<3;attempt++){
@@ -220,6 +222,7 @@ async function flushLocationQueueInternal(cfg,deviceToken){
     if(!removed.removed)throw new Error('GPS_QUEUE_ACK_ITEM_NOT_FOUND');
     await persistLocationQueueSegments(removed.segments,state.segments);
     state=await getLocationQueueSegments();
+    sent+=1;
     await patchDiagnostics({lastUploadAt:Date.now(),lastUploadError:null,lastUploadErrorAt:null});
     try{
       await updateLocalCurrentLocation(item,result,cfg);
@@ -229,7 +232,7 @@ async function flushLocationQueueInternal(cfg,deviceToken){
       console.log('LOCATION_LOCAL_SAVE_ERROR',message);
     }
   }
-  return true;
+  return state.total===0;
 }
 
 let saveQueue=Promise.resolve();
