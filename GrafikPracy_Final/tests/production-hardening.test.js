@@ -304,11 +304,11 @@ test('GPS tracking requires a central device assignment and persists segmented s
   assert.ok(service.includes("fetch(API_BASE_URL+'/gps/device'"));
   assert.ok(service.includes("if(!assignment?.vehicleId)return null;"));
   assert.ok(service.includes("if(!assignment?.vehicleId)return {ok:false,reason:'device-not-assigned'};"));
-  assert.match(service, /apiPostGps\\(item,deviceToken\\)/);
-  assert.match(service, /createGpsQueuePayload\\(location\\)/);
+  assert.ok(service.includes('apiPostGps(item,deviceToken)'));
+  assert.ok(service.includes('createGpsQueuePayload(location)'));
   assert.match(service, /getLocationQueueSegments/);
-  assert.match(service, /appendGpsQueueSegment\\(state\\.segments,payload\\)/);
-  assert.match(service, /normalizeVehicleId\\(assignment\\.vehicleId\\)/);
+  assert.ok(service.includes('appendGpsQueueSegment(state.segments,payload)'));
+  assert.ok(service.includes('normalizeVehicleId(assignment.vehicleId)'));
   const enqueue=service.indexOf('await persistLocationQueueSegments(appended.segments,state.segments)');
   const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken)',enqueue);
   const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
