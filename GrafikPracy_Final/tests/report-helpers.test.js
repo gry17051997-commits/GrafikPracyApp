@@ -47,3 +47,21 @@ test('getLastReportForStatus filters by person and selects the newest matching r
   assert.equal(getLastReportForStatus(history,'Nieznany','P'),null);
   assert.equal(getLastReportForStatus(null,'W drodze','P'),null);
 });
+
+test('getLastReportForStatus does not mutate the stored history order', () => {
+  const history = [
+    {id:'older',status:'W drodze',person:'P',createdAt:'2026-12-15T08:00:00.000Z'},
+    {id:'newer',status:'W drodze',person:'P',createdAt:'2026-12-16T08:00:00.000Z'}
+  ];
+  const originalOrder = history.map(report => report.id);
+  assert.equal(getLastReportForStatus(history,'W drodze','P')?.id,'newer');
+  assert.deepEqual(history.map(report => report.id),originalOrder);
+});
+
+test('getLastReportForStatus uses a shared report when no person-specific report exists', () => {
+  const history = [
+    {id:'shared',status:'Załadunek',createdAt:'2026-12-16T09:00:00.000Z'},
+    {id:'other-person',status:'Załadunek',person:'M',createdAt:'2026-12-16T10:00:00.000Z'}
+  ];
+  assert.equal(getLastReportForStatus(history,'Załadunek','P')?.id,'shared');
+});
