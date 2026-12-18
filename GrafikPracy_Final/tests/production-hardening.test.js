@@ -1191,5 +1191,5 @@ test('trip history clears previous vehicle data and selected details before load
   for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setMatchedSegments([])","setMatchingStatus('')","setError('')"]) {
     assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
   }
-  assert.match(effect, /return \\(\\) => \\{ active = false; clearInterval\\(timer\\); \\};/);
+  assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
 });
