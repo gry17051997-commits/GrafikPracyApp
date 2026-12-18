@@ -4,6 +4,7 @@ import {canReadVehicleTelemetry} from './gpsAccess.js';
 import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
 import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
+import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -460,10 +461,9 @@ app.post('/api/gps',async(req,res)=>{
   }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
-  const historyResult=await q('INSERT INTO gps_history(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,point_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (vehicle_id,point_id) WHERE point_id IS NOT NULL DO NOTHING RETURNING id',[v.id,lat,lon,accuracy,altitude,speed,heading,observed,driverAssignment.driverKey,driverAssignment.driverName,driverAssignment.driverColor,driverAssignment.shiftDate,driverAssignment.shiftNumber,driverAssignment.shiftStartedAt,driverAssignment.shiftEndedAt,pointId]);
+  const historyInsert=await insertGpsHistoryPoint(q,{vehicleId:v.id,latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observedAt:observed,driverAssignment,pointId});
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
-  const inserted=Number(historyResult.rowCount)>0;
-  res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId,inserted,duplicate:!inserted,currentUpdated:Number(currentResult.rowCount)>0});
+  res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0});
 });
 app.get('/api/gps/mine',auth,async(req,res)=>{
   const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id AND v.active=true LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE a.user_id=$1 AND a.active=true ORDER BY a.updated_at DESC LIMIT 1',[req.user.id]);

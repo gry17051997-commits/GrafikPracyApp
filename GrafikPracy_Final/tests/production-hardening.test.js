@@ -1060,11 +1060,13 @@ test('fleet GPS endpoint allows only known roles and scopes locator vehicles to 
 test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const insert = await fs.readFile(new URL('../../backend/gpsHistoryInsert.js', import.meta.url), 'utf8');
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
   assert.match(server, /warehouseStops\}\)/);
-  assert.match(server, /pointId,inserted,duplicate:!inserted/);
-  assert.match(server, /duplicate:!inserted/);
+  assert.match(server, /historyInsert=await insertGpsHistoryPoint\(q,/);
+  assert.match(server, /pointId,inserted:historyInsert\.inserted,duplicate:historyInsert\.duplicate/);
+  assert.match(insert, /ON CONFLICT \(vehicle_id,point_id\) WHERE point_id IS NOT NULL DO NOTHING RETURNING id/);
   assert.match(schema, /gps_history_vehicle_point_idx/);
 });
 
