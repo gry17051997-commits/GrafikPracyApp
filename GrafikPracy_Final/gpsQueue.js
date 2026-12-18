@@ -50,6 +50,15 @@ export function normalizeGpsQueueSegments(segments, maxItems = GPS_QUEUE_MAX_ITE
   }).filter(segment => segment.items.length > 0);
 }
 
+export function nextGpsQueueSegmentId(segments) {
+  const normalized = normalizeGpsQueueSegments(segments);
+  const nextNumber = normalized.reduce((max, segment) => {
+    const match = /^(\d+)$/.exec(segment.id);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0) + 1;
+  return String(nextNumber).padStart(8, '0');
+}
+
 export function appendGpsQueue(queue, payload, maxItems = GPS_QUEUE_MAX_ITEMS) {
   const current = normalizeGpsQueue(queue);
   const [nextPayload] = normalizeGpsQueue([payload]);
@@ -79,11 +88,7 @@ export function appendGpsQueueSegment(segments, payload, maxItems = GPS_QUEUE_MA
   if (current.length >= GPS_QUEUE_MAX_SEGMENTS) {
     return {segments: current, accepted: false, duplicate: false, createdSegment: false, segmentLimitReached: true};
   }
-  const nextNumber = current.reduce((max, segment) => {
-    const match = /^(\d+)$/.exec(segment.id);
-    return match ? Math.max(max, Number(match[1])) : max;
-  }, 0) + 1;
-  const id = String(nextNumber).padStart(8, '0');
+  const id = nextGpsQueueSegmentId(current);
   return {
     segments: [...current, {id, items: [nextPayload]}],
     accepted: true, duplicate: false, createdSegment: true
