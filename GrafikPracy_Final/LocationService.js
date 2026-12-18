@@ -3,7 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import {Platform, AppState} from 'react-native';
 import {API_BASE_URL, apiPostGps} from './apiClient';
-import {appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from './gpsQueue';
+import {appendGpsQueueSegment,createGpsQueuePayload,nextGpsQueueSegmentId,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from './gpsQueue';
 
 export const LOCATION_TASK_NAME='grafik-pracy-vehicle-location-v2';
 export const LOCATION_CONFIG_KEY='grafik-pracy-location-config-v2';
@@ -129,11 +129,8 @@ async function getLocationQueueSegments(){
       }
       const remaining=missingItems.slice(offset);
       if(remaining.length){
-        const nextNumber=next.reduce((max,segment)=>{
-          const match=/^(\\d+)$/.exec(segment.id);
-          return match?Math.max(max,Number(match[1])):max;
-        },0)+1;
-        next.push({id:String(nextNumber).padStart(8,'0'),items:remaining});
+        const nextId=nextGpsQueueSegmentId(next);
+        next.push({id:nextId,items:remaining});
       }
     }else if(missingItems.length){
       next.push({id:'00000000',items:missingItems});
