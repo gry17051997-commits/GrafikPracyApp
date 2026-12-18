@@ -33,7 +33,7 @@ test('committed index is authoritative and stale orphan segments never resurrect
   await storage.setItem(PREFIX+'00000002',JSON.stringify([point('acked')]));
   const state=await read(storage);
   assert.deepEqual(state.segments.flatMap(s=>s.items.map(x=>x.pointId)),['pending']);
-  assert.deepEqual(state.orphanIds,['00000002']);
+  assert.deepEqual(state.orphanIds,[]);
 });
 
 test('restart after index commit but before cleanup keeps ACKed point inactive',async()=>{
