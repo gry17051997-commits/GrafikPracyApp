@@ -297,17 +297,27 @@ test('GPS dashboards use the central API instead of Firestore', () => {
   assert.doesNotMatch(now,/firebase\/firestore/);
 });
 
-test('GPS tracking requires a central device assignment and sends positions through the central API', async () => {
+test('GPS tracking requires a central device assignment and persists segmented samples before sending', async () => {
   const fs = await import('node:fs/promises');
   const service = await fs.readFile(new URL('../LocationService.js', import.meta.url), 'utf8');
   assert.match(service, /const getDeviceAssignment=async token=>/);
   assert.ok(service.includes("fetch(API_BASE_URL+'/gps/device'"));
-assert.ok(service.includes("if(!assignment?.vehicleId)return null;"));
+  assert.ok(service.includes("if(!assignment?.vehicleId)return null;"));
   assert.ok(service.includes("if(!assignment?.vehicleId)return {ok:false,reason:'device-not-assigned'};"));
-  assert.match(service, /apiPostGps\(payload,deviceToken\)/);
-  assert.match(service, /normalizeVehicleId\(assignment\.vehicleId\)/);
+  assert.ok(service.includes('apiPostGps(item,deviceToken)'));
+  assert.ok(service.includes('createGpsQueuePayload(location)'));
+  assert.match(service, /getLocationQueueSegments/);
+  assert.ok(service.includes('appendGpsQueueSegment(state.segments,payload)'));
+  assert.ok(service.includes('normalizeVehicleId(assignment.vehicleId)'));
+  const enqueue=service.indexOf('await persistLocationQueueSegments(appended.segments,state.segments)');
+  const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken)',enqueue);
+  const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
+  const ack=service.indexOf('removeGpsQueueSegmentItem(state.segments,item.pointId)',send);
+  const persistAck=service.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)',ack);
+  assert.ok(enqueue>=0&&flush>enqueue);
+  assert.ok(send>=0&&ack>send&&persistAck>ack);
+  assert.doesNotMatch(service, /gpsQueueDroppedCount|slice\\(dropped\\)/);
 });
-
 test('fleet assignment UI uses locator uid consistently', async () => {
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../AdminFleetPanel.js', import.meta.url), 'utf8');
@@ -1135,6 +1145,24 @@ test('AppRuntime delegates recovery normalization to the pure recovery ledger mo
   assert.doesNotMatch(app, /const normalizeRecoveryBalances\s*=/);
   assert.doesNotMatch(app, /const normalizeRecoveryLedger\s*=/);
 });
+
+
+test('GPS queue flush is bounded to 20 acknowledged points per background pass', async () => {
+  const fs = await import('node:fs/promises');
+  const service = await fs.readFile(new URL('../LocationService.js', import.meta.url), 'utf8');
+  assert.match(service, /const LOCATION_QUEUE_MAX_UPLOADS_PER_PASS=20;/);
+  const start = service.indexOf('async function flushLocationQueueInternal');
+  const end = service.indexOf('\nlet saveQueue', start);
+  assert.ok(start >= 0 && end > start);
+  const flush = service.slice(start, end);
+  assert.match(flush, /let sent=0;/);
+  assert.match(flush, /while\(state\.total&&sent<LOCATION_QUEUE_MAX_UPLOADS_PER_PASS\)/);
+  const ack = flush.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)');
+  const count = flush.indexOf('sent+=1;', ack);
+  assert.ok(ack >= 0 && count > ack);
+  assert.match(flush, /return state\.total===0;/);
+});
+
 
 test('Android bottom navigation uses measured safe-area insets instead of a fixed spacer', async () => {
   const fs = await import('node:fs/promises');
