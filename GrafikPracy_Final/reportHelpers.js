@@ -16,3 +16,8 @@ export const formatReportDuration = minutes => {
   if (h) return h + ' h';
   return min + ' min';
 };
+
+export const parseHM = value => {
+  const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+};
