@@ -100,7 +100,7 @@ test('GPS segmented queue stops at its explicit segment safety ceiling without e
     items:[{pointId:'p'+i,observedAt:i+1,latitude:51,longitude:17}]
   }));
   const snapshot=JSON.parse(JSON.stringify(segments));
-  const result=appendGpsQueueSegment(segments,{pointId:'overflow',observedAt:999999,latitude:51,longitude:17});
+  const result=appendGpsQueueSegment(segments,{pointId:'overflow',observedAt:999999,latitude:51,longitude:17},1);
   assert.equal(result.segmentLimitReached,true);
   assert.deepEqual(result.segments,snapshot);
   assert.deepEqual(segments,snapshot);
