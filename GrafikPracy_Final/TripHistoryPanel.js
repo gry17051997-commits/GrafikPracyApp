@@ -79,6 +79,13 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   useEffect(() => {
     let active = true;
     let inFlight = false;
+    // Never display the previous vehicle's trips or selected detail while a new context loads.
+    setTrips([]);
+    setSelected(null);
+    setSelectedPoint(null);
+    setMatchedSegments([]);
+    setMatchingStatus('');
+    setError('');
     const loadTrips = async (manual = false) => {
       if (!vehicleId || inFlight) return;
       inFlight = true;
