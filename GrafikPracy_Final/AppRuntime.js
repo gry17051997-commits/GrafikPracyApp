@@ -38,7 +38,7 @@ import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedg
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
-import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM} from './reportHelpers';
+import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -1040,11 +1040,7 @@ function AppContent() {
     };
   },[ready,wkKey,weeks,weekConfigs,hours,rotation,warehouse,times,cloudUser,cloudRole,cloudRetryTick]);
 
-  const getLastReportForStatus = status => {
-    return (reportHistory || [])
-      .filter(r => r && r.status === status && (!r.person || r.person === myPerson))
-      .sort((a,b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
-  };
+  const getLastReportForStatus = status => getLastReportForStatusFromHistory(reportHistory,status,myPerson);
 
   const applyReportContinuity = status => {
     const last = getLastReportForStatus(status);
