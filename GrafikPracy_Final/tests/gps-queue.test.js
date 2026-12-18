@@ -118,9 +118,10 @@ test('late queued GPS samples cannot roll the current location backwards',()=>{
   assert.equal(shouldUpdateCurrentGps(null,{observedAt:1}),true);
 });
 
-test('LocationService persists segmented GPS samples before sending and removes them only after acknowledgement',async()=>{
+test('LocationService uses write-ahead queue storage and commits before retiring old segments',async()=>{
   const fs=await import('node:fs/promises');
   const service=await fs.readFile(new URL('../LocationService.js',import.meta.url),'utf8');
+  const storage=await fs.readFile(new URL('../gpsQueueStorage.js',import.meta.url),'utf8');
   const enqueue=service.indexOf('await persistLocationQueueSegments(appended.segments,state.segments)');
   const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken)');
   const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
@@ -128,21 +129,14 @@ test('LocationService persists segmented GPS samples before sending and removes 
   const removePersist=service.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)');
   assert.ok(enqueue>=0&&flush>enqueue);
   assert.ok(send>=0&&acknowledge>send&&removePersist>acknowledge);
-  assert.match(service,/LOCATION_QUEUE_INDEX_KEY='grafik-pracy-location-queue-index-v2'/);
-  assert.match(service,/LOCATION_QUEUE_SEGMENT_PREFIX='grafik-pracy-location-queue-segment-v2-'/);
-  assert.match(service,/getLocationQueueSegments/);
-  assert.match(service,/GPS_QUEUE_LEGACY_INVALID/);
-  assert.match(service,/preserveQueueRaw/);
-  assert.match(service,/gpsQueueSegmentCount/);
-  assert.match(service,/gpsQueueMissingSegments/);
-  assert.match(service,/nextGpsQueueSegmentId\(next\)/);
-  assert.doesNotMatch(service,/gpsQueueDroppedCount/);
-  const migrationWrite=service.indexOf('await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items))');
-  const migrationIndex=service.indexOf('await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:next.map(segment=>segment.id)}))');
-  const legacyDelete=service.indexOf('await AsyncStorage.removeItem(LOCATION_QUEUE_KEY)');
-  assert.ok(migrationWrite>=0&&migrationIndex>migrationWrite&&legacyDelete>migrationIndex);
-  const segmentWrite=service.indexOf('await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items))',service.indexOf('async function persistLocationQueueSegments'));
-  const indexWrite=service.indexOf('await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:nextIds}))');
-  const segmentDelete=service.indexOf('await AsyncStorage.removeItem(segmentStorageKey(segment.id))');
-  assert.ok(segmentWrite>=0&&indexWrite>segmentWrite&&segmentDelete>indexWrite);
+  assert.match(service,/LOCATION_QUEUE_TRANSACTION_KEY='grafik-pracy-location-queue-transaction-v1'/);
+  assert.match(service,/readGpsQueueStorage/);
+  assert.match(service,/writeGpsQueueStorage/);
+  assert.match(storage,/const committed=validateTx\(tx,index\)/);
+  assert.match(storage,/GPS_QUEUE_TRANSACTION_ORDER_MISMATCH/);
+  assert.match(storage,/orphanIds/);
+  assert.match(storage,/version:3,generation:/);
+  assert.match(storage,/await storage\.setItem\(indexKey/);
+  assert.match(storage,/await cleanup\(storage,prefix,retiredIds,nextIds\)/);
+  assert.doesNotMatch(storage,/const allIds=\[\.\.\.new Set\(\[\.\.\.indexedIds/);
 });
