@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendGpsQueue,appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueItem,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS,GPS_QUEUE_MAX_SEGMENTS} from '../gpsQueue.js';
+import {appendGpsQueue,appendGpsQueueSegment,createGpsQueuePayload,nextGpsQueueSegmentId,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueItem,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS,GPS_QUEUE_MAX_SEGMENTS} from '../gpsQueue.js';
 
 test('GPS queue payload has a stable retry identifier and normalized coordinates',()=>{
   const payload=createGpsQueuePayload({timestamp:1765880000000,coords:{latitude:51.1,longitude:17.2,accuracy:4,speed:2.5,heading:90}},1765880001000,()=>0.5);
@@ -37,6 +37,16 @@ test('GPS queue normalization fails closed and never filters malformed records',
   assert.deepEqual(normalizeGpsQueue([valid]),[valid]);
   assert.throws(()=>normalizeGpsQueue([valid,null]),/GPS_QUEUE_INVALID_ENTRY_1/);
   assert.throws(()=>normalizeGpsQueue({not:'an array'}),/GPS_QUEUE_INVALID_STORAGE/);
+});
+
+test('GPS recovery allocates a unique numeric segment ID after sparse existing IDs',()=>{
+  assert.equal(nextGpsQueueSegmentId([
+    {id:'00000002',items:[{pointId:'a',observedAt:1,latitude:51,longitude:17}]},
+    {id:'00000009',items:[{pointId:'b',observedAt:2,latitude:51,longitude:17}]}
+  ]),'00000010');
+  assert.equal(nextGpsQueueSegmentId([
+    {id:'legacy-segment',items:[{pointId:'c',observedAt:3,latitude:51,longitude:17}]}
+  ]),'00000001');
 });
 
 test('GPS queue append is idempotent for an already queued pointId',()=>{
@@ -125,6 +135,7 @@ test('LocationService persists segmented GPS samples before sending and removes 
   assert.match(service,/preserveQueueRaw/);
   assert.match(service,/gpsQueueSegmentCount/);
   assert.match(service,/gpsQueueMissingSegments/);
+  assert.match(service,/nextGpsQueueSegmentId\(next\)/);
   assert.doesNotMatch(service,/gpsQueueDroppedCount/);
   const migrationWrite=service.indexOf('await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items))');
   const migrationIndex=service.indexOf('await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:next.map(segment=>segment.id)}))');
