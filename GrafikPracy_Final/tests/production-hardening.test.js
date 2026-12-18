@@ -1152,13 +1152,13 @@ test('GPS queue flush is bounded to 20 acknowledged points per background pass',
   const service = await fs.readFile(new URL('../LocationService.js', import.meta.url), 'utf8');
   assert.match(service, /const LOCATION_QUEUE_MAX_UPLOADS_PER_PASS=20;/);
   const start = service.indexOf('async function flushLocationQueueInternal');
-  const end = service.indexOf('\\nlet saveQueue', start);
+  const end = service.indexOf('\nlet saveQueue', start);
   assert.ok(start >= 0 && end > start);
   const flush = service.slice(start, end);
   assert.match(flush, /let sent=0;/);
-  assert.match(flush, /while\\(state\\.total&&sent<LOCATION_QUEUE_MAX_UPLOADS_PER_PASS\\)/);
+  assert.match(flush, /while\(state\.total&&sent<LOCATION_QUEUE_MAX_UPLOADS_PER_PASS\)/);
   const ack = flush.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)');
   const count = flush.indexOf('sent+=1;', ack);
   assert.ok(ack >= 0 && count > ack);
-  assert.match(flush, /return state\\.total===0;/);
+  assert.match(flush, /return state\.total===0;/);
 });
