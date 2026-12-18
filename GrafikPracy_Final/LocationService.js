@@ -3,7 +3,8 @@ import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import {Platform, AppState} from 'react-native';
 import {API_BASE_URL, apiPostGps} from './apiClient';
-import {appendGpsQueueSegment,createGpsQueuePayload,nextGpsQueueSegmentId,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from './gpsQueue';
+import {appendGpsQueueSegment,createGpsQueuePayload,normalizeGpsQueue,normalizeGpsQueueSegments,removeGpsQueueSegmentItem,shouldUpdateCurrentGps,GPS_QUEUE_MAX_ITEMS} from './gpsQueue';
+import {readGpsQueueStorage,writeGpsQueueStorage} from './gpsQueueStorage';
 
 export const LOCATION_TASK_NAME='grafik-pracy-vehicle-location-v2';
 export const LOCATION_CONFIG_KEY='grafik-pracy-location-config-v2';
@@ -12,6 +13,7 @@ export const LOCATION_DEVICE_TOKEN_KEY='grafik-pracy-location-device-token-v1';
 export const LOCATION_DIAGNOSTICS_KEY='grafik-pracy-location-diagnostics-v1';
 export const LOCATION_QUEUE_KEY='grafik-pracy-location-queue-v1';
 export const LOCATION_QUEUE_INDEX_KEY='grafik-pracy-location-queue-index-v2';
+const LOCATION_QUEUE_TRANSACTION_KEY='grafik-pracy-location-queue-transaction-v1';
 const LOCATION_QUEUE_SEGMENT_PREFIX='grafik-pracy-location-queue-segment-v2-';
 const LOCATION_QUEUE_RECOVERY_PREFIX='grafik-pracy-location-queue-recovery-v2-';
 const LOCATION_OPTIONS_VERSION=3;
@@ -72,114 +74,28 @@ async function preserveQueueRaw(raw,reason){
 }
 
 async function getLocationQueueSegments(){
-  const keys=await AsyncStorage.getAllKeys();
-  const segmentKeys=keys.filter(key=>key.startsWith(LOCATION_QUEUE_SEGMENT_PREFIX)).sort();
-  const indexRaw=await AsyncStorage.getItem(LOCATION_QUEUE_INDEX_KEY);
-  let indexedIds=[];
-  let indexValid=false;
-  if(indexRaw){
-    try{
-      const index=JSON.parse(indexRaw);
-      if(index?.version!==2||!Array.isArray(index.segmentIds)||index.segmentIds.some(id=>typeof id!=='string'))throw new Error('GPS_QUEUE_INDEX_INVALID');
-      indexedIds=index.segmentIds;
-      indexValid=true;
-    }catch(error){
-      await preserveQueueRaw(indexRaw,String(error?.message||error));
-    }
-  }
-
-  const allIds=[...new Set([...indexedIds,...segmentKeys.map(key=>key.slice(LOCATION_QUEUE_SEGMENT_PREFIX.length))])].sort();
-  let segments=[];
-  for(const id of allIds){
-    const raw=await AsyncStorage.getItem(segmentStorageKey(id));
-    if(raw===null)continue;
-    let items;
-    try{items=normalizeGpsQueue(JSON.parse(raw));}
-    catch(error){
-      await preserveQueueRaw(raw,'GPS_QUEUE_SEGMENT_INVALID_'+id);
-      throw new Error('GPS_QUEUE_SEGMENT_RECOVERY_REQUIRED_'+id);
-    }
-    if(items.length)segments.push({id,items});
-  }
-
-  const legacyRaw=await AsyncStorage.getItem(LOCATION_QUEUE_KEY);
-  const indexedSegmentsMissing=indexValid&&indexedIds.some(id=>!segments.some(segment=>segment.id===id));
-  if(indexedSegmentsMissing&&legacyRaw===null){
-    const missingIds=indexedIds.filter(id=>!segments.some(segment=>segment.id===id));
-    await patchDiagnostics({gpsQueueMissingSegments:missingIds,gpsQueueMissingSegmentsAt:Date.now()});
-    throw new Error('GPS_QUEUE_INDEX_REFERENCES_MISSING_SEGMENTS');
-  }
-  if(legacyRaw!==null&&(!indexValid||indexedSegmentsMissing)){
-    let legacyItems;
-    try{legacyItems=normalizeGpsQueue(JSON.parse(legacyRaw));}
-    catch(error){
-      await preserveQueueRaw(legacyRaw,'GPS_QUEUE_LEGACY_INVALID');
-      throw new Error('GPS_QUEUE_LEGACY_RECOVERY_REQUIRED');
-    }
-    const existingIds=new Set(segments.flatMap(segment=>segment.items.map(item=>item.pointId)));
-    const existingSegmentIds=new Set(segments.map(segment=>segment.id));
-    const missingItems=legacyItems.filter(item=>!existingIds.has(item.pointId));
-    let next=segments;
-    if(missingItems.length&&indexValid&&indexedSegmentsMissing){
-      let offset=0;
-      for(const missingId of indexedIds.filter(id=>!existingSegmentIds.has(id))){
-        if(offset>=missingItems.length)break;
-        const chunk=missingItems.slice(offset,offset+GPS_QUEUE_MAX_ITEMS);
-        next.push({id:missingId,items:chunk});
-        offset+=chunk.length;
-      }
-      const remaining=missingItems.slice(offset);
-      if(remaining.length){
-        const nextId=nextGpsQueueSegmentId(next);
-        next.push({id:nextId,items:remaining});
-      }
-    }else if(missingItems.length){
-      next.push({id:'00000000',items:missingItems});
-    }
-    next.sort((a,b)=>a.id.localeCompare(b.id));
-    for(const segment of next){
-      await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
-    }
-    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:next.map(segment=>segment.id)}));
-    await AsyncStorage.removeItem(LOCATION_QUEUE_KEY);
-    segments=next;
-  }else if(legacyRaw!==null&&indexValid){
-    await AsyncStorage.removeItem(LOCATION_QUEUE_KEY);
-  }
-  const actualIds=segments.map(segment=>segment.id);
-  if(!indexValid||JSON.stringify(indexedIds)!==JSON.stringify(actualIds)){
-    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:actualIds}));
-  }
-
-  const total=segments.reduce((sum,segment)=>sum+segment.items.length,0);
-  return {segments,total};
+  const state=await readGpsQueueStorage({
+    storage:AsyncStorage,indexKey:LOCATION_QUEUE_INDEX_KEY,legacyKey:LOCATION_QUEUE_KEY,
+    prefix:LOCATION_QUEUE_SEGMENT_PREFIX,txKey:LOCATION_QUEUE_TRANSACTION_KEY,
+    normalize:normalizeGpsQueue
+  });
+  if(state.orphanIds.length)await patchDiagnostics({gpsQueueOrphanSegmentIds:state.orphanIds,gpsQueueOrphanDetectedAt:Date.now()});
+  return state;
 }
-
 async function persistLocationQueueSegments(segments,previousSegments=[]){
   const normalized=normalizeGpsQueueSegments(segments);
-  const previous=normalizeGpsQueueSegments(previousSegments);
-  const previousById=new Map(previous.map(segment=>[segment.id,segment]));
-  const activeIds=new Set(normalized.map(segment=>segment.id));
-  for(const segment of normalized){
-    const old=previousById.get(segment.id);
-    if(!old||JSON.stringify(old.items)!==JSON.stringify(segment.items)){
-      await AsyncStorage.setItem(segmentStorageKey(segment.id),JSON.stringify(segment.items));
-    }
-  }
-  const previousIds=previous.map(segment=>segment.id);
-  const nextIds=normalized.map(segment=>segment.id);
-  if(JSON.stringify(previousIds)!==JSON.stringify(nextIds)){
-    await AsyncStorage.setItem(LOCATION_QUEUE_INDEX_KEY,JSON.stringify({version:2,segmentIds:nextIds}));
-  }
-  for(const segment of previous){
-    if(!activeIds.has(segment.id))await AsyncStorage.removeItem(segmentStorageKey(segment.id));
-  }
+  const committed=await writeGpsQueueStorage({
+    storage:AsyncStorage,indexKey:LOCATION_QUEUE_INDEX_KEY,legacyKey:LOCATION_QUEUE_KEY,
+    prefix:LOCATION_QUEUE_SEGMENT_PREFIX,txKey:LOCATION_QUEUE_TRANSACTION_KEY,
+    normalize:normalizeGpsQueue,segments:normalized,previous:previousSegments
+  });
   await patchDiagnostics({
     gpsQueueLength:normalized.reduce((sum,segment)=>sum+segment.items.length,0),
     gpsQueueSegmentCount:normalized.length,
     gpsQueueOldestAt:Number(normalized[0]?.items[0]?.observedAt)||null,
     gpsQueueActiveSegmentItems:normalized[normalized.length-1]?.items.length||0
   });
+  return committed;
 }
 
 async function updateLocalCurrentLocation(payload,result,cfg){
