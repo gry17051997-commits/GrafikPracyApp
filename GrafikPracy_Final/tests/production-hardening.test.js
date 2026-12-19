@@ -1177,3 +1177,27 @@ test('Android bottom navigation uses measured safe-area insets instead of a fixe
   assert.match(app, /<View style=\{\[S\.nav,\{paddingBottom:Math\.max\(insets\.bottom,4\)\}\]\}>/);
   assert.match(app, /return <SafeAreaProvider><AppContent \/><\/SafeAreaProvider>/);
 });
+
+test('trip history clears previous vehicle data and selected details before loading a new context', async () => {
+  const fs = await import('node:fs/promises');
+  const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
+  const start = panel.indexOf('useEffect(() => {');
+  const end = panel.indexOf('  }, [vehicleId,historyRange]);', start);
+  assert.ok(start >= 0 && end > start);
+  const effect = panel.slice(start, end);
+  const reset = effect.indexOf('setTrips([])');
+  const firstLoad = effect.indexOf('loadTrips();');
+  assert.ok(reset >= 0 && firstLoad > reset);
+  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setMatchedSegments([])","setMatchingStatus('')","setError('')"]) {
+    assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
+  }
+  assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
+  assert.match(panel, /const tripContextRef = useRef\(0\);/);
+  assert.match(effect, /const contextId = \+\+tripContextRef\.current;/);
+  const openTripStart = panel.indexOf('  const openTrip = async trip => {');
+  const openTripEnd = panel.indexOf('  const openedInitialTrip', openTripStart);
+  const openTripSource = panel.slice(openTripStart, openTripEnd);
+  assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
+});
