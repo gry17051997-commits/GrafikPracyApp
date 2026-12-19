@@ -60,6 +60,7 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={}}) {
   const [trips, setTrips] = useState([]);
+  const tripContextRef = useRef(0);
   const detailMapRef=useRef(null);
   const [historyRange,setHistoryRange] = useState('recent');
   const [selected, setSelected] = useState(null);
@@ -79,8 +80,10 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   useEffect(() => {
     let active = true;
     let inFlight = false;
+    const contextId = ++tripContextRef.current;
     // Never display the previous vehicle's trips or selected detail while a new context loads.
     setTrips([]);
+    setLoading(false);
     setSelected(null);
     setSelectedPoint(null);
     setMatchedSegments([]);
@@ -113,17 +116,19 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     finally { setRefreshing(false); }
   };
   const openTrip = async trip => {
+    const contextId = tripContextRef.current;
     try {
       setLoading(true); setError(''); setMatchedSegments([]);
       setMatchingStatus('Dopasowywanie śladu do dróg…');
       const result = await apiGetGpsTrip(vehicleId, trip.id, {matched:true,range:historyRange});
+      if (contextId !== tripContextRef.current) return;
       const detail = result?.trip || result;
       setSelected(detail);
       const segments = result?.matched === true && Array.isArray(result?.matchedSegments) ? result.matchedSegments : [];
       setMatchedSegments(segments);
       setMatchingStatus(result?.matched ? 'Ślad dopasowany do przebiegu dróg' : 'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
-    } catch (e) { setError(String(e?.message || 'Nie udało się otworzyć trasy')); }
-    finally { setLoading(false); }
+    } catch (e) { if (contextId === tripContextRef.current) setError(String(e?.message || 'Nie udało się otworzyć trasy')); }
+    finally { if (contextId === tripContextRef.current) setLoading(false); }
   };
   const openedInitialTrip=useRef('');
   useEffect(()=>{
