@@ -7,7 +7,7 @@ Ten plik służy do wznowienia pracy po przerwaniu lub kolejnym uruchomieniu aut
 - Data zapisu: 2026-12-19
 - Repozytorium: gry17051997-commits/GrafikPracyApp
 - Gałąź: main
-- Potwierdzony SHA main po zapisaniu dokumentacji: 278104243896e960252b6cddaefaef95c31a30b4
+- Ostatni commit kodu produktu przed dodaniem rejestru: 845adfa8e7fe2184311cfd6bab66040363fe0af4
 - Rejestr kanoniczny: [docs/ECOSYSTEM_PROGRESS.md](./ECOSYSTEM_PROGRESS.md)
 - Status ostatniego etapu: wdrożenie mechanizmu rejestru rozpoczęte; brak jeszcze zakończonego zadania produktowego w ramach tego etapu.
 
