@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from '../scheduleDates.js';
+import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from '../scheduleDates.js';
 
 test('monday returns the same Monday at local midnight', () => {
   const result = monday(new Date(2026, 11, 14, 17, 45, 12));
@@ -34,4 +34,16 @@ test('timestampMillis normalizes numbers, ISO strings and timestamp objects', ()
   assert.equal(timestampMillis({seconds:7}),7000);
   assert.equal(timestampMillis(null),0);
   assert.equal(timestampMillis('invalid'),0);
+});
+
+test('weekDateKey calculates stable UTC date keys across month and year boundaries', () => {
+  assert.equal(weekDateKey('2026-12-14', 0), '2026-12-14');
+  assert.equal(weekDateKey('2026-12-14', 6), '2026-12-20');
+  assert.equal(weekDateKey('2026-12-28', 6), '2027-01-03');
+  assert.equal(weekDateKey('2027-01-04', -1), '2027-01-03');
+});
+
+test('weekDateKey rejects malformed week identifiers', () => {
+  assert.throws(() => weekDateKey('2026-2-03', 0), /Invalid week key/);
+  assert.throws(() => weekDateKey('', 0), /Invalid week key/);
 });

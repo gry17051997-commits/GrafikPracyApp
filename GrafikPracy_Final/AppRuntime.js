@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {SafeAreaProvider, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
-  SafeAreaView,
   View,
   Text,
   TouchableOpacity,
@@ -35,10 +35,10 @@ import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
-import {monday, addDays, iso, shortDate, fullDate, timestampMillis} from './scheduleDates';
+import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
-import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM} from './reportHelpers';
+import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -108,7 +108,8 @@ function AppUpdateBanner({update, onDismiss}) {
   );
 }
 
-export default function App() {
+function AppContent() {
+  const insets = useSafeAreaInsets();
   const [customPeople,setCustomPeople] = useState({});
   const PEOPLE = useMemo(()=>({...DEFAULT_PEOPLE,...customPeople}),[customPeople]);
   const PERSON_KEYS = Object.keys(PEOPLE);
@@ -612,12 +613,7 @@ export default function App() {
     return unsub;
   },[cloudUser,cloudRole]);
 
-  const weekDateKey = (weekKey, dayOffset) => {
-    const match = String(weekKey).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!match) throw new Error('Invalid week key: ' + weekKey);
-    const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + dayOffset));
-    return d.getUTCFullYear() + '-' + String(d.getUTCMonth()+1).padStart(2,'0') + '-' + String(d.getUTCDate()).padStart(2,'0');
-  };
+
 
   const shiftMapToWeek = (shiftMap, fallbackWeek, weekKey) => {
     const base = cloneWeek(fallbackWeek || []);
@@ -1044,11 +1040,7 @@ export default function App() {
     };
   },[ready,wkKey,weeks,weekConfigs,hours,rotation,warehouse,times,cloudUser,cloudRole,cloudRetryTick]);
 
-  const getLastReportForStatus = status => {
-    return (reportHistory || [])
-      .filter(r => r && r.status === status && (!r.person || r.person === myPerson))
-      .sort((a,b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
-  };
+  const getLastReportForStatus = status => getLastReportForStatusFromHistory(reportHistory,status,myPerson);
 
   const applyReportContinuity = status => {
     const last = getLastReportForStatus(status);
@@ -3914,7 +3906,7 @@ const settings = (
   return (
     <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
       <View style={S.scrim}>
-        <SafeAreaView style={S.container}>
+        <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
           {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
           {!!localStorageError && <View style={S.cloudBanner}><Text style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
@@ -3986,7 +3978,7 @@ const settings = (
           {recoveryLedgerDialog}
           {weekSetupDialog}
 
-          {Platform.OS!=='web' && <View style={S.nav}>
+          {Platform.OS!=='web' && <View style={[S.nav,{paddingBottom:Math.max(insets.bottom,4)}]}>
             <View style={S.navDock}>
               {[
                 ['teraz','🟢','Teraz'],
@@ -4168,3 +4160,6 @@ const S = StyleSheet.create({
   white:{color:'#f8fafc',fontSize:13,fontWeight:'800',minWidth:24},
 
 });
+export default function App() {
+  return <SafeAreaProvider><AppContent /></SafeAreaProvider>;
+}

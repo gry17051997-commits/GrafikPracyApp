@@ -297,17 +297,27 @@ test('GPS dashboards use the central API instead of Firestore', () => {
   assert.doesNotMatch(now,/firebase\/firestore/);
 });
 
-test('GPS tracking requires a central device assignment and sends positions through the central API', async () => {
+test('GPS tracking requires a central device assignment and persists segmented samples before sending', async () => {
   const fs = await import('node:fs/promises');
   const service = await fs.readFile(new URL('../LocationService.js', import.meta.url), 'utf8');
   assert.match(service, /const getDeviceAssignment=async token=>/);
   assert.ok(service.includes("fetch(API_BASE_URL+'/gps/device'"));
-assert.ok(service.includes("if(!assignment?.vehicleId)return null;"));
+  assert.ok(service.includes("if(!assignment?.vehicleId)return null;"));
   assert.ok(service.includes("if(!assignment?.vehicleId)return {ok:false,reason:'device-not-assigned'};"));
-  assert.match(service, /apiPostGps\(payload,deviceToken\)/);
-  assert.match(service, /normalizeVehicleId\(assignment\.vehicleId\)/);
+  assert.ok(service.includes('apiPostGps(item,deviceToken)'));
+  assert.ok(service.includes('createGpsQueuePayload(location)'));
+  assert.match(service, /getLocationQueueSegments/);
+  assert.ok(service.includes('appendGpsQueueSegment(state.segments,payload)'));
+  assert.ok(service.includes('normalizeVehicleId(assignment.vehicleId)'));
+  const enqueue=service.indexOf('await persistLocationQueueSegments(appended.segments,state.segments)');
+  const flush=service.indexOf('await flushLocationQueueInternal(cfg,deviceToken)',enqueue);
+  const send=service.indexOf('result=await apiPostGps(item,deviceToken)');
+  const ack=service.indexOf('removeGpsQueueSegmentItem(state.segments,item.pointId)',send);
+  const persistAck=service.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)',ack);
+  assert.ok(enqueue>=0&&flush>enqueue);
+  assert.ok(send>=0&&ack>send&&persistAck>ack);
+  assert.doesNotMatch(service, /gpsQueueDroppedCount|slice\\(dropped\\)/);
 });
-
 test('fleet assignment UI uses locator uid consistently', async () => {
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../AdminFleetPanel.js', import.meta.url), 'utf8');
@@ -1050,11 +1060,13 @@ test('fleet GPS endpoint allows only known roles and scopes locator vehicles to 
 test('central GPS history contract exposes warehouse events and idempotent point ingestion', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
+  const insert = await fs.readFile(new URL('../../backend/gpsHistoryInsert.js', import.meta.url), 'utf8');
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
   assert.match(server, /warehouseStops\}\)/);
-  assert.match(server, /pointId,inserted,duplicate:!inserted/);
-  assert.match(server, /duplicate:!inserted/);
+  assert.match(server, /historyInsert=await insertGpsHistoryPoint\(q,/);
+  assert.match(server, /pointId,inserted:historyInsert\.inserted,duplicate:historyInsert\.duplicate/);
+  assert.match(insert, /ON CONFLICT \(vehicle_id,point_id\) WHERE point_id IS NOT NULL DO NOTHING RETURNING id/);
   assert.match(schema, /gps_history_vehicle_point_idx/);
 });
 
@@ -1135,6 +1147,61 @@ test('AppRuntime delegates recovery normalization to the pure recovery ledger mo
   assert.doesNotMatch(app, /const normalizeRecoveryBalances\s*=/);
   assert.doesNotMatch(app, /const normalizeRecoveryLedger\s*=/);
 });
+
+
+test('GPS queue flush is bounded to 20 acknowledged points per background pass', async () => {
+  const fs = await import('node:fs/promises');
+  const service = await fs.readFile(new URL('../LocationService.js', import.meta.url), 'utf8');
+  assert.match(service, /const LOCATION_QUEUE_MAX_UPLOADS_PER_PASS=20;/);
+  const start = service.indexOf('async function flushLocationQueueInternal');
+  const end = service.indexOf('\nlet saveQueue', start);
+  assert.ok(start >= 0 && end > start);
+  const flush = service.slice(start, end);
+  assert.match(flush, /let sent=0;/);
+  assert.match(flush, /while\(state\.total&&sent<LOCATION_QUEUE_MAX_UPLOADS_PER_PASS\)/);
+  const ack = flush.indexOf('await persistLocationQueueSegments(removed.segments,state.segments)');
+  const count = flush.indexOf('sent+=1;', ack);
+  assert.ok(ack >= 0 && count > ack);
+  assert.match(flush, /return state\.total===0;/);
+});
+
+
+test('Android bottom navigation uses measured safe-area insets instead of a fixed spacer', async () => {
+  const fs = await import('node:fs/promises');
+  const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
+  const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(packageJson.dependencies['react-native-safe-area-context'], '~5.6.0');
+  assert.match(app, /SafeAreaProvider/);
+  assert.match(app, /useSafeAreaInsets/);
+  assert.match(app, /<SafeAreaView edges=\{\['top','left','right'\]\} style=\{S\.container\}>/);
+  assert.match(app, /<View style=\{\[S\.nav,\{paddingBottom:Math\.max\(insets\.bottom,4\)\}\]\}>/);
+  assert.match(app, /return <SafeAreaProvider><AppContent \/><\/SafeAreaProvider>/);
+});
+
+test('trip history clears previous vehicle data and selected details before loading a new context', async () => {
+  const fs = await import('node:fs/promises');
+  const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
+  const start = panel.indexOf('useEffect(() => {');
+  const end = panel.indexOf('  }, [vehicleId,historyRange]);', start);
+  assert.ok(start >= 0 && end > start);
+  const effect = panel.slice(start, end);
+  const reset = effect.indexOf('setTrips([])');
+  const firstLoad = effect.indexOf('loadTrips();');
+  assert.ok(reset >= 0 && firstLoad > reset);
+  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setMatchedSegments([])","setMatchingStatus('')","setError('')"]) {
+    assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
+  }
+  assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
+  assert.match(panel, /const tripContextRef = useRef\(0\);/);
+  assert.match(effect, /const contextId = \+\+tripContextRef\.current;/);
+  const openTripStart = panel.indexOf('  const openTrip = async trip => {');
+  const openTripEnd = panel.indexOf('  const openedInitialTrip', openTripStart);
+  const openTripSource = panel.slice(openTripStart, openTripEnd);
+  assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
+});
+
 
 test('Now dashboard web map requires the MapTiler key before Expo export', async () => {
   const fs = await import('node:fs/promises');

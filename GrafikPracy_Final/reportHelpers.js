@@ -21,3 +21,9 @@ export const parseHM = value => {
   const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
   return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
 };
+
+export const getLastReportForStatus = (history, status, person) => {
+  return (history || [])
+    .filter(report => report && report.status === status && (!report.person || report.person === person))
+    .sort((a,b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0] || null;
+};
