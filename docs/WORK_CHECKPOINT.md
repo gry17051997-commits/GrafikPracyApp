@@ -42,3 +42,13 @@ Ten plik służy do wznowienia pracy po przerwaniu lub kolejnym uruchomieniu aut
 - Backup:
 - Ryzyka / blokady:
 - Następny krok:
+
+
+## Wspólny checkpoint ekosystemu (2026-12-20)
+
+- W tym uruchomieniu wykonano i scalono poprawkę stabilizacyjną w repozytorium 3GF: PR #116, walidacja współrzędnych trwałej kolejki GPS.
+- 3GF merge commit: 6847cc3dcbb9eaaeefd490cb9761552e6621adff. Testy PR Validation, Workflow and Test Validation i CodeQL zakończone sukcesem; CodeQL main po merge również PASS.
+- Rejestr kanoniczny zaktualizowany o dowody i pozostałe ograniczenia: docs/ECOSYSTEM_PROGRESS.md.
+- GrafikPracyApp: w tym uruchomieniu nie wprowadzano zmian produktowych. PR #151 pozostaje otwarty; brak statusów CI widocznych w sprawdzeniu status endpointu. Nie wykonano deployu WWW ani APK.
+- Aktualny następny krok: zweryfikować stan PR #151 i jego wymagane kontrole, a niezależnie kontynuować krytyczną stabilizację kolejki GPS/ACK w 3GF. Nie liczyć otwartych PR jako ukończonych.
+- Wskaźnik całego ekosystemu: niezweryfikowany; brak kompletnej ponownej oceny wszystkich dziewięciu kategorii.
