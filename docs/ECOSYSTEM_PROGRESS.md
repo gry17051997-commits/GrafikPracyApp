@@ -27,16 +27,16 @@
 
 ## Aktualny punkt kontrolny repozytoriów
 
-Stan odczytany z GitHub 2026-12-19. SHA są punktami odniesienia, nie potwierdzeniem ukończenia wszystkich funkcji.
+Stan odczytany z GitHub 2026-12-20. SHA są punktami odniesienia, nie potwierdzeniem ukończenia wszystkich funkcji.
 
 | Repozytorium | Gałąź | Ostatni commit kodu produktu przed dodaniem rejestru |
 |---|---|---|
 | GrafikPracyApp | main | [845adfa8e7fe2184311cfd6bab66040363fe0af4](https://github.com/gry17051997-commits/GrafikPracyApp/commit/845adfa8e7fe2184311cfd6bab66040363fe0af4) |
-| 3GF | main | [2ed7365f26961cdaa9604fd71880e188bfeabbb8](https://github.com/gry17051997-commits/3gf/commit/2ed7365f26961cdaa9604fd71880e188bfeabbb8) |
+| 3GF | main | [6847cc3dcbb9eaaeefd490cb9761552e6621adff](https://github.com/gry17051997-commits/3gf/commit/6847cc3dcbb9eaaeefd490cb9761552e6621adff) |
 
 Ostatnie znane zmiany w main:
 - GrafikPracyApp: wydanie v1.51 oraz zmiany izolacji historii tras według pojazdu (#149).
-- 3GF: wydanie v1.4.12, utwardzenie pomiarów ruchu/historii tras oraz deduplikacja punktów GPS między segmentami.
+- 3GF: wydanie v1.4.12, utwardzenie pomiarów ruchu/historii tras, deduplikacja punktów GPS między segmentami oraz walidacja współrzędnych trwałej kolejki (PR #116 scalony 2026-12-20).
 - To są dowody obecności commitów w main. Każda funkcja wymaga odrębnej weryfikacji kryteriów i testów przed uznaniem jej za ukończoną.
 
 ## Rejestr dziewięciu kategorii
@@ -107,3 +107,16 @@ Nie wpisuj „ukończone” bez linkowalnego dowodu. Jeśli zadanie jest częśc
 | Data | Zmiana | Dowód |
 |---|---|---|
 | 2026-12-19 | Utworzono kanoniczny rejestr i schemat dowodów. Kategorie pozostają niezweryfikowane do czasu pełnego audytu. | Commit tworzący ten plik. |
+
+
+## Dowód wykonania: 3GF PR #116, walidacja współrzędnych kolejki GPS (2026-12-20)
+
+- Repozytorium: gry17051997-commits/3gf; zadanie: stabilizacja integralności trwałej kolejki GPS, kategoria 3 (GPS).
+- Status: scalone do main. PR: [#116](https://github.com/gry17051997-commits/3gf/pull/116).
+- Commit w main: [6847cc3dcbb9eaaeefd490cb9761552e6621adff](https://github.com/gry17051997-commits/3gf/commit/6847cc3dcbb9eaaeefd490cb9761552e6621adff).
+- Zmiany: GrafikPracy_Final/locationQueuePolicy.js; GrafikPracy_Final/tests/location-queue-policy.test.js.
+- Kryteria sprawdzone: odrzucanie brakujących, niefinitywnych, logicznie niepoprawnych i poza zakresem WGS84 współrzędnych; normalizacja tekstowych wartości liczbowych; testy regresyjne.
+- CI PR head 5e9ab6a298efe10e7194bb8cd07881f25554eba6: PR Validation PASS (50548483257), Workflow and Test Validation PASS (50548483278), CodeQL Advanced PASS (50548483203).
+- Merge: squash, wynik 6847cc3dcbb9eaaeefd490cb9761552e6621adff. CodeQL na main po merge: PASS (50548494241, SHA edb2427fe802b96d2261fb614a4e3fb351e19a03). Pełny zestaw testów po merge nie został osobno uruchomiony; testy PR zaliczone.
+- Ryzyko pozostałe: testy urządzeniowe po odtworzeniu/odczycie starszej kolejki i scenariusze utraty sieci nie zostały wykonane na fizycznym telefonie. Nie uznawać całego GPS za ukończony.
+- Wpływ: potwierdza węższy zakres walidacji danych kolejki; nie podnosi łącznego procentu, ponieważ kompletna ocena dziewięciu kategorii nadal nie została wykonana.
