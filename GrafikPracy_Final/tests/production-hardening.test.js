@@ -1192,4 +1192,12 @@ test('trip history clears previous vehicle data and selected details before load
     assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
   }
   assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
+  assert.match(panel, /const tripContextRef = useRef\(0\);/);
+  assert.match(effect, /const contextId = \+\+tripContextRef\.current;/);
+  const openTripStart = panel.indexOf('  const openTrip = async trip => {');
+  const openTripEnd = panel.indexOf('  const openedInitialTrip', openTripStart);
+  const openTripSource = panel.slice(openTripStart, openTripEnd);
+  assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
+  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
 });
