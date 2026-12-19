@@ -29,7 +29,7 @@
 
 Stan odczytany z GitHub 2026-12-19. SHA są punktami odniesienia, nie potwierdzeniem ukończenia wszystkich funkcji.
 
-| Repozytorium | Gałąź | Ostatni potwierdzony commit |
+| Repozytorium | Gałąź | Ostatni commit kodu produktu przed dodaniem rejestru |
 |---|---|---|
 | GrafikPracyApp | main | [845adfa8e7fe2184311cfd6bab66040363fe0af4](https://github.com/gry17051997-commits/GrafikPracyApp/commit/845adfa8e7fe2184311cfd6bab66040363fe0af4) |
 | 3GF | main | [2ed7365f26961cdaa9604fd71880e188bfeabbb8](https://github.com/gry17051997-commits/3gf/commit/2ed7365f26961cdaa9604fd71880e188bfeabbb8) |
