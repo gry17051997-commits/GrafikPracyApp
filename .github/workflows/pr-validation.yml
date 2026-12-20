@@ -87,14 +87,7 @@ jobs:
       - name: Smoke test live central API and login route
         env:
           API_ORIGIN: "https://grafik-pracy-api-fra.onrender.com"
-        run: |
-          set -euo pipefail
-          echo "Checking central API health (Render may need a cold start)..."
-          curl --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 15 --max-time 120 --fail --silent --show-error "$API_ORIGIN/api/health" | tee /tmp/api-health.json
-          node -e "const x=require('/tmp/api-health.json'); if(x.ok!==true || x.backend!=='central-api') process.exit(1); console.log('API health and database check: OK')"
-          code=$(curl --retry 3 --retry-all-errors --retry-delay 10 --connect-timeout 15 --max-time 120 --silent --show-error -o /tmp/api-login-probe.json -w '%{http_code}' -H 'Content-Type: application/json' -d '{"email":"ci-invalid-user@example.invalid","password":"not-a-real-password"}' "$API_ORIGIN/api/auth/login")
-          test "$code" = "401"
-          node -e "const x=require('/tmp/api-login-probe.json'); if(x.error!=='INVALID_CREDENTIALS') process.exit(1); console.log('Login endpoint rejects invalid credentials correctly: OK')"
+        run: node scripts/smoke-test-central-api.js
       - name: Validate project configuration
         run: npx expo config --type public
       - name: Validate build-fix scripts
@@ -102,6 +95,7 @@ jobs:
           node --check scripts/fix-app-build.js
           node --check scripts/fix-chat-build.js
           node --check scripts/fix-rotation-switch.js
+          node --check scripts/smoke-test-central-api.js
       - name: Apply deterministic build fixes
         run: |
           node scripts/fix-app-build.js
