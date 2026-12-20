@@ -77,3 +77,12 @@ Ten plik służy do wznowienia pracy po przerwaniu lub kolejnym uruchomieniu aut
 - Merge commit: 998b4d01ac6571331a4d099b26305cf0b792c9b4. Main po merge uruchomił Workflow and Test Validation 50682052607, Full Project Audit 50682052608, Build Gemini audit package 50682052615 i CodeQL Advanced 50682052634; w chwili zapisu wszystkie były QUEUED. Nie deklarować post-merge CI jako PASS.
 - Nie zmieniano sekretów, produkcyjnych limitów API, WAF, bazy ani backendu. Nie wykonano deployu WWW ani publikacji APK.
 - Następny krok: potwierdzić końcowy wynik czterech workflow po merge; osobno odświeżyć status PR #151 i warunek sekretu EXPO_PUBLIC_MAPTILER_KEY.
+
+
+## Aktualizacja wyników post-merge PR #168 (2026-12-20, 22:28 CET)
+
+- Workflow and Test Validation 50682052607: PASS.
+- Build Gemini audit package 50682052615: PASS.
+- Full Project Audit 50682052608: CANCELLED; nie traktować jako zaliczonego ani jako błąd testów produktu. Run został anulowany przez mechanizm workflow/concurrency.
+- CodeQL Advanced 50682052634: IN_PROGRESS w ostatnim odczycie; wynik końcowy oczekuje.
+- PR #151 ponownie sprawdzony: nadal OPEN, nie scalony, mergeable=true. Nie scalano go, ponieważ poprzedni checkpoint wskazuje na nieweryfikowalną obecność sekretu EXPO_PUBLIC_MAPTILER_KEY; nie odczytywano ani nie zmieniano sekretów.
