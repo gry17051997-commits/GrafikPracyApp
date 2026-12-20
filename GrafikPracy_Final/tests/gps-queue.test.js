@@ -18,7 +18,7 @@ test('GPS queue rejects missing, blank, boolean or out-of-range coordinates at c
   assert.equal(createGpsQueuePayload({coords:{latitude:91,longitude:17}}),null);
   assert.equal(createGpsQueuePayload({coords:{latitude:51,longitude:Infinity}}),null);
   assert.equal(createGpsQueuePayload({coords:{latitude:'   ',longitude:17}}),null);
-  assert.equal(createGpsQueuePayload({coords:{latitude:51,longitude:'\\t'}}),null);
+  assert.equal(createGpsQueuePayload({coords:{latitude:51,longitude:'\t'}}),null);
   assert.equal(createGpsQueuePayload({coords:{latitude:false,longitude:17}}),null);
 });
 
@@ -42,7 +42,7 @@ test('GPS queue normalization fails closed and never filters malformed records',
   assert.throws(()=>normalizeGpsQueue({not:'an array'}),/GPS_QUEUE_INVALID_STORAGE/);
   for (const invalid of [
     {...valid,latitude:'   '},
-    {...valid,longitude:'\\t'},
+    {...valid,longitude:'\t'},
     {...valid,observedAt:' '},
     {...valid,latitude:false},
     {...valid,longitude:null},
