@@ -140,7 +140,7 @@ Nie wpisuj „ukończone” bez linkowalnego dowodu. Jeśli zadanie jest częśc
 - Zmieniony wyłącznie .github/workflows/pr-validation.yml: pięć ruchomych tagów zastąpiono pełnymi SHA. Każdy z pięciu SHA ponownie potwierdzono przez GitHub API jako dokładny cel odpowiedniego taga upstream.
 - PR Validation PASS (50673801127), Workflow and Test Validation PASS (50673801145), CodeQL Advanced PASS (50673801139). PR Validation objął eksport WWW, build APK, weryfikację integralności i kompatybilności aktualizacji in-place.
 - Niezależny audyt referencji: pięć pełnych SHA, zero nierozwiązanych wpisów. Audyt klasyfikował format referencji, a zgodność z tagami potwierdzono osobnym odczytem refs/tags upstream.
-- Po merge main SHA: fb7b50bcca797f10544343f38c644477f54ac2e2. Workflow post-merge Workflow and Test Validation i CodeQL Advanced zostały uruchomione i w chwili zapisu były QUEUED; wymagają późniejszego sprawdzenia.
+- Po merge main SHA: fb7b50bcca797f10544343f38c644477f54ac2e2. Workflow post-merge: Workflow and Test Validation PASS (50676739022); CodeQL Advanced pozostaje IN_PROGRESS (50676739016), bez wyniku końcowego.
 - Zmiana dotyczy bezpieczeństwa CI/infrastruktury, nie jest publikacją APK ani potwierdzeniem pełnej stabilności aplikacji.
 
 ### Ocena postępu
