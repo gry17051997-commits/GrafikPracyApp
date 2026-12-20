@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute} from '../warehouseLocations.js';
+import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute, validateWarehouseBoundary, warehouseBoundariesOverlap} from '../warehouseLocations.js';
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from '../recoveryLedger.js';
 import {buildTrips} from '../../backend/tripHistory.js';
@@ -1200,4 +1200,28 @@ test('trip history clears previous vehicle data and selected details before load
   assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
   assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
   assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
+});
+
+
+test('warehouse geofence validation rejects malformed and self-intersecting polygons',()=>{
+  assert.deepEqual(validateWarehouseBoundary([]),{valid:false,reason:'BOUNDARY_REQUIRES_THREE_POINTS'});
+  assert.equal(validateWarehouseBoundary([
+    {latitude:51,longitude:17},{latitude:51,longitude:17},{latitude:51.1,longitude:17.1}
+  ]).reason,'BOUNDARY_REQUIRES_THREE_UNIQUE_POINTS');
+  assert.equal(validateWarehouseBoundary([
+    {latitude:0,longitude:0},{latitude:1,longitude:1},{latitude:0,longitude:1},{latitude:1,longitude:0}
+  ]).reason,'BOUNDARY_SELF_INTERSECTS');
+  assert.equal(validateWarehouseBoundary([
+    {latitude:0,longitude:0},{latitude:0,longitude:1},{latitude:1,longitude:1},{latitude:1,longitude:0}
+  ]).valid,true);
+});
+
+test('warehouse geofence conflict detection catches intersecting and contained polygons but ignores separated sites',()=>{
+  const square=(west,south,east,north)=>[
+    {latitude:south,longitude:west},{latitude:south,longitude:east},
+    {latitude:north,longitude:east},{latitude:north,longitude:west}
+  ];
+  assert.equal(warehouseBoundariesOverlap(square(0,0,2,2),square(1,1,3,3)),true);
+  assert.equal(warehouseBoundariesOverlap(square(0,0,4,4),square(1,1,2,2)),true);
+  assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(2,2,3,3)),false);
 });
