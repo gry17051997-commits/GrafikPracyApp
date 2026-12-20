@@ -88,11 +88,11 @@ test('uses the fallback delay for an invalid Retry-After on HTTP 429', async () 
   assert.equal(calls, 2);
 });
 
-test('runSmokeTest retries transient HTTP 429 responses from health and login', async () => {
+test('runSmokeTest retries health 429 but never retries login 429', async () => {
   let clock = 0;
   let healthCalls = 0;
   let loginCalls = 0;
-  const result = await runSmokeTest('https://example.invalid', {
+  await assert.rejects(runSmokeTest('https://example.invalid', {
     maxAttempts: 3,
     budgetMs: 5000,
     now: () => clock,
@@ -107,7 +107,27 @@ test('runSmokeTest retries transient HTTP 429 responses from health and login', 
         };
       }
       loginCalls += 1;
-      if (loginCalls === 1) return response(429, '1');
+      return response(429, '1');
+    }
+  }), /CENTRAL_API_LOGIN_EXPECTED_401_GOT_429/);
+  assert.equal(healthCalls, 2);
+  assert.equal(loginCalls, 1);
+  assert.equal(clock, 1000);
+});
+
+test('runSmokeTest accepts a single valid login rejection response', async () => {
+  let healthCalls = 0;
+  let loginCalls = 0;
+  const result = await runSmokeTest('https://example.invalid', {
+    fetchImpl: async url => {
+      if (url.endsWith('/api/health')) {
+        healthCalls += 1;
+        return {
+          ...response(200),
+          json: async () => ({ ok: true, backend: 'central-api' })
+        };
+      }
+      loginCalls += 1;
       return {
         ...response(401),
         json: async () => ({ error: 'INVALID_CREDENTIALS' })
@@ -115,9 +135,8 @@ test('runSmokeTest retries transient HTTP 429 responses from health and login', 
     }
   });
   assert.deepEqual(result, { health: 'ok', login: 'invalid credentials rejected' });
-  assert.equal(healthCalls, 2);
-  assert.equal(loginCalls, 2);
-  assert.equal(clock, 2000);
+  assert.equal(healthCalls, 1);
+  assert.equal(loginCalls, 1);
 });
 
 test('does not sleep past the hard retry budget', async () => {
