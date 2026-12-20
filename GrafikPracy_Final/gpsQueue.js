@@ -1,12 +1,16 @@
 export const GPS_QUEUE_MAX_ITEMS = 5000;
 export const GPS_QUEUE_MAX_SEGMENTS = 10000;
 
+const isBlankNumericString = value => typeof value === 'string' && value.trim() === '';
+const isInvalidNumericValue = value => value === null || value === undefined ||
+  typeof value === 'boolean' || isBlankNumericString(value) || !Number.isFinite(Number(value));
+
 export function createGpsQueuePayload(location, now = Date.now(), random = Math.random) {
   const coords = location?.coords;
-  if (!coords) return null;
+  if (!coords || isInvalidNumericValue(coords.latitude) || isInvalidNumericValue(coords.longitude)) return null;
   const latitude = Number(coords.latitude);
   const longitude = Number(coords.longitude);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
   const observedAt = Number(location.timestamp || now);
   const suffix = String(random().toString(36).slice(2, 10) || '0').replace(/[^A-Za-z0-9]/g, '') || '0';
   return {
@@ -26,12 +30,19 @@ export function normalizeGpsQueue(queue) {
   return queue.map((item, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.pointId !== 'string' || !item.pointId.trim() ||
-        !Number.isFinite(Number(item.observedAt)) ||
-        !Number.isFinite(Number(item.latitude)) ||
-        !Number.isFinite(Number(item.longitude))) {
+        isInvalidNumericValue(item.observedAt) ||
+        isInvalidNumericValue(item.latitude) ||
+        isInvalidNumericValue(item.longitude) ||
+        Number(item.latitude) < -90 || Number(item.latitude) > 90 ||
+        Number(item.longitude) < -180 || Number(item.longitude) > 180) {
       throw new Error('GPS_QUEUE_INVALID_ENTRY_' + index);
     }
-    return item;
+    return {
+      ...item,
+      observedAt: Number(item.observedAt),
+      latitude: Number(item.latitude),
+      longitude: Number(item.longitude)
+    };
   });
 }
 

@@ -13,10 +13,13 @@ test('GPS queue payload has a stable retry identifier and normalized coordinates
   assert.equal(persisted.pointId,payload.pointId);
 });
 
-test('GPS queue rejects missing or invalid coordinates',()=>{
+test('GPS queue rejects missing, blank, boolean or out-of-range coordinates at capture',()=>{
   assert.equal(createGpsQueuePayload(null),null);
   assert.equal(createGpsQueuePayload({coords:{latitude:91,longitude:17}}),null);
   assert.equal(createGpsQueuePayload({coords:{latitude:51,longitude:Infinity}}),null);
+  assert.equal(createGpsQueuePayload({coords:{latitude:'   ',longitude:17}}),null);
+  assert.equal(createGpsQueuePayload({coords:{latitude:51,longitude:'\t'}}),null);
+  assert.equal(createGpsQueuePayload({coords:{latitude:false,longitude:17}}),null);
 });
 
 test('GPS queue rejects overflow without dropping any persisted sample',()=>{
@@ -37,6 +40,32 @@ test('GPS queue normalization fails closed and never filters malformed records',
   assert.deepEqual(normalizeGpsQueue([valid]),[valid]);
   assert.throws(()=>normalizeGpsQueue([valid,null]),/GPS_QUEUE_INVALID_ENTRY_1/);
   assert.throws(()=>normalizeGpsQueue({not:'an array'}),/GPS_QUEUE_INVALID_STORAGE/);
+  for (const invalid of [
+    {...valid,latitude:'   '},
+    {...valid,longitude:'\t'},
+    {...valid,observedAt:' '},
+    {...valid,latitude:false},
+    {...valid,longitude:null},
+    {...valid,latitude:91},
+    {...valid,longitude:181}
+  ]) {
+    assert.throws(()=>normalizeGpsQueue([invalid]),/GPS_QUEUE_INVALID_ENTRY_0/);
+  }
+});
+
+test('GPS queue normalizes valid legacy numeric strings without changing point identity',()=>{
+  const [legacy]=normalizeGpsQueue([{
+    pointId:'legacy-point',
+    observedAt:'1234',
+    latitude:'51.5',
+    longitude:'17.25'
+  }]);
+  assert.equal(legacy.pointId,'legacy-point');
+  assert.equal(legacy.observedAt,1234);
+  assert.equal(legacy.latitude,51.5);
+  assert.equal(legacy.longitude,17.25);
+  const [zero]=normalizeGpsQueue([{pointId:'zero',observedAt:0,latitude:0,longitude:0}]);
+  assert.deepEqual([zero.latitude,zero.longitude],[0,0]);
 });
 
 test('GPS recovery allocates a unique numeric segment ID after sparse existing IDs',()=>{
