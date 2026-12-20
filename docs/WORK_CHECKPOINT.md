@@ -65,3 +65,15 @@ Ten plik służy do wznowienia pracy po przerwaniu lub kolejnym uruchomieniu aut
 - Nie zmieniano sekretów, produkcyjnych limitów API/Render ani konfiguracji WAF. Nie wykonywano ręcznych testów produkcyjnych. Nie publikowano APK.
 - Następny krok: kontynuować niezależną pracę nad stabilnością GPS/ACK i sprawdzić aktualny stan PR #151, jego wymagane kontrole oraz blokadę sekretu EXPO_PUBLIC_MAPTILER_KEY przed jakimkolwiek merge/deployem.
 - Łączny postęp ekosystemu: niezweryfikowany; brak kompletnego audytu wszystkich dziewięciu kategorii.
+
+
+## Checkpoint PR #168 i walidacji po merge (2026-12-20, 22:26 CET)
+
+- PR #168: https://github.com/gry17051997-commits/GrafikPracyApp/pull/168; oznaczony jako ready po przeglądzie diffu i zaliczonych kontrolach, następnie scalony squash.
+- Zmiany ograniczone do .github/workflows/pr-validation.yml (ścieżka testu smoke w triggerze) oraz GrafikPracy_Final/tests/central-api-smoke.test.js (65 linii testów regresyjnych): HTTP-date Retry-After, niepoprawny Retry-After i retry 429 na health/login.
+- PR head SHA: 9a70053e66ffbcc58868ab5b037331f72b4d5c70. Kontrole na head: Workflow and Test Validation 50679365323 PASS; Build Gemini audit package 50679365318 PASS; PR Validation 50679365296 PASS; CodeQL Advanced 50679365231 PASS.
+- PR Validation zakończył eksport WWW, generowanie Androida, build release APK, weryfikację APK i upload artefaktu. Artefakt CI: Grafik-Pracy-Standard-APK, SHA-256 51d4373a491709e1c8907eacaecfb33048ecd077e11b0602bfe15b560016e1d4. To artefakt walidacyjny, nie publikacja wydania.
+- Backup main przed merge: backup/main-before-merge-pr168-2026-12-20, wskazuje na poprzedni main SHA 46e6a30785bfd15ac95ca8d0e5c986aec666f696.
+- Merge commit: 998b4d01ac6571331a4d099b26305cf0b792c9b4. Main po merge uruchomił Workflow and Test Validation 50682052607, Full Project Audit 50682052608, Build Gemini audit package 50682052615 i CodeQL Advanced 50682052634; w chwili zapisu wszystkie były QUEUED. Nie deklarować post-merge CI jako PASS.
+- Nie zmieniano sekretów, produkcyjnych limitów API, WAF, bazy ani backendu. Nie wykonano deployu WWW ani publikacji APK.
+- Następny krok: potwierdzić końcowy wynik czterech workflow po merge; osobno odświeżyć status PR #151 i warunek sekretu EXPO_PUBLIC_MAPTILER_KEY.
