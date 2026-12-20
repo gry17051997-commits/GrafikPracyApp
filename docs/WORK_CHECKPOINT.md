@@ -52,3 +52,16 @@ Ten plik służy do wznowienia pracy po przerwaniu lub kolejnym uruchomieniu aut
 - GrafikPracyApp: w tym uruchomieniu nie wprowadzano zmian produktowych. PR #151 pozostaje otwarty; brak statusów CI widocznych w sprawdzeniu status endpointu. Nie wykonano deployu WWW ani APK.
 - Aktualny następny krok: zweryfikować stan PR #151 i jego wymagane kontrole, a niezależnie kontynuować krytyczną stabilizację kolejki GPS/ACK w 3GF. Nie liczyć otwartych PR jako ukończonych.
 - Wskaźnik całego ekosystemu: niezweryfikowany; brak kompletnej ponownej oceny wszystkich dziewięciu kategorii.
+
+
+## Checkpoint po scaleniu naprawy CI (2026-12-20, 21:35 CET)
+
+- Aktualny main SHA: 4db23bef21f5cd775bcc4c8226956bf9671861b7.
+- PR #162: MERGED do main; merge commit 4db23bef21f5cd775bcc4c8226956bf9671861b7.
+- PR #165: MERGED do main; merge commit 4e17bcd12a66c2f234aa11ba37661763df92a1a5. Zmiana dotyczy wyłącznie ograniczonej, rate-limit-aware polityki smoke testu API i jego testów.
+- CI PR #165: Workflow and Test Validation 50586664613 PASS; Build Gemini audit package 50586664624 PASS; CodeQL Advanced 50586664642 PASS; PR Validation 50586664688 PASS.
+- Main po PR #162: Workflow and Test Validation 50663830076 PASS; Full Project Audit 50663829999 PASS; Build Gemini audit package 50663829948 PASS; Deploy Web 50663830083 PASS; CodeQL Advanced 50663830033 PASS.
+- Historyczny branch fix/ci-rate-limit-aware-smoke-2026-12-20 (head d019f3db70305acaf731a4cc072d7b3f12e55b98) jest już scalonym branchem PR #165. Nie kontynuować na nim i nie tworzyć duplikatu.
+- Nie zmieniano sekretów, produkcyjnych limitów API/Render ani konfiguracji WAF. Nie wykonywano ręcznych testów produkcyjnych. Nie publikowano APK.
+- Następny krok: kontynuować niezależną pracę nad stabilnością GPS/ACK i sprawdzić aktualny stan PR #151, jego wymagane kontrole oraz blokadę sekretu EXPO_PUBLIC_MAPTILER_KEY przed jakimkolwiek merge/deployem.
+- Łączny postęp ekosystemu: niezweryfikowany; brak kompletnego audytu wszystkich dziewięciu kategorii.
