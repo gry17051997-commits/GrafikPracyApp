@@ -1201,3 +1201,18 @@ test('trip history clears previous vehicle data and selected details before load
   assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
   assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
 });
+
+test('Now dashboard web map requires the MapTiler key before Expo export', async () => {
+  const fs = await import('node:fs/promises');
+  const dashboard = await fs.readFile(new URL('../NowDashboard.js', import.meta.url), 'utf8');
+  const workflow = await fs.readFile(new URL('../../.github/workflows/web.yml', import.meta.url), 'utf8');
+
+  assert.match(dashboard, /process\.env\.EXPO_PUBLIC_MAPTILER_KEY/);
+  assert.match(dashboard, /encodeURIComponent\(MAPTILER_KEY\)/);
+  assert.match(workflow, /EXPO_PUBLIC_MAPTILER_KEY:\s*\$\{\{\s*secrets\.EXPO_PUBLIC_MAPTILER_KEY\s*\}\}/);
+  const verifyStep = workflow.indexOf('name: Verify map configuration');
+  const exportStep = workflow.indexOf('name: Export Expo web');
+  assert.ok(verifyStep >= 0, 'web workflow must fail fast when the map key is missing');
+  assert.ok(exportStep > verifyStep, 'map configuration must be checked before Expo embeds the map URL');
+  assert.match(workflow.slice(verifyStep, exportStep), /EXPO_PUBLIC_MAPTILER_KEY/);
+});
