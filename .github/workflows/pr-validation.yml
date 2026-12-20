@@ -13,6 +13,7 @@ on:
       - '!backend/**'
       - '.github/workflows/**'
       - '.github/workflows/pr-validation.yml'
+      - 'GrafikPracy_Final/tests/central-api-smoke.test.js'
 
 
 permissions:
