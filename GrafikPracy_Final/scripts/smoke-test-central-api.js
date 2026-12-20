@@ -5,7 +5,8 @@ const DEFAULTS = Object.freeze({
   budgetMs: 30000,
   requestTimeoutMs: 10000,
   baseDelayMs: 1000,
-  maxDelayMs: 10000
+  maxDelayMs: 10000,
+  retry429: true
 });
 
 function parseRetryAfter(value, nowMs) {
@@ -45,7 +46,7 @@ async function requestWithRetry(url, init = {}, overrides = {}) {
         ...init,
         signal: AbortSignal.timeout(Math.max(1, Math.min(options.requestTimeoutMs, options.budgetMs - elapsed)))
       });
-      if (response.status < 500 && response.status !== 429) return response;
+      if (response.status < 500 && (response.status !== 429 || options.retry429 === false)) return response;
       lastError = new Error('HTTP_' + response.status);
       if (attempt === options.maxAttempts) break;
       const delay = retryDelay(response, attempt, now(), options);
@@ -78,7 +79,7 @@ async function runSmokeTest(origin, overrides = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'ci-invalid-user@example.invalid', password: 'not-a-real-password' })
-  }, overrides);
+  }, { ...overrides, retry429: false });
   if (login.status !== 401) throw new Error('CENTRAL_API_LOGIN_EXPECTED_401_GOT_' + login.status);
   const loginBody = await login.json();
   if (loginBody.error !== 'INVALID_CREDENTIALS') throw new Error('CENTRAL_API_LOGIN_INVALID_RESPONSE');
