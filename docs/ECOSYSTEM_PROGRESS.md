@@ -120,3 +120,29 @@ Nie wpisuj „ukończone” bez linkowalnego dowodu. Jeśli zadanie jest częśc
 - Merge: squash, wynik 6847cc3dcbb9eaaeefd490cb9761552e6621adff. CodeQL na main po merge: PASS (50548494241, SHA edb2427fe802b96d2261fb614a4e3fb351e19a03). Pełny zestaw testów po merge nie został osobno uruchomiony; testy PR zaliczone.
 - Ryzyko pozostałe: testy urządzeniowe po odtworzeniu/odczycie starszej kolejki i scenariusze utraty sieci nie zostały wykonane na fizycznym telefonie. Nie uznawać całego GPS za ukończony.
 - Wpływ: potwierdza węższy zakres walidacji danych kolejki; nie podnosi łącznego procentu, ponieważ kompletna ocena dziewięciu kategorii nadal nie została wykonana.
+
+
+## Dowody wykonania: naprawa smoke testu API i pinowanie GitHub Actions (2026-12-20)
+
+### GrafikPracyApp: PR #165, naprawa HTTP 429 w CI
+- Status: MERGED do main. PR: [#165](https://github.com/gry17051997-commits/GrafikPracyApp/pull/165), powiązane zadanie [#164](https://github.com/gry17051997-commits/GrafikPracyApp/issues/164).
+- Merge commit: [4e17bcd12a66c2f234aa11ba37661763df92a1a5](https://github.com/gry17051997-commits/GrafikPracyApp/commit/4e17bcd12a66c2f234aa11ba37661763df92a1a5). Aktualny main po PR #162: [4db23bef21f5cd775bcc4c8226956bf9671861b7](https://github.com/gry17051997-commits/GrafikPracyApp/commit/4db23bef21f5cd775bcc4c8226956bf9671861b7).
+- Pliki: .github/workflows/pr-validation.yml; GrafikPracy_Final/package.json; GrafikPracy_Final/scripts/smoke-test-central-api.js; GrafikPracy_Final/tests/central-api-smoke.test.js.
+- Polityka: 429 respektuje Retry-After (sekundy/data HTTP), ograniczone próby i budżet 30 s; 5xx i błędy sieciowe mają ograniczone retry; inne 4xx nie są ponawiane. Smoke test pozostaje obowiązkowy i fail-closed.
+- Testy i CI PR #165: Workflow and Test Validation PASS (50586664613); Build Gemini audit package PASS (50586664624); CodeQL Advanced PASS (50586664642); PR Validation PASS (50586664688). PR Validation wykonał eksport WWW, build APK, sprawdzenie APK i kompatybilność aktualizacji in-place.
+- Main po PR #162: Workflow and Test Validation PASS (50663830076); Full Project Audit PASS (50663829999); Build Gemini audit package PASS (50663829948); Deploy Web PASS (50663830083); CodeQL Advanced PASS (50663830033).
+- Nie wykonywano ręcznych żądań testowych do produkcji. Nie zmieniano limitów Render/WAF/API ani sekretów. PR #162 również scalony do main jako 4db23bef21f5cd775bcc4c8226956bf9671861b7.
+- Branch naprawczy fix/ci-rate-limit-aware-smoke-2026-12-20 (head d019f3db70305acaf731a4cc072d7b3f12e55b98) jest historycznym branchem PR #165, który został scalony. Nie kontynuować na nim i nie tworzyć duplikatu. Porównanie z aktualnym main wykazuje 4 commity ahead i 2 behind, co wynika z historii branchu po merge; poprawka jest już w main.
+
+### 3GF: PR #121, przypięcie zależności GitHub Actions
+- Status: MERGED do main. PR: [#121](https://github.com/gry17051997-commits/3gf/pull/121), powiązane issue [#119](https://github.com/gry17051997-commits/3gf/issues/119).
+- Branch: copilot/pin-actions-pr-validation; head SHA: 8611ea86cb20abf4be3cd8bb22f78404789208fe. Merge commit: [fb7b50bcca797f10544343f38c644477f54ac2e2](https://github.com/gry17051997-commits/3gf/commit/fb7b50bcca797f10544343f38c644477f54ac2e2).
+- Zmieniony wyłącznie .github/workflows/pr-validation.yml: pięć ruchomych tagów zastąpiono pełnymi SHA. Każdy z pięciu SHA ponownie potwierdzono przez GitHub API jako dokładny cel odpowiedniego taga upstream.
+- PR Validation PASS (50673801127), Workflow and Test Validation PASS (50673801145), CodeQL Advanced PASS (50673801139). PR Validation objął eksport WWW, build APK, weryfikację integralności i kompatybilności aktualizacji in-place.
+- Niezależny audyt referencji: pięć pełnych SHA, zero nierozwiązanych wpisów. Audyt klasyfikował format referencji, a zgodność z tagami potwierdzono osobnym odczytem refs/tags upstream.
+- Po merge main SHA: fb7b50bcca797f10544343f38c644477f54ac2e2. Workflow post-merge Workflow and Test Validation i CodeQL Advanced zostały uruchomione i w chwili zapisu były QUEUED; wymagają późniejszego sprawdzenia.
+- Zmiana dotyczy bezpieczeństwa CI/infrastruktury, nie jest publikacją APK ani potwierdzeniem pełnej stabilności aplikacji.
+
+### Ocena postępu
+- Nie zmieniono ocen żadnej z dziewięciu kategorii. Rejestr pozostaje niezweryfikowany do pełnego audytu obu repozytoriów.
+- Historyczna baza 72% z 2026-12-18 nie jest bieżącą oceną.
