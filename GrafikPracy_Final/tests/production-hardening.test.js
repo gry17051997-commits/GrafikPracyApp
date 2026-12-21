@@ -5,6 +5,7 @@ import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findN
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from '../recoveryLedger.js';
 import {buildTrips} from '../../backend/tripHistory.js';
+import {validateWarehouseGeoPayload} from '../../backend/warehouseZoneValidation.js';
 import {
   canAssignPersonToDay,
   maxAdditionalAssignments,
@@ -1228,4 +1229,15 @@ test('warehouse geofence conflict detection catches intersecting and contained p
   // are separated; a shared endpoint or edge is still treated as a conflict.
   assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(2,0,3,1)),false);
   assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(1,0,2,1)),true);
+});
+
+
+test('central API rejects malformed warehouse geofence payloads before persistence',()=>{
+  assert.deepEqual(validateWarehouseGeoPayload({}),{valid:true,reason:null});
+  assert.deepEqual(validateWarehouseGeoPayload({warehouseGeo:{'PNT A':{latitude:51,longitude:17,radius:100}}}),{valid:true,reason:null});
+  assert.equal(validateWarehouseGeoPayload({warehouseGeo:[]}).reason,'INVALID_WAREHOUSE_GEO');
+  assert.equal(validateWarehouseGeoPayload({warehouseGeo:{'PNT A':{boundary:[{latitude:0,longitude:0},{latitude:1,longitude:1}]}}}).reason,'BOUNDARY_REQUIRES_THREE_POINTS');
+  assert.deepEqual(validateWarehouseGeoPayload({warehouseGeo:{'PNT A':{boundary:[
+    {latitude:0,longitude:0},{latitude:0,longitude:1},{latitude:1,longitude:1},{latitude:1,longitude:0}
+  ]}}}),{valid:true,reason:null});
 });
