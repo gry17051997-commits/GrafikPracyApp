@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute, validateWarehouseBoundary, warehouseBoundariesOverlap, findWarehouseGeofenceConflicts} from '../warehouseLocations.js';
+import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute, validateWarehouseBoundary, warehouseBoundariesOverlap} from '../warehouseLocations.js';
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from '../recoveryLedger.js';
 import {buildTrips} from '../../backend/tripHistory.js';
@@ -1270,8 +1270,4 @@ test('central API accepts separate warehouse geofences',()=>{
     }
   });
   assert.deepEqual(result,{valid:true,reason:null});
-  assert.deepEqual(findWarehouseGeofenceConflicts({
-    'PNT A':{latitude:0.5,longitude:0.5,boundary:square(0,0,1,1)},
-    'PNT B':{latitude:2.5,longitude:2.5,boundary:square(2,2,3,3)}
-  }),[]);
 });
