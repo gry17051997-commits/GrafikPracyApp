@@ -935,28 +935,31 @@ test('Grafik Pracy Firebase Hosting deployment requires a distinct dedicated sit
   assert.ok(!workflow.includes('firebase deploy --only hosting --project'));
 });
 
-test('Grafik Pracy APK is automatically released only after app.json changes', async () => {
+test('Grafik Pracy APK is automatically released after product code changes but not test-only changes', async () => {
   const fs = await import('node:fs/promises');
   const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
   const pushBlock = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('permissions:'));
   assert.ok(workflow.includes('workflow_dispatch:'));
-  assert.ok(pushBlock.includes('"GrafikPracy_Final/app.json"'));
-  assert.ok(!pushBlock.includes('"GrafikPracy_Final/**"'));
-  assert.ok(!pushBlock.includes('tests/'));
+  assert.ok(pushBlock.includes('"GrafikPracy_Final/**"'));
+  assert.ok(pushBlock.includes('"!GrafikPracy_Final/tests/**"'));
+  assert.ok(pushBlock.includes('"!GrafikPracy_Final/**/*.test.js"'));
+  assert.ok(pushBlock.includes('"!GrafikPracy_Final/**/__tests__/**"'));
+  assert.ok(pushBlock.includes('".github/workflows/build-apk.yml"'));
 });
 
-
-test('Grafik Pracy APK release gate requires a new versionName and strictly higher Android versionCode', async () => {
+test('Grafik Pracy APK release gate requires a version newer than latest release and higher Android versionCode', async () => {
   const fs = await import('node:fs/promises');
   const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('fetch-depth: 0'));
-  assert.ok(workflow.includes('Verify release version and Android versionCode increase'));
-  assert.ok(workflow.includes('CURRENT_CODE'));
-  assert.ok(workflow.includes('OLD_CODE'));
+  assert.ok(workflow.includes('Verify release version is newer than latest official release'));
+  assert.ok(workflow.includes('LATEST_TAG='));
+  assert.ok(workflow.includes('LATEST_VERSION='));
+  assert.ok(workflow.includes('CURRENT_VERSION='));
+  assert.ok(workflow.includes('sort -V'));
+  assert.ok(workflow.includes('CURRENT_CODE='));
+  assert.ok(workflow.includes('OLD_CODE='));
   assert.ok(workflow.includes('[ "$CURRENT_CODE" -le "$OLD_CODE" ]'));
-  assert.ok(workflow.includes('Release must increase versionName and Android versionCode'));
+  assert.ok(workflow.includes('New APK must increase versionName and versionCode over the latest release'));
 });
-
 
 test('Grafik Pracy Hosting deploy requires explicit site approval', async () => {
   const fs = await import('node:fs/promises');
@@ -967,14 +970,14 @@ test('Grafik Pracy Hosting deploy requires explicit site approval', async () => 
 });
 
 
-test('Grafik Pracy APK release gate supports manual retries but refuses an existing release tag', async () => {
+test('Grafik Pracy APK release gate supports manual retries and refuses an existing release tag', async () => {
   const fs = await import('node:fs/promises');
   const workflow = await fs.readFile(new URL('../../.github/workflows/build-apk.yml', import.meta.url), 'utf8');
-  assert.ok(workflow.includes('git -C "$GITHUB_WORKSPACE" log -2 --format=%H -- GrafikPracy_Final/app.json'));
+  assert.ok(workflow.includes('workflow_dispatch:'));
+  assert.ok(workflow.includes('gh api "repos/$GITHUB_REPOSITORY/releases/latest"'));
   assert.ok(workflow.includes('gh release view "$RELEASE_TAG"'));
   assert.ok(workflow.includes('Refusing to overwrite a published APK'));
 });
-
 
 test('APK release workflow is restricted to main', async () => {
   const fs = await import('node:fs/promises');
