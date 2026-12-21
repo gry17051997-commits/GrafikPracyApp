@@ -403,8 +403,8 @@ Ten raport rozwija ocenę dziewięciu kategorii i zapisuje ograniczenia dowodów
 
 ### Główne dowody
 
-- GrafikPracyApp main: \`26abe8edc46942f421396d35e27febc4703f072d\`.
-- 3GF main: \`741e4c2db62c7a1c1b4d56a03b44d57679df539e\`.
+- GrafikPracyApp main: `26abe8edc46942f421396d35e27febc4703f072d`.
+- 3GF main: `741e4c2db62c7a1c1b4d56a03b44d57679df539e`.
 - GrafikPracyApp v1.52: https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.52.
 - 3GF v1.4.14: https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14.
 - GrafikPracyApp PR #180: https://github.com/gry17051997-commits/GrafikPracyApp/pull/180, scalony po testach, wdrożenie centralnego API Frankfurt live.
@@ -420,9 +420,9 @@ Ten raport rozwija ocenę dziewięciu kategorii i zapisuje ograniczenia dowodów
 
 ### Dodatkowe ustalenia infrastruktury
 
-- Render ma dwa Web Services, oba wskazujące na repozytorium GrafikPracyApp/backend. Frankfurt jest aktywnym produkcyjnym API. Oregon nie startuje, ponieważ wskazuje na nieosiągalny, stary host PostgreSQL Render (\`ENOTFOUND\`). Nie usunięto usługi Oregon.
+- Render ma dwa Web Services, oba wskazujące na repozytorium GrafikPracyApp/backend. Frankfurt jest aktywnym produkcyjnym API. Oregon nie startuje, ponieważ wskazuje na nieosiągalny, stary host PostgreSQL Render (`ENOTFOUND`). Nie usunięto usługi Oregon.
 - Neon działa na bezpłatnym planie w regionie Frankfurt. W chwili audytu nie było blokad ani zapytań dłuższych niż 5 minut. Baza ma jedną domyślną gałąź, 10 tabel, brak snapshotów ręcznych i brak harmonogramu snapshotów; historia odtwarzania ma 6 godzin.
-- Dane harmonogramów są przechowywane w \`documents\` w kolekcji \`schedules\`; aktywny store zawiera osiem dokumentów harmonogramów. Tabela \`schedules\` jest elementem starszego schematu i ma ścieżkę migracji do \`documents\`.
+- Dane harmonogramów są przechowywane w `documents` w kolekcji `schedules`; aktywny store zawiera osiem dokumentów harmonogramów. Tabela `schedules` jest elementem starszego schematu i ma ścieżkę migracji do `documents`.
 - Workflow WWW Grafik Pracy wygenerował artefakt i przeszedł testy, ale krok Firebase Hosting został pominięty z powodu niepotwierdzonych, odrębnych site ID i flagi zatwierdzenia. Workflow WWW 3GF jest walidacją eksportu bez wdrożenia.
 - Gałąź main GrafikPracyApp nie jest chroniona. Gałąź main 3GF jest chroniona.
 - Oba projekty Android mają różne package ID, ale wspólny EAS projectId. Nie zmieniano identyfikatora EAS, ponieważ wymaga to dodatkowej weryfikacji kanałów i historii buildów.
