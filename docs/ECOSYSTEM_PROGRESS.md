@@ -38,6 +38,24 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - 3GF: ostatnia oficjalna wersja to v1.4.14. PR #131 pozostaje otwarty i dotyczy kopii backendu w repozytorium 3GF, a nie aktywnego produkcyjnego API.
 - Weryfikacja fizyczna użytkownika z 2026-12-21 obejmuje checklistę sprawdzoną na jednym urządzeniu. Nie jest dowodem zgodności wszystkich modeli Androida.
 
+## Potwierdzone zamknięcie etapu GP 1, 2026-12-21
+
+- Status: **ukończony i opublikowany**.
+- Zakres: usunięcie wskazanych elementów wyłącznie z UI; zachowano dane historyczne, Ledger, logikę rozliczeń oraz mechanizmy backupu/odzyskiwania.
+- Źródłowy main SHA dla wydania: `b01b5b2c1679d92b88111593c8877a90e23d841b`.
+- Oficjalny GitHub Release: https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.53
+- Tag: `v1.53`; wersja Android: `1.53`; versionCode: `56`; package ID: `pl.grafikpracy.app`.
+- Workflow APK: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50857696123 — PASS.
+- Full Project Audit: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50857695913 — PASS.
+- Workflow and Test Validation: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50857695914 — PASS.
+- CodeQL: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50857695873 — PASS.
+- APK verification, package/version checks, zgodność certyfikatu podpisującego z poprzednim wydaniem oraz upgrade in-place na emulatorze: PASS. Emulator zainstalował v1.52, następnie zaktualizował aplikację do v1.53 bez odinstalowania; odczytano versionCode 56 i versionName 1.53.
+- Artifact `grafik-pracy-apk`, ID `17463012954`, rozmiar 27 766 446 B. SHA-256 archiwum artefaktu ZIP: `324ca5375a98457803cc070c68c30141177cb016476cd7b2f9ea42a33c69886e`. To checksum ZIP artefaktu, nie osobnego pliku APK.
+- Release log potwierdza utworzenie wydania i przesłanie `app-release.apk`. Fizyczna weryfikacja użytkownika pozostaje ograniczona do wcześniej zgłoszonego jednego urządzenia; test upgrade wykonano dodatkowo na emulatorze CI.
+- Nie wykonano migracji produkcyjnych ani zmian sekretów. Nie użyto płatnych usług ani GitHub Copilot.
+- Następny aktywny etap zgodnie z kolejnością użytkownika: **3GF 1, kontrola gotowości i publikacja v1.4.15**. Nie rozpoczęto GP 2.
+- Uwaga porządkowa: wpis historycznego punktu kontrolnego poniżej pochodzi z wcześniejszego audytu i nie jest bieżącym SHA po publikacji. Powyższy wpis jest dowodem wydania GP 1.
+
 ## Rejestr dziewięciu kategorii
 
 Oceny są aktualną oceną inżynierską na podstawie kodu main, testów, CI, wydań, infrastruktury i dostępnych dowodów działania. Dla kategorii wspólnych wynik kategorii jest średnią ocen obu repozytoriów. Kategoria 1 jest własnością GrafikPracyApp, dlatego 3GF ma N/D, a wynik pochodzi z aplikacji właścicielskiej. Kategoria 6 uwzględnia ograniczony workflow kierowcy 3GF, ale nie przypisuje mu funkcji raportów WhatsApp, których 3GF nie posiada.
