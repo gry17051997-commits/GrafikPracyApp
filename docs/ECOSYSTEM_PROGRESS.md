@@ -269,10 +269,11 @@ Realizować małe, logicznie powiązane pakiety zmian. Każdy etap ma własny za
 
 | Etap | Zakres | Repozytorium | Charakter | Warunek zamknięcia |
 |---|---|---|---|---|
-| **E1** | Drobne porządki UI Grafik Pracy: usunięcie wskazanych przez użytkownika kafelków „Ostatnie raporty WhatsApp” i „Centrum sterowania”, akcji backupu JSON i udostępniania backupu, widocznych sekcji Ledger i Raporty godzinowe. Przeniesienie ustawień grafiku do rozwijanego panelu w zakładce Grafik i usunięcie duplikatów z Ustawień. Nie kasować danych ani logiki biznesowej. | GrafikPracyApp | Mały, spójny pakiet UI | Każdy wskazany element znika z właściwego widoku, ustawienia zachowują działanie, grafiki i rozliczenia nie tracą danych; testy WWW/Android i opublikowane wydanie. |
-| **E2** | Małe poprawki ergonomii i spójności UI w Grafik Pracy, które nie zmieniają logiki grafiku: odstępy, etykiety, układ formularzy, czytelność stanów pustych/błędów, poprawki responsywności. Zakres po inwentaryzacji ekranów, bez przeprojektowania całej aplikacji. | GrafikPracyApp | Mały/średni UI | Lista zmian zaakceptowana na podstawie zgłoszeń i zrzutów, testy ekranów oraz publikacja. |
-| **E3** | Drobne poprawki UI 3GF: czytelność komunikatów, spójność przycisków i formularzy, układ małych ekranów, stany ładowania/błędów. Bez ruszania algorytmów GPS i architektury. | 3GF | Mały/średni UI | Testy podstawowych przepływów kierowcy, logowania/PIN i GPS bez regresji; opublikowane wydanie. |
-| **E4** | Widgety Android Grafik Pracy: doprowadzenie trzech istniejących komponentów do rzeczywistej integracji, rejestracji, odświeżania i obsługi restartu/offline. | GrafikPracyApp | Średni, odrębny pakiet | Wszystkie trzy widgety widoczne w selektorze Android, poprawne dane, kliknięcia i aktualizacja; build oraz publikacja APK. |
+| **E1** | Porządki UI Grafik Pracy: usunięcie wskazanych sekcji „Ostatnie raporty WhatsApp”, „Zarządzanie długiem (Ledger)” i „Raporty godzinowe” oraz akcji „Kopia zapasowa JSON” i „Udostępnij backup”. Usunięcie wskazanego kafelka „Centrum sterowania” dopiero po potwierdzeniu właściwego elementu w widoku głównym. Nie kasować danych ani logiki biznesowej. | GrafikPracyApp | Mały, spójny pakiet UI | Wskazane elementy znikają z właściwych widoków, dane i rozliczenia pozostają nienaruszone; testy WWW/Android i opublikowane wydanie. |
+| **E2** | Przeniesienie ustawień grafiku do rozwijanego panelu w zakładce Grafik i usunięcie duplikatów z Ustawień. Zachować magazyn, godziny zmian, warunki generatora, automatyczne generowanie, obsługę 24 h i propozycje zmian. | GrafikPracyApp | Mały/średni UI | Wszystkie ustawienia działają w nowym miejscu, generator nie nadpisuje ręcznych korekt, testy WWW/Android i publikacja. |
+| **E3** | Małe poprawki ergonomii i spójności UI w Grafik Pracy, które nie zmieniają logiki grafiku: odstępy, etykiety, układ formularzy, czytelność stanów pustych/błędów, poprawki responsywności. | GrafikPracyApp | Mały/średni UI | Lista zmian z wcześniejszych zgłoszeń i zrzutów, testy ekranów oraz publikacja. |
+| **E4** | Drobne poprawki UI 3GF: czytelność komunikatów, spójność przycisków i formularzy, układ małych ekranów, stany ładowania/błędów. Bez ruszania algorytmów GPS i architektury. | 3GF | Mały/średni UI | Testy podstawowych przepływów kierowcy, logowania/PIN i GPS bez regresji; opublikowane wydanie. |
+| **E5** | Widgety Android Grafik Pracy: doprowadzenie trzech istniejących komponentów do rzeczywistej integracji, rejestracji, odświeżania i obsługi restartu/offline. | GrafikPracyApp | Średni, odrębny pakiet | Wszystkie trzy widgety widoczne w selektorze Android, poprawne dane, kliknięcia i aktualizacja; build oraz publikacja APK. |
 | **E5** | Zarządzanie magazynami: CRUD, wyszukiwanie lokalizacji po adresie, propozycja geofence, ręczna edycja granicy i bezpieczna walidacja nakładania. | Obie aplikacje, w kolejności zależności | Średni/duży | Testy uprawnień, granic, nakładania, migracji i historii; publikacja obu klientów zależnie od zmian. |
 | **E6** | Historia tras i mapy: filtry, szczegóły przejazdu, mapa, grupowanie, zakres archiwum, prezentacja miejscowości/ulic i regresja segmentacji. | Obie aplikacje | Duży | Testy algorytmów i danych, scenariusze GPS offline, WWW/Android oraz publikacja. |
 | **E7** | Administracja użytkownikami: bezpieczne trwałe usuwanie tylko bez chronionych zależności, w przeciwnym razie archiwizacja/dezaktywacja z czytelną blokadą. | GrafikPracyApp / centralne API | Duży i wrażliwy na dane | Testy FK, transakcji, ostatniego administratora, historii i uprawnień; bez utraty danych; publikacja. |
@@ -281,17 +282,23 @@ Realizować małe, logicznie powiązane pakiety zmian. Każdy etap ma własny za
 
 ### Reguły kolejności i zależności
 
-- E1 jest pierwszym etapem wykonawczym. Nie łączyć go z usuwaniem kont, przebudową GPS ani refaktoryzacją runtime.
-- E2 i E3 mają być osobnymi wydaniami, żeby łatwo ustalić źródło ewentualnej regresji.
-- E4 widgety realizować dopiero po zamknięciu porządków UI, jako oddzielny pakiet Android.
-- E5 i E6 wymagają ostrożności z geometrią magazynów i historią, dlatego są później.
-- E7 trwałe usuwanie kont wymaga najpierw analizy relacji i retencji, więc nie należy go mieszać z drobnymi poprawkami.
-- E8 i E9 są ostatnie ze względu na szeroki wpływ na cały ekosystem.
+- E1 jest pierwszym etapem wykonawczym i obejmuje wyłącznie usuwanie wskazanych elementów UI. Nie łączyć go z przenoszeniem ustawień, usuwaniem kont, przebudową GPS ani refaktoryzacją runtime.
+- E2 i E3 są osobnymi wydaniami, aby łatwo ustalić źródło regresji.
+- E4 dotyczy 3GF, a E5 widgetów Android. Każdy etap ma osobne testy i wydanie.
+- E6 i E7 wymagają ostrożności z geometrią magazynów i historią tras.
+- E8 trwałe usuwanie kont wymaga najpierw analizy relacji i retencji, więc nie należy go mieszać z drobnymi poprawkami.
+- E9 i E10 są ostatnie ze względu na szeroki wpływ na cały ekosystem.
 - Jeśli etap ujawni blokadę, opublikować wyłącznie bezpieczne, kompletne części tylko wtedy, gdy są niezależne i nie wprowadzają połowicznej funkcji. W przeciwnym razie wstrzymać wydanie i naprawić blokadę.
 - Wymagania użytkownika i starsze issue pozostają w pełnym backlogu. Podział na etapy zmienia kolejność, nie usuwa zakresu.
 - Nie wykonywać płatnych integracji. Nie usuwać danych historycznych. Nie nadpisywać ręcznych zmian grafiku.
 
 ### Bieżący etap
 
-**E1: porządki UI Grafik Pracy.**
-Zakres roboczy jest ograniczony do elementów wskazanych w #160 i wcześniejszych zrzutach. Przed zmianą trzeba wskazać konkretne komponenty i zależności. Po zmianie sprawdzić, czy ukrycie sekcji nie odcina wymaganych operacji backendowych ani danych rozliczeniowych.
+**E1: usunięcie wskazanych elementów UI Grafik Pracy.**
+Zakres roboczy obejmuje wyłącznie wskazane sekcje i akcje. Przed zmianą trzeba potwierdzić właściwy element „Centrum sterowania”, ponieważ aktualny kod pokazuje tę nazwę w nagłówku widoku Ustawienia, a nie potwierdza osobnego kafelka na ekranie głównym. Po zmianie sprawdzić, czy ukrycie sekcji nie odcina wymaganych operacji backendowych ani danych rozliczeniowych.
+
+
+### Doprecyzowanie etapów po przeglądzie kodu, 2026-12-21
+
+E1 został celowo zawężony do prostych usunięć UI. Przeniesienie ustawień grafiku jest teraz osobnym E2, a nie częścią pierwszego wydania. Nie należy usuwać nagłówka widoku Ustawienia tylko dlatego, że zawiera tekst „Centrum sterowania”: w aktualnym `AppRuntime.js` znalezione wystąpienie znajduje się w `settingsHero`. Trzeba porównać je ze zrzutem użytkownika i usunąć dokładnie wskazany kafelek/element, nie cały ekran Ustawienia.
+
