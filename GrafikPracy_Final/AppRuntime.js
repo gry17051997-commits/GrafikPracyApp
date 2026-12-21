@@ -2791,17 +2791,6 @@ function AppContent() {
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
-      <View style={S.option}>
-        <Text style={S.section}>📱 Ostatnie raporty WhatsApp</Text>
-        <Text style={S.helpLine}>Historia raportów została przeniesiona tutaj po usunięciu zakładki Czat.</Text>
-        {reportHistory.length ? reportHistory.slice(0,30).map((r,i) => (
-          <View key={r.id || (r.createdAt + '-' + i)} style={S.reportCard}>
-            <Text style={S.optionText}>{r.text}</Text>
-            <Text style={S.muted}>{r.createdAt ? new Date(r.createdAt).toLocaleString('pl-PL') : ''} · {r.person || ''}</Text>
-            <TouchableOpacity style={S.swapMini} onPress={()=>resendReport(r.text)}><Text style={S.actionText}>📱 KOPIUJ I OTWÓRZ WHATSAPP</Text></TouchableOpacity>
-          </View>
-        )) : <Text style={S.helpLine}>Brak zapisanych raportów.</Text>}
-      </View>
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && Platform.OS==='web' && <View style={S.option}>
         <View style={{flex:1}}>
           <Text style={S.section}>🔗 Publiczne linki do grafików</Text>
@@ -2824,54 +2813,9 @@ const settings = (
         </View>
       </View>}
 
-      <View style={S.settingsHero}>
-        <Text style={S.settingsEyebrow}>USTAWIENIA</Text>
-        <Text style={S.settingsTitle}>Centrum sterowania</Text>
-        <Text style={S.settingsSub}>GPS, raporty, grafik i dane aplikacji w jednym miejscu.</Text>
-      </View>
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser}/>} 
-      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' ? (
-        <>
-          <Text style={S.section}>📒 Zarządzanie długiem (Ledger)</Text>
-          <Text style={S.helpLine}>Saldo jest niezależne od tygodnia. Generator tylko je odczytuje. Każda zmiana salda trafia do historii audytowej.</Text>
-          {PERSON_KEYS.map(k=>(
-            <View key={k} style={[S.option,{borderLeftWidth:4,borderLeftColor:personColor(k)}]}>
-              <View style={{flex:1}}>
-                <Text style={S.optionText}>{PEOPLE[k].name}</Text>
-                <Text style={S.muted}>Saldo: <Text style={S.white}>+{Number(recoveryBalances[k])||0}</Text></Text>
-              </View>
-              <TouchableOpacity style={S.btn} onPress={()=>{setRecoveryCorrection(k);setRecoveryCorrectionValue('1');setRecoveryCorrectionReason('');}}>
-                <Text style={S.btnText}>KOREKTA</Text>
-              </TouchableOpacity>
-            </View>
-          ))}
-          <Text style={S.section}>Ostatnie operacje</Text>
-          {recoveryLedger.slice(0,15).length ? recoveryLedger.slice(0,15).map((entry,i)=>(
-            <View key={entry.id || i} style={S.option}>
-              <View style={{flex:1}}>
-                <Text style={S.optionText}>{PEOPLE[entry.person]?.name || entry.person} · {Number(entry.delta)>0?'+':''}{entry.delta}</Text>
-                <Text style={S.muted}>{entry.reason === 'off-recover' ? 'OFF - odrobienie zmiany' : entry.reason === 'recovery-confirmed' ? 'Spłata zatwierdzona' : entry.reason === 'manual-correction' ? 'Korekta administracyjna' : entry.reason || 'Operacja'}</Text>
-                <Text style={S.muted}>{entry.createdAt ? new Date(entry.createdAt).toLocaleString('pl-PL') : ''}{entry.reason === 'manual-correction' && entry.metaReason ? ' · '+entry.metaReason : ''}</Text>
-              </View>
-            </View>
-          )) : <View style={S.option}><Text style={S.muted}>Brak operacji w historii.</Text></View>}
-        </>
       ) : null}
-            <Text style={S.section}>📋 Raporty godzinowe</Text>
-      <Text style={S.helpLine}>Powiadomienie przychodzi 20 minut przed pełną godziną, ale tylko podczas Twojej zaplanowanej zmiany.</Text>
-      <View style={S.option}>
-        <Text style={S.optionText}>Raporty automatyczne</Text>
-        <TouchableOpacity style={[S.btn,reportsEnabled&&S.active]} onPress={()=>setReportsEnabled(v=>!v)}>
-          <Text style={S.btnText}>{reportsEnabled?'WŁĄCZONE':'WYŁĄCZONE'}</Text>
-        </TouchableOpacity>
-      </View>
-      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do docelowej grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
-      <Text style={S.helpLine}>Ten sam link jest używany w raportach godzinowych i po wygenerowaniu cotygodniowego JPG. Po kliknięciu powiadomienia aplikacja zapisze obraz i otworzy tę grupę.</Text>
-      <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
-        <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
-      </TouchableOpacity>
-
-      {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
+            {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
         <Text style={S.section}>📅 Cotygodniowe podsumowanie</Text>
         <Text style={S.helpLine}>Domyślnie raport jest przypominany w każdą niedzielę o 20:00. Możesz przesunąć tylko najbliższy termin, bez zmiany stałego harmonogramu.</Text>
         <View style={S.option}>
@@ -3026,16 +2970,6 @@ const settings = (
         <Text style={S.muted}>{pinEnabled?'włączony':'wyłączony'}</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={S.option} onPress={createBackup}>
-        <Text style={S.optionText}>💾 Kopia zapasowa JSON</Text>
-        <Text style={S.muted}>podgląd / eksport</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity style={S.option} onPress={shareBackup}>
-        <Text style={S.optionText}>📤 Udostępnij backup</Text>
-        <Text style={S.muted}>telefon / plik / komunikator</Text>
-      </TouchableOpacity>
-
       <TouchableOpacity style={S.option} onPress={()=>!readOnly && setDark(v=>!v)}>
         <Text style={S.optionText}>🌙 Tryb ciemny</Text>
         <Text style={S.muted}>{dark?'włączony':'wyłączony'}</Text>
@@ -3090,20 +3024,6 @@ const settings = (
         <View style={{flex:1}}><Text style={S.optionText}>{w}</Text><Text style={S.muted}>{warehouseGeo[w]?'📍 '+Number(warehouseGeo[w].latitude).toFixed(5)+', '+Number(warehouseGeo[w].longitude).toFixed(5):'brak punktu GPS'}</Text></View>
         <View style={{flexDirection:'row',gap:6}}><TouchableOpacity style={S.btn} onPress={()=>Linking.openURL(WAREHOUSE_MAP_LINKS[w]||'https://maps.google.com')}><Text style={S.btnText}>MAPA</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>calibrateWarehouse(w)}><Text style={S.btnText}>USTAW GPS</Text></TouchableOpacity></View>
       </View>)}
-
-      <Text style={S.section}>📋 Raporty godzinowe</Text>
-      <Text style={S.helpLine}>Powiadomienie przychodzi 20 minut przed pełną godziną, ale tylko podczas Twojej zaplanowanej zmiany.</Text>
-      <View style={S.option}>
-        <Text style={S.optionText}>Raporty automatyczne</Text>
-        <TouchableOpacity style={[S.btn,reportsEnabled&&S.active]} onPress={()=>setReportsEnabled(v=>!v)}>
-          <Text style={S.btnText}>{reportsEnabled?'WŁĄCZONE':'WYŁĄCZONE'}</Text>
-        </TouchableOpacity>
-      </View>
-      <TextInput value={reportGroupLink} onChangeText={setReportGroupLink} autoCapitalize="none" placeholder="Link do docelowej grupy WhatsApp (opcjonalnie)" placeholderTextColor="#777" style={S.input}/>
-      <Text style={S.helpLine}>Ten sam link jest używany w raportach godzinowych i po wygenerowaniu cotygodniowego JPG. Po kliknięciu powiadomienia aplikacja zapisze obraz i otworzy tę grupę.</Text>
-      <TouchableOpacity style={S.generateFull} onPress={()=>setReportModal(true)}>
-        <Text style={S.btnText}>📝 TEST / UTWÓRZ RAPORT</Text>
-      </TouchableOpacity>
 
       <Text style={S.section}>🧹 Szybkie czyszczenie grafiku</Text>
       <Text style={S.helpLine}>Możesz usunąć obsadę tylko jednej zmiany w całym tygodniu albo wyczyścić cały tydzień. Godziny i magazyny pozostają bez zmian.</Text>
@@ -3207,16 +3127,6 @@ const settings = (
       <TouchableOpacity style={S.option} onPress={()=>{setPinEntry('');setPinModal(true)}}>
         <Text style={S.optionText}>🔐 PIN aplikacji</Text>
         <Text style={S.muted}>{pinEnabled?'włączony':'wyłączony'}</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity style={S.option} onPress={createBackup}>
-        <Text style={S.optionText}>💾 Kopia zapasowa JSON</Text>
-        <Text style={S.muted}>podgląd / eksport</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity style={S.option} onPress={shareBackup}>
-        <Text style={S.optionText}>📤 Udostępnij backup</Text>
-        <Text style={S.muted}>telefon / plik / komunikator</Text>
       </TouchableOpacity>
 
       <TouchableOpacity style={S.option} onPress={()=>!readOnly && setDark(v=>!v)}>
