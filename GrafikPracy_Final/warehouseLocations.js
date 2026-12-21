@@ -224,7 +224,10 @@ const pointOnSegment = (point,a,b) => {
 
 const segmentsIntersect = (a,b,c,d) => {
   const o1=orientation(a,b,c),o2=orientation(a,b,d),o3=orientation(c,d,a),o4=orientation(c,d,b);
-  if(o1!==o2&&o3!==o4)return true;
+  // A proper crossing requires opposite non-zero orientations on both segments.
+  // Collinear and endpoint cases are handled separately to avoid treating
+  // intersections of the infinite supporting lines as segment intersections.
+  if(o1*o2<0&&o3*o4<0)return true;
   return (o1===0&&pointOnSegment(c,a,b))||(o2===0&&pointOnSegment(d,a,b))
     ||(o3===0&&pointOnSegment(a,c,d))||(o4===0&&pointOnSegment(b,c,d));
 };
