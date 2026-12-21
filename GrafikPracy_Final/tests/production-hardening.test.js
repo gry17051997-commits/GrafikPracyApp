@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute, validateWarehouseBoundary, warehouseBoundariesOverlap} from '../warehouseLocations.js';
+import {DEFAULT_WAREHOUSE_GEO, WAREHOUSE_MAP_LINKS, getWarehouseLocations, findNearestWarehouse, getTripWarehouseRoute, validateWarehouseBoundary, warehouseBoundariesOverlap, findWarehouseGeofenceConflicts} from '../warehouseLocations.js';
 import {resolveGpsDriverAssignment} from '../../backend/gpsDriverAssignment.js';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from '../recoveryLedger.js';
 import {buildTrips} from '../../backend/tripHistory.js';
@@ -1240,4 +1240,38 @@ test('central API rejects malformed warehouse geofence payloads before persisten
   assert.deepEqual(validateWarehouseGeoPayload({warehouseGeo:{'PNT A':{boundary:[
     {latitude:0,longitude:0},{latitude:0,longitude:1},{latitude:1,longitude:1},{latitude:1,longitude:0}
   ]}}}),{valid:true,reason:null});
+});
+
+
+test('central API rejects overlapping warehouse geofences and reports the conflicting pair',()=>{
+  const square=(west,south,east,north)=>[
+    {latitude:south,longitude:west},{latitude:south,longitude:east},
+    {latitude:north,longitude:east},{latitude:north,longitude:west}
+  ];
+  const overlapping={
+    warehouseGeo:{
+      'PNT A':{latitude:0.5,longitude:0.5,boundary:square(0,0,2,2)},
+      'PNT B':{latitude:1.5,longitude:1.5,boundary:square(1,1,3,3)}
+    }
+  };
+  const result=validateWarehouseGeoPayload(overlapping);
+  assert.deepEqual(result,{valid:false,reason:'WAREHOUSE_GEOFENCE_OVERLAP',warehouses:['PNT A','PNT B']});
+});
+
+test('central API accepts separate warehouse geofences',()=>{
+  const square=(west,south,east,north)=>[
+    {latitude:south,longitude:west},{latitude:south,longitude:east},
+    {latitude:north,longitude:east},{latitude:north,longitude:west}
+  ];
+  const result=validateWarehouseGeoPayload({
+    warehouseGeo:{
+      'PNT A':{latitude:0.5,longitude:0.5,boundary:square(0,0,1,1)},
+      'PNT B':{latitude:2.5,longitude:2.5,boundary:square(2,2,3,3)}
+    }
+  });
+  assert.deepEqual(result,{valid:true,reason:null});
+  assert.deepEqual(findWarehouseGeofenceConflicts({
+    'PNT A':{latitude:0.5,longitude:0.5,boundary:square(0,0,1,1)},
+    'PNT B':{latitude:2.5,longitude:2.5,boundary:square(2,2,3,3)}
+  }),[]);
 });
