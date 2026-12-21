@@ -209,8 +209,19 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
             set -eu
+            # Wait for Android's package manager before installing either APK.
+            for attempt in $(seq 1 90); do
+              if adb shell cmd package list packages >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+            adb shell cmd package list packages >/dev/null
             adb install "$RUNNER_TEMP/latest-grafik-pracy.apk"
             adb install -r "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
             adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=${{ steps.app_version.outputs.code }}"
