@@ -2814,7 +2814,7 @@ const settings = (
       </View>}
 
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser}/>} 
-            {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
+      {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
         <Text style={S.section}>📅 Cotygodniowe podsumowanie</Text>
         <Text style={S.helpLine}>Domyślnie raport jest przypominany w każdą niedzielę o 20:00. Możesz przesunąć tylko najbliższy termin, bez zmiany stałego harmonogramu.</Text>
         <View style={S.option}>
