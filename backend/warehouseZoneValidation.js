@@ -1,4 +1,4 @@
-import {validateWarehouseBoundary} from '../GrafikPracy_Final/warehouseLocations.js';
+import {validateWarehouseBoundary,findWarehouseGeofenceConflicts} from '../GrafikPracy_Final/warehouseLocations.js';
 
 export function validateWarehouseGeoPayload(payload){
   if(!payload||typeof payload!=='object'||Array.isArray(payload)){
@@ -16,6 +16,10 @@ export function validateWarehouseGeoPayload(payload){
     if(warehouse.boundary===undefined||warehouse.boundary===null)continue;
     const result=validateWarehouseBoundary(warehouse.boundary);
     if(!result.valid)return {valid:false,reason:result.reason,warehouse:name};
+  }
+  const conflicts=findWarehouseGeofenceConflicts(warehouseGeo);
+  if(conflicts.length){
+    return {valid:false,reason:'WAREHOUSE_GEOFENCE_OVERLAP',warehouses:conflicts[0].warehouses};
   }
   return {valid:true,reason:null};
 }
