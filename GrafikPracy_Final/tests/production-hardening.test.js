@@ -1224,4 +1224,8 @@ test('warehouse geofence conflict detection catches intersecting and contained p
   assert.equal(warehouseBoundariesOverlap(square(0,0,2,2),square(1,1,3,3)),true);
   assert.equal(warehouseBoundariesOverlap(square(0,0,4,4),square(1,1,2,2)),true);
   assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(2,2,3,3)),false);
+  // Collinear supporting lines must not create a conflict when the segments
+  // are separated; a shared endpoint or edge is still treated as a conflict.
+  assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(2,0,3,1)),false);
+  assert.equal(warehouseBoundariesOverlap(square(0,0,1,1),square(1,0,2,1)),true);
 });
