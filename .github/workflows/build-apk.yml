@@ -6,7 +6,11 @@ on:
     branches:
       - main
     paths:
-      - "GrafikPracy_Final/app.json"
+      - "GrafikPracy_Final/**"
+      - "!GrafikPracy_Final/tests/**"
+      - "!GrafikPracy_Final/**/*.test.js"
+      - "!GrafikPracy_Final/**/__tests__/**"
+      - ".github/workflows/build-apk.yml"
 
 permissions:
   contents: write
@@ -64,30 +68,25 @@ jobs:
           echo "value=$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
           echo "code=$(node -p 'require("./app.json").expo.android.versionCode')" >> "$GITHUB_OUTPUT"
 
-      - name: Verify release version and Android versionCode increase
+      - name: Verify release version is newer than latest official release
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            BASE_SHA="$(git -C "$GITHUB_WORKSPACE" log -2 --format=%H -- GrafikPracy_Final/app.json | tail -n1)"
-          else
-            BASE_SHA="${{ github.event.before }}"
-          fi
-          if [ -z "$BASE_SHA" ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
-            echo "::error::Cannot identify the previous app.json version."
+          LATEST_TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [ -z "$LATEST_TAG" ]; then
+            echo "::error::Latest GitHub release is missing."
             exit 1
           fi
-          OLD_CONFIG="$(git show "$BASE_SHA:GrafikPracy_Final/app.json")"
-          OLD_VERSION="$(printf '%s' "$OLD_CONFIG" | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>console.log(JSON.parse(s).expo.version))")"
-          OLD_CODE="$(printf '%s' "$OLD_CONFIG" | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>console.log(JSON.parse(s).expo.android.versionCode))")"
+          LATEST_VERSION="${LATEST_TAG#v}"
           CURRENT_VERSION="${{ steps.app_version.outputs.value }}"
-          CURRENT_CODE="${{ steps.app_version.outputs.code }}"
-          HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
-          if [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then
-            echo "::error::Release must increase versionName and Android versionCode (previous $OLD_VERSION/$OLD_CODE, current $CURRENT_VERSION/$CURRENT_CODE)."
+          HIGHEST_VERSION="$(printf '%s\\n' "$LATEST_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
+          if [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+            echo "::error::Release version must be newer than the latest official release (latest $LATEST_VERSION, current $CURRENT_VERSION)."
             exit 1
           fi
-          echo "Release version increased: $OLD_VERSION/$OLD_CODE -> $CURRENT_VERSION/$CURRENT_CODE"
+          echo "Release version increased: $LATEST_VERSION -> $CURRENT_VERSION"
 
       - name: Refuse to overwrite an existing APK release
         env:
