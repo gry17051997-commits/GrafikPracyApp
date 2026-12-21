@@ -222,3 +222,32 @@ Stan odczytany bezpośrednio z GitHub 2026-12-21:
 | Data | Zmiana | Dowód |
 |---|---|---|
 | 2026-12-21 | Rozszerzono istniejący rejestr o identyfikatory EK-001–EK-022, statusy zgłoszeń użytkownika, aktualne punkty kontrolne GitHub i kolejność prac. Nie zmieniono ocen dziewięciu kategorii ani wspólnego procentu. | Aktualny odczyt main i list otwartych issue obu repozytoriów; commit tego pliku. |
+
+
+## Wyniki inspekcji kodu i nowe zadania wykonawcze, 2026-12-21
+
+### EK-006: trwałe usuwanie użytkowników
+
+- Potwierdzony brak: [GrafikPracyApp #181](https://github.com/gry17051997-commits/GrafikPracyApp/issues/181).
+- `AdminUserService.js`: `deleteUserAccountWithoutFunctions` deleguje do `disableUserWithoutFunctions`, czyli PATCH `disabled:true`.
+- `AdminUsersPanel.js`: interfejs pokazuje komunikat „zostanie dezaktywowane” i akcję „DEZAKTYWUJ”.
+- `backend/server.js`: DELETE `/api/users/:uid` wykonuje `disableUserWithAdminGuard`, który tylko aktualizuje `disabled=true`. Nazwa metody HTTP nie odpowiada semantyce trwałego usunięcia.
+- `backend/server.test.js`: obecne testy obejmują guard administratora/dezaktywację, ale nie trwałe usunięcie ani zachowanie wszystkich zależności historycznych.
+- Status: **potwierdzony brak funkcji**, zadanie otwarte. Issue #160 pozostaje nadrzędnym zgłoszeniem UX; #181 wydziela bezpieczną implementację backend/UI.
+
+### EK-003–EK-005: trzy widgety Android
+
+- Potwierdzony brak pełnej integracji: [GrafikPracyApp #182](https://github.com/gry17051997-commits/GrafikPracyApp/issues/182).
+- Istnieją komponenty `GrafikTerazWidget`, `GrafikAutoWidget`, `GrafikRaportWidget` w `GrafikPracy_Final/widgets.js` oraz `buildWidgetData` i `widgetTaskHandler` w `GrafikPracy_Final/widget-task-handler.js`.
+- `react-native-android-widget` nie występuje w `GrafikPracy_Final/package.json` ani w `package-lock.json`.
+- Aktywne pliki `index.js`, `App.js` i `AppRuntime.js` nie zawierają rejestracji widgetów ani task handlera.
+- Status: **komponenty i logika przygotowania danych istnieją, integracja Android nie jest potwierdzona i na podstawie bieżącego entrypointu nie jest podłączona**. Nie oznaczać widgetów jako wdrożonych. #182 określa wymagane prace i testy.
+
+### Rejestr nowych issue
+
+| Issue | Zakres | Status |
+|---|---|---|
+| [Grafik #181](https://github.com/gry17051997-commits/GrafikPracyApp/issues/181) | Bezpieczne trwałe usuwanie kont z ochroną danych historycznych | Otwarte, potwierdzony brak |
+| [Grafik #182](https://github.com/gry17051997-commits/GrafikPracyApp/issues/182) | Integracja, rejestracja i testy trzech widgetów Android | Otwarte, integracja niepodłączona |
+
+Nie wykonano jeszcze zmian funkcjonalnych w aplikacji ani publikacji APK w ramach tej inspekcji. Oceny dziewięciu kategorii i wspólny procent pozostają bez zmian.
