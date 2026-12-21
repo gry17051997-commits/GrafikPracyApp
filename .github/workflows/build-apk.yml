@@ -7,7 +7,6 @@ on:
       - main
     paths:
       - "GrafikPracy_Final/app.json"
-      - ".github/workflows/build-apk.yml"
 
 permissions:
   contents: write
