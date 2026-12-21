@@ -213,13 +213,9 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
             set -eu
-            # Wait for Android's package manager before installing either APK.
-            for attempt in $(seq 1 90); do
-              if adb shell cmd package list packages >/dev/null 2>&1; then
-                break
-              fi
-              sleep 2
-            done
+            # Keep the readiness loop in one shell command: the runner's script
+            # input may execute newline-separated commands independently.
+            for attempt in $(seq 1 90); do if adb shell cmd package list packages >/dev/null 2>&1; then break; fi; sleep 2; done
             adb shell cmd package list packages >/dev/null
             adb install "$RUNNER_TEMP/latest-grafik-pracy.apk"
             adb install -r "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
