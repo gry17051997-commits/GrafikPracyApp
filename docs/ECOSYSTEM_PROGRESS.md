@@ -56,6 +56,17 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - Następny aktywny etap zgodnie z kolejnością użytkownika: **3GF 1, kontrola gotowości i publikacja v1.4.15**. Nie rozpoczęto GP 2.
 - Uwaga porządkowa: wpis historycznego punktu kontrolnego poniżej pochodzi z wcześniejszego audytu i nie jest bieżącym SHA po publikacji. Powyższy wpis jest dowodem wydania GP 1.
 
+## 3GF 1: kontrola gotowości v1.4.15, 2026-12-21
+
+- Etap 3GF 1 jest aktywny po potwierdzonym wydaniu GP 1, ale **wydanie v1.4.15 nie jest jeszcze gotowe do publikacji**.
+- 3GF main SHA sprawdzony: `741e4c2db62c7a1c1b4d56a03b44d57679df539e`.
+- `GrafikPracy_Final/app.json` na main nadal wskazuje version `1.4.14`, versionCode `55`, package ID `pl.grafikpracy.threegf`.
+- Ostatni potwierdzony oficjalny release: https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14.
+- PR #131 (https://github.com/gry17051997-commits/3gf/pull/131) pozostaje otwarty. Dotyczy walidacji opcjonalnych metadanych telemetrycznych GPS przed zapisem. Nie jest scalony do main; sam PR ani jego CodeQL nie stanowią dowodu gotowego wydania.
+- Weryfikacja ostatniego wydania v1.4.14: workflow APK https://github.com/gry17051997-commits/3gf/actions/runs/50785167906 zakończył wszystkie kroki PASS, w tym testy regresyjne, kompilację, weryfikację APK, zgodność aktualizacji in-place, emulator i publikację release. To potwierdza bazową jakość pipeline, nie gotowość v1.4.15.
+- Brakuje zatwierdzonego zakresu zmian dla v1.4.15 na main, podniesienia wersji i versionCode oraz pełnego świeżego CI/CodeQL/build/upgrade/release dla tej wersji.
+- Decyzja: nie tworzyć tagu ani publikować v1.4.15 na podstawie samego numeru docelowego. Najpierw dokończyć przegląd PR #131 i jego pełnej walidacji oraz potwierdzić, czy jego zmiana należy do zakresu 3GF 1. Nie rozpoczęto GP 2 ani żadnego późniejszego etapu.
+
 ## Rejestr dziewięciu kategorii
 
 Oceny są aktualną oceną inżynierską na podstawie kodu main, testów, CI, wydań, infrastruktury i dostępnych dowodów działania. Dla kategorii wspólnych wynik kategorii jest średnią ocen obu repozytoriów. Kategoria 1 jest własnością GrafikPracyApp, dlatego 3GF ma N/D, a wynik pochodzi z aplikacji właścicielskiej. Kategoria 6 uwzględnia ograniczony workflow kierowcy 3GF, ale nie przypisuje mu funkcji raportów WhatsApp, których 3GF nie posiada.
