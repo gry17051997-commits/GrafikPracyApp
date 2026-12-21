@@ -27,36 +27,129 @@
 
 ## Aktualny punkt kontrolny repozytoriów
 
-Stan odczytany z GitHub 2026-12-20. SHA są punktami odniesienia, nie potwierdzeniem ukończenia wszystkich funkcji.
+Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie deklaracją ukończenia każdej funkcji.
 
-| Repozytorium | Gałąź | Ostatni commit kodu produktu przed dodaniem rejestru |
-|---|---|---|
-| GrafikPracyApp | main | [845adfa8e7fe2184311cfd6bab66040363fe0af4](https://github.com/gry17051997-commits/GrafikPracyApp/commit/845adfa8e7fe2184311cfd6bab66040363fe0af4) |
-| 3GF | main | [6847cc3dcbb9eaaeefd490cb9761552e6621adff](https://github.com/gry17051997-commits/3gf/commit/6847cc3dcbb9eaaeefd490cb9761552e6621adff) |
+| Repozytorium | main SHA | Ochrona gałęzi | Wersja w app.json | Ostatnie oficjalne wydanie |
+|---|---|---|---|---|
+| GrafikPracyApp | [26abe8edc46942f421396d35e27febc4703f072d](https://github.com/gry17051997-commits/GrafikPracyApp/commit/26abe8edc46942f421396d35e27febc4703f072d) | Nie | 1.53 / versionCode 56 | [v1.52](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.52) |
+| 3GF | [741e4c2db62c7a1c1b4d56a03b44d57679df539e](https://github.com/gry17051997-commits/3gf/commit/741e4c2db62c7a1c1b4d56a03b44d57679df539e) | Tak | 1.4.14 / versionCode 55 | [v1.4.14](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14) |
 
-Ostatnie znane zmiany w main:
-- GrafikPracyApp: wydanie v1.51 oraz zmiany izolacji historii tras według pojazdu (#149).
-- 3GF: wydanie v1.4.12, utwardzenie pomiarów ruchu/historii tras, deduplikacja punktów GPS między segmentami oraz walidacja współrzędnych trwałej kolejki (PR #116 scalony 2026-12-20).
-- To są dowody obecności commitów w main. Każda funkcja wymaga odrębnej weryfikacji kryteriów i testów przed uznaniem jej za ukończoną.
+- GrafikPracyApp: PR #180 został scalony, a centralne API Frankfurt wdrożyło commit `ce0979680240f40fb608808336779a7c811c5f83`. PR #183 pozostaje otwarty, mimo zielonego CI.
+- 3GF: ostatnia oficjalna wersja to v1.4.14. PR #131 pozostaje otwarty i dotyczy kopii backendu w repozytorium 3GF, a nie aktywnego produkcyjnego API.
+- Weryfikacja fizyczna użytkownika z 2026-12-21 obejmuje checklistę sprawdzoną na jednym urządzeniu. Nie jest dowodem zgodności wszystkich modeli Androida.
 
 ## Rejestr dziewięciu kategorii
 
-Oceny pozostają **niezweryfikowane** do czasu kompletnego audytu. Nie kopiuj historycznych ocen bazowych jako bieżących.
+Oceny są aktualną oceną inżynierską na podstawie kodu main, testów, CI, wydań, infrastruktury i dostępnych dowodów działania. Dla kategorii wspólnych wynik kategorii jest średnią ocen obu repozytoriów. Kategoria 1 jest własnością GrafikPracyApp, dlatego 3GF ma N/D, a wynik pochodzi z aplikacji właścicielskiej. Kategoria 6 uwzględnia ograniczony workflow kierowcy 3GF, ale nie przypisuje mu funkcji raportów WhatsApp, których 3GF nie posiada.
 
-| # | Kategoria | Waga | Aktualna ocena | Status weryfikacji | Wymagane dowody |
-|---:|---|---:|---|---|---|
-| 1 | Grafik, pracownicy, generator, zmiany i rozliczenia | 18% | — | Niezweryfikowane | Aktualny kod main, testy logiki grafiku/rotacji/zamian/rozliczeń, issue i wdrożone zachowanie. |
-| 2 | Centralne API, konta, administracja, synchronizacja i bezpieczeństwo | 17% | — | Niezweryfikowane | Kontrakty API, autoryzacja, uprawnienia, migracje, testy integracyjne, CORS/logowanie, stan produkcji. |
-| 3 | GPS, tło, kolejka offline, retry i przypisanie pojazdu | 20% | — | Niezweryfikowane | Kod obu aplikacji, trwałość kolejki, deduplikacja, ACK, retry, testy awarii i ograniczeń Androida. |
-| 4 | Historia tras, magazyny, postoje, filtry i mapy | 15% | — | Niezweryfikowane | Algorytmy segmentacji, granice magazynów, postoje, filtry per pojazd, mapy, testy regresji. |
-| 5 | Android/Web, UI, eksport i udostępnianie | 10% | — | Niezweryfikowane | Osobny audyt UI obu aplikacji, wszystkie ekrany i przepływy, eksport, responsywność, dostępność, testy. |
-| 6 | Raporty, powiadomienia i workflow kierowcy | 8% | — | Niezweryfikowane | Przepływy raportów, powiadomień i statusów, testy oraz potwierdzone działanie. |
-| 7 | Architektura i refaktoryzacja | 5% | — | Niezweryfikowane | Mapy zależności, aktywne entrypointy, wydzielone moduły, testy zachowania i brak regresji. |
-| 8 | Hosting, wdrożenia i infrastruktura | 3% | — | Niezweryfikowane | Grafik WWW i centralne API, konfiguracja środowisk, workflow deploy, health check, rollback. |
-| 9 | Testy, wydania i weryfikacja urządzeń | 4% | — | Niezweryfikowane | CI, testy jednostkowe/integracyjne, CodeQL, APK, podpis/aktualizacja, emulator; test fizyczny tylko jeśli faktycznie wykonany. |
+| # | Kategoria | Waga | GrafikPracyApp | 3GF | Wynik kategorii |
+|---:|---|---:|---:|---:|---:|
+| 1 | Grafik, pracownicy, generator, zmiany i rozliczenia | 18% | 82% | N/D | 82% |
+| 2 | Centralne API, konta, administracja, synchronizacja i bezpieczeństwo | 17% | 65% | 70% | 67,5% |
+| 3 | GPS, tło, kolejka offline, retry i przypisanie pojazdu | 20% | 78% | 82% | 80% |
+| 4 | Historia tras, magazyny, postoje, filtry i mapy | 15% | 76% | 72% | 74% |
+| 5 | Android/Web, UI, eksport i udostępnianie | 10% | 70% | 75% | 72,5% |
+| 6 | Raporty, powiadomienia i workflow kierowcy | 8% | 72% | 55% | 63,5% |
+| 7 | Architektura i refaktoryzacja | 5% | 55% | 68% | 61,5% |
+| 8 | Hosting, wdrożenia i infrastruktura | 3% | 65% | 50% | 57,5% |
+| 9 | Testy, wydania i weryfikacja urządzeń | 4% | 78% | 86% | 82% |
 
-**Łączny postęp: niezweryfikowany.** Historyczna baza: 72% z 2026-12-18. Nie pokazuj nowego procentu, dopóki wszystkie dziewięć kategorii nie ma aktualnych, wystarczających dowodów.
+**Łączny postęp: 74%** (73,745% przed zaokrągleniem; zaokrąglenie do pełnego procentu). Historyczna baza 72% z 2026-12-18 pozostaje punktem historycznym, nie bieżącym wynikiem.
 
+## Pełny audyt dziewięciu kategorii, 2026-12-21
+
+### 1. Grafik, pracownicy, generator, zmiany i rozliczenia — wynik 82%
+
+- GrafikPracyApp ma tygodniowy grafik od poniedziałku, dwie zmiany, rotację P/M, pracowników bazowych i dodatkowych, ustawienia per tydzień, edycję godzin, warunki generatora, blokady oraz ochronę zmian manualnych.
+- Testy obejmują m.in. rotację, 24 h, walidację warunków, niezmienność ręcznych zmian, identyfikatory tygodni i izolację dokumentów tygodniowych.
+- W kodzie istnieje Recovery Ledger z historią korekt; czyste helpery zostały wydzielone i są testowane.
+- Pozostają rozszerzenia zatwierdzone po stabilizacji: wiele grafik/scheduleId, prywatny grafik KAMAG, dalsze rozbudowanie widoku „Moje” i pełniejsze audytowalne rozliczenia. Funkcja trwałego usuwania kont pracowników nie jest zaimplementowana; obecna ścieżka dezaktywuje konto.
+- 3GF nie jest właścicielem generatora ani edytora grafiku; pobiera dane potrzebne do przypisania kierowcy.
+
+### 2. Centralne API, konta, administracja, synchronizacja i bezpieczeństwo — wynik 67,5%
+
+- Centralne API działa w Render Frankfurt pod adresem https://grafik-pracy-api-fra.onrender.com. Kod obejmuje sesje z hashowanymi tokenami, hashowanie haseł scrypt, role, uprawnienia, ograniczenia dostępu do pojazdów, transakcyjny bootstrap pierwszego administratora, PIN 3GF z blokadą prób oraz rewizje dokumentów.
+- Synchronizacja grafiku używa zmian delta, wartości bazowych i kontroli rewizji. Zatwierdzanie propozycji grafiku jest transakcyjne.
+- Test `backend/authRegistration.test.js` symuluje równoległy bootstrap i rollback zapisu sesji. Kod używa transakcyjnego advisory lock. Issue #120 pozostaje otwarte, ponieważ wymaga domknięcia dowodów i statusu zadania.
+- Istotny brak bezpieczeństwa: `backend/server.js` nadal używa globalnego `cors()` bez allowlisty originów. Logowanie i rejestracja nie mają dedykowanego limitera prób. To potwierdza otwarte [issue #119](https://github.com/gry17051997-commits/GrafikPracyApp/issues/119) i szersze [issue #103](https://github.com/gry17051997-commits/GrafikPracyApp/issues/103).
+- Wersjonowany kontrakt API dla klienta 3GF pozostaje otwarty ([issue #112](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112)).
+- Bezpieczne trwałe usuwanie kont nie istnieje; DELETE konta wykonuje dezaktywację ([issue #181](https://github.com/gry17051997-commits/GrafikPracyApp/issues/181)).
+- W produkcyjnym Neon nie ma ręcznych snapshotów ani harmonogramu snapshotów. Retencja historii odtwarzania wynosi 6 godzin, a domyślna gałąź bazy nie jest chroniona. To istotny brak w strategii backupu i odtwarzania.
+- Dla 3GF potwierdzono poprawne korzystanie z centralnego API i PIN z blokadą prób. Ryzyka CORS, logowania i backupu są wspólne, ponieważ API jest centralne.
+
+### 3. GPS, tło, kolejka offline, retry i przypisanie pojazdu — wynik 80%
+
+- GrafikPracyApp ma walidację GPS payloadu, stabilne pointId, idempotentny zapis historii, ochronę bieżącej pozycji przed opóźnionym punktem oraz kolejkę z segmentami i transakcyjnym zapisem lokalnym.
+- 3GF ma aktywny `LocationService.js` z obsługą foreground/background, trwałą kolejką offline, segmentami, write-ahead/recovery, retry z backoff, diagnostyką i watchdogiem.
+- Testy kolejki obejmują przerwane zapisy, restart, odzyskiwanie transakcji, brak reaktywacji potwierdzonych punktów, współbieżne zapisy i limity bez usuwania danych.
+- Produkcyjny centralny API w GrafikPracyApp używa `backend/gpsPayload.js`, który zachowuje brakujące metadane jako null i prawidłowo rozróżnia rzeczywiste wartości zero.
+- [PR #131 w 3GF](https://github.com/gry17051997-commits/3gf/pull/131) dodaje walidację metadanych do kopii backendu w repozytorium 3GF. Jest otwarty i nie zmienia aktywnego produkcyjnego API, dlatego nie został zaliczony jako wdrożona poprawka.
+- Ograniczenie dowodów: fizyczna weryfikacja dotyczy jednego urządzenia użytkownika; nie ma potwierdzenia wszystkich wersji Androida, producentów i długotrwałego działania w tle.
+
+### 4. Historia tras, magazyny, postoje, filtry i mapy — wynik 74%
+
+- Centralny algorytm historii tras rozdziela trasy po długich przerwach, wykorzystuje próg ruchu 5 km/h, minimalny dystans 500 m i filtr dokładności GPS.
+- Postój magazynowy co najmniej 10 minut jest osobnym zdarzeniem i może rozdzielić odcinki trasy. Postój poza magazynem nie kończy trasy.
+- Historia zawiera kierowcę, zmianę, odległość, czas jazdy i postoje. 3GF ma filtry okresu, kierowcy i zmiany, szczegóły przejazdu, mapę oraz statystyki.
+- PR #180 został scalony do GrafikPracyApp. Centralne API waliduje obrysy geofence i odrzuca nakładające się jawnie zapisane granice. Render Frankfurt wdrożył commit `ce0979680240f40fb608808336779a7c811c5f83` ze statusem live.
+- Nadal brakuje pełnego modułu zarządzania magazynami: dodawania/usuwania magazynów, wyszukiwania po adresie, automatycznej propozycji obrysu posesji i wygodnej edycji granic w UI. Lista magazynów w GrafikPracyApp jest nadal stałą listą.
+- Problem podglądu mini mapy WWW w zakładce „Teraz” pozostaje otwarty ([issue #157](https://github.com/gry17051997-commits/GrafikPracyApp/issues/157)).
+
+### 5. Android/Web, UI, eksport i udostępnianie — wynik 72,5%
+
+- Obie aplikacje mają działające ścieżki Android, Expo Web export i regresyjne kontrole konfiguracji.
+- GrafikPracyApp ma eksporty, udostępnianie grafików oraz publiczne linki tygodniowe. 3GF ma historię tras, mapy i deep link do konkretnej trasy.
+- Pełny audyt UI Grafik Pracy pozostaje otwarty ([issue #160](https://github.com/gry17051997-commits/GrafikPracyApp/issues/160)); pełny audyt UI 3GF pozostaje otwarty ([issue #105](https://github.com/gry17051997-commits/3gf/issues/105)).
+- [PR #183](https://github.com/gry17051997-commits/GrafikPracyApp/pull/183) usuwa wskazane sekcje UI i poprawia wyzwalanie builda APK po zmianach kodu. Wszystkie jego kontrole CI, CodeQL i build APK przeszły, ale PR pozostaje otwarty i nie jest częścią main.
+- Workflow WWW Grafik Pracy buduje i archiwizuje artefakt, lecz wdrożenie Firebase jest pomijane, gdy brakuje potwierdzonych, odrębnych site ID i sekretu zatwierdzającego. 3GF ma workflow opisany jako walidacja eksportu WWW bez wdrożenia hostingu.
+
+### 6. Raporty, powiadomienia i workflow kierowcy — wynik 63,5%
+
+- GrafikPracyApp zawiera generowanie raportów WhatsApp, historię raportów, przypomnienia godzinowe, podsumowania tygodniowe, propozycje zmian i przepływy kierowcy.
+- Część wskazanych sekcji raportów i ustawień jest w trakcie porządkowania UI przez PR #183. Funkcjonalność i dane są w main, ale docelowy układ UI nie jest jeszcze wdrożony.
+- 3GF obsługuje status GPS, pojazd, diagnostykę, uprawnienia i workflow nadajnika, ale nie ma pełnego modułu raportów WhatsApp i powiadomień grafiku.
+- Trzy komponenty widgetów istnieją w kodzie GrafikPracyApp, ale nie są zarejestrowane w aktywnym entrypoincie, nie ma zależności `react-native-android-widget` i nie ma potwierdzenia działania na Androidzie. [Issue #182](https://github.com/gry17051997-commits/GrafikPracyApp/issues/182) pozostaje otwarte.
+
+### 7. Architektura i refaktoryzacja — wynik 61,5%
+
+- Aktywny `GrafikPracy_Final/AppRuntime.js` w GrafikPracyApp ma około 263,7 KB i 4166 linii. Istnieją wydzielone helpery dat, grafiku, aktualizacji i Recovery Ledger, ale synchronizacja, generator, raporty, eksport i kompozycja UI nadal są mocno skupione w runtime. [Issue #117](https://github.com/gry17051997-commits/GrafikPracyApp/issues/117) pozostaje otwarte.
+- Aktywnym runtime 3GF jest `TelematicsApp.js` (620 linii), a `LocationService.js` (539 linii) korzysta z osobnych modułów lifecycle, queue, options, recovery i geo.
+- W repozytorium 3GF nadal istnieje kopia backendu i `render.yaml`, mimo że produkcyjny backend jest w GrafikPracyApp. Ta kopia nie jest wdrożona w Render. Nie należy rozwijać jej jako drugiego źródła prawdy.
+- Refaktoryzacja 3GF pozostaje częściowa: map preview, historia i część aktywnego runtime nadal wymagają porządkowania ([issue #71](https://github.com/gry17051997-commits/3gf/issues/71)).
+
+### 8. Hosting, wdrożenia i infrastruktura — wynik 57,5%
+
+- Render Frankfurt: bezpłatny Web Service z repozytorium GrafikPracyApp, branch main, katalog backend; ostatni deploy commitu `ce0979680240f40fb608808336779a7c811c5f83` ma status live.
+- Render Oregon: drugi bezpłatny Web Service wskazuje na ten sam backend, ale ostatni deploy zakończył się błędem startu `ENOTFOUND` dla starego hosta PostgreSQL Render. Nie jest używany jako produkcyjny API origin. Nie usuwać go bez osobnej weryfikacji zależności.
+- Neon: bezpłatny projekt PostgreSQL w regionie Frankfurt, jedna aktywna gałąź domyślna, 10 tabel, brak aktywnych blokad i zapytań trwających ponad 5 minut w chwili audytu. Brak ręcznych snapshotów i harmonogramu kopii; retencja odtwarzania 6 godzin.
+- Oba repozytoria mają ten sam EAS projectId, ale różne package ID Android. Separacja kanałów i historii EAS wymaga dalszej weryfikacji ([3GF issue #67](https://github.com/gry17051997-commits/3gf/issues/67)).
+- Hosting WWW nie jest potwierdzony jako wdrożony. Grafik Pracy ma eksport i artefakt, ale Firebase Hosting został pominięty z powodu braku potwierdzonej konfiguracji site ID/approval. 3GF celowo tylko waliduje Web export i nie wdraża hostingu.
+
+### 9. Testy, wydania i weryfikacja urządzeń — wynik 82%
+
+- GrafikPracyApp: [Full Project Audit](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50822402694), [Central API Check](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477999), [Workflow and Test Validation](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477914) i [CodeQL](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477819) zakończyły się sukcesem.
+- PR #183 przeszedł pełną walidację Web/Android, testy API, smoke test live API/login, build APK, weryfikację APK i CodeQL. Nie został scalony.
+- GrafikPracyApp ma app.json 1.53/versionCode 56, ale ostatnie oficjalne wydanie to v1.52. Nie wolno uznać v1.53 za opublikowane.
+- 3GF v1.4.14 ma oficjalne wydanie APK. Build obejmował testy regresji, health check centralnego API, weryfikację APK, zgodność aktualizacji in-place na emulatorze i publikację GitHub Release.
+- PR #131 przeszedł pełną walidację Web/Android i test upgrade in-place, ale jest otwarty i dotyczy nieaktywnej kopii backendu w repozytorium 3GF.
+- Użytkownik potwierdził ręczne sprawdzenie checklisty obu aplikacji na swoim urządzeniu 2026-12-21. To pozytywny dowód fizyczny dla tego urządzenia, nie test wielourządzeniowy.
+- GrafikPracyApp ma niechronioną gałąź main. 3GF ma chronioną gałąź main.
+
+### Główne blokery przed kolejnym podniesieniem wyniku
+
+1. Ograniczyć CORS i dodać bezpieczne limity logowania/rejestracji po potwierdzeniu produkcyjnych originów i `trust proxy`.
+2. Ustalić darmową, automatyczną kopię zapasową PostgreSQL, retencję i test odtworzenia; obecny Neon nie ma snapshotów ani harmonogramu.
+3. Dokończyć moduł zarządzania magazynami/geofence i naprawę podglądu mapy WWW.
+4. Zakończyć pełny audyt UI Grafik Pracy i 3GF, a następnie zweryfikować wdrożenia WWW.
+5. Rozdzielić/zweryfikować EAS i usunąć niejednoznaczność nieaktywnej konfiguracji backendu 3GF bez naruszania działającego API.
+6. Kontynuować etapową refaktoryzację AppRuntime i aktywnego runtime 3GF.
+7. Opublikować GrafikPracyApp v1.53 dopiero po poprawnym buildzie, podpisie, upgrade in-place i publikacji release.
+
+### Historia zmian
+
+| Data | Zmiana | Dowód |
+|---|---|---|
+| 2026-12-21 | Pełny audyt wszystkich dziewięciu kategorii dla obu repozytoriów. Nowy wspólny wynik 74% (73,745% przed zaokrągleniem). | GitHub main SHAs, CI/CodeQL, oficjalne Releases, Render, Neon, testy kodu i fizyczna weryfikacja jednego urządzenia. |
 ## Aktywne i zatwierdzone elementy zakresu
 
 Poniższa lista jest indeksem do dalszej pracy, a nie deklaracją ukończenia. Przed zmianą statusu sprawdź issue/PR i aktualny main.
@@ -302,3 +395,41 @@ Zakres roboczy obejmuje wyłącznie wskazane sekcje i akcje. Przed zmianą trzeb
 
 E1 został celowo zawężony do prostych usunięć UI. Przeniesienie ustawień grafiku jest teraz osobnym E2, a nie częścią pierwszego wydania. Nie należy usuwać nagłówka widoku Ustawienia tylko dlatego, że zawiera tekst „Centrum sterowania”: w aktualnym `AppRuntime.js` znalezione wystąpienie znajduje się w `settingsHero`. Trzeba porównać je ze zrzutem użytkownika i usunąć dokładnie wskazany kafelek/element, nie cały ekran Ustawienia.
 
+
+
+## Raport dowodowy pełnego audytu, 2026-12-21
+
+Ten raport rozwija ocenę dziewięciu kategorii i zapisuje ograniczenia dowodów. Oceny nie oznaczają, że każdy element zakresu jest gotowy do produkcji. Nie zaliczono otwartych PR jako wdrożonych funkcji.
+
+### Główne dowody
+
+- GrafikPracyApp main: `26abe8edc46942f421396d35e27febc4703f072d`.
+- 3GF main: `741e4c2db62c7a1c1b4d56a03b44d57679df539e`.
+- GrafikPracyApp v1.52: https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.52.
+- 3GF v1.4.14: https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14.
+- GrafikPracyApp PR #180: https://github.com/gry17051997-commits/GrafikPracyApp/pull/180, scalony po testach, wdrożenie centralnego API Frankfurt live.
+- GrafikPracyApp PR #183: https://github.com/gry17051997-commits/GrafikPracyApp/pull/183, otwarty, wszystkie kontrole CI i APK build PASS; nie liczyć jako wdrożenia.
+- 3GF PR #131: https://github.com/gry17051997-commits/3gf/pull/131, otwarty, pełne CI i APK upgrade PASS; zmienia nieaktywną kopię backendu, nie produkcyjne API.
+- GrafikPracyApp Full Project Audit: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50822402694.
+- GrafikPracyApp Central API Check: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477999.
+- GrafikPracyApp Workflow and Test Validation: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477914.
+- GrafikPracyApp CodeQL: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50818477819.
+- 3GF Build Android APK v1.4.14: https://github.com/gry17051997-commits/3gf/actions/runs/50785167906.
+- 3GF Web Export: https://github.com/gry17051997-commits/3gf/actions/runs/50785168973.
+- 3GF CodeQL: https://github.com/gry17051997-commits/3gf/actions/runs/50820334090.
+
+### Dodatkowe ustalenia infrastruktury
+
+- Render ma dwa Web Services, oba wskazujące na repozytorium GrafikPracyApp/backend. Frankfurt jest aktywnym produkcyjnym API. Oregon nie startuje, ponieważ wskazuje na nieosiągalny, stary host PostgreSQL Render (`ENOTFOUND`). Nie usunięto usługi Oregon.
+- Neon działa na bezpłatnym planie w regionie Frankfurt. W chwili audytu nie było blokad ani zapytań dłuższych niż 5 minut. Baza ma jedną domyślną gałąź, 10 tabel, brak snapshotów ręcznych i brak harmonogramu snapshotów; historia odtwarzania ma 6 godzin.
+- Dane harmonogramów są przechowywane w `documents` w kolekcji `schedules`; aktywny store zawiera osiem dokumentów harmonogramów. Tabela `schedules` jest elementem starszego schematu i ma ścieżkę migracji do `documents`.
+- Workflow WWW Grafik Pracy wygenerował artefakt i przeszedł testy, ale krok Firebase Hosting został pominięty z powodu niepotwierdzonych, odrębnych site ID i flagi zatwierdzenia. Workflow WWW 3GF jest walidacją eksportu bez wdrożenia.
+- Gałąź main GrafikPracyApp nie jest chroniona. Gałąź main 3GF jest chroniona.
+- Oba projekty Android mają różne package ID, ale wspólny EAS projectId. Nie zmieniano identyfikatora EAS, ponieważ wymaga to dodatkowej weryfikacji kanałów i historii buildów.
+
+### Ograniczenia oceny
+
+- Fizyczna weryfikacja użytkownika dotyczy jednego telefonu i checklisty sprawdzonej 2026-12-21. Nie zastępuje testów na innych urządzeniach i wersjach Androida.
+- Build APK PR #183 i PR #131 jest dowodem kompilacji gałęzi PR, nie oficjalnego wydania ani wdrożenia.
+- Nie wykonano migracji produkcyjnej, nie zmieniono sekretów, nie utworzono ani nie usunięto usług i nie zmieniono danych produkcyjnych podczas audytu.
+- Nowy wynik 74% zastępuje 72% wyłącznie jako bieżący punkt kontrolny audytu. Wagi pozostają niezmienione.
