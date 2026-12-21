@@ -240,7 +240,6 @@ export const validateWarehouseBoundary = boundary => {
     const current=points[i],next=points[(i+1)%points.length];
     twiceArea+=current.longitude*next.latitude-next.longitude*current.latitude;
   }
-  if(Math.abs(twiceArea)<1e-12)return {valid:false,reason:'BOUNDARY_AREA_TOO_SMALL'};
   for(let i=0;i<points.length;i++){
     const a=points[i],b=points[(i+1)%points.length];
     for(let j=i+1;j<points.length;j++){
@@ -250,6 +249,7 @@ export const validateWarehouseBoundary = boundary => {
       if(segmentsIntersect(a,b,c,d))return {valid:false,reason:'BOUNDARY_SELF_INTERSECTS'};
     }
   }
+  if(Math.abs(twiceArea)<1e-12)return {valid:false,reason:'BOUNDARY_AREA_TOO_SMALL'};
   return {valid:true,reason:null};
 };
 
