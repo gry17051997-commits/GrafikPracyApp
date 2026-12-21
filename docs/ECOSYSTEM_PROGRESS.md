@@ -65,7 +65,12 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - PR #131 (https://github.com/gry17051997-commits/3gf/pull/131) pozostaje otwarty. Dotyczy walidacji opcjonalnych metadanych telemetrycznych GPS przed zapisem. Nie jest scalony do main; sam PR ani jego CodeQL nie stanowią dowodu gotowego wydania.
 - Weryfikacja ostatniego wydania v1.4.14: workflow APK https://github.com/gry17051997-commits/3gf/actions/runs/50785167906 zakończył wszystkie kroki PASS, w tym testy regresyjne, kompilację, weryfikację APK, zgodność aktualizacji in-place, emulator i publikację release. To potwierdza bazową jakość pipeline, nie gotowość v1.4.15.
 - Brakuje zatwierdzonego zakresu zmian dla v1.4.15 na main, podniesienia wersji i versionCode oraz pełnego świeżego CI/CodeQL/build/upgrade/release dla tej wersji.
-- Decyzja: nie tworzyć tagu ani publikować v1.4.15 na podstawie samego numeru docelowego. Najpierw dokończyć przegląd PR #131 i jego pełnej walidacji oraz potwierdzić, czy jego zmiana należy do zakresu 3GF 1. Nie rozpoczęto GP 2 ani żadnego późniejszego etapu.
+- PR #132 został scalony do 3GF main metodą squash po pozytywnym PR Validation i CodeQL. Merge SHA: `7936880f632629c61c449e08ea740c6a1c0e90a7`; drzewo zmian odpowiada zweryfikowanemu head PR `b32fe5373d65e3a9ec1c4a61c8337e814344a171`. Zmiana obejmuje wyłącznie `GrafikPracy_Final/app.json`: version `1.4.15`, versionCode `56`; package ID bez zmian.
+- PR Validation run `50882114329` zakończył się PASS. Kroki obejmowały testy hardeningu, regresję centralnego API, walidację konfiguracji, eksport WWW, generowanie projektu Android, produkcyjny APK, weryfikację APK, pobranie poprzedniej wersji i test upgrade in-place oraz upload artefaktu. CodeQL i obie analizy (JS/TS, Actions) zakończyły się PASS.
+- Artefakt z PR run: `Grafik-Pracy-Standalone-APK`, ID `17472453256`, SHA-256 archiwum `5a538a4d9a2936d877f98a6bf003d43ca483357c8868359f517db2b1d41a8c74`. To artefakt walidacyjny, nie oficjalny GitHub Release.
+- Po merge na main nie ma jeszcze oficjalnego release `v1.4.15`; latest nadal `v1.4.14`. Brakuje produkcyjnego workflow wydania uruchomionego dla main/merge SHA, oficjalnego tagu i Release z APK oraz sprawdzenia pobrania. Nie oznaczać 3GF 1 jako zakończonego.
+- PR #131 pozostaje niezależny i nie jest włączany: dotyczy kopii backendu w repo 3GF, a nie aktywnego centralnego API; nie jest wymagany do tej publikacji.
+- Nie rozpoczęto GP 2 ani żadnego późniejszego etapu.
 
 ## Rejestr dziewięciu kategorii
 
