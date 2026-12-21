@@ -736,7 +736,7 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
     if(!canStoreWrite(req.params.collection,req.user,effective,existing))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
     if(req.params.collection==='warehouseZones'&&req.params.id==='main'){
       const validation=validateWarehouseGeoPayload(effective);
-      if(!validation.valid)return res.status(400).json({error:validation.reason,warehouse:validation.warehouse});
+      if(!validation.valid)return res.status(400).json({error:validation.reason,warehouse:validation.warehouse,warehouses:validation.warehouses});
     }
     if(hasExpectedRevision && currentRevision!==expectedRevision)return res.status(409).json({error:'REVISION_CONFLICT',revision:currentRevision});
     let r;
