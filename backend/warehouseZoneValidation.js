@@ -1,4 +1,4 @@
-import {validateWarehouseBoundary,findWarehouseGeofenceConflicts} from '../GrafikPracy_Final/warehouseLocations.js';
+import {validateWarehouseBoundary,warehouseBoundariesOverlap} from '../GrafikPracy_Final/warehouseLocations.js';
 
 export function validateWarehouseGeoPayload(payload){
   if(!payload||typeof payload!=='object'||Array.isArray(payload)){
@@ -17,9 +17,16 @@ export function validateWarehouseGeoPayload(payload){
     const result=validateWarehouseBoundary(warehouse.boundary);
     if(!result.valid)return {valid:false,reason:result.reason,warehouse:name};
   }
-  const conflicts=findWarehouseGeofenceConflicts(warehouseGeo);
-  if(conflicts.length){
-    return {valid:false,reason:'WAREHOUSE_GEOFENCE_OVERLAP',warehouses:conflicts[0].warehouses};
+  const boundaries=Object.entries(warehouseGeo)
+    .filter(([,warehouse])=>Array.isArray(warehouse?.boundary))
+    .map(([name,warehouse])=>({name:String(name).trim().toUpperCase(),boundary:warehouse.boundary}));
+  for(let i=0;i<boundaries.length;i++){
+    for(let j=i+1;j<boundaries.length;j++){
+      const first=boundaries[i],second=boundaries[j];
+      if(first.name!==second.name&&warehouseBoundariesOverlap(first.boundary,second.boundary)){
+        return {valid:false,reason:'WAREHOUSE_GEOFENCE_OVERLAP',warehouses:[first.name,second.name].sort()};
+      }
+    }
   }
   return {valid:true,reason:null};
 }
