@@ -3836,8 +3836,8 @@ const settings = (
         <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
       </View>
       {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:summaryPerson==='all'}} style={[S.chip,S.summaryFilter,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
-        {PERSON_KEYS.map(key=><TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{selected:summaryPerson===key}} style={[S.chip,S.summaryFilter,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:summaryPerson==='all'}} aria-pressed={Platform.OS==='web'?summaryPerson==='all':undefined} style={[S.chip,S.summaryFilter,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
+        {PERSON_KEYS.map(key=><TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{selected:summaryPerson===key}} aria-pressed={Platform.OS==='web'?summaryPerson===key:undefined} style={[S.chip,S.summaryFilter,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
       </View>}
       {selectedSummaryKeys.map(key=>{
         const item=totals[key]||{shifts:0,hours:0,money:0};
@@ -3870,7 +3870,7 @@ const settings = (
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
               ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
-              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
+              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
