@@ -497,3 +497,15 @@ Ten raport rozwija ocenę dziewięciu kategorii i zapisuje ograniczenia dowodów
 - Po zamknięciu GP 2 użytkownik wskazał naprzemienny następny etap **3GF 2**.
 - W obecnym harmonogramie tabelarycznym rejestru następny po E2 jest jednak E3, czyli drobne poprawki ergonomii Grafik Pracy; E4 opisuje drobne poprawki UI 3GF. Rejestr nie definiuje osobnego, jednoznacznego zakresu nazwanego „3GF 2”.
 - Zgodnie z zasadą obsługi wyłącznie bramki wydawniczej nie wybieram samodzielnie zakresu 3GF 2 ani nie rozpoczynam E3/E4. Do czasu rozstrzygnięcia rozbieżności kolejności i wskazania właściwego zakresu 3GF 2 nie ma aktywnego kandydata do publikacji.
+
+
+## Decyzja o kolejności po GP 2, 2026-12-22
+
+Użytkownik przekazał asystentowi decyzję o ustaleniu najlepszej kolejności. Rozstrzygnięcie:
+
+1. **E3 — Grafik Pracy: dopracowanie ergonomii i spójności UI.** Kontynuować po GP 2. Zakres ograniczyć do małych poprawek wizualnych i responsywności, bez zmiany logiki grafiku, GPS, API ani danych. Przed rozpoczęciem zebrać wszystkie pozostałe wcześniejsze zgłoszenia i zrzuty dotyczące UI, aby nie pominąć wymagań.
+2. **E4 — 3GF: drobne poprawki UI.** Następny etap po zamknięciu E3. Ograniczyć do czytelności komunikatów, spójności przycisków/formularzy, małych ekranów i stanów ładowania/błędów. Bez zmian algorytmów GPS i architektury.
+3. **E5 — Grafik Pracy: rzeczywista integracja trzech widgetów Android.** Zachować jako osobny etap po E4, z testami rejestracji, odświeżania, kliknięć, restartu i offline.
+4. **E6–E10** pozostają w dotychczasowej kolejności i zakresie, z zachowaniem zależności oraz pełnego backlogu.
+
+To rozstrzygnięcie ma pierwszeństwo przed wcześniejszą niejasną wzmianką o „3GF 2” bez zdefiniowanego osobnego zakresu. Nie tworzy nowego zakresu funkcjonalnego ani nie usuwa wcześniejszych wymagań. **Aktualnie aktywny etap po GP 2: E3.** Wydanie E3 dopiero po przejściu jego kryteriów akceptacji; nie publikować niedokończonych zmian.
