@@ -475,3 +475,25 @@ Ten raport rozwija ocenę dziewięciu kategorii i zapisuje ograniczenia dowodów
 - Build APK PR #183 i PR #131 jest dowodem kompilacji gałęzi PR, nie oficjalnego wydania ani wdrożenia.
 - Nie wykonano migracji produkcyjnej, nie zmieniono sekretów, nie utworzono ani nie usunięto usług i nie zmieniono danych produkcyjnych podczas audytu.
 - Nowy wynik 74% zastępuje 72% wyłącznie jako bieżący punkt kontrolny audytu. Wagi pozostają niezmienione.
+
+## Potwierdzenie fizyczne i zamknięcie GP 2, 2026-12-22
+
+- Status: **ukończony, opublikowany i potwierdzony przez użytkownika na jednym urządzeniu**.
+- Zakres: przeniesienie ustawień generatora grafiku do rozwijanego panelu zakładki Grafik i usunięcie duplikatów z zakładki Ustawienia. Zachowano istniejące handlery, format danych, logikę generatora i ograniczenia uprawnień.
+- Repozytorium: `gry17051997-commits/GrafikPracyApp`; commit `d75c0517825e57895162218b4249060ccb41492d` (main).
+- Tag i wersja Android: `v1.54`, versionName `1.54`, versionCode `57`; package ID `pl.grafikpracy.app`.
+- Oficjalny GitHub Release: https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.54
+- Bezpośredni APK: https://github.com/gry17051997-commits/GrafikPracyApp/releases/download/v1.54/app-release.apk
+- APK: 59 556 299 B; SHA-256: `dec138fecdc5e148f481e6bf7cd43a9f5f53d33f803f4a21503c52ba0a8831f3`.
+- Workflow produkcyjnego APK: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50990581692 — PASS po ponowieniu; testy regresyjne aplikacji i centralnego API, health check API, build, weryfikacja APK, kontrola kompatybilności upgrade, instalacja poprzedniej wersji i aktualizacja in-place, upload artefaktu oraz publikacja Release zakończyły się sukcesem.
+- CodeQL: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50990581633 — PASS. Pełny audyt: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50990581808 — PASS. Workflow/Test Validation: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50990581732 — PASS.
+- Artefakt CI: `grafik-pracy-apk`, ID `17522535801`, 27 766 503 B; SHA-256 archiwum ZIP: `c4049bec6e6a726d2fb489565c617704bbb62a96c90168581aa1a4cfae981864`. Checksum APK powyżej dotyczy osobnego pliku z Release.
+- Workflow potwierdził instalację v1.53, a następnie aktualizację do v1.54 przez `adb install -r`, bez odinstalowania; versionName/versionCode i zgodność podpisu przeszły kontrolę. Test nie stanowi odrębnego dowodu zachowania każdego rodzaju danych lokalnych.
+- Użytkownik 2026-12-22 potwierdził: „Wszystko śmiga”. Zapisano jako pozytywną fizyczną weryfikację działania v1.54 na jednym urządzeniu, nie jako test wszystkich modeli Androida.
+- Nie wykonano migracji produkcyjnych, zmian sekretów ani wdrożeń WWW. Nie użyto płatnych usług ani GitHub Copilot.
+
+### Następny etap i rozbieżność kolejności
+
+- Po zamknięciu GP 2 użytkownik wskazał naprzemienny następny etap **3GF 2**.
+- W obecnym harmonogramie tabelarycznym rejestru następny po E2 jest jednak E3, czyli drobne poprawki ergonomii Grafik Pracy; E4 opisuje drobne poprawki UI 3GF. Rejestr nie definiuje osobnego, jednoznacznego zakresu nazwanego „3GF 2”.
+- Zgodnie z zasadą obsługi wyłącznie bramki wydawniczej nie wybieram samodzielnie zakresu 3GF 2 ani nie rozpoczynam E3/E4. Do czasu rozstrzygnięcia rozbieżności kolejności i wskazania właściwego zakresu 3GF 2 nie ma aktywnego kandydata do publikacji.
