@@ -47,7 +47,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    timeout-minutes: 35
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: GrafikPracy_Final
@@ -108,6 +108,18 @@ jobs:
         run: |
           test -s ci-dist/index.html
           find ci-dist -type f | head -20
+      - name: E3 web responsiveness and isolated fixture smoke
+        if: github.event.pull_request.number == 187
+        env:
+          E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
+        run: |
+          npm install --prefix "$RUNNER_TEMP/e3-playwright" --no-save --ignore-scripts playwright@1.55.1
+          "$RUNNER_TEMP/e3-playwright/node_modules/.bin/playwright" install chromium
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory ci-dist &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8765 >/dev/null && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/e3-playwright/node_modules" node scripts/e3-web-smoke.cjs
       - name: Generate Android project
         run: npx expo prebuild --platform android --no-install --non-interactive
       - name: Verify Android native project
@@ -123,6 +135,36 @@ jobs:
           test -s android/app/build/outputs/apk/release/app-release.apk
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
+      - name: Download v1.54 baseline APK
+        if: github.event.pull_request.number == 187
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.54 --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
+          echo "dec138fecdc5e148f481e6bf7cd43a9f5f53d33f803f4a21503c52ba0a8831f3  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+      - name: E3 Android emulator UI and persistence smoke
+        if: github.event.pull_request.number == 187
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+          E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
+      - name: Upload E3 UI evidence
+        if: always() && github.event.pull_request.number == 187
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e3-ui-evidence
+          path: ${{ runner.temp }}/e3-evidence/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload verified APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
