@@ -2664,8 +2664,79 @@ function AppContent() {
         </ScrollView>
   
         <TouchableOpacity style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:48}]} onPress={openTemplateDialog}><Text style={S.btnText}>🎨 WYBIERZ SZABLONY WYGLĄDU</Text></TouchableOpacity>
-  
-  
+
+        <View style={{marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#303745'}}>
+          <Text style={S.section}>⚙️ Ustawienia generatora</Text>
+          <Text style={S.helpLine}>Ustawienia przeniesione z zakładki Ustawienia. Zmiany nadal korzystają z dotychczasowych zapisów, uprawnień i reguł generatora.</Text>
+      <Text style={S.section}>Rotacja</Text>
+      <View style={S.row}>
+        {['P','M'].map(k=>
+          <TouchableOpacity key={k} style={[S.btn,rotation===k&&S.active]} onPress={()=>changeRotation(k)}>
+            <Text style={S.btnText}>Start: {PEOPLE[k].name}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <Text style={S.section}>Domyślny magazyn</Text>
+      {WAREHOUSES.map(w=>
+        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
+          <Text style={S.optionText}>{w}</Text>
+          {warehouse===w&&<Text style={S.check}>✓</Text>}
+        </TouchableOpacity>
+      )}
+
+      <Text style={S.section}>Godziny zmian: {hours} h</Text>
+      <View style={S.timeBox}>
+        <View style={S.timeRow}>
+          <Text style={S.white}>I</Text>
+          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <Text style={S.sep}>→</Text>
+          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+        </View>
+        <View style={S.timeRow}>
+          <Text style={S.white}>II</Text>
+          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <Text style={S.sep}>→</Text>
+          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+        </View>
+      </View>
+
+      <TouchableOpacity style={S.generateFull} onPress={regenerate}>
+        <Text style={S.btnText}>⚡ ZASTOSUJ I PRZELICZ GRAFIK</Text>
+      </TouchableOpacity>
+
+      <Text style={S.section}>⚡ Warunki generatora</Text>
+      <Text style={S.helpLine}>Ustaw reguły MUSI, NIE MOŻE, PREFERUJE oraz liczbę zmian dla pracownika.</Text>
+      <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={()=>setConditionModal(true)}><Text style={S.btnText}>⚙️ ZARZĄDZAJ WARUNKAMI ({conditions.length})</Text></TouchableOpacity>
+
+      {CENTRAL_API_ENABLED && cloudRole==='admin' && <>
+        <Text style={S.section}>⚙️ Automatyczne generowanie tygodni</Text>
+        <Text style={S.helpLine}>Opcja administratora. Po włączeniu aplikacja przygotowuje kolejne 4 tygodnie na podstawie ustawień bieżącego tygodnia. Pracownicy mają tylko podgląd.</Text>
+        <View style={S.option}>
+          <View style={{flex:1}}><Text style={S.optionText}>Generuj kolejne tygodnie automatycznie</Text><Text style={S.muted}>{autoGenerateWeeks?'🟢 WŁĄCZONE':'🔴 WYŁĄCZONE'}</Text></View>
+          <TouchableOpacity style={[S.btn,autoGenerateWeeks&&S.active]} onPress={()=>setAutoGenerateWeeks(v=>!v)}><Text style={S.btnText}>{autoGenerateWeeks?'WŁĄCZONE':'WŁĄCZ'}</Text></TouchableOpacity>
+        </View>
+        <View style={S.option}>
+          <View style={{flex:1}}><Text style={S.optionText}>Zezwalaj na 24h / dwie zmiany tej samej osoby</Text><Text style={S.muted}>{allow24h?'🟢 DOZWOLONE':'🔴 ZABLOKOWANE'}</Text></View>
+          <TouchableOpacity style={[S.btn,allow24h&&S.active]} onPress={()=>setAllow24h(v=>!v)}><Text style={S.btnText}>{allow24h?'DOZWOLONE':'WŁĄCZ'}</Text></TouchableOpacity>
+        </View>
+        <Text style={S.section}>🔔 Propozycje zamian {proposals.filter(p=>p.status==='pending').length ? `(${proposals.filter(p=>p.status==='pending').length})` : ''}</Text>
+        {proposals.filter(p=>p.status==='pending').slice(0,10).map(p=><View key={p.id} style={S.proposalCard}>
+          <Text style={S.optionText}>{PEOPLE[p.fromPerson]?.name || p.fromEmail} ↔ {PEOPLE[p.toPerson]?.name || 'pracownik'}</Text>
+          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} → {DAYS[p.toDay]} · zm. {p.toShift}</Text>
+          <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>approveProposal(p)}><Text style={S.btnText}>✅ ZATWIERDŹ</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>rejectProposal(p.id)}><Text style={S.btnText}>❌ ODRZUĆ</Text></TouchableOpacity></View>
+        </View>)}
+      </>}
+
+      {CENTRAL_API_ENABLED && cloudRole!=='admin' && <>
+        <Text style={S.section}>🔄 Moje propozycje zamian</Text>
+        {proposals.slice(0,8).map(p=><View key={p.id} style={S.proposalCard}>
+          <Text style={S.optionText}>{p.status==='pending'?'🟡 Oczekuje':p.status==='approved'?'🟢 Zatwierdzona':'🔴 Odrzucona'}</Text>
+          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} ↔ {DAYS[p.toDay]} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
+        </View>)}
+      </>}
+        </View>
+
         </View>
       ) : null}
 
@@ -2849,79 +2920,11 @@ const settings = (
       <TouchableOpacity style={[S.danger,{marginTop:8}]} onPress={()=>clearWholeWeekShift(2)}><Text style={S.btnText}>WYCZYŚĆ II ZMIANĘ W TYGODNIU</Text></TouchableOpacity>
       <TouchableOpacity style={[S.danger,{marginTop:8}]} onPress={clearCurrentWeek}><Text style={S.btnText}>WYCZYŚĆ CAŁY TYDZIEŃ</Text></TouchableOpacity>
 
-      <Text style={S.section}>Rotacja</Text>
-      <View style={S.row}>
-        {['P','M'].map(k=>
-          <TouchableOpacity key={k} style={[S.btn,rotation===k&&S.active]} onPress={()=>changeRotation(k)}>
-            <Text style={S.btnText}>Start: {PEOPLE[k].name}</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <Text style={S.section}>Domyślny magazyn</Text>
-      {WAREHOUSES.map(w=>
-        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
-          <Text style={S.optionText}>{w}</Text>
-          {warehouse===w&&<Text style={S.check}>✓</Text>}
-        </TouchableOpacity>
-      )}
-
-      <Text style={S.section}>Godziny zmian: {hours} h</Text>
-      <View style={S.timeBox}>
-        <View style={S.timeRow}>
-          <Text style={S.white}>I</Text>
-          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
-          <Text style={S.sep}>→</Text>
-          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
-        </View>
-        <View style={S.timeRow}>
-          <Text style={S.white}>II</Text>
-          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
-          <Text style={S.sep}>→</Text>
-          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
-        </View>
-      </View>
-
-      <TouchableOpacity style={S.generateFull} onPress={regenerate}>
-        <Text style={S.btnText}>⚡ ZASTOSUJ I PRZELICZ GRAFIK</Text>
-      </TouchableOpacity>
-
       <Text style={S.section}>Mój profil</Text>
       <Text style={S.helpLine}>Przypisanie P/M/L jest kontrolowane przez administratora i nie może być zmieniane przez pracownika.</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
         {ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
       </ScrollView>
-
-      <Text style={S.section}>⚡ Warunki generatora</Text>
-      <Text style={S.helpLine}>Ustaw reguły MUSI, NIE MOŻE, PREFERUJE oraz liczbę zmian dla pracownika.</Text>
-      <TouchableOpacity disabled={readOnly} style={[S.generateFull,readOnly&&{opacity:0.45}]} onPress={()=>setConditionModal(true)}><Text style={S.btnText}>⚙️ ZARZĄDZAJ WARUNKAMI ({conditions.length})</Text></TouchableOpacity>
-
-      {CENTRAL_API_ENABLED && cloudRole==='admin' && <>
-        <Text style={S.section}>⚙️ Automatyczne generowanie tygodni</Text>
-        <Text style={S.helpLine}>Opcja administratora. Po włączeniu aplikacja przygotowuje kolejne 4 tygodnie na podstawie ustawień bieżącego tygodnia. Pracownicy mają tylko podgląd.</Text>
-        <View style={S.option}>
-          <View style={{flex:1}}><Text style={S.optionText}>Generuj kolejne tygodnie automatycznie</Text><Text style={S.muted}>{autoGenerateWeeks?'🟢 WŁĄCZONE':'🔴 WYŁĄCZONE'}</Text></View>
-          <TouchableOpacity style={[S.btn,autoGenerateWeeks&&S.active]} onPress={()=>setAutoGenerateWeeks(v=>!v)}><Text style={S.btnText}>{autoGenerateWeeks?'WŁĄCZONE':'WŁĄCZ'}</Text></TouchableOpacity>
-        </View>
-        <View style={S.option}>
-          <View style={{flex:1}}><Text style={S.optionText}>Zezwalaj na 24h / dwie zmiany tej samej osoby</Text><Text style={S.muted}>{allow24h?'🟢 DOZWOLONE':'🔴 ZABLOKOWANE'}</Text></View>
-          <TouchableOpacity style={[S.btn,allow24h&&S.active]} onPress={()=>setAllow24h(v=>!v)}><Text style={S.btnText}>{allow24h?'DOZWOLONE':'WŁĄCZ'}</Text></TouchableOpacity>
-        </View>
-        <Text style={S.section}>🔔 Propozycje zamian {proposals.filter(p=>p.status==='pending').length ? `(${proposals.filter(p=>p.status==='pending').length})` : ''}</Text>
-        {proposals.filter(p=>p.status==='pending').slice(0,10).map(p=><View key={p.id} style={S.proposalCard}>
-          <Text style={S.optionText}>{PEOPLE[p.fromPerson]?.name || p.fromEmail} ↔ {PEOPLE[p.toPerson]?.name || 'pracownik'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} → {DAYS[p.toDay]} · zm. {p.toShift}</Text>
-          <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>approveProposal(p)}><Text style={S.btnText}>✅ ZATWIERDŹ</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>rejectProposal(p.id)}><Text style={S.btnText}>❌ ODRZUĆ</Text></TouchableOpacity></View>
-        </View>)}
-      </>}
-
-      {CENTRAL_API_ENABLED && cloudRole!=='admin' && <>
-        <Text style={S.section}>🔄 Moje propozycje zamian</Text>
-        {proposals.slice(0,8).map(p=><View key={p.id} style={S.proposalCard}>
-          <Text style={S.optionText}>{p.status==='pending'?'🟡 Oczekuje':p.status==='approved'?'🟢 Zatwierdzona':'🔴 Odrzucona'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} ↔ {DAYS[p.toDay]} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
-        </View>)}
-      </>}
 
       {(cloudRole==='admin' || !CENTRAL_API_ENABLED) && <>
         <Text style={S.section}>👥 Pracownicy wpisywani do grafiku</Text>
