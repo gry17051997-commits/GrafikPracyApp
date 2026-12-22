@@ -31,11 +31,11 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 
 | Repozytorium | main SHA | Ochrona gałęzi | Wersja w app.json | Ostatnie oficjalne wydanie |
 |---|---|---|---|---|
-| GrafikPracyApp | [26abe8edc46942f421396d35e27febc4703f072d](https://github.com/gry17051997-commits/GrafikPracyApp/commit/26abe8edc46942f421396d35e27febc4703f072d) | Nie | 1.53 / versionCode 56 | [v1.52](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.52) |
-| 3GF | [741e4c2db62c7a1c1b4d56a03b44d57679df539e](https://github.com/gry17051997-commits/3gf/commit/741e4c2db62c7a1c1b4d56a03b44d57679df539e) | Tak | 1.4.14 / versionCode 55 | [v1.4.14](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14) |
+| GrafikPracyApp | [2bc0b6d6654d1bfcd4c38b04f111b84c1ba3b584](https://github.com/gry17051997-commits/GrafikPracyApp/commit/2bc0b6d6654d1bfcd4c38b04f111b84c1ba3b584) | Nie | 1.53 / versionCode 56 | [v1.53](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.53) |
+| 3GF | [7936880f632629c61c449e08ea740c6a1c0e90a7](https://github.com/gry17051997-commits/3gf/commit/7936880f632629c61c449e08ea740c6a1c0e90a7) | Tak | 1.4.15 / versionCode 56 | [v1.4.15](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15) |
 
-- GrafikPracyApp: PR #180 został scalony, a centralne API Frankfurt wdrożyło commit `ce0979680240f40fb608808336779a7c811c5f83`. PR #183 pozostaje otwarty, mimo zielonego CI.
-- 3GF: ostatnia oficjalna wersja to v1.4.14. PR #131 pozostaje otwarty i dotyczy kopii backendu w repozytorium 3GF, a nie aktywnego produkcyjnego API.
+- GrafikPracyApp: GP 1 został scalony przez PR #183, a poprawka testu emulatora przez PR #185. Oficjalny build v1.53 i wszystkie kroki bramki wydawniczej zakończyły się sukcesem.
+- 3GF: oficjalne wydanie v1.4.15 jest opublikowane i zweryfikowane. PR #131 pozostaje otwarty i dotyczy kopii backendu w repozytorium 3GF, a nie aktywnego produkcyjnego API.
 - Weryfikacja fizyczna użytkownika z 2026-12-21 obejmuje checklistę sprawdzoną na jednym urządzeniu. Nie jest dowodem zgodności wszystkich modeli Androida.
 
 ## Potwierdzone zamknięcie etapu GP 1, 2026-12-21
@@ -51,26 +51,34 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - CodeQL: https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/50857695873 — PASS.
 - APK verification, package/version checks, zgodność certyfikatu podpisującego z poprzednim wydaniem oraz upgrade in-place na emulatorze: PASS. Emulator zainstalował v1.52, następnie zaktualizował aplikację do v1.53 bez odinstalowania; odczytano versionCode 56 i versionName 1.53.
 - Artifact `grafik-pracy-apk`, ID `17463012954`, rozmiar 27 766 446 B. SHA-256 archiwum artefaktu ZIP: `324ca5375a98457803cc070c68c30141177cb016476cd7b2f9ea42a33c69886e`. To checksum ZIP artefaktu, nie osobnego pliku APK.
-- Release log potwierdza utworzenie wydania i przesłanie `app-release.apk`. Fizyczna weryfikacja użytkownika pozostaje ograniczona do wcześniej zgłoszonego jednego urządzenia; test upgrade wykonano dodatkowo na emulatorze CI.
+- Oficjalny plik APK z Release ma rozmiar 59 555 747 B i SHA-256 `8b58a969863baa8e1807e0e577f31db21295bed3d4ea7f54a594a980d8d823e7`. Release i pobieranie pliku są potwierdzone.
 - Nie wykonano migracji produkcyjnych ani zmian sekretów. Nie użyto płatnych usług ani GitHub Copilot.
 - Następny aktywny etap zgodnie z kolejnością użytkownika: **3GF 1, kontrola gotowości i publikacja v1.4.15**. Nie rozpoczęto GP 2.
 - Uwaga porządkowa: wpis historycznego punktu kontrolnego poniżej pochodzi z wcześniejszego audytu i nie jest bieżącym SHA po publikacji. Powyższy wpis jest dowodem wydania GP 1.
 
-## 3GF 1: kontrola gotowości v1.4.15, 2026-12-21
+## 3GF 1: oficjalne wydanie v1.4.15, 2026-12-21
 
-- Etap 3GF 1 jest aktywny po potwierdzonym wydaniu GP 1, ale **wydanie v1.4.15 nie jest jeszcze gotowe do publikacji**.
-- 3GF main SHA sprawdzony: `741e4c2db62c7a1c1b4d56a03b44d57679df539e`.
-- `GrafikPracy_Final/app.json` na main nadal wskazuje version `1.4.14`, versionCode `55`, package ID `pl.grafikpracy.threegf`.
-- Ostatni potwierdzony oficjalny release: https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.14.
-- PR #131 (https://github.com/gry17051997-commits/3gf/pull/131) pozostaje otwarty. Dotyczy walidacji opcjonalnych metadanych telemetrycznych GPS przed zapisem. Nie jest scalony do main; sam PR ani jego CodeQL nie stanowią dowodu gotowego wydania.
-- Weryfikacja ostatniego wydania v1.4.14: workflow APK https://github.com/gry17051997-commits/3gf/actions/runs/50785167906 zakończył wszystkie kroki PASS, w tym testy regresyjne, kompilację, weryfikację APK, zgodność aktualizacji in-place, emulator i publikację release. To potwierdza bazową jakość pipeline, nie gotowość v1.4.15.
-- Brakuje zatwierdzonego zakresu zmian dla v1.4.15 na main, podniesienia wersji i versionCode oraz pełnego świeżego CI/CodeQL/build/upgrade/release dla tej wersji.
-- PR #132 został scalony do 3GF main metodą squash po pozytywnym PR Validation i CodeQL. Merge SHA: `7936880f632629c61c449e08ea740c6a1c0e90a7`; drzewo zmian odpowiada zweryfikowanemu head PR `b32fe5373d65e3a9ec1c4a61c8337e814344a171`. Zmiana obejmuje wyłącznie `GrafikPracy_Final/app.json`: version `1.4.15`, versionCode `56`; package ID bez zmian.
-- PR Validation run `50882114329` zakończył się PASS. Kroki obejmowały testy hardeningu, regresję centralnego API, walidację konfiguracji, eksport WWW, generowanie projektu Android, produkcyjny APK, weryfikację APK, pobranie poprzedniej wersji i test upgrade in-place oraz upload artefaktu. CodeQL i obie analizy (JS/TS, Actions) zakończyły się PASS.
-- Artefakt z PR run: `Grafik-Pracy-Standalone-APK`, ID `17472453256`, SHA-256 archiwum `5a538a4d9a2936d877f98a6bf003d43ca483357c8868359f517db2b1d41a8c74`. To artefakt walidacyjny, nie oficjalny GitHub Release.
-- Po merge na main nie ma jeszcze oficjalnego release `v1.4.15`; latest nadal `v1.4.14`. Brakuje produkcyjnego workflow wydania uruchomionego dla main/merge SHA, oficjalnego tagu i Release z APK oraz sprawdzenia pobrania. Nie oznaczać 3GF 1 jako zakończonego.
-- PR #131 pozostaje niezależny i nie jest włączany: dotyczy kopii backendu w repo 3GF, a nie aktywnego centralnego API; nie jest wymagany do tej publikacji.
-- Nie rozpoczęto GP 2 ani żadnego późniejszego etapu.
+- Status: **ukończony i opublikowany**.
+- Merge PR #132: `7936880f632629c61c449e08ea740c6a1c0e90a7`; zmiana obejmowała wyłącznie `GrafikPracy_Final/app.json`: version `1.4.15`, versionCode `56`, package ID `pl.grafikpracy.threegf` bez zmian.
+- Oficjalny GitHub Release: https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15
+- Tag `v1.4.15` wskazuje bezpośrednio na commit `7936880f632629c61c449e08ea740c6a1c0e90a7`.
+- Produkcyjny workflow APK na main: https://github.com/gry17051997-commits/3gf/actions/runs/50892525604 — PASS. Zaliczone testy regresyjne, kontrola API, weryfikacja wersji i versionCode, weryfikacja klucza MapTiler, build, kontrola APK, zgodność aktualizacji in-place, instalacja i aktualizacja na emulatorze, upload artefaktu oraz publikacja Release.
+- CodeQL: https://github.com/gry17051997-commits/3gf/actions/runs/50892525553 — PASS. Walidacja eksportu WWW: https://github.com/gry17051997-commits/3gf/actions/runs/50892525550 — PASS.
+- Oficjalny APK `app-release.apk`: 57 806 139 B; SHA-256 `59a0f9c18809ba8b04f90f76fde1e84709611dad2ca799ea851860ef456f297d`.
+- PR Validation #50882114329 i CodeQL PR #50882113853 zakończyły się PASS przed scaleniem. Artefakt PR był walidacyjny, natomiast oficjalnym wydaniem jest APK z Release v1.4.15.
+- PR #131 pozostaje niezależny i otwarty. Dotyczy kopii backendu w repo 3GF, nie aktywnego centralnego API; nie był wymagany do wydania v1.4.15.
+- Nie wykonano migracji produkcyjnych ani zmian sekretów. Nie użyto płatnych usług ani GitHub Copilot.
+- Następny aktywny etap: **GP 2**, przeniesienie ustawień grafiku do rozwijanego panelu zakładki Grafik. Nie rozpoczęto 3GF 2 ani GP 3.
+
+## Aktywny etap GP 2: panel ustawień grafiku, 2026-12-22
+
+- Zakres pochodzi z issue #160: przeniesienie ustawień rotacji, magazynu, godzin zmian, warunków generatora, automatycznego generowania kolejnych tygodni, dopuszczania 24 h i propozycji zamian do rozwijanego panelu w zakładce Grafik. Usunięcie duplikatów z zakładki Ustawienia.
+- Nie obejmuje trwałego usuwania pracowników (#181), widgetów (#182), zmian GPS, backendu, schematu danych ani nowego zakresu UX.
+- Branch roboczy: `feat/gp2-schedule-settings-panel-2026-12-22`, utworzony z main SHA `2bc0b6d6654d1bfcd4c38b04f111b84c1ba3b584`.
+- Wstępna implementacja przenosi istniejące sekcje UI bez zmiany handlerów i formatu danych. Dodano test `tests/schedule-settings-panel.test.js` i dołączono go do `npm test`.
+- Commit roboczy implementacji: `b34de26c08dd4c86b2064a3dca759e2ed98e7dfe`; test: `7306a886b44437e13201c5b1883890b4c16662c0`; konfiguracja testów: `205f8880927f18e25184c7177d641e80243de2e0`.
+- Kontrole CI, CodeQL, pełne testy, build APK i emulatora są jeszcze do wykonania. Etap pozostaje w trakcie, nie jest scalony ani opublikowany.
+- Bramka GP 2: zielone testy i CI/CodeQL, kontrola diffu, produkcyjny APK, podpis zgodny z v1.53, upgrade in-place, test emulatora, oficjalny Release i checksum. Do tego czasu nie rozpoczynać 3GF 2.
 
 ## Rejestr dziewięciu kategorii
 
