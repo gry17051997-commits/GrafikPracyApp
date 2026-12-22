@@ -53,7 +53,7 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - Artifact `grafik-pracy-apk`, ID `17463012954`, rozmiar 27 766 446 B. SHA-256 archiwum artefaktu ZIP: `324ca5375a98457803cc070c68c30141177cb016476cd7b2f9ea42a33c69886e`. To checksum ZIP artefaktu, nie osobnego pliku APK.
 - Oficjalny plik APK z Release ma rozmiar 59 555 747 B i SHA-256 `8b58a969863baa8e1807e0e577f31db21295bed3d4ea7f54a594a980d8d823e7`. Release i pobieranie pliku są potwierdzone.
 - Nie wykonano migracji produkcyjnych ani zmian sekretów. Nie użyto płatnych usług ani GitHub Copilot.
-- Następny aktywny etap zgodnie z kolejnością użytkownika: **3GF 1, kontrola gotowości i publikacja v1.4.15**. Nie rozpoczęto GP 2.
+- Po zamknięciu GP 1 następnym etapem było 3GF 1. Etap 3GF 1 został następnie ukończony i opublikowany jako v1.4.15; aktualny etap to GP 2 (opis poniżej).
 - Uwaga porządkowa: wpis historycznego punktu kontrolnego poniżej pochodzi z wcześniejszego audytu i nie jest bieżącym SHA po publikacji. Powyższy wpis jest dowodem wydania GP 1.
 
 ## 3GF 1: oficjalne wydanie v1.4.15, 2026-12-21
