@@ -53,3 +53,40 @@ test('GP 1: stan i mechanizmy raportów pozostają zachowane', () => {
     assert.equal(runtime.includes(marker), true, 'Brakuje zachowanej logiki raportów: ' + marker);
   }
 });
+
+test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', () => {
+  const vm = require('node:vm');
+  const webStart = runtime.indexOf("{Platform.OS==='web' && <View style={S.webNav}>");
+  const mobileStart = runtime.indexOf("{Platform.OS!=='web' && <View style={[S.nav,");
+  assert.ok(webStart >= 0 && mobileStart > webStart, 'Brakuje aktywnej nawigacji jednej z platform');
+
+  for (const [platform, section, autoLabel, settingsLabel] of [
+    ['web', runtime.slice(webStart, mobileStart), 'Auto / GPS', 'Ustawienia'],
+    ['mobile', runtime.slice(mobileStart, runtime.indexOf('const S = StyleSheet.create', mobileStart)), 'Auto', 'Ustaw.'],
+  ]) {
+    const source = section.match(/\{\s*(\[\s*\['teraz'[\s\S]+?\])\.map\(\(\[key,icon,label\]\)/);
+    assert.ok(source, platform + ': brakuje listy zakładek');
+    for (const role of ['admin', 'employee', 'guest', 'locator']) {
+      const tabs = vm.runInNewContext(source[1], {cloudRole: role}, {timeout: 1000});
+      const actual = Array.from(tabs, ([key, , label]) => [key, label]);
+      const restricted = role === 'locator';
+      assert.deepEqual(actual, [
+        ['teraz', 'Teraz'],
+        ...(restricted ? [] : [['grafik', 'Grafik']]),
+        ['auto', autoLabel],
+        ...(restricted ? [] : [['summary', 'Mój tydzień']]),
+        ['ustawienia', settingsLabel],
+      ], platform + ': błędne zakładki dla roli ' + role);
+    }
+    assert.match(section, /accessibilityRole="button"\s+accessibilityLabel=\{label\}\s+accessibilityState=\{\{selected:tab===key\}\}/);
+    assert.match(section, /onPress=\{\(\)=>setTab\(key\)\}/);
+    if (platform === 'mobile') {
+      assert.match(section, /<Text numberOfLines=\{2\} style=\{\[S\.navText,/);
+      assert.match(section, /paddingBottom:Math\.max\(insets\.bottom,4\)/);
+    }
+  }
+
+  // Chroni statyczną konfigurację obszaru systemowego, nie zastępuje testu renderowania.
+  assert.match(runtime, /<SafeAreaView edges=\{\['top','left','right'\]\} style=\{S\.container\}>/);
+  assert.match(runtime, /tab==='summary'/);
+});
