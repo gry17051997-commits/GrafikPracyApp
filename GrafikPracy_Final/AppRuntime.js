@@ -3867,9 +3867,9 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Podsumowanie']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
-              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
+              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
@@ -3896,13 +3896,13 @@ const settings = (
                 ['teraz','🟢','Teraz'],
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
-                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma']]),
+                ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
-                <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label}
+                <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}
                   style={[S.navBtn,tab===key&&S.navActive]} onPress={()=>setTab(key)} activeOpacity={0.78}>
                   <Text style={S.navIcon}>{icon}</Text>
-                  <Text numberOfLines={1} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
+                  <Text numberOfLines={2} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
                 </TouchableOpacity>
               ))}
             </View>
