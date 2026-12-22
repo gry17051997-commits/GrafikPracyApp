@@ -509,3 +509,7 @@ Użytkownik przekazał asystentowi decyzję o ustaleniu najlepszej kolejności. 
 4. **E6–E10** pozostają w dotychczasowej kolejności i zakresie, z zachowaniem zależności oraz pełnego backlogu.
 
 To rozstrzygnięcie ma pierwszeństwo przed wcześniejszą niejasną wzmianką o „3GF 2” bez zdefiniowanego osobnego zakresu. Nie tworzy nowego zakresu funkcjonalnego ani nie usuwa wcześniejszych wymagań. **Aktualnie aktywny etap po GP 2: E3.** Wydanie E3 dopiero po przejściu jego kryteriów akceptacji; nie publikować niedokończonych zmian.
+
+### 2026-12-22 | E3 w toku, PR #187
+
+Po e9b386e uzupełniono AppRuntime.js o komunikaty dostępności oraz stan wyboru i ograniczenie szerokości filtrów rozliczeń. Dodano docs/UX_UI_INVENTORY.md. Lokalnie node --test GrafikPracy_Final/tests/ui-removal-stage1.test.js: 7/7. Bez zmiany obliczeń i API. Do potwierdzenia na nowym SHA: CI, CodeQL i renderowanie Android z klawiaturą oraz wąskiego WWW. Brak lokalnego emulatora Android i zainstalowanych zależności aplikacji. Etap pozostaje otwarty do weryfikacji i oficjalnego wydania.

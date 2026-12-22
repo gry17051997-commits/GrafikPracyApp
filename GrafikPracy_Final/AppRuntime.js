@@ -3810,7 +3810,7 @@ const settings = (
       <SafeAreaView style={S.container}>
         <View style={S.loading}>
           <Text style={S.title}>GRAFIK PRACY</Text>
-          <Text style={S.muted}>Ładowanie danych…</Text>
+          <Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie danych…</Text>
         </View>
       </SafeAreaView>
     );
@@ -3821,11 +3821,11 @@ const settings = (
       <View style={S.scrim}>
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
-          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
-          {!!localStorageError && <View style={S.cloudBanner}><Text style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
+          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
+          {!!localStorageError && <View style={S.cloudBanner}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && <View style={S.cloudStatus}>
             <Text style={S.cloudStatusText}>☁️ {cloudRole==='admin'?'Administrator':cloudRole==='locator'?'Lokalizator':'Pracownik'} · {cloudUser.email}</Text>
-            {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
+            {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
           {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
@@ -3836,8 +3836,8 @@ const settings = (
         <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
       </View>
       {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
-        <TouchableOpacity style={[S.chip,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
-        {PERSON_KEYS.map(key=><TouchableOpacity key={key} style={[S.chip,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:summaryPerson==='all'}} style={[S.chip,S.summaryFilter,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
+        {PERSON_KEYS.map(key=><TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{selected:summaryPerson===key}} style={[S.chip,S.summaryFilter,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
       </View>}
       {selectedSummaryKeys.map(key=>{
         const item=totals[key]||{shifts:0,hours:0,money:0};
@@ -3863,7 +3863,7 @@ const settings = (
           <Text style={[S.dayBadge,{backgroundColor:assigned.length?'#2563eb':'#475569',color:'#fff'}]}>{assigned.length?'PRACA':'WOLNE'}</Text>
         </View>;
       })}
-      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
+      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text accessibilityLiveRegion="polite" style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
     </ScrollView>) : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
@@ -3954,6 +3954,7 @@ const S = StyleSheet.create({
   summaryHero:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:20,padding:17,marginBottom:12,borderWidth:1,borderColor:'#303a4a'},
   summaryEyebrow:{color:'#8fa1bd',fontSize:11,fontWeight:'900',letterSpacing:1},
   summaryTitle:{color:'#fff',fontSize:18,fontWeight:'900',marginTop:5},
+  summaryFilter:{maxWidth:'100%',marginRight:0,minHeight:48,justifyContent:'center'},
   summaryStats:{flexDirection:'row',alignItems:'center',marginTop:16},
   summaryStat:{flex:1,alignItems:'center'},
   summaryValue:{color:'#fff',fontSize:21,fontWeight:'900'},

@@ -114,3 +114,22 @@ test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () 
     /<\/ScrollView><\/KeyboardAvoidingView><\/SafeAreaView>/,
   ]) assert.match(form, pattern);
 });
+
+test('E3: komunikaty widoku głównego i filtry rozliczeń', () => {
+  const main = runtime.slice(runtime.lastIndexOf('  if (!ready) {'), runtime.indexOf('<View style={S.webNav}>'));
+  for (const label of ['Ładowanie danych…', 'Grafik został zaktualizowany', 'W tym tygodniu nie ma przypisanych', '{localStorageError}', '{cloudError}']) {
+    const line = main.split('\n').find(row => row.includes(label));
+    assert.ok(line?.includes('accessibilityLiveRegion="polite"'), label);
+    if (label.startsWith('{')) assert.match(line, /accessibilityRole="alert"/);
+  }
+  assert.ok(main.includes("tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')"));
+  const filters = main.slice(main.indexOf("{cloudRole==='admin' && <View"), main.indexOf('{selectedSummaryKeys.map'));
+  for (const value of ["'all'", 'key']) {
+    const button = filters.split('\n').find(row => row.includes('setSummaryPerson(' + value + ')'));
+    assert.ok(button?.includes('accessibilityState={{selected:summaryPerson===' + value + '}}'));
+    assert.match(button, /accessibilityRole="button"/);
+    assert.match(button, /S\.summaryFilter/);
+  }
+  assert.match(runtime, /row:\{flexDirection:'row',gap:8,flexWrap:'wrap'/);
+  assert.match(runtime, /summaryFilter:\{maxWidth:'100%',marginRight:0,minHeight:48/);
+});
