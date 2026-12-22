@@ -32,7 +32,8 @@ env:
 jobs:
   validate:
     name: Validate Web + Android + Stage 3
-    runs-on: ubuntu-latest
+    # E3 browser version supports the stable 24.04 image, not ubuntu-latest (26.04).
+    runs-on: ${{ github.event.pull_request.number == 187 && 'ubuntu-24.04' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:16
