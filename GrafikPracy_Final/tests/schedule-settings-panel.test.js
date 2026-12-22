@@ -57,6 +57,8 @@ test('przeniesienie nie usuwa istniejących handlerów, uprawnień ani zapisów 
   ]) {
     assert.ok(scheduleView.includes(token), `Brak dotychczasowego handlera: ${token}`);
   }
+  assert.match(scheduleView, /disabled={readOnly}[^\n]*setConditionModal\(true\)/);
+  assert.match(scheduleView, /CENTRAL_API_ENABLED && cloudRole==='admin'/);
   assert.ok(app.includes('settingsHydratedRef.current = true'));
   assert.ok(app.includes('setCloudSettingsReady(true)'));
 });
