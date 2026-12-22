@@ -90,3 +90,27 @@ test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', ()
   assert.match(runtime, /<SafeAreaView edges=\{\['top','left','right'\]\} style=\{S\.container\}>/);
   assert.match(runtime, /tab==='summary'/);
 });
+
+test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () => {
+  const start = runtime.indexOf('if (CENTRAL_API_ENABLED && (!cloudUser || !cloudReady) && !guestMode) {');
+  const end = runtime.indexOf('if (!ready) {', start);
+  assert.ok(start >= 0 && end > start);
+  const form = runtime.slice(start, end);
+  for (const pattern of [
+    /<SafeAreaView style=\{S\.container\}>/,
+    /<KeyboardAvoidingView[^>]*behavior=\{Platform\.OS==='ios'\?'padding':undefined\}/,
+    /<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle=\{\{flexGrow:1,/,
+    /maxHeight:undefined,width:'100%',maxWidth:480/,
+    /accessibilityLabel="E-mail" value=\{authEmail\} onChangeText=\{setAuthEmail\}/,
+    /accessibilityLabel="Hasło" value=\{authPassword\} onChangeText=\{setAuthPassword\} secureTextEntry/,
+    /accessibilityRole="checkbox" accessibilityState=\{\{checked:rememberLogin\}\}/,
+    /onPress=\{\(\)=>setRememberLogin\(v=>!v\)\}/,
+    /disabled=\{authBusy\} onPress=\{cloudLogin\}/,
+    /authBusy\?'LOGOWANIE…':'ZALOGUJ SIĘ'/,
+    /disabled=\{authBusy\} onPress=\{cloudRegister\}/,
+    /onPress=\{\(\)=>\{setGuestMode\(true\);setTab\('teraz'\)\}\}/,
+    /\{!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
+    /\{!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
+    /<\/ScrollView><\/KeyboardAvoidingView><\/SafeAreaView>/,
+  ]) assert.match(form, pattern);
+});
