@@ -5,6 +5,7 @@ import {
   Text,
   TouchableOpacity,
   ScrollView,
+  KeyboardAvoidingView,
   StyleSheet,
   Alert,
   TextInput,
@@ -3783,23 +3784,23 @@ const settings = (
   if (CENTRAL_API_ENABLED && (!cloudUser || !cloudReady) && !guestMode) {
     return (
       <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
-        <View style={S.scrim}><SafeAreaView style={S.container}><View style={S.loading}>
-          <View style={S.modal}>
+        <View style={S.scrim}><SafeAreaView style={S.container}><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:20}}>
+          <View style={[S.modal,{maxHeight:undefined,width:'100%',maxWidth:480,alignSelf:'center'}]}>
             <Text style={S.modalTitle}>GRAFIK PRACY ☁️</Text>
             <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
             <Text style={S.helpLine}>Zaloguj się, aby korzystać ze wspólnego grafiku.</Text>
-            <TextInput value={authEmail} onChangeText={setAuthEmail} autoCapitalize="none" keyboardType="email-address" placeholder="E-mail" placeholderTextColor="#777" style={S.input}/>
-            <TextInput value={authPassword} onChangeText={setAuthPassword} secureTextEntry placeholder="Hasło" placeholderTextColor="#777" style={[S.input,{marginTop:8}]}/>
-            <TouchableOpacity style={S.rememberRow} onPress={()=>setRememberLogin(v=>!v)}>
+            <TextInput accessibilityLabel="E-mail" value={authEmail} onChangeText={setAuthEmail} autoCapitalize="none" keyboardType="email-address" placeholder="E-mail" placeholderTextColor="#777" style={S.input}/>
+            <TextInput accessibilityLabel="Hasło" value={authPassword} onChangeText={setAuthPassword} secureTextEntry placeholder="Hasło" placeholderTextColor="#777" style={[S.input,{marginTop:8}]}/>
+            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:rememberLogin}} accessibilityLabel="Zapamiętaj mnie na tym urządzeniu" style={S.rememberRow} onPress={()=>setRememberLogin(v=>!v)}>
               <View style={[S.rememberBox,rememberLogin&&S.rememberBoxActive]}>{rememberLogin&&<Text style={S.rememberCheck}>✓</Text>}</View>
               <Text style={S.optionText}>Zapamiętaj mnie na tym urządzeniu</Text>
             </TouchableOpacity>
-            {!!cloudError && <Text style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
-            {!!localStorageError && <Text style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
+            {!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
+            {!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
             <TouchableOpacity style={S.closeBtn} disabled={authBusy} onPress={cloudLogin}><Text style={S.btnText}>{authBusy?'LOGOWANIE…':'ZALOGUJ SIĘ'}</Text></TouchableOpacity>
             <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
           </View>
-        </View></SafeAreaView></View>
+        </ScrollView></KeyboardAvoidingView></SafeAreaView></View>
       </ImageBackground>
     );
   }
