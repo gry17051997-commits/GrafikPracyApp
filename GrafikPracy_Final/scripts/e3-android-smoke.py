@@ -132,35 +132,56 @@ def verify_keyboard(width, height):
     capture(f"android-summary-{width}")
     print(f"E3 Android {width}dp: keyboard, scroll and navigation PASS", flush=True)
 
-def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
+def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
     defaults = re.findall(r"(?m)^[ \t]*Active default network:[ \t]*([^\r\n]+)", connectivity, re.I)
-    dummy_verified = bool(re.search(r"(?m)^\s+dummy\s*$", dummy_link)
-                          and re.search(r"(?m)^\d+:\s+dummy0:", dummy_link))
-    # Only the kernel's non-transmitting dummy interface may have a default.
+    networks = re.findall(r"(?m)^[ \t]*Current Networks:[ \t]*\r?\n([\s\S]*?)(?=^[ \t]*Status for known UIDs:)", connectivity)
+    dummy_verified = bool(re.search(r"(?m)^[ \t]+dummy(?:[ \t]+[^\r\n]*)?$", dummy_link)
+                          and re.search(r"(?m)^\d+:[ \t]+dummy0:", dummy_link))
+    rejected = []
     for line in (routes + "\n" + routes6).splitlines():
-        if re.match(r"^\s*default\b", line):
-            if not dummy_verified or not re.fullmatch(
-                    r"\s*default dev dummy0 table dummy0 proto static(?: scope link)?(?: metric \d+)?(?: pref medium)?\s*", line):
-                return False
-    return (airplane == "1" and wifi == "0"
-            and len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"))
+        line = line.strip()
+        if not line:
+            continue
+        devs = re.findall(r"\bdev[ \t]+(\S+)", line)
+        safe = False
+        if not re.search(r"\b(?:via|nexthop|encap)\b", line):
+            if devs == ["lo"]:
+                safe = bool(re.match(r"^(?:local|broadcast) (?:127\.[0-9.]+(?:/8)?|::1)(?: |$)", line))
+            elif devs == ["dummy0"] and dummy_verified:
+                if line.startswith("default "):
+                    safe = bool(re.fullmatch(r"default dev dummy0 table dummy0 proto static(?: scope link)?(?: metric \d+)?(?: pref medium)?", line))
+                else:
+                    safe = bool(re.match(r"^(?:(?:local|multicast) )?(?:fe80:[0-9a-f:]+(?:/64)?|ff00::/8) dev dummy0(?: |$)", line, re.I))
+        if not safe:
+            rejected.append(line)
+    return {
+        "airplane": airplane == "1", "wifi": wifi == "0",
+        "default_network": len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"),
+        "current_networks": len(networks) == 1 and not networks[0].strip(),
+        "routes": not rejected, "rejected_routes": rejected,
+        "dummy_verified": dummy_verified,
+    }
+
+def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
+    checks = isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)
+    return all(checks[key] for key in ("airplane", "wifi", "default_network", "current_networks", "routes"))
 
 def test_isolation():
-    good = "Active default network: none"
-    dummy = "3: dummy0: <BROADCAST,NOARP,UP> mtu 1500\n    dummy"
-    v4 = "default dev dummy0 table dummy0 proto static scope link"
-    v6 = "default dev dummy0 table dummy0 proto static metric 1024 pref medium"
+    good = "Active default network: none\nCurrent Networks:\n\nStatus for known UIDs:\nmDefaultNetwork=null"
+    dummy = "3: dummy0: <BROADCAST,NOARP,UP> mtu 1500\n    dummy addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535"
+    v4 = "default dev dummy0 table dummy0 proto static scope link\nlocal 127.0.0.0/8 dev lo\nlocal 127.0.0.1 dev lo\nbroadcast 127.255.255.255 dev lo"
+    v6 = "fe80::/64 dev dummy0 table dummy0 proto kernel metric 256 pref medium\ndefault dev dummy0 table dummy0 proto static metric 1024 pref medium\nlocal ::1 dev lo\nlocal fe80::1846:51ff:fe43:abc1 dev dummy0\nmulticast ff00::/8 dev dummy0"
     assert isolated("1", "0", "", "", good)
     assert isolated("1", "0", v4, v6, good, dummy)
+    for bad in ("tun", "dummy_fake"):
+        assert not isolated("1", "0", v4, v6, good, dummy.replace("    dummy ", "    " + bad + " "))
     assert not isolated("1", "0", v4, v6, good)
-    assert not isolated("1", "0", v4, v6, good, dummy.replace("    dummy", "    tun"))
-    assert not isolated("1", "0", v4 + "\ndefault dev eth0", v6, good, dummy)
-    assert not isolated("1", "0", v4 + " via 10.0.2.2", v6, good, dummy)
-    assert not isolated("1", "0", v4, v6, "Active default network: 100", dummy)
-    assert not isolated("1", "0", "default via 10.0.2.2", "", good)
-    assert not isolated("1", "0", "", "  default via fe80::1", good)
-    assert not isolated("1", "0", "", "", "Active default network: 100")
-    assert not isolated("1", "0", "", "", "")
+    for bad in ("default dev eth0", "10.0.2.0/24 dev eth0", "192.168.1.0/24 dev wlan0", "default via 10.0.2.2 dev dummy0", "default dev dummy0 table main"):
+        assert not isolated("1", "0", v4 + "\n" + bad, v6, good, dummy)
+    assert not isolated("1", "0", v4, v6 + "\ndefault via fe80::1", good, dummy)
+    assert not isolated("1", "0", v4, v6, good.replace("none", "100"), dummy)
+    assert not isolated("1", "0", v4, v6, good.replace("Current Networks:\n", "Current Networks:\n  NetworkAgentInfo wlan0\n"), dummy)
+    assert not isolated("1", "0", "", "", "Active default network: none")
     assert not isolated("1", "0", "", "", good + "\nActive default network: 100")
     assert not isolated("0", "0", "", "", good)
     assert not isolated("1", "1", "", "", good)
@@ -210,6 +231,7 @@ if __name__ == "__main__":
         time.sleep(2)
     else:
         (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link)))
+        print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)), flush=True)
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
     adb("install", "-g", sys.argv[1])
     launch()
