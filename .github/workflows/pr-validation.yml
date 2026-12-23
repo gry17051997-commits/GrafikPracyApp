@@ -146,12 +146,37 @@ jobs:
         run: |
           gh release download v1.54 --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
           echo "dec138fecdc5e148f481e6bf7cd43a9f5f53d33f803f4a21503c52ba0a8831f3  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+      - name: Enable KVM for E3 Android emulator
+        if: github.event.pull_request.number == 187
+        run: |
+          set -euo pipefail
+          id
+          test -c /dev/kvm || { echo "::error::KVM character device missing"; exit 1; }
+          ls -l /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            if command -v setfacl >/dev/null; then
+              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            else
+              echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+              sudo udevadm control --reload-rules
+              sudo udevadm trigger --name-match=kvm
+              sudo udevadm settle
+            fi
+          fi
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::Runner lacks KVM read/write access"; exit 1; }
+          if command -v emulator >/dev/null; then
+            emulator -accel-check
+          elif test -x "$ANDROID_HOME/emulator/emulator"; then
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          else
+            echo "Emulator binary not yet installed; KVM device access verified."
+          fi
       - name: E3 Android emulator UI and persistence smoke
         id: e3_android
         if: github.event.pull_request.number == 187
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
-          ANDROID_I_WANT_MY_TCG: "yes"
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
         with:
           api-level: 35
