@@ -25,7 +25,11 @@
 | Niezweryfikowane | Nie ma wystarczających aktualnych dowodów, by przypisać inny status. |
 | Odrzucone / zastąpione | Zakres wycofany lub zastąpiony innym rozwiązaniem; podaj przyczynę i link. |
 
-## Aktualny punkt kontrolny repozytoriów
+## Stan na 23.12.2026 po wydaniu E3
+
+**Grafik Pracy 1.55 opublikowano i zweryfikowano.** [Wyniki i lista zmian](#grafik-pracy-v155). W 3GF obowiązuje [v1.4.15](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15). **Aktywny etap E4** obejmuje drobne poprawki interfejsu 3GF. Poniższe wpisy z wcześniejszymi datami zachowują historię prac.
+
+## Punkt kontrolny repozytoriów z 21.12.2026
 
 Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie deklaracją ukończenia każdej funkcji.
 
@@ -64,13 +68,13 @@ Pełny audyt wykonany 2026-12-21. SHA są punktami odniesienia audytu, a nie dek
 - Tag `v1.4.15` wskazuje bezpośrednio na commit `7936880f632629c61c449e08ea740c6a1c0e90a7`.
 - Produkcyjny workflow APK na main: https://github.com/gry17051997-commits/3gf/actions/runs/50892525604 — PASS. Zaliczone testy regresyjne, kontrola API, weryfikacja wersji i versionCode, weryfikacja klucza MapTiler, build, kontrola APK, zgodność aktualizacji in-place, instalacja i aktualizacja na emulatorze, upload artefaktu oraz publikacja Release.
 - CodeQL: https://github.com/gry17051997-commits/3gf/actions/runs/50892525553 — PASS. Walidacja eksportu WWW: https://github.com/gry17051997-commits/3gf/actions/runs/50892525550 — PASS.
-- Oficjalny APK `app-release.apk`: 57 806 139 B; SHA-256 `59a0f9c18809ba8b04f90f76fde1e84709611dad2ca799ea851860ef456f297d`.
+- Oficjalny APK `app-release.apk`: 57 806 139 B; SHA-256 `59a0f9c18809ba8b04f90f76fde1e84709611dad2ca799ea851860ef456f297c`.
 - PR Validation #50882114329 i CodeQL PR #50882113853 zakończyły się PASS przed scaleniem. Artefakt PR był walidacyjny, natomiast oficjalnym wydaniem jest APK z Release v1.4.15.
 - PR #131 pozostaje niezależny i otwarty. Dotyczy kopii backendu w repo 3GF, nie aktywnego centralnego API; nie był wymagany do wydania v1.4.15.
 - Nie wykonano migracji produkcyjnych ani zmian sekretów. Nie użyto płatnych usług ani GitHub Copilot.
 - Następny aktywny etap: **GP 2**, przeniesienie ustawień grafiku do rozwijanego panelu zakładki Grafik. Nie rozpoczęto 3GF 2 ani GP 3.
 
-## Aktywny etap GP 2: panel ustawień grafiku, 2026-12-22
+## GP 2, panel ustawień grafiku, 2026-12-22
 
 - Zakres pochodzi z issue #160: przeniesienie ustawień rotacji, magazynu, godzin zmian, warunków generatora, automatycznego generowania kolejnych tygodni, dopuszczania 24 h i propozycji zamian do rozwijanego panelu w zakładce Grafik. Usunięcie duplikatów z zakładki Ustawienia.
 - Nie obejmuje trwałego usuwania pracowników (#181), widgetów (#182), zmian GPS, backendu, schematu danych ani nowego zakresu UX.
@@ -302,7 +306,7 @@ Stan odczytany bezpośrednio z GitHub 2026-12-21:
 
 | ID | Obszar | Wymaganie / kryterium | Status na 2026-12-21 | Źródło / dowód |
 |---|---|---|---|---|
-| EK-001 | Grafik Pracy UX | Pełny audyt Android i WWW, inwentaryzacja ekranów, spójny UI, responsywność, dostępność, stany błędów/offline/loading | W trakcie planowania / niezweryfikowane wdrożenie | [Grafik #160](https://github.com/gry17051997-commits/GrafikPracyApp/issues/160), [#163](https://github.com/gry17051997-commits/GrafikPracyApp/issues/163) |
+| EK-001 | Grafik Pracy UX | Pełny audyt Android i WWW, inwentaryzacja ekranów, spójny UI, responsywność, dostępność, stany błędów/offline/loading | W trakcie. [E3 w v1.55](#grafik-pracy-v155) obejmuje logowanie, nawigację, komunikaty i filtry. Pełny zakres #160 pozostaje otwarty. | [Grafik #160](https://github.com/gry17051997-commits/GrafikPracyApp/issues/160), [#163](https://github.com/gry17051997-commits/GrafikPracyApp/issues/163) |
 | EK-002 | 3GF UX | Pełny audyt ekranów Android, GPS, mapy, diagnostyka, konfiguracja, uprawnienia, brak regresji działania w tle | W trakcie planowania / niezweryfikowane wdrożenie | [3GF #105](https://github.com/gry17051997-commits/3gf/issues/105), [#122](https://github.com/gry17051997-commits/3gf/issues/122), [#123](https://github.com/gry17051997-commits/3gf/issues/123) |
 | EK-003 | Widget „Teraz” | Pokazuje bieżącą zmianę, pracownika, magazyn, godziny i czas do końca; odświeża się po zmianie grafiku | Niezweryfikowane; pliki widgetów są znane, ale nie potwierdzono pełnego działania | `widgets.js`, `widget-task-handler.js` w GrafikPracy_Final; wymagany audyt rejestracji, aktualizacji i restartu |
 | EK-004 | Widget „Auto / GPS” | Status GPS, przypisany pojazd i aktualność lokalizacji; poprawne stany braku sieci i uprawnień | Niezweryfikowane | Jak wyżej; wymagana weryfikacja na Androidzie |
@@ -317,7 +321,7 @@ Stan odczytany bezpośrednio z GitHub 2026-12-21:
 | EK-013 | GPS offline | Kolejka trwała, retry bez duplikatów, ACK, odporność na restart/brak sieci i długą zmianę; poniżej 5 km/h postój | Częściowe zmiany w obu repo; pełna regresja niezweryfikowana | Testy jednostkowe/integracyjne i urządzeniowe wymagane |
 | EK-014 | Historia tras | Minimum 30 dni w Grafik Pracy, grupowanie dzienne/miesięczne, wykresy, filtry kierowca/pojazd/okres/zmiana, szczegóły mapy, czytelne drogi i miejscowości | Częściowo wdrożone, część zgłoszeń nadal otwarta | [Grafik #88](https://github.com/gry17051997-commits/GrafikPracyApp/issues/88), [#100](https://github.com/gry17051997-commits/GrafikPracyApp/issues/100), [#157](https://github.com/gry17051997-commits/GrafikPracyApp/issues/157) |
 | EK-015 | Publiczne grafiki | Trzy oddzielne linki WWW, po jednym dla każdego pracownika, bez tokenów; tylko własny widok tygodnia, bez edycji i dostępu do danych innych osób | Niezweryfikowane | Wymagane sprawdzenie uprawnień, izolacji danych i zachowania linków |
-| EK-016 | Aktualizacje APK 3GF | Wydanie v1.4.15 po v1.4.14, z walidacją wersji, podpisu, package ID, zachowaniem danych i sesji | Oczekujące na wykonanie i potwierdzenie wydania | 3GF main `89fb95014f1ca19a0c1a4e4fce86c4d1c8738c4b`; [3GF #99](https://github.com/gry17051997-commits/3gf/issues/99), [#98](https://github.com/gry17051997-commits/3gf/issues/98) |
+| EK-016 | Aktualizacje APK 3GF | Wydanie v1.4.15 po v1.4.14, z walidacją wersji, podpisu, package ID, zachowaniem danych i sesji | [v1.4.15](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15) wydana. Zgodność podpisu i instalacja potwierdzone. Zachowanie całej sesji niezweryfikowane. | [3GF 7936880](https://github.com/gry17051997-commits/3gf/commit/7936880f632629c61c449e08ea740c6a1c0e90a7) · [3GF #99](https://github.com/gry17051997-commits/3gf/issues/99), [#98](https://github.com/gry17051997-commits/3gf/issues/98) |
 | EK-017 | Grafik dodatkowy KAMAG | Prywatny, opcjonalny grafik; wpisy widoczne wyłącznie właścicielowi; blokada kolizji z głównym grafikiem; bez GPS; oddzielne rozliczenie i indywidualna stawka | Zatwierdzone rozszerzenie, zaplanowane | Wymaganie zatwierdzone w rozmowach; nie traktować jako bieżącej usterki |
 | EK-018 | Eksport i raporty | Eksport JPG/PDF, raporty i podsumowania, udostępnianie zgodnie z uprawnieniami | Wymaga audytu regresji; nie zakładać braku ani ukończenia | Powiązane historyczne zgłoszenia i aktualny kod |
 | EK-019 | Rozliczenia | 10 h = 300 PLN, 12 h = 360 PLN, nadgodziny 30 PLN; korekty audytowalne; zmiana grafiku nie zmienia zatwierdzonych rozliczeń | Wymaga audytu regresji | Wymagania bazowe projektu |
@@ -427,7 +431,7 @@ Realizować małe, logicznie powiązane pakiety zmian. Każdy etap ma własny za
 - Wymagania użytkownika i starsze issue pozostają w pełnym backlogu. Podział na etapy zmienia kolejność, nie usuwa zakresu.
 - Nie wykonywać płatnych integracji. Nie usuwać danych historycznych. Nie nadpisywać ręcznych zmian grafiku.
 
-### Bieżący etap
+### Etap początkowy z 21.12.2026
 
 **E1: usunięcie wskazanych elementów UI Grafik Pracy.**
 Zakres roboczy obejmuje wyłącznie wskazane sekcje i akcje. Przed zmianą trzeba potwierdzić właściwy element „Centrum sterowania”, ponieważ aktualny kod pokazuje tę nazwę w nagłówku widoku Ustawienia, a nie potwierdza osobnego kafelka na ekranie głównym. Po zmianie sprawdzić, czy ukrycie sekcji nie odcina wymaganych operacji backendowych ani danych rozliczeniowych.
@@ -513,3 +517,28 @@ To rozstrzygnięcie ma pierwszeństwo przed wcześniejszą niejasną wzmianką o
 ### 2026-12-22 | E3 w toku, PR #187
 
 Po e9b386e uzupełniono AppRuntime.js o komunikaty dostępności oraz stan wyboru i ograniczenie szerokości filtrów rozliczeń. Dodano docs/UX_UI_INVENTORY.md. Lokalnie node --test GrafikPracy_Final/tests/ui-removal-stage1.test.js: 7/7. Bez zmiany obliczeń i API. Do potwierdzenia na nowym SHA: CI, CodeQL i renderowanie Android z klawiaturą oraz wąskiego WWW. Brak lokalnego emulatora Android i zainstalowanych zależności aplikacji. Etap pozostaje otwarty do weryfikacji i oficjalnego wydania.
+
+## Grafik Pracy v1.55
+
+**E3 ukończony i zweryfikowany 23.12.2026.** [Wydanie](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.55) · [Pobierz APK](https://github.com/gry17051997-commits/GrafikPracyApp/releases/download/v1.55/app-release.apk) · [PR #187](https://github.com/gry17051997-commits/GrafikPracyApp/pull/187) · [Kod wydania](https://github.com/gry17051997-commits/GrafikPracyApp/commit/e1e108babb8a51c75b07701f191e2362619c5eda)
+
+### Co się zmieniło
+
+- Na małym ekranie można przewinąć formularz logowania do przycisków przy otwartej klawiaturze. W przeglądarce przycisk gościa mieści się w karcie formularza.
+- Zakładka „Mój tydzień” ma wspólną nazwę na Androidzie i WWW. Filtry podsumowania mieszczą długie nazwiska i wskazują wybraną osobę.
+- Pola logowania, zapamiętywanie sesji, komunikaty o błędach i ładowaniu mają dodatkowe informacje dla czytników ekranu.
+
+### Wyniki weryfikacji
+
+- Repozytorium GrafikPracyApp. Tag `v1.55` wskazuje na `e1e108babb8a51c75b07701f191e2362619c5eda`. Pakiet `pl.grafikpracy.app`, versionName `1.55`, versionCode `58`. Pobrano `app-release.apk` z GitHub Release, HTTP 200, 59 556 843 B. Obliczona suma SHA-256 `56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4` jest zgodna z metadanymi GitHuba i [plikiem z produkcyjnego przebiegu](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972389/artifacts/17701300577).
+- Kandydat [`bfe84b4`](https://github.com/gry17051997-commits/GrafikPracyApp/commit/bfe84b479a91b00ca4887f667820b862e22d82da) i commit wydania mają identyczne drzewo plików. [Testy](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51414095366/job/158865543255) zaliczone bez pominięć, 176/176 aplikacji i 75/75 API z PostgreSQL. [Walidacja workflow](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51414095436) i [CodeQL](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51414095559) zaliczone. Kontrola PR 158865940462 wykazała brak nowych alertów.
+- [Dowody z emulatora i WWW](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51414095366/artifacts/17696434165). Android API 35 offline, 320 i 360 dp. Po przewinięciu formularza test jednym dotknięciem otworzył tryb gościa przy widocznej klawiaturze, a następnie przeszedł do „Mój tydzień”. Aktualizacja z v1.54 zachowała testowy grafik, pracownika i ustawienia widoku. Na WWW przy 320 i 375 px sprawdzono formularz, nawigację, role, długie nazwisko, przełączanie filtrów i niezmienność sum.
+- [Produkcja](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972389/job/158871971528) potwierdziła zgodność pakietu i certyfikatu, aktualizację z 1.54/57 do 1.55/58 przez `adb install -r` oraz publikację. Biblioteka Android apksig potwierdziła lokalnie podpis v2 obu oficjalnych APK i ten sam certyfikat. Test porównujący dane po instalacji wykonano na osobnej kompilacji kandydata. W procesie produkcyjnym przeszło 176 testów aplikacji i 74 testy API. Jeden test integracyjny PostgreSQL pominięto z powodu braku bazy testowej w tym zadaniu. Przeszedł w pełnym przebiegu PR.
+- Kontrole main zakończone powodzeniem. [Testy](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972418), [CodeQL](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972477), [audyt projektu](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972513) oraz [eksport WWW](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51415972434). Publikację Firebase pominięto. Nie wykonano migracji ani zmian sekretów. Brak fizycznego testu 1.55 na telefonie.
+- [Zakres zmian](https://github.com/gry17051997-commits/GrafikPracyApp/pull/187/files) obejmuje `AppRuntime.js`, `app.json`, testy Android, WWW i Node, `pr-validation.yml`, inwentarz widoków i rejestr. [Kopia main](https://github.com/gry17051997-commits/GrafikPracyApp/tree/backup/main-before-merge-pr187-2026-12-23) wskazuje na `b4187a2fb2c1745abee7ba618dc7fd6a5409b78c`. Lokalna próba cofnięcia zmian przywróciła poprzedni stan ośmiu ścieżek. W razie regresji po instalacji należy wydać poprawioną wersję z wyższym kodem i zgodnym podpisem.
+- Od startu kontroli kandydata do pełnego wyniku CI upłynęło 8 min 25 s, a do wydania 39 min 24 s. Najdłużej trwała produkcyjna próba aktualizacji na emulatorze, 23 min 1 s.
+- E3 uzupełnia dowody w kategoriach 5 i 9. Bez przeliczenia procentu projektu. Szersze prace [#160](https://github.com/gry17051997-commits/GrafikPracyApp/issues/160) i [#163](https://github.com/gry17051997-commits/GrafikPracyApp/issues/163) pozostają w rejestrze. E4 obejmuje wyłącznie interfejs 3GF. Przed wykorzystaniem [3GF #133](https://github.com/gry17051997-commits/3gf/pull/133) trzeba potwierdzić efekt w aktywnym widoku aplikacji.
+
+### Korekta sumy 3GF v1.4.15
+
+23.12.2026 ponownie pobrano [oficjalny plik 3GF](https://github.com/gry17051997-commits/3gf/releases/download/v1.4.15/app-release.apk) i sprawdzono podpis APK v2. SHA-256 pliku o rozmiarze 57 806 139 B zgadza się z GitHub Release i kończy się na `f297c`. W poprzednim wpisie poprawiono ostatni znak z `d` na `c`. [Weryfikacja wydania 3GF](https://github.com/gry17051997-commits/3gf/actions/runs/50892525604/job/157092163806) potwierdza aktualizację z 1.4.14/55 do 1.4.15/56. Pliku APK nie zmieniano.
