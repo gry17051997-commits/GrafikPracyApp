@@ -132,16 +132,31 @@ def verify_keyboard(width, height):
     capture(f"android-summary-{width}")
     print(f"E3 Android {width}dp: keyboard, scroll and navigation PASS", flush=True)
 
-def isolated(airplane, wifi, routes, routes6, connectivity):
-    # Empty route tables are valid; missing or malformed connectivity is not.
+def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
     defaults = re.findall(r"(?m)^[ \t]*Active default network:[ \t]*([^\r\n]+)", connectivity, re.I)
+    dummy_verified = bool(re.search(r"(?m)^\s+dummy\s*$", dummy_link)
+                          and re.search(r"(?m)^\d+:\s+dummy0:", dummy_link))
+    # Only the kernel's non-transmitting dummy interface may have a default.
+    for line in (routes + "\n" + routes6).splitlines():
+        if re.match(r"^\s*default\b", line):
+            if not dummy_verified or not re.fullmatch(
+                    r"\s*default dev dummy0 table dummy0 proto static(?: scope link)?(?: metric \d+)?(?: pref medium)?\s*", line):
+                return False
     return (airplane == "1" and wifi == "0"
-            and not re.search(r"(?m)^[ \t]*default\b", routes + "\n" + routes6)
             and len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"))
 
 def test_isolation():
     good = "Active default network: none"
+    dummy = "3: dummy0: <BROADCAST,NOARP,UP> mtu 1500\n    dummy"
+    v4 = "default dev dummy0 table dummy0 proto static scope link"
+    v6 = "default dev dummy0 table dummy0 proto static metric 1024 pref medium"
     assert isolated("1", "0", "", "", good)
+    assert isolated("1", "0", v4, v6, good, dummy)
+    assert not isolated("1", "0", v4, v6, good)
+    assert not isolated("1", "0", v4, v6, good, dummy.replace("    dummy", "    tun"))
+    assert not isolated("1", "0", v4 + "\ndefault dev eth0", v6, good, dummy)
+    assert not isolated("1", "0", v4 + " via 10.0.2.2", v6, good, dummy)
+    assert not isolated("1", "0", v4, v6, "Active default network: 100", dummy)
     assert not isolated("1", "0", "default via 10.0.2.2", "", good)
     assert not isolated("1", "0", "", "  default via fe80::1", good)
     assert not isolated("1", "0", "", "", "Active default network: 100")
@@ -188,12 +203,13 @@ if __name__ == "__main__":
         routes = adb("shell", "ip", "-4", "route", "show", "table", "all")
         routes6 = adb("shell", "ip", "-6", "route", "show", "table", "all")
         connectivity = adb("shell", "dumpsys", "connectivity")
-        if isolated(airplane, wifi, routes, routes6, connectivity):
+        dummy_link = adb("shell", "ip", "-details", "link", "show", "dev", "dummy0", check=False)
+        if isolated(airplane, wifi, routes, routes6, connectivity, dummy_link):
             print("Emulator network isolation verified", flush=True)
             break
         time.sleep(2)
     else:
-        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity)))
+        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link)))
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
     adb("install", "-g", sys.argv[1])
     launch()
