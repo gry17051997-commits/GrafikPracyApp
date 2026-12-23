@@ -5,6 +5,7 @@ import {
   Text,
   TouchableOpacity,
   ScrollView,
+  KeyboardAvoidingView,
   StyleSheet,
   Alert,
   TextInput,
@@ -3783,23 +3784,26 @@ const settings = (
   if (CENTRAL_API_ENABLED && (!cloudUser || !cloudReady) && !guestMode) {
     return (
       <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
-        <View style={S.scrim}><SafeAreaView style={S.container}><View style={S.loading}>
-          <View style={S.modal}>
+        <View style={S.scrim}><SafeAreaView style={S.container}>
+        <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='web'?undefined:'padding'}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:20}}>
+          <View testID="login-card" style={S.loginCard}>
             <Text style={S.modalTitle}>GRAFIK PRACY ☁️</Text>
             <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
             <Text style={S.helpLine}>Zaloguj się, aby korzystać ze wspólnego grafiku.</Text>
-            <TextInput value={authEmail} onChangeText={setAuthEmail} autoCapitalize="none" keyboardType="email-address" placeholder="E-mail" placeholderTextColor="#777" style={S.input}/>
-            <TextInput value={authPassword} onChangeText={setAuthPassword} secureTextEntry placeholder="Hasło" placeholderTextColor="#777" style={[S.input,{marginTop:8}]}/>
-            <TouchableOpacity style={S.rememberRow} onPress={()=>setRememberLogin(v=>!v)}>
+            <TextInput accessibilityLabel="E-mail" value={authEmail} onChangeText={setAuthEmail} autoCapitalize="none" keyboardType="email-address" placeholder="E-mail" placeholderTextColor="#777" style={S.input}/>
+            <TextInput accessibilityLabel="Hasło" value={authPassword} onChangeText={setAuthPassword} secureTextEntry placeholder="Hasło" placeholderTextColor="#777" style={[S.input,{marginTop:8}]}/>
+            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:rememberLogin}} accessibilityLabel="Zapamiętaj mnie na tym urządzeniu" style={S.rememberRow} onPress={()=>setRememberLogin(v=>!v)}>
               <View style={[S.rememberBox,rememberLogin&&S.rememberBoxActive]}>{rememberLogin&&<Text style={S.rememberCheck}>✓</Text>}</View>
               <Text style={S.optionText}>Zapamiętaj mnie na tym urządzeniu</Text>
             </TouchableOpacity>
-            {!!cloudError && <Text style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
-            {!!localStorageError && <Text style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
+            {!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
+            {!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
             <TouchableOpacity style={S.closeBtn} disabled={authBusy} onPress={cloudLogin}><Text style={S.btnText}>{authBusy?'LOGOWANIE…':'ZALOGUJ SIĘ'}</Text></TouchableOpacity>
-            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
+            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
           </View>
-        </View></SafeAreaView></View>
+        </ScrollView></KeyboardAvoidingView></SafeAreaView></View>
       </ImageBackground>
     );
   }
@@ -3809,7 +3813,7 @@ const settings = (
       <SafeAreaView style={S.container}>
         <View style={S.loading}>
           <Text style={S.title}>GRAFIK PRACY</Text>
-          <Text style={S.muted}>Ładowanie danych…</Text>
+          <Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie danych…</Text>
         </View>
       </SafeAreaView>
     );
@@ -3820,11 +3824,11 @@ const settings = (
       <View style={S.scrim}>
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
-          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
-          {!!localStorageError && <View style={S.cloudBanner}><Text style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
+          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
+          {!!localStorageError && <View style={S.cloudBanner}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && <View style={S.cloudStatus}>
             <Text style={S.cloudStatusText}>☁️ {cloudRole==='admin'?'Administrator':cloudRole==='locator'?'Lokalizator':'Pracownik'} · {cloudUser.email}</Text>
-            {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
+            {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
           {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
@@ -3835,8 +3839,8 @@ const settings = (
         <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
       </View>
       {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
-        <TouchableOpacity style={[S.chip,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
-        {PERSON_KEYS.map(key=><TouchableOpacity key={key} style={[S.chip,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:summaryPerson==='all'}} aria-pressed={Platform.OS==='web'?summaryPerson==='all':undefined} style={[S.chip,S.summaryFilter,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
+        {PERSON_KEYS.map(key=><TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{selected:summaryPerson===key}} aria-pressed={Platform.OS==='web'?summaryPerson===key:undefined} style={[S.chip,S.summaryFilter,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
       </View>}
       {selectedSummaryKeys.map(key=>{
         const item=totals[key]||{shifts:0,hours:0,money:0};
@@ -3862,14 +3866,14 @@ const settings = (
           <Text style={[S.dayBadge,{backgroundColor:assigned.length?'#2563eb':'#475569',color:'#fff'}]}>{assigned.length?'PRACA':'WOLNE'}</Text>
         </View>;
       })}
-      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
+      {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text accessibilityLiveRegion="polite" style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
     </ScrollView>) : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Podsumowanie']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
-              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
+              <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
@@ -3896,13 +3900,13 @@ const settings = (
                 ['teraz','🟢','Teraz'],
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
-                ...(cloudRole==='locator' ? [] : [['summary','📊','Suma']]),
+                ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
-                <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label}
+                <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}
                   style={[S.navBtn,tab===key&&S.navActive]} onPress={()=>setTab(key)} activeOpacity={0.78}>
                   <Text style={S.navIcon}>{icon}</Text>
-                  <Text numberOfLines={1} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
+                  <Text numberOfLines={2} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -3913,6 +3917,8 @@ const settings = (
   );
 }
 
+// The login card lives in a scroll view. Only dialogs have a height limit.
+const modalSurface = {backgroundColor:'#171d27',borderRadius:22,padding:18,borderWidth:1,borderColor:'#374254',shadowColor:'#000',shadowOpacity:0.35,shadowRadius:18,elevation:12};
 const S = StyleSheet.create({
   nav:{flexShrink:0,backgroundColor:'rgba(9,12,18,0.98)',borderTopWidth:1,borderTopColor:'#303a4a',paddingHorizontal:4,paddingTop:5,paddingBottom:4},
   navDock:{width:'100%',flexDirection:'row',alignItems:'stretch',justifyContent:'space-around'},
@@ -3953,6 +3959,7 @@ const S = StyleSheet.create({
   summaryHero:{backgroundColor:'rgba(20,25,34,0.97)',borderRadius:20,padding:17,marginBottom:12,borderWidth:1,borderColor:'#303a4a'},
   summaryEyebrow:{color:'#8fa1bd',fontSize:11,fontWeight:'900',letterSpacing:1},
   summaryTitle:{color:'#fff',fontSize:18,fontWeight:'900',marginTop:5},
+  summaryFilter:{maxWidth:'100%',marginRight:0,minHeight:48,justifyContent:'center'},
   summaryStats:{flexDirection:'row',alignItems:'center',marginTop:16},
   summaryStat:{flex:1,alignItems:'center'},
   summaryValue:{color:'#fff',fontSize:21,fontWeight:'900'},
@@ -3984,7 +3991,8 @@ const S = StyleSheet.create({
   sheetCancel:{alignItems:'center',padding:10},
   sheetCancelText:{color:'#9ca5b5',fontWeight:'800'},
   overlay:{flex:1,backgroundColor:'rgba(0,0,0,0.82)',justifyContent:'center',padding:14},
-  modal:{backgroundColor:'#171d27',borderRadius:22,padding:18,maxHeight:'88%',borderWidth:1,borderColor:'#374254',shadowColor:'#000',shadowOpacity:0.35,shadowRadius:18,elevation:12},
+  modal:{...modalSurface,maxHeight:'88%'},
+  loginCard:{...modalSurface,width:'100%',maxWidth:480,alignSelf:'center',flexShrink:0},
   modalTitle:{color:'#fff',fontSize:23,fontWeight:'900',marginBottom:8},
   modalOpt:{backgroundColor:'#2a303b',borderRadius:11,padding:13,marginTop:7},
   chip:{backgroundColor:'#2a303b',padding:11,borderRadius:11,marginRight:7},

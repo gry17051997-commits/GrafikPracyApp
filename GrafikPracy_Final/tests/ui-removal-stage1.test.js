@@ -53,3 +53,88 @@ test('GP 1: stan i mechanizmy raportów pozostają zachowane', () => {
     assert.equal(runtime.includes(marker), true, 'Brakuje zachowanej logiki raportów: ' + marker);
   }
 });
+
+test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', () => {
+  const vm = require('node:vm');
+  const webStart = runtime.indexOf("{Platform.OS==='web' && <View style={S.webNav}>");
+  const mobileStart = runtime.indexOf("{Platform.OS!=='web' && <View style={[S.nav,");
+  assert.ok(webStart >= 0 && mobileStart > webStart, 'Brakuje aktywnej nawigacji jednej z platform');
+
+  for (const [platform, section, autoLabel, settingsLabel] of [
+    ['web', runtime.slice(webStart, mobileStart), 'Auto / GPS', 'Ustawienia'],
+    ['mobile', runtime.slice(mobileStart, runtime.indexOf('const S = StyleSheet.create', mobileStart)), 'Auto', 'Ustaw.'],
+  ]) {
+    const source = section.match(/\{\s*(\[\s*\['teraz'[\s\S]+?\])\.map\(\(\[key,icon,label\]\)/);
+    assert.ok(source, platform + ': brakuje listy zakładek');
+    for (const role of ['admin', 'employee', 'guest', 'locator']) {
+      const tabs = vm.runInNewContext(source[1], {cloudRole: role}, {timeout: 1000});
+      const actual = Array.from(tabs, ([key, , label]) => [key, label]);
+      const restricted = role === 'locator';
+      assert.deepEqual(actual, [
+        ['teraz', 'Teraz'],
+        ...(restricted ? [] : [['grafik', 'Grafik']]),
+        ['auto', autoLabel],
+        ...(restricted ? [] : [['summary', 'Mój tydzień']]),
+        ['ustawienia', settingsLabel],
+      ], platform + ': błędne zakładki dla roli ' + role);
+    }
+    assert.match(section, /accessibilityRole="button"\s+accessibilityLabel=\{label\}\s+accessibilityState=\{\{selected:tab===key\}\}/);
+    assert.match(section, /onPress=\{\(\)=>setTab\(key\)\}/);
+    if (platform === 'mobile') {
+      assert.match(section, /<Text numberOfLines=\{2\} style=\{\[S\.navText,/);
+      assert.match(section, /paddingBottom:Math\.max\(insets\.bottom,4\)/);
+    }
+  }
+
+  // Chroni statyczną konfigurację obszaru systemowego, nie zastępuje testu renderowania.
+  assert.match(runtime, /<SafeAreaView edges=\{\['top','left','right'\]\} style=\{S\.container\}>/);
+  assert.match(runtime, /tab==='summary'/);
+});
+
+test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () => {
+  const start = runtime.indexOf('if (CENTRAL_API_ENABLED && (!cloudUser || !cloudReady) && !guestMode) {');
+  const end = runtime.indexOf('if (!ready) {', start);
+  assert.ok(start >= 0 && end > start);
+  const form = runtime.slice(start, end);
+  for (const pattern of [
+    /<SafeAreaView style=\{S\.container\}>/,
+    /<KeyboardAvoidingView[^>]*behavior=\{Platform\.OS==='web'\?undefined:'padding'\}/,
+    /<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle=\{\{flexGrow:1,/,
+    /<View testID="login-card" style=\{S\.loginCard\}>/,
+    /accessibilityLabel="E-mail" value=\{authEmail\} onChangeText=\{setAuthEmail\}/,
+    /accessibilityLabel="Hasło" value=\{authPassword\} onChangeText=\{setAuthPassword\} secureTextEntry/,
+    /accessibilityRole="checkbox" accessibilityState=\{\{checked:rememberLogin\}\}/,
+    /onPress=\{\(\)=>setRememberLogin\(v=>!v\)\}/,
+    /disabled=\{authBusy\} onPress=\{cloudLogin\}/,
+    /authBusy\?'LOGOWANIE…':'ZALOGUJ SIĘ'/,
+    /disabled=\{authBusy\} onPress=\{cloudRegister\}/,
+    /onPress=\{\(\)=>\{setGuestMode\(true\);setTab\('teraz'\)\}\}/,
+    /\{!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
+    /\{!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
+    /<\/ScrollView><\/KeyboardAvoidingView><\/SafeAreaView>/,
+  ]) assert.match(form, pattern);
+  const card = runtime.match(/loginCard:\{([^}]+)\}/)?.[1];
+  assert.ok(card && card.includes("width:'100%'") && card.includes('maxWidth:480'));
+  assert.match(card, /flexShrink:0/);
+  assert.doesNotMatch(card, /maxHeight|S\.modal\b/);
+  assert.match(runtime, /modal:\{\.\.\.modalSurface,maxHeight:'88%'\}/);
+});
+
+test('E3: komunikaty widoku głównego i filtry rozliczeń', () => {
+  const main = runtime.slice(runtime.lastIndexOf('  if (!ready) {'), runtime.indexOf('<View style={S.webNav}>'));
+  for (const label of ['Ładowanie danych…', 'Grafik został zaktualizowany', 'W tym tygodniu nie ma przypisanych', '{localStorageError}', '{cloudError}']) {
+    const line = main.split('\n').find(row => row.includes(label));
+    assert.ok(line?.includes('accessibilityLiveRegion="polite"'), label);
+    if (label.startsWith('{')) assert.match(line, /accessibilityRole="alert"/);
+  }
+  assert.ok(main.includes("tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')"));
+  const filters = main.slice(main.indexOf("{cloudRole==='admin' && <View"), main.indexOf('{selectedSummaryKeys.map'));
+  for (const value of ["'all'", 'key']) {
+    const button = filters.split('\n').find(row => row.includes('setSummaryPerson(' + value + ')'));
+    assert.ok(button?.includes('accessibilityState={{selected:summaryPerson===' + value + '}}'));
+    assert.match(button, /accessibilityRole="button"/);
+    assert.match(button, /S\.summaryFilter/);
+  }
+  assert.match(runtime, /row:\{flexDirection:'row',gap:8,flexWrap:'wrap'/);
+  assert.match(runtime, /summaryFilter:\{maxWidth:'100%',marginRight:0,minHeight:48/);
+});
