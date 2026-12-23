@@ -27,8 +27,10 @@ def dump():
     adb("shell", "uiautomator", "dump", "/sdcard/e3-window.xml")
     return ET.fromstring(adb("exec-out", "cat", "/sdcard/e3-window.xml"))
 
-def find(root, text):
+def find(root, text, *, clickable=False):
     for node in root.iter("node"):
+        if clickable and (node.get("clickable") != "true" or node.get("enabled") != "true"):
+            continue
         if text in (node.get("text", "") + " " + node.get("content-desc", "")):
             bounds = [int(x) for x in re.findall(r"\d+", node.get("bounds", ""))]
             if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
@@ -61,7 +63,9 @@ def launch():
 
 def capture(name):
     (EVIDENCE / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
-    (EVIDENCE / (name + ".xml")).write_text(ET.tostring(dump(), encoding="unicode"))
+    root = dump()
+    (EVIDENCE / (name + ".xml")).write_text(ET.tostring(root, encoding="unicode"))
+    return root
 
 def stop_and_copy(directory):
     adb("shell", "am", "force-stop", PACKAGE)
@@ -106,27 +110,36 @@ def snapshot():
         state = read_values(stop_and_copy(temp))
     return state[KEY]["weeks"], state[KEY]["customPeople"], state[PREF]
 
+def require_keyboard():
+    ime = adb("shell", "dumpsys", "input_method")
+    assert re.search(r"(?:mInputShown|mIsInputViewShown|isInputViewShown)=true", ime), "Android keyboard not open"
+
 def verify_keyboard(width, height):
     adb("shell", "wm", "size", f"{width}x{height}")
     adb("shell", "wm", "density", "160")
     launch()
     tap(wait("Hasło"))
     time.sleep(1)
-    ime = adb("shell", "dumpsys", "input_method")
-    assert re.search(r"(?:mInputShown|mIsInputViewShown|isInputViewShown)=true", ime), "Android keyboard not open"
-    for _ in range(10):
-        root = dump()
-        b = find(root, "KONTYNUUJ JAKO GOŚĆ")
-        if b:
-            break
-        adb("shell", "input", "swipe", str(width//2), str(int(height*.48)),
-            str(width//2), str(int(height*.16)), "450")
-    else:
-        raise AssertionError("Guest action not reachable with keyboard open")
-    capture(f"android-login-{width}")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    # Once the keyboard closes, find the actual action again and navigate.
-    tap(wait("KONTYNUUJ JAKO GOŚĆ"))
+    require_keyboard()
+    # UIAutomator also reports nodes behind the IME. Always scroll in the
+    # form's left gutter, away from inputs and above the docked keyboard.
+    x = str(width // 10)
+    for _ in range(2):
+        adb("shell", "input", "swipe", x, str(int(height*.46)), x, str(int(height*.12)), "450")
+        time.sleep(.5)
+    guest = "KONTYNUUJ JAKO GOŚĆ"
+    login = capture(f"android-login-{width}")
+    button = find(login, guest, clickable=True)
+    assert button, "Guest action not reachable with keyboard open"
+    left, top, right, bottom = button
+    assert bottom - top >= 40, f"Guest button clipped: {button}"
+    # A single real tap at the bottom edge must reach the app with the IME
+    # still open. No Back, retry or second tap can conceal a blocked button.
+    require_keyboard()
+    adb("shell", "input", "tap", str((left + right) // 2), str(bottom - 1))
+    wait("Teraz")
+    dashboard = capture(f"android-guest-{width}")
+    assert find(dashboard, "Teraz") and not find(dashboard, guest), "Guest dashboard did not open"
     tap(wait("Mój tydzień"))
     wait("Podsumowanie tygodnia")
     capture(f"android-summary-{width}")

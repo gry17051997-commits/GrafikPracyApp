@@ -98,9 +98,9 @@ test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () 
   const form = runtime.slice(start, end);
   for (const pattern of [
     /<SafeAreaView style=\{S\.container\}>/,
-    /<KeyboardAvoidingView[^>]*behavior=\{Platform\.OS==='ios'\?'padding':undefined\}/,
+    /<KeyboardAvoidingView[^>]*behavior=\{Platform\.OS==='web'\?undefined:'padding'\}/,
     /<ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle=\{\{flexGrow:1,/,
-    /maxHeight:undefined,width:'100%',maxWidth:480/,
+    /<View testID="login-card" style=\{S\.loginCard\}>/,
     /accessibilityLabel="E-mail" value=\{authEmail\} onChangeText=\{setAuthEmail\}/,
     /accessibilityLabel="Hasło" value=\{authPassword\} onChangeText=\{setAuthPassword\} secureTextEntry/,
     /accessibilityRole="checkbox" accessibilityState=\{\{checked:rememberLogin\}\}/,
@@ -113,6 +113,11 @@ test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () 
     /\{!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
     /<\/ScrollView><\/KeyboardAvoidingView><\/SafeAreaView>/,
   ]) assert.match(form, pattern);
+  const card = runtime.match(/loginCard:\{([^}]+)\}/)?.[1];
+  assert.ok(card && card.includes("width:'100%'") && card.includes('maxWidth:480'));
+  assert.match(card, /flexShrink:0/);
+  assert.doesNotMatch(card, /maxHeight|S\.modal\b/);
+  assert.match(runtime, /modal:\{\.\.\.modalSurface,maxHeight:'88%'\}/);
 });
 
 test('E3: komunikaty widoku głównego i filtry rozliczeń', () => {

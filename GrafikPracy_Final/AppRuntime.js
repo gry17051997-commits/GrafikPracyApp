@@ -3784,8 +3784,10 @@ const settings = (
   if (CENTRAL_API_ENABLED && (!cloudUser || !cloudReady) && !guestMode) {
     return (
       <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
-        <View style={S.scrim}><SafeAreaView style={S.container}><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:20}}>
-          <View style={[S.modal,{maxHeight:undefined,width:'100%',maxWidth:480,alignSelf:'center'}]}>
+        <View style={S.scrim}><SafeAreaView style={S.container}>
+        <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='web'?undefined:'padding'}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{flexGrow:1,justifyContent:'center',padding:20}}>
+          <View testID="login-card" style={S.loginCard}>
             <Text style={S.modalTitle}>GRAFIK PRACY ☁️</Text>
             <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
             <Text style={S.helpLine}>Zaloguj się, aby korzystać ze wspólnego grafiku.</Text>
@@ -3798,7 +3800,8 @@ const settings = (
             {!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
             {!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
             <TouchableOpacity style={S.closeBtn} disabled={authBusy} onPress={cloudLogin}><Text style={S.btnText}>{authBusy?'LOGOWANIE…':'ZALOGUJ SIĘ'}</Text></TouchableOpacity>
-            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity><TouchableOpacity style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
+            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
           </View>
         </ScrollView></KeyboardAvoidingView></SafeAreaView></View>
       </ImageBackground>
@@ -3914,6 +3917,8 @@ const settings = (
   );
 }
 
+// The login card lives in a scroll view. Only dialogs have a height limit.
+const modalSurface = {backgroundColor:'#171d27',borderRadius:22,padding:18,borderWidth:1,borderColor:'#374254',shadowColor:'#000',shadowOpacity:0.35,shadowRadius:18,elevation:12};
 const S = StyleSheet.create({
   nav:{flexShrink:0,backgroundColor:'rgba(9,12,18,0.98)',borderTopWidth:1,borderTopColor:'#303a4a',paddingHorizontal:4,paddingTop:5,paddingBottom:4},
   navDock:{width:'100%',flexDirection:'row',alignItems:'stretch',justifyContent:'space-around'},
@@ -3986,7 +3991,8 @@ const S = StyleSheet.create({
   sheetCancel:{alignItems:'center',padding:10},
   sheetCancelText:{color:'#9ca5b5',fontWeight:'800'},
   overlay:{flex:1,backgroundColor:'rgba(0,0,0,0.82)',justifyContent:'center',padding:14},
-  modal:{backgroundColor:'#171d27',borderRadius:22,padding:18,maxHeight:'88%',borderWidth:1,borderColor:'#374254',shadowColor:'#000',shadowOpacity:0.35,shadowRadius:18,elevation:12},
+  modal:{...modalSurface,maxHeight:'88%'},
+  loginCard:{...modalSurface,width:'100%',maxWidth:480,alignSelf:'center',flexShrink:0},
   modalTitle:{color:'#fff',fontSize:23,fontWeight:'900',marginBottom:8},
   modalOpt:{backgroundColor:'#2a303b',borderRadius:11,padding:13,marginTop:7},
   chip:{backgroundColor:'#2a303b',padding:11,borderRadius:11,marginRight:7},

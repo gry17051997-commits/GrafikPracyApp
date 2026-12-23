@@ -78,8 +78,13 @@ async function setup(browser, width, admin) {
         await page.getByLabel('Hasło').fill('fixture-only');
         await within(page, page.getByText('ZALOGUJ SIĘ', {exact: true}), 'login');
         await within(page, page.getByText('UTWÓRZ KONTO PRACOWNIKA', {exact: true}), 'register');
-        const action = page.getByText(/KONTYNUUJ JAKO GOŚĆ/);
+        const action = page.getByRole('button', {name: /KONTYNUUJ JAKO GOŚĆ/});
         await within(page, action, 'guest action at short viewport');
+        const card = await page.getByTestId('login-card').evaluate(el => ({
+          height: el.clientHeight, content: el.scrollHeight
+        }));
+        assert.ok(card.height > 0 && card.content <= card.height + 1,
+          'Login controls overflow the card at ' + width + 'px: ' + JSON.stringify(card));
         await page.screenshot({path: evidence + '/web-login-' + width + '.png'});
         await action.click();
         await page.setViewportSize({width, height: 800});
