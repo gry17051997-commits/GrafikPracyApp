@@ -132,7 +132,26 @@ def verify_keyboard(width, height):
     capture(f"android-summary-{width}")
     print(f"E3 Android {width}dp: keyboard, scroll and navigation PASS", flush=True)
 
+def isolated(airplane, wifi, routes, routes6, connectivity):
+    # Empty route tables are valid; missing or malformed connectivity is not.
+    defaults = re.findall(r"(?m)^[ \t]*Active default network:[ \t]*([^\r\n]+)", connectivity, re.I)
+    return (airplane == "1" and wifi == "0"
+            and not re.search(r"(?m)^[ \t]*default\b", routes + "\n" + routes6)
+            and len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"))
+
+def test_isolation():
+    good = "Active default network: none"
+    assert isolated("1", "0", "", "", good)
+    assert not isolated("1", "0", "default via 10.0.2.2", "", good)
+    assert not isolated("1", "0", "", "  default via fe80::1", good)
+    assert not isolated("1", "0", "", "", "Active default network: 100")
+    assert not isolated("1", "0", "", "", "")
+    assert not isolated("1", "0", "", "", good + "\nActive default network: 100")
+    assert not isolated("0", "0", "", "", good)
+    assert not isolated("1", "1", "", "", good)
+
 if __name__ == "__main__":
+    test_isolation()
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1", "Refuse to run on a real device"
     adb("root")
     # adbd restarts after root; boot_completed alone does not imply service readiness.
@@ -169,13 +188,12 @@ if __name__ == "__main__":
         routes = adb("shell", "ip", "-4", "route", "show", "table", "all")
         routes6 = adb("shell", "ip", "-6", "route", "show", "table", "all")
         connectivity = adb("shell", "dumpsys", "connectivity")
-        if (airplane == "1" and wifi == "0"
-                and not re.search(r"(?m)^default\\b", routes + "\\n" + routes6)
-                and re.search(r"Active default network:\\s*(?:none|null)\\b", connectivity, re.I)):
+        if isolated(airplane, wifi, routes, routes6, connectivity):
             print("Emulator network isolation verified", flush=True)
             break
         time.sleep(2)
     else:
+        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity)))
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
     adb("install", "-g", sys.argv[1])
     launch()
