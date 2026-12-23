@@ -135,12 +135,48 @@ def verify_keyboard(width, height):
 if __name__ == "__main__":
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1", "Refuse to run on a real device"
     adb("root")
-    adb("wait-for-device")
-    assert adb("shell", "id", "-u") == "0", "Emulator adb root unavailable"
+    # adbd restarts after root; boot_completed alone does not imply service readiness.
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            if (adb("get-state") == "device"
+                    and adb("shell", "id", "-u") == "0"
+                    and adb("shell", "getprop", "sys.boot_completed") == "1"
+                    and all("found" in adb("shell", "service", "check", name)
+                            and "not found" not in adb("shell", "service", "check", name)
+                            for name in ("package", "activity", "connectivity", "wifi"))):
+                break
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(2)
+    else:
+        raise RuntimeError("Emulator root/boot/system services not ready")
     # All requests, including GPS/auth, must stay off the live services.
     adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
     adb("shell", "svc", "wifi", "disable")
-    adb("shell", "svc", "data", "disable")
+    phone = adb("shell", "service", "check", "phone")
+    if phone.endswith(": found"):
+        adb("shell", "svc", "data", "disable")
+    elif not phone.endswith(": not found"):
+        raise RuntimeError(f"Unknown telephony service status: {phone}")
+    else:
+        print("Emulator has no phone service; verifying isolation independently", flush=True)
+    # Fail closed: verify airplane mode, Wi-Fi and routes before installing any app.
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        airplane = adb("shell", "settings", "get", "global", "airplane_mode_on")
+        wifi = adb("shell", "settings", "get", "global", "wifi_on")
+        routes = adb("shell", "ip", "-4", "route", "show", "table", "all")
+        routes6 = adb("shell", "ip", "-6", "route", "show", "table", "all")
+        connectivity = adb("shell", "dumpsys", "connectivity")
+        if (airplane == "1" and wifi == "0"
+                and not re.search(r"(?m)^default\\b", routes + "\\n" + routes6)
+                and re.search(r"Active default network:\\s*(?:none|null)\\b", connectivity, re.I)):
+            print("Emulator network isolation verified", flush=True)
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
     adb("install", "-g", sys.argv[1])
     launch()
     time.sleep(3)
