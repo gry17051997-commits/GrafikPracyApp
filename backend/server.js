@@ -76,7 +76,7 @@ function auth(req,res,next){
 function admin(req,res,next){if(req.user.role!=='admin')return res.status(403).json({error:'ADMIN_REQUIRED'});next();}
 
 async function canReadGpsVehicle(user,vehicleId){
-  if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key});
+  if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key,unlinkedApproved:user.unlinked_access_approved});
   const assignment=await q('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
   return canReadVehicleTelemetry({role:user.role,userId:user.id,assignedUserId:assignment.rows[0]?user.id:null});
 }
@@ -481,7 +481,7 @@ app.post('/api/gps',async(req,res)=>{
 });
 function gpsReader(req,res,next){
   const {role,id,person_key}=req.user;
-  if(role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key}))return next();
+  if(role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key,unlinkedApproved:req.user.unlinked_access_approved}))return next();
   return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
 }
 app.get('/api/gps/mine',auth,gpsReadLimit,gpsReader,async(req,res)=>{
