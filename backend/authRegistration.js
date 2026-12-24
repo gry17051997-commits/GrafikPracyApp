@@ -7,7 +7,11 @@ export async function registerUserTransaction({pool,userId,email,passwordHash,di
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)', [FIRST_ADMIN_BOOTSTRAP_LOCK_KEY]);
     const count = await client.query('SELECT COUNT(*)::int AS n FROM users');
-    const role = Number(count.rows[0]?.n || 0) === 0 ? 'admin' : 'employee';
+    // Further accounts are provisioned by the authenticated admin endpoint.
+    if (count.rows[0]?.n !== 0) {
+      throw Object.assign(new Error('REGISTRATION_CLOSED'), {code:'REGISTRATION_CLOSED'});
+    }
+    const role = 'admin';
     const inserted = await client.query(
       'INSERT INTO users(id,email,password_hash,display_name,role) VALUES($1,$2,$3,$4,$5) RETURNING *',
       [userId,email,passwordHash,displayName,role]

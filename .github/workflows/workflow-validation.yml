@@ -47,5 +47,10 @@ jobs:
       - name: Run application regression tests
         working-directory: GrafikPracy_Final
         run: npm test
+      - name: Install central API dependencies
+        working-directory: backend
+        run: npm install --ignore-scripts
+      - name: Check API admission syntax
+        run: node --check backend/apiAdmission.js
       - name: Run central API regression tests
         run: node --test backend/*.test.js
