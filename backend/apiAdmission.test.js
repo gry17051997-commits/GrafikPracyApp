@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+import {createAdmissionLimits} from './apiAdmission.js';
+test('admission precedes parsing and auth, GPS budget independent',async t=>{
+ const app=express(), limits=createAdmissionLimits(rateLimit,{windowMs:2000,generalMax:2,gpsMax:2});
+ let reads=0;
+ app.post('/api/gps',limits.gps);
+ app.use('/api',limits.general);
+ app.use(express.json());
+ app.use('/api',(_req,res)=>{reads++;res.json({ok:true});});
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>{server.closeAllConnections();server.close();});
+ const url='http://127.0.0.1:'+server.address().port;
+ const send=(path,body='{}')=>fetch(url+path,{method:'POST',headers:{'content-type':'application/json'},body});
+ for(let i=0;i<2;i++)assert.equal((await send('/api/auth/login')).status,200);
+ const blocked=await send('/api/auth/login','invalid json');
+ assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);assert.equal(reads,2);
+ for(let i=0;i<2;i++)assert.equal((await send('/api/gps')).status,200);
+ assert.equal((await send('/api/gps')).status,429);assert.equal(reads,4);
+});

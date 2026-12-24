@@ -1,4 +1,6 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
+import {createAdmissionLimits} from './apiAdmission.js';
 import {matchGpsPoints} from './mapMatching.js';
 import {isApprovedAccount,isStaffProfile,requireApprovedAccount} from './accountAccess.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
@@ -16,6 +18,10 @@ import pg from 'pg';
 const {Pool}=pg;
 const app=express();
 app.use(cors());
+const admission=createAdmissionLimits(rateLimit);
+// Independent fixed budgets, before parsing or any database authentication.
+app.post('/api/gps',admission.gps);
+app.use('/api',admission.general);
 app.use(express.json({limit:'2mb'}));
 
 const pool=new Pool({
