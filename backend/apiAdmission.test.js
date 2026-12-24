@@ -18,6 +18,6 @@ test('admission precedes parsing and auth, GPS budget independent',async t=>{
  for(let i=0;i<2;i++)assert.equal((await send('/api/auth/login')).status,200);
  const blocked=await send('/api/auth/login','invalid json');
  assert.equal(blocked.status,429);assert.ok(Number(blocked.headers.get('retry-after'))>0);assert.equal(reads,2);
- for(let i=0;i<2;i++)assert.equal((await send('/api/gps')).status,200);
+ for(let i=0;i<2;i++)assert.equal((await send(i===0?'/api/GPS/':'/api/gps')).status,200);
  assert.equal((await send('/api/gps')).status,429);assert.equal(reads,4);
 });
