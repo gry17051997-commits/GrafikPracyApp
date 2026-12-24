@@ -25,6 +25,16 @@
 | Niezweryfikowane | Nie ma wystarczających aktualnych dowodów, by przypisać inny status. |
 | Odrzucone / zastąpione | Zakres wycofany lub zastąpiony innym rozwiązaniem; podaj przyczynę i link. |
 
+## Aktualny punkt kontrolny 24.12.2026, 18:31 CET — H1/H2 wydane
+
+Bramka H1/H2 zamknięta na podstawie niezależnego raportu Majlo. Poniższe wcześniejsze blokady są historyczne.
+
+- H1: [v1.56/59](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.56), commit `92ce3f712cf67921a92949beb3640ac5dbd6fa68`, [build 51625516915](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51625516915) PASS. APK SHA256 `d9eb32358993793fb497205d5d9d61cb8f4b368c93b9a5738b485c5276fc15e1`. PR #188, #192 (QA-CI-002 naprawiony). WWW 4/4 PASS, emulator upgrade PASS, podpis zgodny.
+- H2: [v1.4.17/58](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.17), commit `859cd0c0f890e8215cdca50d736823623410f60d`, [build 51630446787](https://github.com/gry17051997-commits/3gf/actions/runs/51630446787) PASS wg QA. APK SHA256 `414f62494c98c62fcd87ac4ea298f95bb0201bddc246a18eb8090185480be84a`. PR #135, WWW 8/8 PASS, 202/202 regresji, emulator upgrade PASS, podpis zgodny.
+- Central API: #189 i H1 wdrożone, Render dep-dcmk60q9lscs73fcemj0 LIVE i health HTTP200 wg QA. Fizyczne testy postojów, geokodera i długotrwałego GPS nadal otwarte.
+- Następny aktywny etap E5: trzy rzeczywiste widgety Android w GrafikPracyApp (#182). Rejestracja, rozmiary, odświeżanie, nawigacja, izolacja kont/pojazdów, offline/restart i upgrade wymagane przed oficjalnym APK. STOP Codexa pozostaje osobną rezerwacją #136.
+- Bez aktualizacji procentu: audyt 74% z 21.12 pozostaje historyczny.
+
 ## Stan na 24.12.2026 po wydaniu E4
 
 **3GF 1.4.16 (57) wydane i zweryfikowane.** [Oficjalne APK](https://github.com/gry17051997-commits/3gf/releases/download/v1.4.16/app-release.apk) · [PR #134](https://github.com/gry17051997-commits/3gf/pull/134) · [wersja w main](https://github.com/gry17051997-commits/3gf/commit/30ddbc9e36ae9a8f723b7f4ef7132738ab1b4cf7) · [kopia sprzed wydania](https://github.com/gry17051997-commits/3gf/tree/backup/main-before-merge-pr134-2026-12-24).
