@@ -32,13 +32,57 @@ export function distanceMeters(a,b) {
   return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)));
 }
 
-function validRows(rows) {
+function orderedRows(rows) {
   return (Array.isArray(rows)?rows:[])
     .filter(row=>row&&row.id!=null&&asMillis(row.observed_at)!=null
-      &&Number.isFinite(Number(row.latitude))&&Number.isFinite(Number(row.longitude))
-      &&(numeric(row.accuracy)==null||numeric(row.accuracy)<=MAX_POINT_ACCURACY_METERS))
+      &&Number.isFinite(Number(row.latitude))&&Number.isFinite(Number(row.longitude)))
     .slice()
     .sort((a,b)=>asMillis(a.observed_at)-asMillis(b.observed_at)||Number(a.id)-Number(b.id));
+}
+
+const usableFix=row=>numeric(row.accuracy)==null||numeric(row.accuracy)<=MAX_POINT_ACCURACY_METERS;
+const validRows=rows=>orderedRows(rows).filter(usableFix);
+
+// The API scopes rows to one vehicle. Keep coarse fixes out of route metrics.
+function detectTripStops(raw,first,last,warehouseGeo,vehicleId) {
+  const identity=row=>JSON.stringify([String(row.vehicle_id??row.vehicleId??vehicleId),
+    String(row.driver_key??row.driverKey??'').toUpperCase(),
+    String(row.shift_date??row.shiftDate??''),String(row.shift_number??row.shiftNumber??'')]);
+  const stops=[];
+  let start=null,best=null,previous=null,count=0,estimated=false,owner='';
+  function flush(){
+    if(count>=3 && previous.time-start.time>600000 &&
+       !findNearestWarehouse(start,warehouseGeo) && !findNearestWarehouse(best,warehouseGeo)){
+      stops.push({id:'stop-'+start.id,startedAt:new Date(start.time).toISOString(),
+        endedAt:new Date(previous.time).toISOString(),durationSeconds:Math.floor((previous.time-start.time)/1000),
+        latitude:best.latitude,longitude:best.longitude,accuracy:best.accuracy,estimated});
+    }
+    start=best=previous=null;
+    count=0;estimated=false;
+  }
+  for(let i=first;i<=last;i++){
+    const row=raw[i];
+    const speed=speedKmh(row.speed),accuracy=numeric(row.accuracy);
+    const latitude=numeric(row.latitude),longitude=numeric(row.longitude);
+    if(speed==null||speed>1||accuracy==null||accuracy<=0||accuracy>100||
+       latitude==null||longitude==null||Math.abs(latitude)>90||Math.abs(longitude)>180||
+       (latitude===0&&longitude===0)||row.observed_at==null||
+       (vehicleId && String(row.vehicle_id??row.vehicleId??vehicleId)!==String(vehicleId))){
+      flush();continue;
+    }
+    const p={id:row.id,time:asMillis(row.observed_at),latitude,longitude,accuracy};
+    const key=identity(row);
+    const gap=previous?p.time-previous.time:0;
+    if(start&&(owner!==key||gap>1800000||distanceMeters(start,p)>45||
+       distanceMeters(best,p)>45))flush();
+    if(!start){start=p;owner=key;}
+    if(!best||accuracy<best.accuracy)best=p;
+    if(accuracy>50||(previous&&gap>MAX_SEGMENT_GAP_MS))estimated=true;
+    if(!previous||gap>0)count++;
+    previous=p;
+  }
+  flush();
+  return stops;
 }
 
 function pointView(row) {
@@ -184,7 +228,9 @@ export function buildTrips(rows,{
   warehouseGeo={},
   requireWarehouseEndpoints=false
 }={}) {
-  const valid=validRows(rows);
+  const raw=orderedRows(rows);
+  const valid=raw.filter(usableFix);
+  const index=new Map(raw.map((row,i)=>[row,i]));
   const groups=[];
   const isAtWarehouse=point=>!!findNearestWarehouse(point,warehouseGeo);
   let current=[],stationary=[],previous=null,splitAfterWarehouseStop=false;
@@ -277,7 +323,12 @@ export function buildTrips(rows,{
   if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds});
   return groups
     .filter(group=>group.rows.length>=2)
-    .map(group=>summarizeTrip(group.rows,vehicleId,includePoints,String(group.rows[0].driver_key||group.rows[0].driverKey||'').toUpperCase(),group.excludedStopSeconds))
+    .map(group=>{
+      const first=group.rows[0],last=group.rows[group.rows.length-1];
+      const trip=summarizeTrip(group.rows,vehicleId,includePoints,String(first.driver_key||first.driverKey||'').toUpperCase(),group.excludedStopSeconds);
+      trip.stops=detectTripStops(raw,index.get(first),index.get(last),warehouseGeo,vehicleId);
+      return trip;
+    })
     .filter(trip=>trip.distanceMetersExact>=MIN_TRIP_DISTANCE_METERS)
     .filter(trip=>!requireWarehouseEndpoints||!!findNearestWarehouse(trip.start,warehouseGeo))
     .map(trip=>{

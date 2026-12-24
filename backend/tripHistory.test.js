@@ -179,7 +179,9 @@ test('buildTrips retains a long non-warehouse stop within the same assigned shif
     {...point(105,'2026-10-17T08:41:00Z',51.009,17,10),...shift}
   ];
   const [trip] = buildTrips(rows);
-  assert.equal(trip.stops.length, 0);
+  assert.equal(trip.stops.length, 1);
+  assert.equal(trip.stops[0].durationSeconds,39*60);
+  assert.equal(trip.stops[0].estimated,true);
   assert.ok(trip.stopSeconds > 34 * 60);
 });
 
@@ -353,4 +355,52 @@ test('a same-origin warehouse dwell does not complete the route, but the next di
   assert.equal(trips[0].startedAt,'2026-10-17T08:00:00.000Z');
   assert.equal(trips[0].endedAt,'2026-10-17T08:19:00.000Z');
   assert.equal(trips[0].durationSeconds,540);
+});
+
+function history(samples,includePoints=true){
+  const at=s=>Date.UTC(2025,0,1)+s*1000;
+  const rows=[point(1,at(0),51,17),point(2,at(60),51.006,17),
+    ...samples.map(([s,props],i)=>({...point(i+3,at(70+s),51.006,17,0),...props})),
+    point(999,at(130+samples.at(-1)[0]),51.012,17)];
+  return buildTrips(rows.reverse(),{vehicleId:'A',includePoints})[0];
+}
+
+test('intermediate stops require more than ten minutes and recurring fixes',()=>{
+  for(const s of [599,600,601]){
+    const samples=[[0],[100],[200],[300],[400],[500],[s]];
+    const trip=history(samples);
+    assert.equal(trip.stops.length,s>600?1:0);
+    assert.deepEqual(trip.stops,history(samples,false).stops);
+    if(s>600)assert.equal(trip.stops[0].durationSeconds,s);
+  }
+  for(const samples of [[[0],[1200]],[[0],[60],[2100]],[[0],[360,{speed:1}],[720]],
+    [[0],[350,{latitude:51.04}],[700]],[[0],[300,{speed:null}],[700]]]){
+    assert.deepEqual(history(samples).stops,[]);
+  }
+});
+
+test('sparse fixes support a stop without changing track or distance',()=>{
+  const poor={accuracy:100,longitude:17.0003};
+  const trip=history([[0,{accuracy:2}],[10],[720,poor],[1500,poor],[2040,poor]]);
+  const [stop]=trip.stops;
+  assert.equal(stop.estimated,true);
+  assert.equal(stop.accuracy,2);
+  assert.equal(stop.longitude,17);
+  assert.ok(trip.points.every(p=>p.accuracy<=50));
+  const rough=history(Array.from({length:9},(_,i)=>[i*255,poor]));
+  assert.equal(rough.stops[0].accuracy,100);
+  assert.equal(rough.stops[0].estimated,true);
+  assert.equal(rough.distanceMetersExact,history([[2040,poor]]).distanceMetersExact);
+});
+
+test('raw fixes never mix vehicles, drivers or shifts',()=>{
+  for(const props of [{vehicle_id:'B'},{driver_key:'Q'},{shift_number:2},{shift_date:'2025-01-02'}]){
+    assert.deepEqual(history([[0],[300],[720,{accuracy:100,...props}]]).stops,[]);
+  }
+});
+
+test('separate stops retain chronological order',()=>{
+  const trip=history([[0],[320],[640],[700,{speed:6}],[780],[1100],[1420]]);
+  assert.deepEqual(trip.stops.map(s=>s.durationSeconds),[640,640]);
+  assert.notEqual(trip.stops[0].id,trip.stops[1].id);
 });
