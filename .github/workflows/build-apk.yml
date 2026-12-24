@@ -55,9 +55,15 @@ jobs:
       - name: Run production regression tests
         run: npm test
 
+      - name: Install central API dependencies
+        working-directory: .
+        run: npm install --prefix backend --ignore-scripts
+
       - name: Run central API regression tests
         working-directory: .
-        run: node --test backend/*.test.js
+        run: |
+          node --check backend/apiAdmission.js
+          node --test backend/*.test.js
 
       - name: Verify central API health
         run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$EXPO_PUBLIC_API_URL/api/health"
