@@ -373,7 +373,7 @@ test('intermediate stops require more than ten minutes and recurring fixes',()=>
     assert.deepEqual(trip.stops,history(samples,false).stops);
     if(s>600)assert.equal(trip.stops[0].durationSeconds,s);
   }
-  for(const samples of [[[0],[1200]],[[0],[60],[2100]],[[0],[360,{speed:1}],[720]],
+  for(const samples of [[[0],[1200]],[[0],[60],[2100]],[[0],[360,{speed:5/3.6}],[720]],
     [[0],[350,{latitude:51.04}],[700]],[[0],[300,{speed:null}],[700]]]){
     assert.deepEqual(history(samples).stops,[]);
   }
@@ -403,4 +403,27 @@ test('separate stops retain chronological order',()=>{
   const trip=history([[0],[320],[640],[700,{speed:6}],[780],[1100],[1420]]);
   assert.deepEqual(trip.stops.map(s=>s.durationSeconds),[640,640]);
   assert.notEqual(trip.stops[0].id,trip.stops[1].id);
+});
+
+test('entire foreign coarse clusters are excluded and break valid stops',()=>{
+  const base={vehicle_id:'A',driver_key:'P',shift_date:'2025-01-01',shift_number:1};
+  const row=(id,s,props)=>({...point(id,Date.UTC(2025,0,1)+s*1000,51.006,17,0),...base,accuracy:100,...props});
+  const route=rows=>buildTrips([row(1,-60,{latitude:51,accuracy:5,speed:10}),
+    row(0,5,{accuracy:5,speed:10}),...rows,row(99,900,{latitude:51.012,accuracy:5,speed:10})],{vehicleId:'A',includePoints:true})[0];
+  const clean=route([]);
+  assert.ok(clean);
+  for(const foreign of [{driver_key:'Q'},{shift_date:'2025-01-02'},{shift_number:2},{vehicle_id:'B'}]){
+    const trip=route([10,370,730].map((s,i)=>row(2+i,s,foreign)));
+    assert.deepEqual(trip,clean);
+    assert.deepEqual(route([row(2,10),row(3,110),row(4,370,foreign),row(5,650),row(6,730)]),clean);
+  }
+  assert.equal(route([10,370,730].map((s,i)=>row(2+i,s,{driver_key:'p',shift_number:'1'}))).stops.length,1);
+});
+
+test('stationary speed noise below 5 km/h is tolerated but slow drift is excluded',()=>{
+  const samples=(kmh,step=0)=>[0,360,720].map((s,i)=>[s,{speed:kmh/3.6,latitude:51.006+step*i}]);
+  assert.equal(history(samples(2)).stops.length,1);
+  assert.equal(history(samples(4.99)).stops.length,1);
+  assert.equal(history(samples(5)).stops.length,0);
+  assert.equal(history(samples(2,0.00015)).stops.length,0);
 });

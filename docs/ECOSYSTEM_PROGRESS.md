@@ -31,6 +31,8 @@
 
 W aktywnym widoku 3GF poprawiono odświeżanie lokalizacji, wybór pojazdu, informację o braku danych i dostępność zakładek. [Testy WWW i Android](https://github.com/gry17051997-commits/3gf/actions/runs/51492712144) oraz [proces produkcyjny](https://github.com/gry17051997-commits/3gf/actions/runs/51494970827) przeszły. Potwierdzono zgodny podpis i aktualizację pl.grafikpracy.threegf z 1.4.15/56 do 1.4.16/57 na emulatorze. Nie wykonywano próby na fizycznym telefonie. Pobrany z wydania plik ma 57 806 559 B i zgodny SHA-256 `94df9fa6959a83680cb897452882929f3f998c7b95a6f322c2c9babddf245271`. Weryfikacja archiwum bez błędów.
 
+**24.12.2026 | Blokada H1 i H2 po QA.** [PR #189](https://github.com/gry17051997-commits/GrafikPracyApp/pull/189) wymaga weryfikacji rejestracji, powiązań kont i sesji oraz potwierdzenia wdrożenia. W H1 i H2 wymagane są ponowne QA izolacji postojów, walidacji markerów oraz testy Android i WWW. Próg EK-013 poniżej 5 km/h, dla szumu powyżej 1 km/h proponowany promień 10 m do oceny QA. Brak zgody na wydania do zakończenia kontroli. Otwarte pozostają QA-GPS-001 (zmiana przypisania offline, uzgodnić w 3GF #136), QA-UPD-001 (#99 w 3GF) i QA-API-002 (#119 w GP). Bez zmiany procentu.
+
 Decyzja z 24.12 dopuszcza prace nad oboma klientami postojów powyżej 10 minut. Obowiązuje kolejność publikacji.
 
 1. E4 zakończony.

@@ -48,34 +48,37 @@ function detectTripStops(raw,first,last,warehouseGeo,vehicleId) {
   const identity=row=>JSON.stringify([String(row.vehicle_id??row.vehicleId??vehicleId),
     String(row.driver_key??row.driverKey??'').toUpperCase(),
     String(row.shift_date??row.shiftDate??''),String(row.shift_number??row.shiftNumber??'')]);
+  const tripIdentity=identity(raw[first]);
   const stops=[];
-  let start=null,best=null,previous=null,count=0,estimated=false,owner='';
+  let start=null,best=null,previous=null,count=0,estimated=false,noisySpeed=false,maxOffset=0;
   function flush(){
-    if(count>=3 && previous.time-start.time>600000 &&
+    if(count>=3 && previous.time-start.time>=601000 && (!noisySpeed||maxOffset<=10) &&
        !findNearestWarehouse(start,warehouseGeo) && !findNearestWarehouse(best,warehouseGeo)){
       stops.push({id:'stop-'+start.id,startedAt:new Date(start.time).toISOString(),
         endedAt:new Date(previous.time).toISOString(),durationSeconds:Math.floor((previous.time-start.time)/1000),
         latitude:best.latitude,longitude:best.longitude,accuracy:best.accuracy,estimated});
     }
     start=best=previous=null;
-    count=0;estimated=false;
+    count=0;estimated=false;noisySpeed=false;maxOffset=0;
   }
   for(let i=first;i<=last;i++){
     const row=raw[i];
     const speed=speedKmh(row.speed),accuracy=numeric(row.accuracy);
     const latitude=numeric(row.latitude),longitude=numeric(row.longitude);
-    if(speed==null||speed>1||accuracy==null||accuracy<=0||accuracy>100||
+    if(speed==null||speed>=MIN_MOVING_SPEED_KMH||identity(row)!==tripIdentity||accuracy==null||accuracy<=0||accuracy>100||
        latitude==null||longitude==null||Math.abs(latitude)>90||Math.abs(longitude)>180||
        (latitude===0&&longitude===0)||row.observed_at==null||
        (vehicleId && String(row.vehicle_id??row.vehicleId??vehicleId)!==String(vehicleId))){
       flush();continue;
     }
     const p={id:row.id,time:asMillis(row.observed_at),latitude,longitude,accuracy};
-    const key=identity(row);
     const gap=previous?p.time-previous.time:0;
-    if(start&&(owner!==key||gap>1800000||distanceMeters(start,p)>45||
+    if(start&&(gap>1800000||distanceMeters(start,p)>45||
        distanceMeters(best,p)>45))flush();
-    if(!start){start=p;owner=key;}
+    if(!start)start=p;
+    // At low non-zero speed require a tighter cluster to exclude crawling traffic.
+    if(speed>1)noisySpeed=true;
+    maxOffset=Math.max(maxOffset,distanceMeters(start,p));
     if(!best||accuracy<best.accuracy)best=p;
     if(accuracy>50||(previous&&gap>MAX_SEGMENT_GAP_MS))estimated=true;
     if(!previous||gap>0)count++;

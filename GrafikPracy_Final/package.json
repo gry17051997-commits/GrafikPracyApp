@@ -8,7 +8,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --test tests/gps-queue.test.js tests/gps-queue-storage.test.js tests/report-helpers.test.js tests/app-update.test.js tests/schedule-helpers.test.js tests/schedule-dates.test.js tests/production-hardening.test.js tests/central-api-smoke.test.js tests/ui-removal-stage1.test.js tests/schedule-settings-panel.test.js",
+    "test": "node --test tests/trip-stops-ui.test.js tests/gps-queue.test.js tests/gps-queue-storage.test.js tests/report-helpers.test.js tests/app-update.test.js tests/schedule-helpers.test.js tests/schedule-dates.test.js tests/production-hardening.test.js tests/central-api-smoke.test.js tests/ui-removal-stage1.test.js tests/schedule-settings-panel.test.js",
     "check": "npm test",
     "postinstall": "node scripts/fix-app-build.js && node scripts/fix-chat-build.js"
   },
