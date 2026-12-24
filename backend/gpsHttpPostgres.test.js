@@ -104,10 +104,25 @@ test('legacy GPS HTTP with disposable PostgreSQL', {skip: !enabled, timeout: 600
   await t.test('control: two devices with distinct cars and matching retries', async () => {
     const d = await device(), f = await device();
     for (const {car,send} of [d,f]) {
-      accepted(await send(point('shared')), car);
-      accepted(await send(point('shared')), car, true);
+      const initial=await send(point('shared'));
+      accepted(initial,car);
+      assert.equal(initial.pointId,'shared');
+      const retry=await send(point('shared'));
+      accepted(retry,car,true);
+      assert.equal(retry.pointId,'shared');
+      assert.equal(retry.currentUpdated,false);
       assert.deepEqual(await state(car), [[first],[first]]);
     }
+  });
+  await t.test('legacy device authorization precedes validation and pointId stays optional', async () => {
+    const {car,send}=await device();
+    assert.equal((await post(randomUUID(),{})).status,401);
+    assert.equal((await send({})).status,400);
+    assert.deepEqual(await state(car),[[],[]]);
+    const ack=await send(point(undefined));
+    accepted(ack,car);
+    assert.equal(ack.pointId,null);
+    assert.deepEqual(await state(car),[[first],[first]]);
   });
   await t.test('control: equal time adds history without replacing current', async () => {
     const {car,send} = await device();

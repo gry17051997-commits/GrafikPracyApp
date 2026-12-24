@@ -439,7 +439,7 @@ async function writeGpsPoint(q,token,normalized){
   const v=device.rows[0];
   if(!v)return {status:401,body:{error:'DEVICE_NOT_ASSIGNED'}};
   const {latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observed,pointId}=normalized;
-  const ack={ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId};
+  const ack={ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString()};
   if(pointId){
     const prior=await q(`SELECT ROW(latitude,longitude,accuracy,altitude,speed,heading,observed_at)
       IS NOT DISTINCT FROM ROW($3::float8,$4::float8,$5::float8,$6::float8,$7::float8,$8::float8,$9::timestamptz) AS matches
@@ -447,7 +447,7 @@ async function writeGpsPoint(q,token,normalized){
       [v.id,pointId,lat,lon,accuracy,altitude,speed,heading,observed]);
     if(prior.rowCount){
       if(!prior.rows[0].matches)return {status:409,body:{error:'GPS_POINT_CONFLICT'}};
-      return {status:200,body:{...ack,inserted:false,duplicate:true,currentUpdated:false}};
+      return {status:200,body:{...ack,pointId,inserted:false,duplicate:true,currentUpdated:false}};
     }
   }
   const previousResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,latitude,longitude,speed,observed_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
@@ -465,13 +465,15 @@ async function writeGpsPoint(q,token,normalized){
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
   await q('UPDATE phones SET last_seen_at=NOW(),updated_at=NOW() WHERE id=$1',[v.phone_id]);
-  return {status:200,body:{...ack,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0}};
+  return {status:200,body:{...ack,pointId,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0}};
 }
 
 app.post('/api/gps',async(req,res)=>{
-  const normalized=normalizeGpsPayload(req.body||{});
-  if(!normalized.ok)return res.status(400).json({error:normalized.error});
   const token=String(req.headers['x-device-token']||'').trim();
+  const normalized=normalizeGpsPayload(req.body||{});
+  // Preserve 401 precedence for invalid devices even with malformed payloads.
+  if(!normalized.ok && !await deviceVehicle(token))return res.status(401).json({error:'DEVICE_NOT_ASSIGNED'});
+  if(!normalized.ok)return res.status(400).json({error:normalized.error});
   const client=await pool.connect();
   let result,discard=false;
   try{
