@@ -47,6 +47,12 @@ Zatwierdzony zakres planowany, nie wdrożony. Obecny ciemny styl i identyfikacja
 
 Priorytet bieżący: HISTORY/DB/GPS/P1 przed U01–U11 i E5. Inspektor #1–36 (33 QA #4–36), [źródło](https://ekosystem-kierowcy.tallbike256.chatgpt.site/#zgloszenia). #36 P3 poprawić oba lata zakresu tygodnia na przełomie roku. #157 CI PASS 208+36, GPS-015 blokuje. #158 exact 4ec0f017c433fda9463a536a02184193c2836e58 QA FAIL: HISTORY-003/005 potwierdzone UI 320/394px, 004 hook harness; nie scalać ani publikować, nowy SHA i regresje CI, ponowne QA. Dowody [ZIP](https://chatgpt.com/api/library/files/libfile_25bee9fa61548191af2244a45da8d4ff/download). Przyczyna awarii DB nieustalona. Nie traktować fixture jako incydentu produkcji.
 
+### Uzupełnienie QA 25.12.2026 00:47 CET
+
+Zatwierdzony [CSV 105 ID](https://chatgpt.com/api/library/files/libfile_3beb6db0f288819185e0f7a64f77d738/download) zastępuje roboczy CSV jako źródło statusów; pierwotny zachować jako dowód. ID tekstowe 01.1–15.7, 01.3 jasna paleta tylko opcjonalna. Mapowania: 04.1→inspektor #27; 04.7→GP #182 E5 (następna zmiana z magazynem, ostatnia pozycja pojazdu 3GF ze świeżością, grafik wszystkich pracowników z opcjonalnym wyborem osoby; scope i cache bez rozszerzenia uprawnień); 07.2→#14; 09.3→#28; 10.3→3GF #158; 11.4→H2 #135 podstawa wydana, pełny zakres niezweryfikowany; 13.3→#154; 14.1–2→#124 podstawa UI, nie PASS security; 15.1–5→#99, 15.6–7 dodatki, #100 zamknięty bez merge. Nie duplikować. Przed E5 skorygować opis #182.
+
+#20 P1: macierz Majlo 3/9 PASS, 6 FAIL; walidator 5/5 PASS. Planowane minuty per osoba: 07–08=60, 06–22=960, 07:15–16=525, 23:15–05:45=390, 06:45–14=435, A06–14=480/B14–02=720. Zachować testy domyślnych 10/12h i wolnego. Indywidualne godziny lub currentWeekTimes, modulo1440, walidacja, zależności memo, czytelne h/min. Nie zmieniać RATES 300/360 ani KAMAG, DST i faktyczne godziny osobno. Regresje w realnym CI i niezależne QA nowego SHA. #157/#158 pozostają zablokowane; bez powtórnego audytu identycznego SHA.
+
 ## Aktualny punkt kontrolny 24.12.2026, 18:31 CET — H1/H2 wydane
 
 Bramka H1/H2 zamknięta na podstawie niezależnego raportu Majlo. Poniższe wcześniejsze blokady są historyczne.
