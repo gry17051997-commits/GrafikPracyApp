@@ -25,6 +25,28 @@
 | Niezweryfikowane | Nie ma wystarczających aktualnych dowodów, by przypisać inny status. |
 | Odrzucone / zastąpione | Zakres wycofany lub zastąpiony innym rozwiązaniem; podaj przyczynę i link. |
 
+## Decyzja właściciela 24.12.2026 23:56 CET — katalog 105 propozycji
+
+Zatwierdzony zakres planowany, nie wdrożony. Obecny ciemny styl i identyfikacja obu aplikacji DOMYŚLNE; alternatywy opcjonalne, jasne makiety nie zmieniają domyślnej palety. Źródła: [CSV 105 ID](https://chatgpt.com/api/library/files/libfile_4b0f43a21cc48191ac639c135fdcc01b/download), [PDF katalog](https://chatgpt.com/api/library/files/libfile_197e8ee9e4488191bd89d4b0ac920f6a/download). Pakiety zakresowe (nie pojedyncze wydania; dzielić na małe etapy):
+
+| Pakiet | ID katalogu | Zakres |
+|---|---|---|
+| U01 | 01.1–02.7 | Grafik i szablony |
+| U02 | 03.1–03.7 | Generator |
+| U03 | 04.1–04.7 | Teraz, przekazanie, widgety |
+| U04 | 05.1–05.7 | Rozliczenia i KAMAG |
+| U05 | 06.1–06.7 | Pracownicy, flota, role |
+| U06 | 07.1–07.7 | Eksport |
+| U07 | 08.1–09.7 | Mapa floty i live |
+| U08 | 10.1–11.7 | Historia i szczegóły |
+| U09 | 12.1–12.7 | Statystyki |
+| U10 | 13.1–14.7 | Diagnostyka, GPS, prywatność |
+| U11 | 15.1–15.7 | Aktualizacje |
+
+Łącznie 105 ID, każdy zakres rozłączny. 04.7 = istniejące E5/#182, 10.7 = pomysł właściciela #3; przed implementacją sprawdzić także #1–2 oraz istniejące issue i dowody, nie duplikować. Mapowanie szczegółowe pozostałych pozycji do issue jeszcze niezweryfikowane. Zachować wcześniejszy backlog i wagi audytu; nie przeliczać procentu bez pełnej weryfikacji. Nie narzucać nowych zasad wynagradzania, prywatności, korekt historycznych, manual24h ani awaryjnego START. Jedno API, zero dodatkowych kosztów, backup przed ryzykiem, oficjalne APK po każdym kompletnym etapie.
+
+Priorytet bieżący: HISTORY/DB/GPS/P1 przed U01–U11 i E5. Inspektor #1–36 (33 QA #4–36), [źródło](https://ekosystem-kierowcy.tallbike256.chatgpt.site/#zgloszenia). #36 P3 poprawić oba lata zakresu tygodnia na przełomie roku. #157 CI PASS 208+36, GPS-015 blokuje. #158 exact 4ec0f017c433fda9463a536a02184193c2836e58 QA FAIL: HISTORY-003/005 potwierdzone UI 320/394px, 004 hook harness; nie scalać ani publikować, nowy SHA i regresje CI, ponowne QA. Dowody [ZIP](https://chatgpt.com/api/library/files/libfile_25bee9fa61548191af2244a45da8d4ff/download). Przyczyna awarii DB nieustalona. Nie traktować fixture jako incydentu produkcji.
+
 ## Aktualny punkt kontrolny 24.12.2026, 18:31 CET — H1/H2 wydane
 
 Bramka H1/H2 zamknięta na podstawie niezależnego raportu Majlo. Poniższe wcześniejsze blokady są historyczne.
