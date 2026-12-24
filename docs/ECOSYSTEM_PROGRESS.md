@@ -51,7 +51,26 @@ Priorytet bieżący: HISTORY/DB/GPS/P1 przed U01–U11 i E5. Inspektor #1–36 (
 
 Zatwierdzony [CSV 105 ID](https://chatgpt.com/api/library/files/libfile_3beb6db0f288819185e0f7a64f77d738/download) zastępuje roboczy CSV jako źródło statusów; pierwotny zachować jako dowód. ID tekstowe 01.1–15.7, 01.3 jasna paleta tylko opcjonalna. Mapowania: 04.1→inspektor #27; 04.7→GP #182 E5 (następna zmiana z magazynem, ostatnia pozycja pojazdu 3GF ze świeżością, grafik wszystkich pracowników z opcjonalnym wyborem osoby; scope i cache bez rozszerzenia uprawnień); 07.2→#14; 09.3→#28; 10.3→3GF #158; 11.4→H2 #135 podstawa wydana, pełny zakres niezweryfikowany; 13.3→#154; 14.1–2→#124 podstawa UI, nie PASS security; 15.1–5→#99, 15.6–7 dodatki, #100 zamknięty bez merge. Nie duplikować. Przed E5 skorygować opis #182.
 
-#20 P1: macierz Majlo 3/9 PASS, 6 FAIL; walidator 5/5 PASS. Planowane minuty per osoba: 07–08=60, 06–22=960, 07:15–16=525, 23:15–05:45=390, 06:45–14=435, A06–14=480/B14–02=720. Zachować testy domyślnych 10/12h i wolnego. Indywidualne godziny lub currentWeekTimes, modulo1440, walidacja, zależności memo, czytelne h/min. Nie zmieniać RATES 300/360 ani KAMAG, DST i faktyczne godziny osobno. Regresje w realnym CI i niezależne QA nowego SHA. #157/#158 pozostają zablokowane; bez powtórnego audytu identycznego SHA.
+#20 P1: historyczny wynik macierzy Majlo 3/9 PASS, 6 FAIL oraz walidatora 5/5 PASS pozostaje dowodem zachowania kodu według wcześniejszych założeń. Wyniki 60, 960, 525, 390 i 435 min oraz A480/B720 przy tygodniu 10h nie oznaczają, że takie różne długości powinny być akceptowane. Wcześniejsza rekomendacja indywidualnych długości zmian zostaje zastąpiona poniższą decyzją właściciela.
+
+### Korekta właściciela 25.12.2026 00:52 CET — #20 P1, wspólny system godzinowy
+
+Decyzja właściciela: „Wszyscy pracownicy mają w danym tygodniu ten sam system godzinowy . Jeśli jeden ma 8h zmianowy to pozostali bez wyjątku też”. Obowiązuje jeden system planowanej długości zmiany na cały tydzień, dla wszystkich pracowników, magazynów i zmian, bez indywidualnych wyjątków. Godziny rozpoczęcia i zakończenia mogą być różne, pod warunkiem tej samej długości i zachowania innych obowiązujących ograniczeń. Obecne systemy 10h/12h pozostają bez zmian; przykład 8h nie zatwierdza wprowadzenia nowego systemu ani stawki.
+
+#20 jest problemem walidacji i spójności planu tygodniowego, nie potwierdzonym defektem stawki. saveShiftTimes i changeWeekTimes obecnie dopuszczają sprzeczne długości mimo wspólnego currentWeekHours. W pakiecie #20 (powiązania U02/U04, bez duplikatów) egzekwować tę samą regułę przy tworzeniu tygodnia, generowaniu, edycji indywidualnej i całotygodniowej, imporcie oraz walidacji centralnego API. Uwzględniać przejście przez północ, poprawność HH:mm, nieobsadzone zmiany i wolne. Nie zapisywać częściowo błędnego planu; pokazać czytelny komunikat i nie zmieniać danych przy odrzuceniu. Planowany czas rozliczać zgodnie ze wspólnym systemem dla poprawnego planu, bez mieszania z czasem faktycznym.
+
+| Scenariusz akceptacji #20 | Oczekiwany wynik |
+|---|---|
+| Tydzień 10h: 06–16, 08–18, 20–06 u różnych osób | PASS, każda obsadzona zmiana 600 min |
+| Tydzień 12h: 06–18, 18–06 | PASS, każda obsadzona zmiana 720 min |
+| Tydzień 10h: A 06–14 (8h), B 14–02 (12h) | Odrzucenie niespójnego planu, komunikat, brak mutacji |
+| Tydzień 10h/12h: pojedyncze odstępstwo długości lub błędna godzina | Odrzucenie zgodnie z regułą tygodnia |
+| Wolne, brak obsady | Bez naliczania zmiany; nie wymaga sztucznej obsady |
+| Generator, edycja, import i API z niespójną długością | Ta sama walidacja; żadnego częściowego zapisu |
+| Zamierzona zmiana systemu całego tygodnia | Czytelny podgląd skutków, świadome zatwierdzenie, spójność całego planu i zachowana historia |
+| Starszy zapis niespójny | Sygnalizacja i kontrolowana korekta za wiedzą użytkownika; bez automatycznego przepisywania przeszłości |
+
+Nie zmieniać RATES 300/360, KAMAG, uprzednich rozliczeń ani stawek. Nadgodziny, czas faktyczny i DST pozostają osobnymi wymaganiami do uzgodnienia. Zaktualizować kryteria wcześniejszych testów, wykonać regresje w rzeczywistym CI i niezależne QA Majlo na nowym SHA. #20 pozostaje otwarty. Kolejność HISTORY/DB/GPS/P1, E5 i pakietów U01–U11 oraz dotychczasowe bramki wydawnicze bez zmian. #157/#158 pozostają zablokowane; bez powtórnego audytu identycznego SHA.
 
 ## Aktualny punkt kontrolny 24.12.2026, 18:31 CET — H1/H2 wydane
 
