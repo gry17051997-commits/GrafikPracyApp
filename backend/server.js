@@ -65,7 +65,7 @@ async function auth(req,res,next){
 function admin(req,res,next){if(req.user.role!=='admin')return res.status(403).json({error:'ADMIN_REQUIRED'});next();}
 
 async function canReadGpsVehicle(user,vehicleId){
-  if(user.role==='admin'||user.role==='employee')return true;
+  if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key});
   const assignment=await q('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
   return canReadVehicleTelemetry({role:user.role,userId:user.id,assignedUserId:assignment.rows[0]?user.id:null});
 }
@@ -140,6 +140,7 @@ app.post('/api/auth/register',async(req,res)=>{
     });
     res.status(201).json({token,user:publicUser(user)});
   }catch(e){
+    if(e?.code==='REGISTRATION_CLOSED')return res.status(403).json({error:'REGISTRATION_CLOSED'});
     if(e?.code==='23505')return res.status(409).json({error:'USER_ALREADY_EXISTS'});
     console.error('Registration failed',e);
     res.status(500).json({error:'REGISTRATION_FAILED'});
@@ -466,15 +467,19 @@ app.post('/api/gps',async(req,res)=>{
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
   res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0});
 });
-app.get('/api/gps/mine',auth,async(req,res)=>{
+function gpsReader(req,res,next){
+  const {role,id,person_key}=req.user;
+  if(role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key}))return next();
+  return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
+}
+app.get('/api/gps/mine',auth,gpsReader,async(req,res)=>{
   const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id AND v.active=true LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE a.user_id=$1 AND a.active=true ORDER BY a.updated_at DESC LIMIT 1',[req.user.id]);
   res.json({vehicle:r.rows[0]||null});
 });
-app.get('/api/gps/vehicles',auth,async(req,res)=>{
+app.get('/api/gps/vehicles',auth,gpsReader,async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  if(!['admin','employee','locator'].includes(req.user.role))return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
   const sql=req.user.role==='locator'
     ? 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true AND EXISTS (SELECT 1 FROM assignments a WHERE a.vehicle_id=v.id AND a.user_id=$1 AND a.active=true) ORDER BY v.registration'
     : 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true ORDER BY v.registration';

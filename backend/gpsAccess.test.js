@@ -7,7 +7,7 @@ test('admin can read fleet telemetry',()=>{
 });
 
 test('employee retains current fleet dashboard access',()=>{
-  assert.equal(canReadVehicleTelemetry({role:'employee',userId:'employee-1'}),true);
+  assert.equal(canReadVehicleTelemetry({role:'employee',userId:'employee-1',personKey:'P'}),true);
 });
 
 test('locator can read only their assigned vehicle',()=>{
@@ -48,4 +48,10 @@ test('GPS trip details return vehicle identity for response isolation', async()=
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
   assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip\}\)/);
   assert.match(server,/return res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,matchedSegments:/);
+});
+
+test('legacy employee sessions without a verified staff link cannot read fleet GPS',()=>{
+  for(const personKey of [undefined,null,'','unknown']){
+    assert.equal(canReadVehicleTelemetry({role:'employee',userId:'old',assignedUserId:'old',personKey}),false);
+  }
 });
