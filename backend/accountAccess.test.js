@@ -63,3 +63,27 @@ test('approved roles retain access and a removed profile takes effect on the nex
   }
   for(const role of ['guest','unknown'])assert.equal(isApprovedAccount({id:'x',role}),false);
 });
+
+test('live GPS reads share a per-account quota without throttling the transmitter',()=>{
+  let now=1000;
+  const ctx={Date:{now:()=>now},Map};
+  runInNewContext(slice('function createUserRateLimiter(', 'const scheduleWriteLimit')+'\nthis.limit=gpsReadLimit;',ctx);
+  for(const path of ['mine','vehicles']){
+    assert.ok(server.includes("app.get('/api/gps/"+path+"',auth,gpsReadLimit,gpsReader,"));
+  }
+  assert.ok(server.includes("app.post('/api/gps',async"));
+  function read(id){
+    const res={set(k,v){this[k]=v;},status(code){this.code=code;return this;},json(data){this.data=data;}};
+    ctx.limit({ip:'127.0.0.1',user:{id}},res,()=>{res.code=200;});
+    return res;
+  }
+  for(let i=0;i<120;i++)assert.equal(read('a').code,200);
+  const blocked=read('a');
+  assert.equal(blocked.code,429);
+  assert.equal(blocked['Retry-After'],'60');
+  assert.equal(read('b').code,200);
+  now+=59999;
+  assert.equal(read('a')['Retry-After'],'1');
+  now++;
+  assert.equal(read('a').code,200);
+});

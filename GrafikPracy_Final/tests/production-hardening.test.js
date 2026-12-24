@@ -401,7 +401,7 @@ test('fleet GPS endpoint returns all active vehicles to admin/employee and assig
   const start = server.indexOf("app.get('/api/gps/vehicles'");
   const end = server.indexOf("\n});", start) + 4;
   const route = server.slice(start, end);
-  assert.ok(route.includes("'/api/gps/vehicles',auth,gpsReader,"));
+  assert.ok(route.includes("'/api/gps/vehicles',auth,gpsReadLimit,gpsReader,"));
   assert.ok(server.includes("role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key})"));
   assert.match(route, /const sql=req\.user\.role==='locator'/);
   assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);
@@ -1055,7 +1055,7 @@ test('fleet GPS endpoint allows only known roles and scopes locator vehicles to 
   const start = server.indexOf("app.get('/api/gps/vehicles'");
   const end = server.indexOf("\n});", start) + 4;
   const route = server.slice(start, end);
-  assert.ok(route.includes("'/api/gps/vehicles',auth,gpsReader,"));
+  assert.ok(route.includes("'/api/gps/vehicles',auth,gpsReadLimit,gpsReader,"));
   assert.ok(server.includes("role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key})"));
   assert.match(route, /req\.user\.role==='locator'/);
   assert.match(route, /EXISTS \(SELECT 1 FROM assignments a WHERE a\.vehicle_id=v\.id AND a\.user_id=\$1 AND a\.active=true\)/);

@@ -96,6 +96,7 @@ function createUserRateLimiter({windowMs,max}) {
     next();
   };
 }
+const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
 const publicScheduleReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
@@ -477,11 +478,11 @@ function gpsReader(req,res,next){
   if(role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key}))return next();
   return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
 }
-app.get('/api/gps/mine',auth,gpsReader,async(req,res)=>{
+app.get('/api/gps/mine',auth,gpsReadLimit,gpsReader,async(req,res)=>{
   const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id AND v.active=true LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE a.user_id=$1 AND a.active=true ORDER BY a.updated_at DESC LIMIT 1',[req.user.id]);
   res.json({vehicle:r.rows[0]||null});
 });
-app.get('/api/gps/vehicles',auth,gpsReader,async(req,res)=>{
+app.get('/api/gps/vehicles',auth,gpsReadLimit,gpsReader,async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
