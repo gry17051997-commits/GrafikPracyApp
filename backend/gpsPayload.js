@@ -29,6 +29,7 @@ export function normalizeGpsPayload(body={},now=Date.now()) {
     speed:numberOrNull(body.speed),
     heading:numberOrNull(body.heading),
     observed,
+    serverAssignedTime:!hasObservedValue,
     pointId:rawPointId||null
   };
 }
