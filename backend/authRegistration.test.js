@@ -55,15 +55,16 @@ const registration = (email) => ({
 });
 let currentPool;
 
-test('parallel first registrations create exactly one admin and one employee', async () => {
+test('parallel first registrations create exactly one admin and deny public enrollment', async () => {
   currentPool = new FakePool();
-  const results = await Promise.all([
+  const results = await Promise.allSettled([
     registerUserTransaction(registration('first@example.com')),
     registerUserTransaction(registration('second@example.com'))
   ]);
-  assert.equal(currentPool.users.length, 2);
-  assert.equal(currentPool.sessions.length, 2);
-  assert.deepEqual(results.map(user => user.role).sort(), ['admin','employee']);
+  assert.equal(currentPool.users.length, 1);
+  assert.equal(currentPool.sessions.length, 1);
+  assert.deepEqual(results.filter(r=>r.status==='fulfilled').map(r=>r.value.role), ['admin']);
+  assert.equal(results.find(r=>r.status==='rejected').reason.code,'REGISTRATION_CLOSED');
   assert.equal(currentPool.events.filter(sql => sql.includes('pg_advisory_xact_lock')).length, 2);
 });
 
@@ -75,4 +76,13 @@ test('session insert failure rolls back the user insert in the same transaction'
   assert.equal(currentPool.sessions.length, 0);
   assert.ok(currentPool.events.includes('ROLLBACK'));
   assert.ok(!currentPool.events.includes('COMMIT'));
+});
+
+test('existing users prevent public registration and session creation',async()=>{
+  currentPool=new FakePool();
+  currentPool.users.push({id:'owner',role:'admin'});
+  await assert.rejects(registerUserTransaction(registration('new@example.com')),{code:'REGISTRATION_CLOSED'});
+  assert.equal(currentPool.users.length,1);
+  assert.equal(currentPool.sessions.length,0);
+  assert.ok(!currentPool.events.some(sql=>sql.startsWith('INSERT')));
 });

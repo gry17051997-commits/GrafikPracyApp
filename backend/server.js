@@ -1,5 +1,8 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
+import {createAdmissionLimits} from './apiAdmission.js';
 import {matchGpsPoints} from './mapMatching.js';
+import {isApprovedAccount,isStaffProfile,requireApprovedAccount} from './accountAccess.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
 import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
 import {registerUserTransaction} from './authRegistration.js';
@@ -15,6 +18,10 @@ import pg from 'pg';
 const {Pool}=pg;
 const app=express();
 app.use(cors());
+const admission=createAdmissionLimits(rateLimit);
+// Independent fixed budgets, before parsing or any database authentication.
+app.post('/api/gps',admission.gps);
+app.use('/api',admission.general);
 app.use(express.json({limit:'2mb'}));
 
 const pool=new Pool({
@@ -42,7 +49,7 @@ const randomToken=()=>crypto.randomBytes(32).toString('hex');
 const id=()=>crypto.randomUUID();
 const validEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v||''));
 const validRole=v=>['employee','locator','admin'].includes(v);
-const validPerson=v=>['','P','M','L'].includes(v);
+const validPerson=v=>v===''||isStaffProfile(v);
 const publicUser=r=>({uid:r.id,email:r.email,displayName:r.display_name,personKey:r.person_key||'',role:r.role,disabled:!!r.disabled});
 
 async function q(text,params=[]){return pool.query(text,params);}
@@ -51,7 +58,7 @@ async function getWarehouseGeo(){
   const value=result.rows[0]?.payload?.warehouseGeo;
   return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
 }
-async function auth(req,res,next){
+async function authenticateSession(req,res,next){
   try{
     const raw=String(req.headers.authorization||'');
     const token=raw.startsWith('Bearer ')?raw.slice(7).trim():'';
@@ -62,10 +69,14 @@ async function auth(req,res,next){
     next();
   }catch(e){next(e);}
 }
+// Recheck the database profile on every protected request, including old sessions.
+function auth(req,res,next){
+  return authenticateSession(req,res,error=>error?next(error):requireApprovedAccount(req,res,next));
+}
 function admin(req,res,next){if(req.user.role!=='admin')return res.status(403).json({error:'ADMIN_REQUIRED'});next();}
 
 async function canReadGpsVehicle(user,vehicleId){
-  if(user.role==='admin'||user.role==='employee')return true;
+  if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key,unlinkedApproved:user.unlinked_access_approved});
   const assignment=await q('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
   return canReadVehicleTelemetry({role:user.role,userId:user.id,assignedUserId:assignment.rows[0]?user.id:null});
 }
@@ -91,6 +102,7 @@ function createUserRateLimiter({windowMs,max}) {
     next();
   };
 }
+const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
 const publicScheduleReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
@@ -140,6 +152,7 @@ app.post('/api/auth/register',async(req,res)=>{
     });
     res.status(201).json({token,user:publicUser(user)});
   }catch(e){
+    if(e?.code==='REGISTRATION_CLOSED')return res.status(403).json({error:'REGISTRATION_CLOSED'});
     if(e?.code==='23505')return res.status(409).json({error:'USER_ALREADY_EXISTS'});
     console.error('Registration failed',e);
     res.status(500).json({error:'REGISTRATION_FAILED'});
@@ -151,13 +164,13 @@ app.post('/api/auth/login',async(req,res)=>{
   const password=String(req.body?.password||'');
   const r=await q('SELECT * FROM users WHERE lower(email)=lower($1) LIMIT 1',[email]);
   const u=r.rows[0];
-  if(!u||u.disabled||!verifyPassword(password,u.password_hash))return res.status(401).json({error:'INVALID_CREDENTIALS'});
+  if(!isApprovedAccount(u)||!verifyPassword(password,u.password_hash))return res.status(401).json({error:'INVALID_CREDENTIALS'});
   const token=randomToken();
   await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),u.id,SESSION_DAYS]);
   res.json({token,user:publicUser(u)});
 });
 
-app.post('/api/auth/logout',auth,async(req,res)=>{
+app.post('/api/auth/logout',authenticateSession,async(req,res)=>{
   const raw=String(req.headers.authorization||'').replace(/^Bearer\s+/,'');
   await q('DELETE FROM sessions WHERE token_hash=$1',[hashToken(raw)]);
   res.json({ok:true});
@@ -243,7 +256,7 @@ async function createManagedUser({body,adminId}){
     const personKey=String(b.personKey||'');
     const role=String(b.role||'employee');
     if(!canCreateUserWithRole(role)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
-    if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!['P','M','L'].includes(personKey))||(role!=='employee'&&personKey)){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
+    if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!isStaffProfile(personKey))||(role!=='employee'&&personKey)){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
     const exists=await client.query('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
     if(exists.rows[0]){await client.query('ROLLBACK');return {status:409,error:'USER_ALREADY_EXISTS'};}
     const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
@@ -276,7 +289,7 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
     const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
     if(uid===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
     if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
-    if(nextRole==='employee'&&!['P','M','L'].includes(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
+    if(nextRole==='employee'&&!isStaffProfile(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
     if(nextRole!=='employee'&&nextPerson!==''){await client.query('ROLLBACK');return {status:400,error:'PERSON_NOT_ALLOWED'};}
     if(!canChangeUserRole(u.role,nextRole)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
     const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
@@ -466,15 +479,19 @@ app.post('/api/gps',async(req,res)=>{
   await q('UPDATE phones p SET last_seen_at=NOW(),updated_at=NOW() FROM assignments a WHERE a.phone_id=p.id AND a.vehicle_id=$1 AND a.active=true',[v.id]);
   res.json({ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0});
 });
-app.get('/api/gps/mine',auth,async(req,res)=>{
+function gpsReader(req,res,next){
+  const {role,id,person_key}=req.user;
+  if(role==='locator'||canReadVehicleTelemetry({role,userId:id,personKey:person_key,unlinkedApproved:req.user.unlinked_access_approved}))return next();
+  return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
+}
+app.get('/api/gps/mine',auth,gpsReadLimit,gpsReader,async(req,res)=>{
   const r=await q('SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM assignments a JOIN vehicles v ON v.id=a.vehicle_id AND v.active=true LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE a.user_id=$1 AND a.active=true ORDER BY a.updated_at DESC LIMIT 1',[req.user.id]);
   res.json({vehicle:r.rows[0]||null});
 });
-app.get('/api/gps/vehicles',auth,async(req,res)=>{
+app.get('/api/gps/vehicles',auth,gpsReadLimit,gpsReader,async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  if(!['admin','employee','locator'].includes(req.user.role))return res.status(403).json({error:'GPS_ACCESS_FORBIDDEN'});
   const sql=req.user.role==='locator'
     ? 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true AND EXISTS (SELECT 1 FROM assignments a WHERE a.vehicle_id=v.id AND a.user_id=$1 AND a.active=true) ORDER BY v.registration'
     : 'SELECT v.id,v.registration,v.name,g.latitude,g.longitude,g.accuracy,g.altitude,g.speed,g.heading,g.observed_at,g.received_at FROM vehicles v LEFT JOIN gps_current g ON g.vehicle_id=v.id WHERE v.active=true ORDER BY v.registration';
