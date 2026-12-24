@@ -431,15 +431,13 @@ app.get('/api/gps/device',async(req,res)=>{
   res.json({vehicleId:v.id,registration:v.registration,name:v.name});
 });
 // Lock the live assignment through commit. Historical assignment still needs v2.
-async function writeGpsPoint(q,token,body){
+async function writeGpsPoint(q,token,normalized){
   const device=await q(`SELECT v.*,p.id AS phone_id FROM phones p
     JOIN assignments a ON a.phone_id=p.id AND a.active
     JOIN vehicles v ON v.id=a.vehicle_id AND v.active
     WHERE p.device_token_hash=$1 AND p.active FOR UPDATE OF p,a,v`,[hashToken(token)]);
   const v=device.rows[0];
   if(!v)return {status:401,body:{error:'DEVICE_NOT_ASSIGNED'}};
-  const normalized=normalizeGpsPayload(body);
-  if(!normalized.ok)return {status:400,body:{error:normalized.error}};
   const {latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observed,pointId}=normalized;
   const ack={ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString(),pointId};
   if(pointId){
@@ -467,16 +465,18 @@ async function writeGpsPoint(q,token,body){
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
   await q('UPDATE phones SET last_seen_at=NOW(),updated_at=NOW() WHERE id=$1',[v.phone_id]);
-  return {status:200,body:{...ack,inserted:true,duplicate:false,currentUpdated:currentResult.rowCount>0}};
+  return {status:200,body:{...ack,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0}};
 }
 
 app.post('/api/gps',async(req,res)=>{
+  const normalized=normalizeGpsPayload(req.body||{});
+  if(!normalized.ok)return res.status(400).json({error:normalized.error});
   const token=String(req.headers['x-device-token']||'').trim();
   const client=await pool.connect();
   let result,discard=false;
   try{
     await client.query('BEGIN');
-    result=await writeGpsPoint(client.query.bind(client),token,req.body||{});
+    result=await writeGpsPoint(client.query.bind(client),token,normalized);
     if(result.status===200){
       const commit=await client.query('COMMIT');
       if(commit.command!=='COMMIT')throw new Error('GPS transaction not committed');
