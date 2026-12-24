@@ -1276,3 +1276,15 @@ test('central API accepts separate warehouse geofences',()=>{
   });
   assert.deepEqual(result,{valid:true,reason:null});
 });
+
+test('intermediate stops appear on both maps and address lookup requires user interaction',()=>{
+  const panel=fs.readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8');
+  const stops=fs.readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
+  assert.equal(panel.split('warehouseGeo, selected.stops)').length-1,2);
+  assert.ok(panel.includes('<TripStops stops={selected.stops}/>'));
+  assert.ok(panel.includes('data.markers.forEach'));
+  assert.ok(stops.includes('onPress={lookup}'));
+  assert.ok(stops.includes('reverseGeocodeAsync({latitude,longitude})'));
+  assert.ok(stops.includes('accuracy<=20&&place?.streetNumber'));
+  assert.ok(stops.includes('if(!Array.isArray(stops))return null'));
+});

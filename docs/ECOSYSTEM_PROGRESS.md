@@ -25,9 +25,20 @@
 | Niezweryfikowane | Nie ma wystarczających aktualnych dowodów, by przypisać inny status. |
 | Odrzucone / zastąpione | Zakres wycofany lub zastąpiony innym rozwiązaniem; podaj przyczynę i link. |
 
-## Stan na 23.12.2026 po wydaniu E3
+## Stan na 24.12.2026 po wydaniu E4
 
-**Grafik Pracy 1.55 opublikowano i zweryfikowano.** [Wyniki i lista zmian](#grafik-pracy-v155). W 3GF obowiązuje [v1.4.15](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15). **Aktywny etap E4** obejmuje drobne poprawki interfejsu 3GF. Poniższe wpisy z wcześniejszymi datami zachowują historię prac.
+**3GF 1.4.16 (57) wydane i zweryfikowane.** [Oficjalne APK](https://github.com/gry17051997-commits/3gf/releases/download/v1.4.16/app-release.apk) · [PR #134](https://github.com/gry17051997-commits/3gf/pull/134) · [wersja w main](https://github.com/gry17051997-commits/3gf/commit/30ddbc9e36ae9a8f723b7f4ef7132738ab1b4cf7) · [kopia sprzed wydania](https://github.com/gry17051997-commits/3gf/tree/backup/main-before-merge-pr134-2026-12-24).
+
+W aktywnym widoku 3GF poprawiono odświeżanie lokalizacji, wybór pojazdu, informację o braku danych i dostępność zakładek. [Testy WWW i Android](https://github.com/gry17051997-commits/3gf/actions/runs/51492712144) oraz [proces produkcyjny](https://github.com/gry17051997-commits/3gf/actions/runs/51494970827) przeszły. Potwierdzono zgodny podpis i aktualizację pl.grafikpracy.threegf z 1.4.15/56 do 1.4.16/57 na emulatorze. Nie wykonywano próby na fizycznym telefonie. Pobrany z wydania plik ma 57 806 559 B i zgodny SHA-256 `94df9fa6959a83680cb897452882929f3f998c7b95a6f322c2c9babddf245271`. Weryfikacja archiwum bez błędów.
+
+**24.12.2026 | Blokada H1 i H2 po QA.** [PR #189](https://github.com/gry17051997-commits/GrafikPracyApp/pull/189) wymaga weryfikacji rejestracji, powiązań kont i sesji oraz potwierdzenia wdrożenia. W H1 i H2 wymagane są ponowne QA izolacji postojów, walidacji markerów oraz testy Android i WWW. Próg EK-013 poniżej 5 km/h, dla szumu powyżej 1 km/h proponowany promień 10 m do oceny QA. Brak zgody na wydania do zakończenia kontroli. Otwarte pozostają QA-GPS-001 (zmiana przypisania offline, uzgodnić w 3GF #136), QA-UPD-001 (#99 w 3GF) i QA-API-002 (#119 w GP). Bez zmiany procentu.
+
+Decyzja z 24.12 dopuszcza prace nad oboma klientami postojów powyżej 10 minut. Obowiązuje kolejność publikacji.
+
+1. E4 zakończony.
+2. [H1 Grafik Pracy 1.56/59 i centralne API](https://github.com/gry17051997-commits/GrafikPracyApp/pull/188).
+3. [H2 3GF 1.4.17/58](https://github.com/gry17051997-commits/3gf/pull/135).
+4. Powrót do wcześniejszego planu dopiero po potwierdzeniu wdrożenia API i obu oficjalnych, pobranych oraz zweryfikowanych APK z punktów 2 i 3. Wcześniejsze wpisy zachowują znaczenie historyczne.
 
 ## Punkt kontrolny repozytoriów z 21.12.2026
 
