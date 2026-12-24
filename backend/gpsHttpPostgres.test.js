@@ -62,7 +62,7 @@ test('legacy GPS HTTP with disposable PostgreSQL', {skip: !enabled, timeout: 600
       method:'POST', redirect:'error', signal:AbortSignal.timeout(6000),
       headers:{'content-type':'application/json','x-device-token':token}, body:JSON.stringify(body)
     });
-    return {status:res.status, ...await res.json()};
+    return {status:res.status,retry:res.headers.get('retry-after'), ...await res.json()};
   };
   const time = Date.now() - 120000;
   const point = (pointId, n=0) => ({pointId, latitude:n, longitude:n, observedAt:time+n*60000});
@@ -229,5 +229,55 @@ test('legacy GPS HTTP with disposable PostgreSQL', {skip: !enabled, timeout: 600
     accepted(replies[0],car);
     accepted(replies[1],car,true);
     assert.deepEqual(await state(car), [[first],[first]]);
+  });
+
+  await t.test('QA-GPS-006: omitted time replays only proven server timestamps', async () => {
+    const {car,send}=await device();
+    const sample={pointId:'clock',latitude:1,longitude:2,accuracy:3};
+    const ack=await send(sample);
+    accepted(ack,car);
+    const before=await state(car);
+    assert.deepEqual(before,[[[1,2,Date.parse(ack.observedAt)]],[[1,2,Date.parse(ack.observedAt)]]]);
+    await delay(20);
+    const retry=await send(sample);
+    accepted(retry,car,true);
+    assert.equal(retry.observedAt,ack.observedAt);
+    assert.equal(retry.currentUpdated,false);
+    assert.equal((await send({...sample,accuracy:4})).status,409);
+    assert.equal((await send({...sample,observedAt:time})).status,409);
+    assert.deepEqual(await state(car),before);
+    const explicit={...sample,pointId:'explicit',observedAt:time};
+    accepted(await send(explicit),car);
+    assert.equal((await send({...explicit,observedAt:undefined})).status,409);
+    accepted(await send(explicit),car,true);
+  });
+  await t.test('GPS rate limit separates phones on one IP, no mutation on 429', async () => {
+    const d=await device(), f=await device();
+    const sample=point('offline-burst');
+    accepted(await d.send(sample),d.car);
+    for(let i=1;i<120;i++) accepted(await d.send(sample),d.car,true);
+    const before=await state(d.car);
+    const blocked=await d.send(point('wait',1));
+    assert.equal(blocked.status,429);
+    assert.equal(blocked.error,'GPS_RATE_LIMITED');
+    assert.ok(Number(blocked.retry)>0);
+    assert.deepEqual(await state(d.car),before);
+    accepted(await f.send(sample),f.car);
+    await delay(Number(blocked.retry)*1000+100);
+    accepted(await d.send(point('wait',1)),d.car);
+    assert.deepEqual(await state(d.car),[[first,second],[second]]);
+  });
+  await t.test('rotating invalid credentials hit the bounded admission limit', async () => {
+    const d=await device();
+    let result;
+    for(let i=0;i<601;i++){
+      result=await post(randomUUID(),point('unknown'));
+      if(result.status===429)break;
+      assert.equal(result.status,401);
+    }
+    assert.equal(result.status,429);
+    assert.ok(Number(result.retry)>0);
+    assert.deepEqual(await state(d.car),[[],[]]);
+    assert.doesNotMatch(errors,/ERR_ERL_/);
   });
 });

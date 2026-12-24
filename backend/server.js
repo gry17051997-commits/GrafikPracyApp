@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import {matchGpsPoints} from './mapMatching.js';
 import {canReadVehicleTelemetry} from './gpsAccess.js';
 import {resolveGpsDriverAssignment} from './gpsDriverAssignment.js';
@@ -15,6 +16,14 @@ import pg from 'pg';
 const {Pool}=pg;
 const app=express();
 app.use(cors());
+// Per process. Bound the total cost before parsing JSON or looking up any token.
+// A single bucket also bounds memory when unauthenticated callers rotate keys.
+const gpsLimitOptions={
+  windowMs:10000,standardHeaders:'draft-7',legacyHeaders:false,
+  message:{error:'GPS_RATE_LIMITED'}
+};
+const gpsAdmission=rateLimit({...gpsLimitOptions,limit:600,keyGenerator:()=> 'gps'});
+app.post('/api/gps',gpsAdmission);
 app.use(express.json({limit:'2mb'}));
 
 const pool=new Pool({
@@ -431,23 +440,25 @@ app.get('/api/gps/device',async(req,res)=>{
   res.json({vehicleId:v.id,registration:v.registration,name:v.name});
 });
 // Lock the live assignment through commit. Historical assignment still needs v2.
-async function writeGpsPoint(q,token,normalized){
+async function writeGpsPoint(q,token,normalized,phoneId){
   const device=await q(`SELECT v.*,p.id AS phone_id FROM phones p
     JOIN assignments a ON a.phone_id=p.id AND a.active
     JOIN vehicles v ON v.id=a.vehicle_id AND v.active
-    WHERE p.device_token_hash=$1 AND p.active FOR UPDATE OF p,a,v`,[hashToken(token)]);
+    WHERE p.device_token_hash=$1 AND p.active AND p.id=$2 FOR UPDATE OF p,a,v`,[hashToken(token),phoneId]);
   const v=device.rows[0];
   if(!v)return {status:401,body:{error:'DEVICE_NOT_ASSIGNED'}};
   const {latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observed,pointId}=normalized;
   const ack={ok:true,vehicleId:v.id,registration:v.registration,observedAt:observed.toISOString()};
   if(pointId){
-    const prior=await q(`SELECT ROW(latitude,longitude,accuracy,altitude,speed,heading,observed_at)
-      IS NOT DISTINCT FROM ROW($3::float8,$4::float8,$5::float8,$6::float8,$7::float8,$8::float8,$9::timestamptz) AS matches
+    const prior=await q(`SELECT observed_at, ROW(latitude,longitude,accuracy,altitude,speed,heading)
+      IS NOT DISTINCT FROM ROW($3::float8,$4::float8,$5::float8,$6::float8,$7::float8,$8::float8)
+      AND CASE WHEN $10::boolean THEN server_assigned_time IS TRUE
+               ELSE observed_at=$9::timestamptz END AS matches
       FROM gps_history WHERE vehicle_id=$1 AND point_id=$2 FOR UPDATE`,
-      [v.id,pointId,lat,lon,accuracy,altitude,speed,heading,observed]);
+      [v.id,pointId,lat,lon,accuracy,altitude,speed,heading,observed,normalized.serverAssignedTime]);
     if(prior.rowCount){
       if(!prior.rows[0].matches)return {status:409,body:{error:'GPS_POINT_CONFLICT'}};
-      return {status:200,body:{...ack,pointId,inserted:false,duplicate:true,currentUpdated:false}};
+      return {status:200,body:{...ack,observedAt:prior.rows[0].observed_at.toISOString(),pointId,inserted:false,duplicate:true,currentUpdated:false}};
     }
   }
   const previousResult=await q('SELECT driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at,latitude,longitude,speed,observed_at FROM gps_history WHERE vehicle_id=$1 AND observed_at < $2 ORDER BY observed_at DESC,id DESC LIMIT 1',[v.id,observed]);
@@ -462,13 +473,28 @@ async function writeGpsPoint(q,token,normalized){
   const historyInsert=await insertGpsHistoryPoint(q,{vehicleId:v.id,latitude:lat,longitude:lon,accuracy,altitude,speed,heading,observedAt:observed,driverAssignment,pointId});
   // An unexpected competing writer must never receive an unverified duplicate ACK.
   if(!historyInsert.inserted)return {status:409,body:{error:'GPS_POINT_CONFLICT'}};
+  if(pointId && normalized.serverAssignedTime){
+    const marked=await q('UPDATE gps_history SET server_assigned_time=true WHERE vehicle_id=$1 AND point_id=$2',[v.id,pointId]);
+    if(marked.rowCount!==1)throw new Error('GPS timestamp provenance not saved');
+  }
   // Nie pozwól, aby opóźniony punkt z kolejki offline cofnął bieżącą pozycję pojazdu.
   const currentResult=await q('INSERT INTO gps_current(vehicle_id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()) ON CONFLICT(vehicle_id) DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,accuracy=EXCLUDED.accuracy,altitude=EXCLUDED.altitude,speed=EXCLUDED.speed,heading=EXCLUDED.heading,observed_at=EXCLUDED.observed_at,received_at=NOW() WHERE gps_current.observed_at < EXCLUDED.observed_at',[v.id,lat,lon,accuracy,altitude,speed,heading,observed]);
   await q('UPDATE phones SET last_seen_at=NOW(),updated_at=NOW() WHERE id=$1',[v.phone_id]);
   return {status:200,body:{...ack,pointId,inserted:historyInsert.inserted,duplicate:historyInsert.duplicate,currentUpdated:Number(currentResult.rowCount)>0}};
 }
 
-app.post('/api/gps',async(req,res)=>{
+// No IP-derived keys. Recheck the token, phone and assignment under lock before writing.
+async function identifyGpsPhone(req,res,next){
+  const token=String(req.headers['x-device-token']||'').trim();
+  if(!token)return res.status(401).json({error:'DEVICE_NOT_ASSIGNED'});
+  const device=await q('SELECT id FROM phones WHERE active AND device_token_hash=$1',[hashToken(token)]);
+  if(!device.rowCount)return res.status(401).json({error:'DEVICE_NOT_ASSIGNED'});
+  res.locals.gpsPhoneId=device.rows[0].id;
+  next();
+}
+const gpsDeviceLimit=rateLimit({...gpsLimitOptions,limit:120,
+  keyGenerator:(_req,res)=>res.locals.gpsPhoneId});
+app.post('/api/gps',identifyGpsPhone,gpsDeviceLimit,async(req,res)=>{
   const token=String(req.headers['x-device-token']||'').trim();
   const normalized=normalizeGpsPayload(req.body||{});
   // Preserve 401 precedence for invalid devices even with malformed payloads.
@@ -478,7 +504,7 @@ app.post('/api/gps',async(req,res)=>{
   let result,discard=false;
   try{
     await client.query('BEGIN');
-    result=await writeGpsPoint(client.query.bind(client),token,normalized);
+    result=await writeGpsPoint(client.query.bind(client),token,normalized,res.locals.gpsPhoneId);
     if(result.status===200){
       const commit=await client.query('COMMIT');
       if(commit.command!=='COMMIT')throw new Error('GPS transaction not committed');
