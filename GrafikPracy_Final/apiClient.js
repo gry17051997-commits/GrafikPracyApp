@@ -4,12 +4,72 @@ const API_ORIGIN=String(process.env.EXPO_PUBLIC_API_URL||'').trim().replace(/\/+
 // The central Express API mounts all routes under /api (including /api/auth/login).
 export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
+export const REMEMBER_LOGIN_KEY='grafik-pracy-remember-login-v1';
 
-async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={}}={}){if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');const t=await token();const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;}
-export async function apiLogin(email,password){const data=await api('/auth/login',{method:'POST',body:{email,password}});await AsyncStorage.setItem(API_TOKEN_KEY,data.token);return data.user;}
-export async function apiLogout(){try{await api('/auth/logout',{method:'POST'});}finally{await AsyncStorage.removeItem(API_TOKEN_KEY);}}
-export async function apiMe(){return (await api('/me')).user;}
+// Undefined means cold startup; null means explicitly signed out. A non-remembered
+// session lives only in this JavaScript runtime and never enters AsyncStorage.
+let sessionToken;
+let sessionStorageTail=Promise.resolve();
+function withSessionStorage(operation){
+  const run=sessionStorageTail.then(operation);
+  sessionStorageTail=run.catch(()=>{});
+  return run;
+}
+export async function getRememberLoginPreference(){
+  return (await AsyncStorage.getItem(REMEMBER_LOGIN_KEY))!=='0';
+}
+async function token(){
+  if(sessionToken!==undefined)return sessionToken;
+  return withSessionStorage(async()=>{
+    if(sessionToken!==undefined)return sessionToken;
+    const remember=await AsyncStorage.getItem(REMEMBER_LOGIN_KEY);
+    const stored=await AsyncStorage.getItem(API_TOKEN_KEY);
+    sessionToken=remember==='1'&&stored?stored:null;
+    // Legacy registration could persist a token without an explicit preference.
+    if(!sessionToken&&stored)await AsyncStorage.removeItem(API_TOKEN_KEY);
+    return sessionToken;
+  });
+}
+async function installSession(data,remember){
+  if(typeof data?.token!=='string'||!data.token||!data?.user)throw new Error('AUTH_INVALID_RESPONSE');
+  return withSessionStorage(async()=>{
+    sessionToken=null;
+    // Fail closed if interrupted: old tokens are removed before a new durable
+    // session, and the affirmative preference is written only after its token.
+    await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
+    await AsyncStorage.removeItem(API_TOKEN_KEY);
+    if(remember){
+      try{
+        await AsyncStorage.setItem(API_TOKEN_KEY,data.token);
+        await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'1');
+      }catch(error){
+        await AsyncStorage.removeItem(API_TOKEN_KEY).catch(()=>{});
+        throw error;
+      }
+    }
+    sessionToken=data.token;
+    return data.user;
+  });
+}
+export async function api(path,{method='GET',body,headers={}}={}){if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');const t=await token();const h={'Content-Type':'application/json',...headers};if(t&&!h.Authorization)h.Authorization='Bearer '+t;const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;}
+export async function apiLogin(email,password,{remember=true}={}){return installSession(await api('/auth/login',{method:'POST',body:{email,password}}),remember===true);}
+export async function apiRegister(email,password,displayName,{remember=true}={}){return installSession(await api('/auth/register',{method:'POST',body:{email,password,displayName}}),remember===true);}
+export async function apiLogout(){
+  let previous=null,readError=null;
+  try{previous=await token();}catch(error){readError=error;}
+  sessionToken=null;
+  const stored=await withSessionStorage(()=>Promise.allSettled([
+    AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0'),AsyncStorage.removeItem(API_TOKEN_KEY)
+  ]));
+  let remoteError=null;
+  try{if(previous)await api('/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+previous}});}catch(error){remoteError=error;}
+  if(stored.some(result=>result.status==='rejected')){
+    const error=new Error('AUTH_STORAGE_CLEAR_FAILED');error.code='AUTH_STORAGE_CLEAR_FAILED';throw error;
+  }
+  if(readError)throw readError;
+  if(remoteError)throw remoteError;
+}
+export async function apiMe(){if(!await token())return null;return (await api('/me')).user;}
 export async function apiPatchSchedule(w,p){return api('/schedules/'+encodeURIComponent(w)+'/patch',{method:'PATCH',body:p});}
 export async function apiApproveProposal(id,p){return api('/proposals/'+encodeURIComponent(id)+'/approve',{method:'POST',body:p});}
 export async function apiRejectProposal(id){return api('/proposals/'+encodeURIComponent(id)+'/reject',{method:'POST',body:{}});}

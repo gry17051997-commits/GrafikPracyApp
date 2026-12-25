@@ -31,7 +31,7 @@ import LiveLocationDashboard from './LiveLocationDashboard';
 import {WAREHOUSE_MAP_LINKS} from './warehouseLocations';
 import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLocationTracking, stopVehicleLocationTracking, ensureVehicleLocationTracking, normalizeVehicleId, getLocationDeviceToken, setLocationDeviceToken, getLocationDiagnostics, LOCATION_CONFIG_KEY} from './LocationService';
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
-import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
+import {apiLogin,apiRegister,apiLogout,apiMe,getRememberLoginPreference,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
@@ -267,7 +267,10 @@ function AppContent() {
   const [cloudSettingsReady,setCloudSettingsReady] = useState(false);
   const [cloudSettingsSnapshotTick,setCloudSettingsSnapshotTick] = useState(0);
   const [cloudSettingsRetryTick,setCloudSettingsRetryTick] = useState(0);
-  const [rememberLogin,setRememberLogin] = useState(true);
+  const [rememberLogin,setRememberLoginState] = useState(true);
+  const authEpochRef = useRef(0);
+  const rememberTouchedRef = useRef(false);
+  const setRememberLogin = value => {rememberTouchedRef.current=true;setRememberLoginState(value);};
   const [reportsEnabled,setReportsEnabled] = useState(true);
   const [vehicleRegistration,setVehicleRegistration] = useState('');
   const [reportGroupLink,setReportGroupLink] = useState('');
@@ -571,20 +574,25 @@ function AppContent() {
   },[ready,cloudRole]);
   useEffect(() => {
     let mounted=true;
+    const epoch=authEpochRef.current;
+    const isCurrent=()=>mounted&&epoch===authEpochRef.current;
     (async()=>{
       try{
+        const remembered=await getRememberLoginPreference();
+        if(!isCurrent())return;
+        if(!rememberTouchedRef.current)setRememberLoginState(remembered);
         const user=await apiMe();
-        if(!mounted)return;
+        if(!isCurrent())return;
         setCloudUser(user||null);
         setCloudRole(user?.role==='admin'?'admin':user?.role==='locator'?'locator':'employee');
         setGuestMode(false);
         setCloudError('');
       }catch{
-        if(!mounted)return;
+        if(!isCurrent())return;
         setCloudUser(null);
         setCloudRole('employee');
       }finally{
-        if(mounted)setCloudReady(true);
+        if(isCurrent())setCloudReady(true);
       }
     })();
     return()=>{mounted=false;};
@@ -1527,11 +1535,10 @@ function AppContent() {
   },[ready,cloudRole]);
 
   const cloudLogin = async () => {
+    authEpochRef.current++;
     setAuthBusy(true); setCloudError('');
     try{
-      await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'1');
-      setRememberLogin(true);
-      const user=await apiLogin(authEmail.trim(),authPassword);
+      const user=await apiLogin(authEmail.trim(),authPassword,{remember:rememberLogin});
       setCloudUser(user);
       setCloudRole(user?.role==='admin'?'admin':user?.role==='locator'?'locator':'employee');
       setGuestMode(false);
@@ -1543,15 +1550,15 @@ function AppContent() {
   };
 
   const cloudRegister = async () => {
+    authEpochRef.current++;
     setAuthBusy(true); setCloudError('');
     try{
       const email=authEmail.trim();
       if(!email){setCloudError('Wpisz adres e-mail.');return;}
       if(authPassword.length<6){setCloudError('Hasło musi mieć co najmniej 6 znaków.');return;}
-      const data=await api('/auth/register',{method:'POST',body:{email,password:authPassword,displayName:email.split('@')[0]}});
-      await AsyncStorage.setItem('grafik-pracy-api-token-v1',data.token);
-      setCloudUser(data.user);
-      setCloudRole(data.user?.role==='admin'?'admin':data.user?.role==='locator'?'locator':'employee');
+      const user=await apiRegister(email,authPassword,email.split('@')[0],{remember:rememberLogin});
+      setCloudUser(user);
+      setCloudRole(user?.role==='admin'?'admin':user?.role==='locator'?'locator':'employee');
       setGuestMode(false);
       setAuthPassword('');
       setCloudReady(true);
@@ -1561,15 +1568,21 @@ function AppContent() {
   };
 
   const cloudLogout = async () => {
+    authEpochRef.current++;
+    setAuthBusy(true);setCloudError('');
     try{
+      // Do not conceal a failed STOP. Once stopped, hide protected local UI
+      // even when the network logout is rejected or unavailable.
       await stopVehicleLocationTracking();
-      await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
-      setRememberLogin(false);
-      await apiLogout();
-      setCloudUser(null);
-      setCloudRole('employee');
-      setCloudReady(true);
-    }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
+    }catch(e){
+      setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');
+      setAuthBusy(false);return;
+    }
+    setCloudUser(null);setCloudRole('employee');setRememberLogin(false);
+    setAuthPassword('');setCloudReady(true);
+    try{await apiLogout();}
+    catch(e){setCloudError(e?.code==='AUTH_STORAGE_CLEAR_FAILED'?'Sesja lokalna została zamknięta, ale nie potwierdzono usunięcia zapisanej sesji. Spróbuj ponownie po odzyskaniu dostępu do pamięci urządzenia.':'Wylogowano lokalnie. Nie udało się potwierdzić wylogowania na serwerze.');}
+    finally{setAuthBusy(false);}
   };
 
   useEffect(() => {
