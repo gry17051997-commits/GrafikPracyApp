@@ -51,23 +51,23 @@ const compile=new Function('hooks',`
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
  return vehicleId=>{
  ${body}
- return {trips,selected,loading,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
+ return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
  };`);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function boot(){
  const cells=[],gets=[],details=[],patches=[];
- let i=0;
+ let i=0,timer;
  const app=compile({
   useState(x){const k=i++;if(!(k in cells))cells[k]=x;return [cells[k],v=>cells[k]=v]},
   useRef(x){return cells[i++]??={current:x}},
-  useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval:()=>0,clearInterval:()=>{},
+  useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
   apiGetGpsTrips:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,resolve,reject})),
   apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,resolve,reject})),
   apiPatchGpsPoint:(vehicleId,id,payload)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,resolve,reject}))
  });
  const render=(v='A')=>{i=0;return app(v);};
  render();gets.shift().resolve([trip]);await tick();
- return {render,gets,details,patches};
+ return {render,gets,details,patches,timer:()=>timer()};
 }
 test('manual refresh keeps older range and late old context never updates list',async()=>{
  const {render,gets}=await boot();render().setHistoryRange('older');render();
@@ -113,4 +113,77 @@ test('late point edit acknowledgement does not reload another vehicle',async()=>
  const edit=render().savePointEdit();assert.equal(patches.length,1);assert.equal(patches[0].vehicleId,'A');
  render('B');gets.shift().resolve([]);await tick();patches.shift().resolve({ok:true});await edit;
  assert.equal(details.length,0);assert.equal(render('B').selected,null);assert.deepEqual(render('B').trips,[]);
+});
+
+for(const status of [401,403]){
+ test('detail '+status+' invalidates pending list and manual spinner',async()=>{
+  const {render,gets,details}=await boot();
+  const refresh=render().refreshTrips(),old=gets.shift();
+  const open=render().openTrip(trip);details.shift().reject({status});await open;
+  assert.deepEqual(render().trips,[]);
+  old.resolve([trip]);await refresh;
+  assert.deepEqual(render().trips,[]);assert.equal(render().hasHistory,false);
+  assert.equal(render().refreshing,false);assert.equal(render().loading,false);
+  assert.ok(render().historyError);
+ });
+ test('fresh authorized list can recover after detail '+status+' before old GET settles',async()=>{
+  const {render,gets,details}=await boot();
+  const refresh=render().refreshTrips(),old=gets.shift();
+  const open=render().openTrip(trip);details.shift().reject({status});await open;
+  assert.equal(render().refreshing,false);
+  const retry=render().refreshTrips();assert.equal(gets.length,1);
+  const fresh=gets.shift();assert.equal(render().refreshing,true);
+  old.resolve([trip]);await refresh;
+  assert.deepEqual(render().trips,[]);assert.equal(render().refreshing,true);
+  const newTrip={...trip,id:'new'};
+  fresh.resolve([newTrip]);await retry;
+  assert.deepEqual(render().trips,[newTrip]);assert.equal(render().historyError,'');
+  assert.equal(render().refreshing,false);
+ });
+ test('list '+status+' invalidates pending detail and permits timer recovery',async()=>{
+  const {render,gets,details,timer}=await boot();
+  const open=render().openTrip(trip),pending=details.shift();
+  const refresh=render().refreshTrips();gets.shift().reject({status});await refresh;
+  assert.equal(render().loading,false);
+  const recovery=timer();assert.equal(gets.length,1);
+  gets.shift().resolve([trip]);await recovery;
+  pending.resolve(detail);await open;
+  assert.equal(render().selected,null);assert.deepEqual(render().trips,[trip]);
+  assert.equal(render().historyError,'');
+ });
+ test('point edit '+status+' invalidates pending list',async()=>{
+  const {render,gets,details,patches}=await boot();
+  const open=render().openTrip(trip);details.shift().resolve(detail);await open;
+  render().setEditPoint({id:'p1',latitude:'0',longitude:'0',speedKmh:'',accuracy:''});
+  const refresh=render().refreshTrips(),old=gets.shift();
+  const edit=render().savePointEdit();patches.shift().reject({status});await edit;
+  old.resolve([trip]);await refresh;
+  assert.deepEqual(render().trips,[]);assert.equal(render().selected,null);
+ });
+ test('late detail '+status+' from old range or vehicle cannot revoke fresh context',async()=>{
+  const {render,gets,details}=await boot();
+  const open=render().openTrip(trip),old=details.shift();
+  render().setHistoryRange('older');render('B');
+  const newTrip={vehicleId:'B',id:'B-trip'};
+  gets.shift().resolve([newTrip]);await tick();
+  old.reject({status});await open;
+  assert.deepEqual(render('B').trips,[newTrip]);assert.equal(render('B').historyError,'');
+ });
+}
+test('superseded detail denial still invalidates the authorized context',async()=>{
+ const {render,gets,details}=await boot();
+ const first=render().openTrip(trip),old=details.shift();
+ const second=render().openTrip(trip),current=details.shift();
+ old.reject({status:403});await first;
+ current.resolve(detail);await second;
+ assert.equal(render().selected,null);assert.deepEqual(render().trips,[]);
+});
+test('stale denied epoch cannot overwrite a newly authorized result',async()=>{
+ const {render,gets,details,timer}=await boot();
+ const first=render().refreshTrips(),old=gets.shift();
+ const open=render().openTrip(trip);details.shift().reject({status:403});await open;
+ const recovery=timer();assert.equal(gets.length,1);
+ gets.shift().resolve([trip]);await recovery;
+ old.reject({status:401});await first;
+ assert.deepEqual(render().trips,[trip]);assert.equal(render().historyError,'');
 });

@@ -76,6 +76,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [historyError,setHistoryError]=useState('');
   const loaderRef=useRef(null);
   const detailSequenceRef=useRef(0);
+  const authorizationEpochRef=useRef(0);
+  const accessDeniedRef=useRef(false);
   const [selectedRow, setSelected] = useState(null);
   const [detailKey,setDetailKey]=useState(contextKey);
   const selected=detailKey===contextKey?selectedRow:null;
@@ -99,7 +101,15 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
     setEditError('');setMatchedSegments([]);setMatchingStatus('');
   };
-  const deniedOrInvalid=e=>e?.status===401||e?.status===403||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
+  const isAccessDenied=e=>e?.status===401||e?.status===403;
+  // Invalidate every response started under the revoked authorization, not just the detail request.
+  const invalidateAccess=()=>{
+    authorizationEpochRef.current++;
+    accessDeniedRef.current=true;
+    setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
+    setHistoryError('Brak dostępu do historii tras.');
+  };
+  const deniedOrInvalid=e=>isAccessDenied(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
   const validateDetail=(value,tripId)=>{
     if(!value||String(value.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
     if(String(value.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
@@ -107,26 +117,32 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   };
   useEffect(() => {
     let active=true;
-    let inFlight=false;
+    let inFlightEpoch=null;
     const contextId=++tripContextRef.current;
-    const isCurrent=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
+    const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
+    accessDeniedRef.current=false;
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=async(manual=false)=>{
-      if(!isCurrent()||!vehicleId||inFlight)return;
-      inFlight=true;
+      if(!isCurrentContext()||!vehicleId)return;
+      const epoch=authorizationEpochRef.current;
+      if(inFlightEpoch===epoch)return;
+      inFlightEpoch=epoch;
+      const isCurrent=()=>isCurrentContext()&&epoch===authorizationEpochRef.current;
       if(manual)setRefreshing(true);
       try{
         const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
         if(!isCurrent())return;
         if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
         if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
+        accessDeniedRef.current=false;
         setTrips(rows);setLoadedKey(contextKey);setHistoryError('');
       }catch(e){
         if(!isCurrent())return;
+        if(isAccessDenied(e)){invalidateAccess();return;}
         if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
         setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
       }finally{
-        inFlight=false;
+        if(inFlightEpoch===epoch)inFlightEpoch=null;
         if(manual&&isCurrent())setRefreshing(false);
       }
     };
@@ -138,11 +154,12 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const refreshTrips=()=>loaderRef.current?.(true);
   const openTrip=async trip=>{
     const tripId=String(trip?.id??'');
-    if(!tripId||!vehicleId||contextKey!==currentKeyRef.current)return;
+    if(!tripId||!vehicleId||accessDeniedRef.current||contextKey!==currentKeyRef.current)return;
     const contextId=tripContextRef.current;
     closeDetail();
-    const requestId=++detailSequenceRef.current;
-    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current;
+    const requestId=++detailSequenceRef.current,epoch=authorizationEpochRef.current;
+    const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
+    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     try{
       if(String(trip?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       setLoading(true);setError('');setMatchingStatus('Dopasowywanie śladu do dróg…');
@@ -155,8 +172,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       setMatchedSegments(segments);
       setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
     }catch(e){
+      if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(isCurrent()){
-        if(e?.status===401||e?.status===403){setTrips([]);setLoadedKey(null);setHistoryError('Brak dostępu do historii tras.');}
         closeDetail();setError(String(e?.message||'Nie udało się otworzyć trasy'));
       }
     }finally{if(isCurrent())setLoading(false);}
@@ -188,9 +205,10 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
   const savePointEdit=async()=>{
-    if(!selected||!editPoint||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
-    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id;
-    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current;
+    if(!selected||!editPoint||accessDeniedRef.current||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
+    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id,epoch=authorizationEpochRef.current;
+    const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
+    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     try{
       setEditError('');
       await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
@@ -201,6 +219,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       setMatchedSegments([]);setMatchingStatus('Pokazano oczyszczony ślad GPS');
       await refreshTrips();
     }catch(e){
+      if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(!isCurrent())return;
       if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
