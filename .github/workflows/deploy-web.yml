@@ -59,6 +59,11 @@ jobs:
           assert {os.environ["SITE"],os.environ["GP"],os.environ["GF"]} <= ids, "All three verified sites required"
           print("Verified three separate Hosting sites")
           PY
+          mkdir -p "$RUNNER_TEMP/gp-legacy-redirect/public"
+          cd "$RUNNER_TEMP/gp-legacy-redirect"
+          printf '%s\n' '{"hosting":{"target":"legacy-redirect","public":"public"}}' > firebase.json
+          printf '%s\n' '{"projects":{"default":"grafik-pracy-c9006"},"targets":{"grafik-pracy-c9006":{"hosting":{"legacy-redirect":["grafik-pracy-c9006"]}}}}' > .firebaserc
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Backup preparation</title>' > public/index.html
           firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-before.json"
           cat > "$RUNNER_TEMP/check_legacy.py" <<'PY'
           import json,os,sys
@@ -85,7 +90,18 @@ jobs:
               print("Rollback copy matches live version:",live)
           PY
           python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json"
-          firebase hosting:clone "$SITE:live" "$SITE:$BACKUP" --project "$PROJECT" --non-interactive
+          # Create the empty backup channel via deploy with Auth sync disabled first.
+          # The CLI's clone command adds Auth domains only for a newly-created target.
+          firebase hosting:channel:deploy "$BACKUP" --only legacy-redirect --expires 7d --no-authorized-domains --project "$PROJECT" --non-interactive
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-backup-channel.json"
+          python - <<'PY'
+          import json,os
+          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-backup-channel.json")))["result"]
+          channels=d["channels"] if isinstance(d,dict) else d
+          assert any(c["name"].rsplit("/",1)[-1]==os.environ["BACKUP"] for c in channels), "Backup channel must exist before clone"
+          print("Backup channel already exists; clone will not add an Auth domain")
+          PY
+          firebase hosting:clone "$PROJECT:$SITE:live" "$PROJECT:$SITE:$BACKUP" --non-interactive
           firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-backed.json"
           python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-backed.json"
       - name: Create isolated redirect preview configuration
@@ -106,10 +122,11 @@ jobs:
           open("public/index.html","w").write('<!doctype html><meta charset="utf-8"><title>Grafik Pracy</title><p>Grafik Pracy przeniesiono: <a href="https://grafik-pracy-c9006-gp.web.app/">Otwórz aktualny grafik</a>.</p>')
           print("Preview configuration targets default site only; 302, no live deployment")
           PY
-          firebase hosting:channel:deploy "$PREVIEW" --only legacy-redirect --expires 1d --project "$PROJECT" --non-interactive
+          firebase hosting:channel:deploy "$PREVIEW" --only legacy-redirect --expires 1d --no-authorized-domains --project "$PROJECT" --non-interactive
       - name: Verify the preview and ensure live remains unchanged
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP/gp-legacy-redirect"
           firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-after.json"
           python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-after.json"
           python - <<'PY'
