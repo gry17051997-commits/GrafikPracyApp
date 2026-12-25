@@ -72,6 +72,13 @@ Decyzja właściciela: „Wszyscy pracownicy mają w danym tygodniu ten sam syst
 
 Nie zmieniać RATES 300/360, KAMAG, uprzednich rozliczeń ani stawek. Nadgodziny, czas faktyczny i DST pozostają osobnymi wymaganiami do uzgodnienia. Zaktualizować kryteria wcześniejszych testów, wykonać regresje w rzeczywistym CI i niezależne QA Majlo na nowym SHA. #20 pozostaje otwarty. Kolejność HISTORY/DB/GPS/P1, E5 i pakietów U01–U11 oraz dotychczasowe bramki wydawnicze bez zmian. #157/#158 pozostają zablokowane; bez powtórnego audytu identycznego SHA.
 
+### Uzupełnienie 25.12.2026 po ponownym QA HISTORY i GPS-015
+
+- 3GF [#158](https://github.com/gry17051997-commits/3gf/pull/158): Majlo na `e73b9516ee7eb3c9f7797dd5896715ae8c840858` potwierdził HISTORY-003/004/005 w testowanych ścieżkach; UI 14/16 PASS, hook clear 1/2, npm test 208/208, ostatecznie 3/3 workflow PASS. Nowe P2 HISTORY-006 (brak/null trips maskowany jako pusta historia) i HISTORY-007 (timer GET anuluje potwierdzenie clear). [Dowód QA](https://chatgpt.com/api/library/files/libfile_50f2211aeb608191bac538ca792eec3e/download), SHA256 `cfe1cec077950a21c9077736b69115f3b946ef5447560f945e308f54bdd96a18`.
+- Nowy draft HEAD `631a43a4814f435db6eceb007a887a86529510cc` domyka oba P2 w tym samym PR. Walidacja trips (missing/null/non-array i null body odrzucone; [] poprawne); osobna epoka resetu kontekstu dla clear, bez anulowania przez normalny GET; odmowa/zmiana pojazdu/zakresu/roli blokują z komunikatem. Node24.24: rozszerzona macierz przed 8/17, po 17/17; z istniejącymi testami kontraktu 22/22. Cztery pliki, testy już w npm test. [KONIEC i zlecenie QA](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8050357785). Nowe CI i niezależne QA oczekiwane; nie scalać ani publikować, rzeczywiste DB/native otwarte.
+- 3GF [#157](https://github.com/gry17051997-commits/3gf/pull/157): Codex zakończył odrębny pakiet GPS-015 na `c2109badfea68cbbe357eb483d83a46f03f87909` ([KONIEC](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8050221272)). Dwie kontrole PASS, PR Validation trwała przy odczycie. Czeka na niezależny QA; brak ponownego zlecenia Codex, brak zgody na integrację trackera. Poprzednie wyniki i blokady pozostają dowodami historycznymi; aktualna bramka otwarta do walidacji nowych SHA.
+- Oficjalne APK i produkcja bez zmian. Priorytet HISTORY/DB/GPS/P1, wspólne zasady tygodnia i kolejność E5/U01–U11 bez zmian.
+
 ## Aktualny punkt kontrolny 24.12.2026, 18:31 CET — H1/H2 wydane
 
 Bramka H1/H2 zamknięta na podstawie niezależnego raportu Majlo. Poniższe wcześniejsze blokady są historyczne.
