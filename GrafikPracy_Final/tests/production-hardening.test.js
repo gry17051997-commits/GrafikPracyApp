@@ -1188,24 +1188,28 @@ test('trip history clears previous vehicle data and selected details before load
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
   const start = panel.indexOf('useEffect(() => {');
-  const end = panel.indexOf('  }, [vehicleId,historyRange]);', start);
+  const end = panel.indexOf('  },[vehicleId,historyRange]);', start);
   assert.ok(start >= 0 && end > start);
   const effect = panel.slice(start, end);
   const reset = effect.indexOf('setTrips([])');
   const firstLoad = effect.indexOf('loadTrips();');
   assert.ok(reset >= 0 && firstLoad > reset);
-  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setMatchedSegments([])","setMatchingStatus('')","setError('')"]) {
-    assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
+  assert.ok(effect.indexOf('closeDetail()') >= 0 && effect.indexOf('closeDetail()') < firstLoad);
+  assert.ok(effect.includes("setError('')"));
+  const close = panel.slice(panel.indexOf('  const closeDetail='),panel.indexOf('  const deniedOrInvalid='));
+  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setEditPoint(null)","setMatchedSegments([])","setMatchingStatus('')"]) {
+    assert.ok(close.includes(resetCall), 'missing context reset: ' + resetCall);
   }
-  assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
+  assert.match(effect,/return \(\)=>\{active=false;tripContextRef\.current\+\+;detailSequenceRef\.current\+\+;.*clearInterval\(timer\);\}/);
   assert.match(panel, /const tripContextRef = useRef\(0\);/);
-  assert.match(effect, /const contextId = \+\+tripContextRef\.current;/);
-  const openTripStart = panel.indexOf('  const openTrip = async trip => {');
-  const openTripEnd = panel.indexOf('  const openedInitialTrip', openTripStart);
-  const openTripSource = panel.slice(openTripStart, openTripEnd);
-  assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
-  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
-  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
+  assert.match(effect, /const contextId=\+\+tripContextRef\.current;/);
+  const openTripStart=panel.indexOf('  const openTrip=async trip=>{');
+  const openTripEnd=panel.indexOf('  const openedInitialTrip',openTripStart);
+  const openTripSource=panel.slice(openTripStart,openTripEnd);
+  assert.match(openTripSource,/contextId===tripContextRef\.current&&requestId===detailSequenceRef\.current&&contextKey===currentKeyRef\.current/);
+  assert.match(openTripSource,/if\(!isCurrent\(\)\)return;/);
+  assert.match(openTripSource,/if\(isCurrent\(\)\)\{[\s\S]*setError/);
+  assert.match(openTripSource,/if\(isCurrent\(\)\)setLoading\(false\)/);
 });
 
 

@@ -63,13 +63,26 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
 };
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={}}) {
-  const [trips, setTrips] = useState([]);
+  const [tripRows, setTrips] = useState([]);
   const tripContextRef = useRef(0);
   const detailMapRef=useRef(null);
   const [historyRange,setHistoryRange] = useState('recent');
-  const [selected, setSelected] = useState(null);
-  const [selectedPoint, setSelectedPoint] = useState(null);
-  const [editPoint,setEditPoint]=useState(null);
+  const contextKey=JSON.stringify([vehicleId,historyRange]);
+  const currentKeyRef=useRef(contextKey);
+  currentKeyRef.current=contextKey;
+  const [loadedKey,setLoadedKey]=useState(contextKey);
+  const hasHistory=loadedKey===contextKey;
+  const trips=hasHistory?tripRows:[];
+  const [historyError,setHistoryError]=useState('');
+  const loaderRef=useRef(null);
+  const detailSequenceRef=useRef(0);
+  const [selectedRow, setSelected] = useState(null);
+  const [detailKey,setDetailKey]=useState(contextKey);
+  const selected=detailKey===contextKey?selectedRow:null;
+  const [pointRow, setSelectedPoint] = useState(null);
+  const selectedPoint=selected?pointRow:null;
+  const [editRow,setEditPoint]=useState(null);
+  const editPoint=selected?editRow:null;
   const [editError,setEditError]=useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -81,58 +94,72 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [dateFilter,setDateFilter]=useState('');
   const [shiftFilter,setShiftFilter]=useState('all');
   const routeForTrip=trip=>getTripWarehouseRoute(trip,warehouseGeo);
+  const closeDetail=()=>{
+    detailSequenceRef.current++;
+    setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
+    setEditError('');setMatchedSegments([]);setMatchingStatus('');
+  };
+  const deniedOrInvalid=e=>e?.status===401||e?.status===403||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
+  const validateDetail=(value,tripId)=>{
+    if(!value||String(value.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
+    if(String(value.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
+    return value;
+  };
   useEffect(() => {
-    let active = true;
-    let inFlight = false;
-    const contextId = ++tripContextRef.current;
-    // Never display the previous vehicle's trips or selected detail while a new context loads.
-    setTrips([]);
-    setLoading(false);
-    setSelected(null);
-    setSelectedPoint(null);
-    setMatchedSegments([]);
-    setMatchingStatus('');
-    setError('');
-    const loadTrips = async (manual = false) => {
-      if (!vehicleId || inFlight) return;
-      inFlight = true;
-      if (manual && active) setRefreshing(true);
-      try {
-        const rows = await apiGetGpsTrips(vehicleId,{range:historyRange});
-        if (active) { setTrips(rows || []); setError(''); }
-      } catch (e) {
-        if (active) setError(String(e?.message || 'Nie udało się pobrać historii tras'));
-      } finally {
-        inFlight = false;
-        if (manual && active) setRefreshing(false);
+    let active=true;
+    let inFlight=false;
+    const contextId=++tripContextRef.current;
+    const isCurrent=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
+    setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
+    const loadTrips=async(manual=false)=>{
+      if(!isCurrent()||!vehicleId||inFlight)return;
+      inFlight=true;
+      if(manual)setRefreshing(true);
+      try{
+        const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
+        if(!isCurrent())return;
+        if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
+        if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
+        setTrips(rows);setLoadedKey(contextKey);setHistoryError('');
+      }catch(e){
+        if(!isCurrent())return;
+        if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
+        setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
+      }finally{
+        inFlight=false;
+        if(manual&&isCurrent())setRefreshing(false);
       }
     };
-    if (!vehicleId) { setTrips([]); return () => { active = false; }; }
+    loaderRef.current=loadTrips;
     loadTrips();
-    const timer = setInterval(() => loadTrips(), 30000);
-    return () => { active = false; clearInterval(timer); };
-  }, [vehicleId,historyRange]);
-  const refreshTrips = async () => {
-    if (refreshing || !vehicleId) return;
-    setRefreshing(true);
-    try { const rows = await apiGetGpsTrips(vehicleId); setTrips(rows || []); setError(''); }
-    catch (e) { setError(String(e?.message || 'Nie udało się odświeżyć historii tras')); }
-    finally { setRefreshing(false); }
-  };
-  const openTrip = async trip => {
-    const contextId = tripContextRef.current;
-    try {
-      setLoading(true); setError(''); setMatchedSegments([]);
-      setMatchingStatus('Dopasowywanie śladu do dróg…');
-      const result = await apiGetGpsTrip(vehicleId, trip.id, {matched:true,range:historyRange});
-      if (contextId !== tripContextRef.current) return;
-      const detail = result?.trip || result;
-      setSelected(detail ? {...detail,stops:validTripStops(detail.stops)} : null);
-      const segments = result?.matched === true && Array.isArray(result?.matchedSegments) ? result.matchedSegments : [];
+    const timer=setInterval(()=>loadTrips(),30000);
+    return ()=>{active=false;tripContextRef.current++;detailSequenceRef.current++;if(loaderRef.current===loadTrips)loaderRef.current=null;clearInterval(timer);};
+  },[vehicleId,historyRange]);
+  const refreshTrips=()=>loaderRef.current?.(true);
+  const openTrip=async trip=>{
+    const tripId=String(trip?.id??'');
+    if(!tripId||!vehicleId||contextKey!==currentKeyRef.current)return;
+    const contextId=tripContextRef.current;
+    closeDetail();
+    const requestId=++detailSequenceRef.current;
+    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current;
+    try{
+      if(String(trip?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
+      setLoading(true);setError('');setMatchingStatus('Dopasowywanie śladu do dróg…');
+      const result=await apiGetGpsTrip(vehicleId,tripId,{matched:true,range:historyRange});
+      if(!isCurrent())return;
+      if(String(result?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
+      const detail=validateDetail(result?.trip,tripId);
+      setSelected({...detail,stops:validTripStops(detail.stops)});setDetailKey(contextKey);
+      const segments=result?.matched===true&&Array.isArray(result?.matchedSegments)?result.matchedSegments:[];
       setMatchedSegments(segments);
-      setMatchingStatus(result?.matched ? 'Ślad dopasowany do przebiegu dróg' : 'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
-    } catch (e) { if (contextId === tripContextRef.current) setError(String(e?.message || 'Nie udało się otworzyć trasy')); }
-    finally { if (contextId === tripContextRef.current) setLoading(false); }
+      setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
+    }catch(e){
+      if(isCurrent()){
+        if(e?.status===401||e?.status===403){setTrips([]);setLoadedKey(null);setHistoryError('Brak dostępu do historii tras.');}
+        closeDetail();setError(String(e?.message||'Nie udało się otworzyć trasy'));
+      }
+    }finally{if(isCurrent())setLoading(false);}
   };
   const openedInitialTrip=useRef('');
   useEffect(()=>{
@@ -160,7 +187,25 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
-  const savePointEdit=async()=>{try{setEditError('');await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});const detail=await apiGetGpsTrip(vehicleId,selected.id,{range:historyRange});setSelected(detail ? {...detail,stops:validTripStops(detail.stops)} : null);setSelectedPoint(null);setEditPoint(null);const rows=await apiGetGpsTrips(vehicleId);setTrips(rows||[]);}catch(e){setEditError(String(e?.message||'Nie udało się zapisać korekty'));}};
+  const savePointEdit=async()=>{
+    if(!selected||!editPoint||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
+    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id;
+    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current;
+    try{
+      setEditError('');
+      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
+      if(!isCurrent())return;
+      const detail=validateDetail(await apiGetGpsTrip(vehicleId,tripId,{range:historyRange}),tripId);
+      if(!isCurrent())return;
+      setSelected({...detail,stops:validTripStops(detail.stops)});setSelectedPoint(null);setEditPoint(null);
+      setMatchedSegments([]);setMatchingStatus('Pokazano oczyszczony ślad GPS');
+      await refreshTrips();
+    }catch(e){
+      if(!isCurrent())return;
+      if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
+      else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
+    }
+  };
   const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
   const card = {backgroundColor:'#141922',borderRadius:18,padding:14,marginBottom:10,borderWidth:1,borderColor:'#303a4a'};
   const title = {color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7};
@@ -178,17 +223,18 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       <Text style={buttonText}>{refreshing ? 'ODŚWIEŻANIE…' : 'ODŚWIEŻ HISTORIĘ'}</Text>
     </TouchableOpacity>
     {error ? <Text style={[sub,{color:'#f0b35a'}]}>{error}</Text> : null}
-    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
+    {historyError ? <Text style={[sub,{color:'#f0b35a'}]}>{hasHistory?'Dane nieaktualne. ':'Historia niedostępna. '}{historyError}</Text> : !hasHistory ? <Text style={sub}>Pobieranie historii…</Text> : null}
+    {hasHistory ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.km.toFixed(1)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Kilometry</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:18,fontWeight:'900'}}>{fmtDuration(historyStats.seconds)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Czas przejazdów</Text></View>
-    </View>
+    </View> : null}
     {filteredTrips.length ? filteredTrips.map(trip => <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
       <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
       <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>{routeForTrip(trip).label ? <Text style={{color:'#fbbf24',fontSize:13,fontWeight:'800',marginTop:5}}>🏭 {routeForTrip(trip).label}</Text> : null}
-    </TouchableOpacity>) : <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text>}
-    <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
+    </TouchableOpacity>) : hasHistory&&!historyError ? <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text> : null}
+    <Modal visible={!!selected} transparent animationType="slide" onRequestClose={closeDetail}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
         <View style={{backgroundColor:'#141922',borderRadius:18,padding:14,maxHeight:'94%',borderWidth:1,borderColor:'#303a4a'}}>
           <ScrollView>
@@ -207,7 +253,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
 
             </> : null}
           </ScrollView>
-          <TouchableOpacity style={button} onPress={() => setSelected(null)}><Text style={buttonText}>ZAMKNIJ PRZEJAZD</Text></TouchableOpacity>
+          <TouchableOpacity style={button} onPress={closeDetail}><Text style={buttonText}>ZAMKNIJ PRZEJAZD</Text></TouchableOpacity>
         </View>
       </View>
     </Modal>
