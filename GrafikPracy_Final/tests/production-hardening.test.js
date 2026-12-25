@@ -1288,3 +1288,42 @@ test('intermediate stops appear on both maps and address lookup requires user in
   assert.ok(stops.includes('accuracy<=20&&place?.streetNumber'));
   assert.ok(stops.includes('if(!Array.isArray(stops))return null'));
 });
+
+test('Now dashboard WWW preview loads raster tiles directly without a remote script or iframe', () => {
+  const source = fs.readFileSync(new URL('../NowDashboard.js', import.meta.url), 'utf8');
+  const web=source.slice(source.indexOf('function WebMiniMap('),source.indexOf('function FleetVehicleCard('));
+  assert.doesNotMatch(source, /www\.maptiler\.com\/maps/);
+  assert.match(source, /<WebMiniMap/);
+  assert.doesNotMatch(web, /iframe|postMessage|<script|dangerouslySetInnerHTML/);
+  assert.match(web, /<img/);
+  assert.match(web, /referrerPolicy="strict-origin-when-cross-origin"/);
+  assert.match(web, /https:\/\/www\.openstreetmap\.org\/copyright/);
+  assert.match(web, /role="status"/);
+  assert.match(web, /onError=/);
+});
+
+test('web mini map accepts real zero coordinates and safe decimal strings only', async () => {
+  const {webMapPosition} = await import('../webMiniMap.js');
+  assert.deepEqual(webMapPosition({latitude:0,longitude:0}), {lat:0,lon:0});
+  assert.deepEqual(webMapPosition({latitude:'12.3456',longitude:'-45.6789'}), {lat:12.3456,lon:-45.6789});
+  for (const [latitude,longitude] of [[null,1],[' ',1],['',1],[false,1],[[],1],['0x20',1],['Infinity',1],[Infinity,0],[90,0],[-86,0],[0,181],[0,-181],[0,NaN]]) {
+    assert.equal(webMapPosition({latitude,longitude}), null);
+  }
+  assert.deepEqual(webMapPosition({latitude:85.05112878,longitude:180}),{lat:85.05112878,lon:180});
+});
+
+test('local mini map tile calculation renders only viewport coverage at fixed zoom and wraps the antimeridian', async () => {
+  const {visibleWebMapTiles}=await import('../webMiniMap.js');
+  const center=visibleWebMapTiles(0,0,320,150);
+  assert.deepEqual(visibleWebMapTiles('0','0',320,150),center);
+  assert.ok(center.length>=2&&center.length<=6);
+  assert.ok(center.every(t=>/^https:\/\/tile\.openstreetmap\.org\/15\/\d+\/\d+\.png$/.test(t.url)));
+  assert.ok(center.every(t=>t.left<320&&t.left+256>0&&t.top<150&&t.top+256>0));
+  const dateline=visibleWebMapTiles(0,180,320,150);
+  assert.ok(dateline.some(t=>t.x===0));assert.ok(dateline.some(t=>t.x===32767));
+  for(const latitude of [85.05112878,-85.05112878])assert.ok(visibleWebMapTiles(latitude,0,320,150).every(t=>t.y>=0&&t.y<32768));
+  assert.deepEqual(visibleWebMapTiles(0,0,0,150),[]);assert.deepEqual(visibleWebMapTiles(90,0,320,150),[]);
+  assert.deepEqual(visibleWebMapTiles(0,0,1e9,1e9),[]);
+  const changed=visibleWebMapTiles(0.1,0,320,150);
+  assert.notDeepEqual(center.map(t=>t.url),changed.map(t=>t.url));
+});
