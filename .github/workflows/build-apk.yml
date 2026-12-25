@@ -227,15 +227,59 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$NEW_APK" > "$NEW_REPORT" 2>&1
           OLD_CERTS="$RUNNER_TEMP/old-apk-certs.txt"
           NEW_CERTS="$RUNNER_TEMP/new-apk-certs.txt"
-          awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$OLD_REPORT" | sort > "$OLD_CERTS"
-          awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$NEW_REPORT" | sort > "$NEW_CERTS"
-          if ! test -s "$OLD_CERTS" || ! test -s "$NEW_CERTS" ||
-             grep -Eqv '^[0-9a-fA-F]{64}$' "$OLD_CERTS" ||
-             grep -Eqv '^[0-9a-fA-F]{64}$' "$NEW_CERTS" ||
+          echo "Android Build Tools: $(basename "$BUILD_TOOLS")"
+          "$APKSIGNER" version
+          # Build Tools 37 labels v2 signing certificates differently from older SDKs.
+          # Parse complete, numbered signer sets only; never use source stamp or lineage.
+          extract_apk_certs() {
+            local report="$1" output="$2"
+            if ! awk '
+              /^Number of signers:/ {
+                if ($0 !~ /^Number of signers: [1-9][0-9]*$/ || ++count_lines != 1) bad=1
+                expected=$NF+0
+                next
+              }
+              /^Verified using / {
+                if ($0 !~ /^Verified using v[0-9]+([.][0-9]+)? scheme .*: (true|false)$/ || scheme_seen[$3]++) bad=1
+                if ($3=="v2" && $NF=="true") v2++
+                if ($3!="v1" && $3!="v2" && $NF=="true") bad=1
+                next
+              }
+              /^Source Stamp Signer:? certificate SHA-256 digest:/ { stamps++; next }
+              /certificate SHA-256 digest:/ {
+                if ($0 ~ /^Signer #[1-9][0-9]* certificate SHA-256 digest: /) {
+                  kind="legacy"; index_text=$2; sub(/^#/, "", index_text)
+                } else if ($0 ~ /^V2 Signer: certificate SHA-256 digest: /) {
+                  kind="v2-single"; index_text=1
+                } else if ($0 ~ /^V2 Signer #[1-9][0-9]*: certificate SHA-256 digest: /) {
+                  kind="v2-numbered"; index_text=$3; sub(/^#/, "", index_text); sub(/:$/, "", index_text)
+                } else { bad=1; next }
+                if (mode != "" && mode != kind) bad=1
+                mode=kind
+                if (seen[index_text]++ || length($NF)!=64 || $NF !~ /^[[:xdigit:]]+$/ ||
+                    split($0, parts, "certificate SHA-256 digest: ")!=2 || parts[2]!=$NF ||
+                    digest_seen[tolower($NF)]++) bad=1
+                else { digests[index_text]=tolower($NF); actual++ }
+              }
+              END {
+                if (v2!=1 || count_lines!=1 || expected!=actual || expected<1 ||
+                    (mode=="v2-single" && expected!=1) ||
+                    (mode=="v2-numbered" && expected<2)) bad=1
+                for (i in digests) if (i<1 || i>expected) bad=1
+                printf "APK signer report: format=%s declared=%d parsed=%d sourceStamp=%d v2=%d\n",
+                  mode, expected, actual, stamps, v2 > "/dev/stderr"
+                if (bad) exit 1
+                for (i in digests) print digests[i]
+              }
+            ' "$report" | sort > "$output"; then
+              echo "::error::APK signing certificate set is missing, malformed or unsupported."
+              return 1
+            fi
+          }
+          if ! extract_apk_certs "$OLD_REPORT" "$OLD_CERTS" ||
+             ! extract_apk_certs "$NEW_REPORT" "$NEW_CERTS" ||
              ! cmp -s "$OLD_CERTS" "$NEW_CERTS"; then
             echo "::error::APK signing certificate set differs from the latest published release or could not be verified."
-            cat "$OLD_REPORT"
-            cat "$NEW_REPORT"
             exit 1
           fi
           OLD_BADGING="$("$AAPT" dump badging "$OLD_APK" | sed -n '1p')"
