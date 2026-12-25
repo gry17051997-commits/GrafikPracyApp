@@ -56,10 +56,43 @@ def tap(bounds):
     x1, y1, x2, y2 = bounds
     adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
-def launch():
-    adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "monkey", "-p", PACKAGE, "1")
-    wait("E-mail")
+def launch(label="launch"):
+    # Resolve the package's launcher intent explicitly and wait for the activity.
+    # A successful adb invocation alone does not prove a specific app started.
+    try:
+        adb("shell", "am", "force-stop", PACKAGE)
+        result = adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                     "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+        (EVIDENCE / (label + "-start.txt")).write_text(result)
+        print(f"{label}: {result}", flush=True)
+        if not re.search(r"(?m)^Status: ok[ \t\r]*$", result) or not re.search(
+            rf"(?m)^Activity: {re.escape(PACKAGE)}/", result
+        ):
+            raise AssertionError(f"{label}: package launcher did not report a successful start")
+        wait("E-mail", seconds=90)
+    except Exception:
+        capture_launch_failure(label)
+        raise
+
+def capture_launch_failure(label):
+    # The runner has already proved isolation and contains only synthetic data.
+    # Do not let a failed diagnostic replace the underlying functional failure.
+    for name, getter in (
+        ("screen.png", lambda: adb("exec-out", "screencap", "-p", binary=True)),
+        ("window.xml", lambda: ET.tostring(dump(), encoding="utf-8")),
+        ("activity.txt", lambda: adb("shell", "dumpsys", "activity", "activities").encode()),
+        ("errors.txt", lambda: adb("logcat", "-d", "-t", "200", "-s", "AndroidRuntime:E", "ReactNativeJS:E").encode()),
+    ):
+        try:
+            (EVIDENCE / (label + "-" + name)).write_bytes(getter())
+        except Exception as diagnostic_error:
+            print(f"{label}: diagnostic {name} unavailable: {diagnostic_error}", flush=True)
+
+def install_apk(path, *flags):
+    result = adb("install", *flags, path)
+    print(f"APK install {' '.join(flags)}: {result}", flush=True)
+    if not re.search(r"(?m)^Success[ \t\r]*$", result):
+        raise AssertionError("Package installation did not report Success")
 
 def capture(name):
     (EVIDENCE / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
@@ -117,7 +150,7 @@ def require_keyboard():
 def verify_keyboard(width, height):
     adb("shell", "wm", "size", f"{width}x{height}")
     adb("shell", "wm", "density", "160")
-    launch()
+    launch(f"candidate-{width}")
     tap(wait("Hasło"))
     time.sleep(1)
     require_keyboard()
@@ -264,14 +297,14 @@ if __name__ == "__main__":
         (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status)))
         print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)), flush=True)
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
-    adb("install", "-g", sys.argv[1])
-    launch()
+    install_apk(sys.argv[1], "-g")
+    launch("baseline-cold")
     time.sleep(3)
     expected = seed()
-    launch()
+    launch("baseline-seeded")
     time.sleep(3)
     assert snapshot() == expected, "Baseline failed to preserve the synthetic fixture"
-    adb("install", "-r", sys.argv[2])
+    install_apk(sys.argv[2], "-r")
     for width, height in ((320, 640), (360, 720)):
         verify_keyboard(width, height)
     assert snapshot() == expected, "In-place APK install or UI flow modified persisted schedule or preferences"
