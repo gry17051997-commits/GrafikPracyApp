@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "pl.grafikpracy.app"
+# Verified in the official v1.56 APK manifest: exported MAIN/LAUNCHER activity.
+LAUNCHER = PACKAGE + "/" + PACKAGE + ".MainActivity"
 DB = f"/data/data/{PACKAGE}/databases/RKStorage"
 EVIDENCE = Path(os.environ["E3_EVIDENCE"])
 EVIDENCE.mkdir(parents=True, exist_ok=True)
@@ -20,7 +22,7 @@ KEY = "grafik-pracy-v5"
 def adb(*args, binary=False, check=True):
     p = subprocess.run(["adb", *args], capture_output=True, check=False, timeout=90)
     if check and p.returncode:
-        raise RuntimeError(f"adb {args}: {p.stderr.decode(errors='replace')}")
+        raise RuntimeError(f"adb {args} exit={p.returncode}: stdout={p.stdout.decode(errors='replace')} stderr={p.stderr.decode(errors='replace')}")
     return p.stdout if binary else p.stdout.decode(errors="replace").strip()
 
 def dump():
@@ -60,9 +62,9 @@ def launch(label="launch"):
     # Resolve the package's launcher intent explicitly and wait for the activity.
     # A successful adb invocation alone does not prove a specific app started.
     try:
-        adb("shell", "am", "force-stop", PACKAGE)
-        result = adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                     "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+        adb("shell", "am", "force-stop", "--user", "0", PACKAGE)
+        result = adb("shell", "am", "start", "-W", "--user", "0", "-n", LAUNCHER,
+                     "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
         (EVIDENCE / (label + "-start.txt")).write_text(result)
         print(f"{label}: {result}", flush=True)
         if not re.search(r"(?m)^Status: ok[ \t\r]*$", result) or not re.search(
@@ -89,10 +91,14 @@ def capture_launch_failure(label):
             print(f"{label}: diagnostic {name} unavailable: {diagnostic_error}", flush=True)
 
 def install_apk(path, *flags):
-    result = adb("install", *flags, path)
+    result = adb("install", "--user", "0", *flags, path)
     print(f"APK install {' '.join(flags)}: {result}", flush=True)
     if not re.search(r"(?m)^Success[ \t\r]*$", result):
         raise AssertionError("Package installation did not report Success")
+    installed = adb("shell", "pm", "path", "--user", "0", PACKAGE)
+    if not re.search(r"(?m)^package:/[^\r\n]+\.apk[ \t\r]*$", installed):
+        raise AssertionError("Expected package not installed for isolated emulator user 0")
+    print(f"Installed package path: {installed}", flush=True)
 
 def capture(name):
     (EVIDENCE / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
@@ -297,6 +303,7 @@ if __name__ == "__main__":
         (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status)))
         print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)), flush=True)
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
+    assert adb("shell", "am", "get-current-user") == "0", "Expected isolated emulator owner user"
     install_apk(sys.argv[1], "-g")
     launch("baseline-cold")
     time.sleep(3)
