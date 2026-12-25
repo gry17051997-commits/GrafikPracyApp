@@ -23,7 +23,6 @@ jobs:
       BACKUP: gp-legacy-backup-251225
       PREVIEW: gp-legacy-redirect-251225
       EXPECTED_OLD: 7df133
-      GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-legacy-redirect.json
     steps:
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -37,6 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-legacy-redirect.json"
+          printf 'GOOGLE_APPLICATION_CREDENTIALS=%s\n' "$GOOGLE_APPLICATION_CREDENTIALS" >> "$GITHUB_ENV"
           python - <<'PY'
           import json, os
           data = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
@@ -152,4 +153,4 @@ jobs:
           PY
       - name: Remove temporary service account file
         if: always()
-        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
+        run: rm -f "$RUNNER_TEMP/firebase-legacy-redirect.json"
