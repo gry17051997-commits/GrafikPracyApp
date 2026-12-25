@@ -33,7 +33,7 @@ jobs:
   validate:
     name: Validate Web + Android + Stage 3
     # E3 browser version supports the stable 24.04 image, not ubuntu-latest (26.04).
-    runs-on: ${{ github.event.pull_request.number == 188 && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event.pull_request.number == 188 || github.event.pull_request.number == 199) && 'ubuntu-24.04' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:16
@@ -113,7 +113,7 @@ jobs:
         id: e3_web
         # Run Android even if web fails; both outcomes are required below.
         continue-on-error: true
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
         run: |
@@ -139,15 +139,42 @@ jobs:
           test -s android/app/build/outputs/apk/release/app-release.apk
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
-      - name: Download v1.55 baseline APK
-        if: github.event.pull_request.number == 188
+      - name: Download and verify official baseline APK
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh release download v1.55 --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
-          echo "56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+          set -euo pipefail
+          case "$PR_NUMBER" in
+            188) tag=v1.55; checksum=56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4 ;;
+            199) tag=v1.56; checksum=d9eb32358993793fb497205d5d9d61cb8f4b368c93b9a5738b485c5276fc15e1 ;;
+            *) exit 1 ;;
+          esac
+          gh release download "$tag" --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
+          echo "$checksum  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+
+      - name: Verify GP 1.57 APK metadata and signing certificate against 1.56
+        if: github.event.pull_request.number == 199
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          OLD="$RUNNER_TEMP/e3-baseline/app-release.apk"
+          NEW="android/app/build/outputs/apk/release/app-release.apk"
+          for label in OLD NEW; do
+            apk="${!label}"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/$label-apksigner.txt"
+            awk -F ': ' '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/$label-apksigner.txt" | sort > "$RUNNER_TEMP/$label-certs.txt"
+            test -s "$RUNNER_TEMP/$label-certs.txt"
+            "$BUILD_TOOLS/aapt" dump badging "$apk" > "$RUNNER_TEMP/$label-badging.txt"
+            grep -F "package: name='pl.grafikpracy.app'" "$RUNNER_TEMP/$label-badging.txt"
+          done
+          diff -u "$RUNNER_TEMP/OLD-certs.txt" "$RUNNER_TEMP/NEW-certs.txt"
+          grep -F "versionCode='59' versionName='1.56'" "$RUNNER_TEMP/OLD-badging.txt"
+          grep -F "versionCode='60' versionName='1.57'" "$RUNNER_TEMP/NEW-badging.txt"
+          echo 'Verified same signing certificate(s), package and versions 1.56/59 -> 1.57/60'
       - name: Enable KVM for E3 Android emulator
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199
         run: |
           set -euo pipefail
           id
@@ -174,7 +201,7 @@ jobs:
           fi
       - name: E3 Android emulator UI and persistence smoke
         id: e3_android
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
@@ -188,7 +215,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
       - name: Upload E3 UI evidence
-        if: always() && github.event.pull_request.number == 188
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: e3-ui-evidence
@@ -196,7 +223,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Require both E3 smoke test outcomes
-        if: always() && github.event.pull_request.number == 188
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199)
         env:
           WEB_RESULT: ${{ steps.e3_web.outcome }}
           ANDROID_RESULT: ${{ steps.e3_android.outcome }}

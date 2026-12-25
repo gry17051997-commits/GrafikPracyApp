@@ -1188,24 +1188,28 @@ test('trip history clears previous vehicle data and selected details before load
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
   const start = panel.indexOf('useEffect(() => {');
-  const end = panel.indexOf('  }, [vehicleId,historyRange]);', start);
+  const end = panel.indexOf('  },[vehicleId,historyRange]);', start);
   assert.ok(start >= 0 && end > start);
   const effect = panel.slice(start, end);
   const reset = effect.indexOf('setTrips([])');
   const firstLoad = effect.indexOf('loadTrips();');
   assert.ok(reset >= 0 && firstLoad > reset);
-  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setMatchedSegments([])","setMatchingStatus('')","setError('')"]) {
-    assert.ok(effect.includes(resetCall), 'missing context reset: ' + resetCall);
+  assert.ok(effect.indexOf('closeDetail()') >= 0 && effect.indexOf('closeDetail()') < firstLoad);
+  assert.ok(effect.includes("setError('')"));
+  const close = panel.slice(panel.indexOf('  const closeDetail='),panel.indexOf('  const deniedOrInvalid='));
+  for (const resetCall of ["setSelected(null)","setSelectedPoint(null)","setEditPoint(null)","setMatchedSegments([])","setMatchingStatus('')"]) {
+    assert.ok(close.includes(resetCall), 'missing context reset: ' + resetCall);
   }
-  assert.ok(effect.includes('return () => { active = false; clearInterval(timer); };'));
+  assert.match(effect,/return \(\)=>\{active=false;tripContextRef\.current\+\+;detailSequenceRef\.current\+\+;.*clearInterval\(timer\);\}/);
   assert.match(panel, /const tripContextRef = useRef\(0\);/);
-  assert.match(effect, /const contextId = \+\+tripContextRef\.current;/);
-  const openTripStart = panel.indexOf('  const openTrip = async trip => {');
-  const openTripEnd = panel.indexOf('  const openedInitialTrip', openTripStart);
-  const openTripSource = panel.slice(openTripStart, openTripEnd);
-  assert.match(openTripSource, /if \(contextId !== tripContextRef\.current\) return;/);
-  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setError/);
-  assert.match(openTripSource, /if \(contextId === tripContextRef\.current\) setLoading\(false\)/);
+  assert.match(effect, /const contextId=\+\+tripContextRef\.current;/);
+  const openTripStart=panel.indexOf('  const openTrip=async trip=>{');
+  const openTripEnd=panel.indexOf('  const openedInitialTrip',openTripStart);
+  const openTripSource=panel.slice(openTripStart,openTripEnd);
+  assert.match(openTripSource,/contextId===tripContextRef\.current&&requestId===detailSequenceRef\.current&&contextKey===currentKeyRef\.current/);
+  assert.match(openTripSource,/if\(!isCurrent\(\)\)return;/);
+  assert.match(openTripSource,/if\(isCurrent\(\)\)\{[\s\S]*setError/);
+  assert.match(openTripSource,/if\(isCurrent\(\)\)setLoading\(false\)/);
 });
 
 
@@ -1287,4 +1291,55 @@ test('intermediate stops appear on both maps and address lookup requires user in
   assert.ok(stops.includes('reverseGeocodeAsync({latitude,longitude})'));
   assert.ok(stops.includes('accuracy<=20&&place?.streetNumber'));
   assert.ok(stops.includes('if(!Array.isArray(stops))return null'));
+});
+
+test('Now dashboard WWW preview loads raster tiles directly without a remote script or iframe', () => {
+  const source = fs.readFileSync(new URL('../NowDashboard.js', import.meta.url), 'utf8');
+  const web=source.slice(source.indexOf('function WebMiniMap('),source.indexOf('function FleetVehicleCard('));
+  assert.doesNotMatch(source, /www\.maptiler\.com\/maps/);
+  assert.match(source, /<WebMiniMap/);
+  assert.doesNotMatch(web, /iframe|postMessage|<script|dangerouslySetInnerHTML/);
+  assert.match(web, /<img/);
+  assert.match(web, /referrerPolicy="strict-origin-when-cross-origin"/);
+  assert.match(web, /https:\/\/www\.openstreetmap\.org\/copyright/);
+  assert.match(web, /role="status"/);
+  assert.match(web, /onError=/);
+});
+
+test('web mini map offers manual retry for failed tiles without changing their URL', () => {
+  const source=fs.readFileSync(new URL('../NowDashboard.js', import.meta.url), 'utf8');
+  const web=source.slice(source.indexOf('function WebMiniMap('),source.indexOf('function FleetVehicleCard('));
+  assert.match(web, /Ponów mapę/);
+  assert.match(web, /retryFailedTiles/);
+  assert.match(web, /outcome!=='error'/);
+  assert.match(web, /const canRetry=failed>0/);
+  assert.match(web, /nadal oczekują na odpowiedź/);
+  assert.match(web, /src=\{tile\.url\}/);
+  assert.doesNotMatch(web, /setInterval\(|[?&](cache|retry|timestamp)=/);
+});
+
+test('web mini map accepts real zero coordinates and safe decimal strings only', async () => {
+  const {webMapPosition} = await import('../webMiniMap.js');
+  assert.deepEqual(webMapPosition({latitude:0,longitude:0}), {lat:0,lon:0});
+  assert.deepEqual(webMapPosition({latitude:'12.3456',longitude:'-45.6789'}), {lat:12.3456,lon:-45.6789});
+  for (const [latitude,longitude] of [[null,1],[' ',1],['',1],[false,1],[[],1],['0x20',1],['Infinity',1],[Infinity,0],[90,0],[-86,0],[0,181],[0,-181],[0,NaN]]) {
+    assert.equal(webMapPosition({latitude,longitude}), null);
+  }
+  assert.deepEqual(webMapPosition({latitude:85.05112878,longitude:180}),{lat:85.05112878,lon:180});
+});
+
+test('local mini map tile calculation renders only viewport coverage at fixed zoom and wraps the antimeridian', async () => {
+  const {visibleWebMapTiles}=await import('../webMiniMap.js');
+  const center=visibleWebMapTiles(0,0,320,150);
+  assert.deepEqual(visibleWebMapTiles('0','0',320,150),center);
+  assert.ok(center.length>=2&&center.length<=6);
+  assert.ok(center.every(t=>/^https:\/\/tile\.openstreetmap\.org\/15\/\d+\/\d+\.png$/.test(t.url)));
+  assert.ok(center.every(t=>t.left<320&&t.left+256>0&&t.top<150&&t.top+256>0));
+  const dateline=visibleWebMapTiles(0,180,320,150);
+  assert.ok(dateline.some(t=>t.x===0));assert.ok(dateline.some(t=>t.x===32767));
+  for(const latitude of [85.05112878,-85.05112878])assert.ok(visibleWebMapTiles(latitude,0,320,150).every(t=>t.y>=0&&t.y<32768));
+  assert.deepEqual(visibleWebMapTiles(0,0,0,150),[]);assert.deepEqual(visibleWebMapTiles(90,0,320,150),[]);
+  assert.deepEqual(visibleWebMapTiles(0,0,1e9,1e9),[]);
+  const changed=visibleWebMapTiles(0.1,0,320,150);
+  assert.notDeepEqual(center.map(t=>t.url),changed.map(t=>t.url));
 });
