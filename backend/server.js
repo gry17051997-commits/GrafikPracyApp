@@ -9,7 +9,7 @@ import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {validateWarehouseGeoPayload} from './warehouseZoneValidation.js';
-import {validateScheduleDuration} from './scheduleDurationValidation.js';
+import {validateScheduleDuration,validateScheduleStorePayload} from './scheduleDurationValidation.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -746,6 +746,36 @@ app.get('/api/store/:collection/:id',auth,async(req,res)=>{
     res.json({exists:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at,updatedBy:r.rows[0].updated_by});
   }catch(e){res.status(400).json({error:e.message});}
 });
+// Keep the generic schedule writer compatible with its shallow merge contract,
+// but validate the actual locked record, not a stale pre-read or partial payload.
+async function putValidatedScheduleStore(req,res,merge,payload,expectedRevision,hasExpectedRevision){
+  if(!canStoreWrite('schedules',req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+  if(!payload||typeof payload!=='object'||Array.isArray(payload))return res.status(400).json({error:'SCHEDULE_PAYLOAD_INVALID'});
+  const docId=req.params.id,client=await pool.connect();
+  const reject=async(status,body)=>{await client.query('ROLLBACK');return res.status(status).json(body);};
+  const accept=async(row)=>{await client.query('COMMIT');return res.json({ok:true,id:row.doc_id||docId,data:row.payload,revision:row.revision,updatedAt:row.updated_at});};
+  try{
+    await client.query('BEGIN');
+    let row=await lockDocument(client,'schedules',docId);
+    if(hasExpectedRevision&&(row?.revision??null)!==expectedRevision)return await reject(409,{error:'REVISION_CONFLICT',revision:row?.revision??null});
+    if(!row){
+      const validation=validateScheduleStorePayload(docId,payload);
+      if(!validation.ok)return await reject(400,{error:validation.reason,...validation});
+      const inserted=await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO NOTHING RETURNING *',['schedules',docId,JSON.stringify(payload),req.user.id]);
+      if(inserted.rows[0])return await accept(inserted.rows[0]);
+      // A concurrent first insert became visible. Lock that row and validate
+      // its actual effective merge rather than applying a stale write.
+      row=await lockDocument(client,'schedules',docId);
+      if(!row)return await reject(409,{error:'REVISION_CONFLICT'});
+    }
+    const effective=merge?{...row.payload,...payload}:payload;
+    const validation=validateScheduleStorePayload(docId,effective);
+    if(!validation.ok)return await reject(400,{error:validation.reason,...validation});
+    const updated=await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 RETURNING *',['schedules',docId,JSON.stringify(effective),req.user.id]);
+    if(!updated.rows[0])return await reject(409,{error:'REVISION_CONFLICT'});
+    return await accept(updated.rows[0]);
+  }catch(error){try{await client.query('ROLLBACK');}catch{}console.error('Schedule store write failed',error);return res.status(500).json({error:'SCHEDULE_STORE_WRITE_FAILED'});}finally{client.release();}
+}
 app.put('/api/store/:collection/:id',auth,async(req,res)=>{
   try{
     assertCollectionName(req.params.collection);
@@ -753,6 +783,7 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
     const payload=req.body?.payload||{};
     const expectedRevision=Number(req.body?.expectedRevision);
     const hasExpectedRevision=Number.isInteger(expectedRevision)&&expectedRevision>0;
+    if(req.params.collection==='schedules')return await putValidatedScheduleStore(req,res,merge,req.body?.payload,expectedRevision,hasExpectedRevision);
     const existingResult=await q('SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
     const existing=existingResult.rows[0]?.payload||null;
     const currentRevision=existingResult.rows[0]?.revision||null;
@@ -786,6 +817,10 @@ app.post('/api/store/:collection',auth,async(req,res)=>{
     const docId=crypto.randomUUID();
     const payload=req.body?.payload||{};
     if(!canStoreWrite(req.params.collection,req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    if(req.params.collection==='schedules'){
+      const validation=validateScheduleStorePayload(docId,req.body?.payload);
+      if(!validation.ok)return res.status(400).json({error:validation.reason,...validation});
+    }
     const r=await q('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) RETURNING *',[req.params.collection,docId,payload,req.user.id]);
     res.status(201).json({ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at});
   }catch(e){res.status(400).json({error:e.message});}

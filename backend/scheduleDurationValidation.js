@@ -69,3 +69,20 @@ export function validateScheduleDuration(payload){
   }
   return {ok:true};
 }
+
+export function validateScheduleStorePayload(docId,payload){
+  if(!object(payload))return invalid('SCHEDULE_PAYLOAD_INVALID');
+  const legacy=has(payload,'weeks')||has(payload,'weekConfigs');
+  if(!legacy)return validateScheduleDuration(payload);
+  if(docId!=='main')return invalid('SCHEDULE_LEGACY_DOCUMENT_INVALID');
+  const weeks=payload.weeks??{},configs=payload.weekConfigs??{};
+  if(!object(weeks)||!object(configs))return invalid('SCHEDULE_PAYLOAD_INVALID');
+  // Legacy main may contain many weeks. Never substitute its global hours
+  // for a missing historic week system; preserve existing bytes on rejection.
+  for(const weekId of new Set([...Object.keys(weeks),...Object.keys(configs)])){
+    const result=validateScheduleDuration({week:has(weeks,weekId)?weeks[weekId]:[],config:configs[weekId]??null});
+    if(!result.ok)return {...result,weekId};
+  }
+  if(has(payload,'shifts')||has(payload,'week'))return validateScheduleDuration(payload);
+  return {ok:true};
+}
