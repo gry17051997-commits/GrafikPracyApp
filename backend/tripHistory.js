@@ -2,6 +2,7 @@ import {findNearestWarehouse} from '../GrafikPracy_Final/warehouseLocations.js';
 
 const TRIP_GAP_MS = 45 * 60 * 1000;
 const WAREHOUSE_STOP_SPLIT_MS = 10 * 60 * 1000;
+const MIN_TRIP_STOP_MS = 10 * 60 * 1000;
 const MAX_SEGMENT_GAP_MS = 2 * 60 * 1000;
 const MAX_WAREHOUSE_SAMPLE_GAP_MS = 30 * 60 * 1000;
 const MIN_MOVING_SPEED_KMH = 5;
@@ -52,7 +53,7 @@ function detectTripStops(raw,first,last,warehouseGeo,vehicleId) {
   const stops=[];
   let start=null,best=null,previous=null,count=0,estimated=false,noisySpeed=false,maxOffset=0;
   function flush(){
-    if(count>=3 && previous.time-start.time>=601000 && (!noisySpeed||maxOffset<=10) &&
+    if(count>=3 && previous.time-start.time>=MIN_TRIP_STOP_MS && (!noisySpeed||maxOffset<=10) &&
        !findNearestWarehouse(start,warehouseGeo) && !findNearestWarehouse(best,warehouseGeo)){
       stops.push({id:'stop-'+start.id,startedAt:new Date(start.time).toISOString(),
         endedAt:new Date(previous.time).toISOString(),durationSeconds:Math.floor((previous.time-start.time)/1000),

@@ -303,7 +303,8 @@ test('a same-origin warehouse dwell is excluded from route time but does not com
     point(501,'2026-10-17T08:02:00Z',50.9947,16.9484,10),
     point(502,'2026-10-17T08:04:00Z',50.9989,16.9647,10),
     point(503,'2026-10-17T08:05:00Z',50.9989,16.9647,0),
-    point(504,'2026-10-17T08:15:00Z',50.9989,16.9647,0)
+    point(504,'2026-10-17T08:10:00Z',50.9989,16.9647,0),
+    point(505,'2026-10-17T08:15:00Z',50.9989,16.9647,0)
   ];
   const trips=buildTrips(rows,{requireWarehouseEndpoints:true});
   assert.equal(trips.length,1);
@@ -312,6 +313,11 @@ test('a same-origin warehouse dwell is excluded from route time but does not com
   assert.equal(trips[0].completed,false);
   assert.equal(trips[0].durationSeconds,300);
   assert.equal(trips[0].drivingSeconds,300);
+  assert.deepEqual(trips[0].stops,[]);
+  const dwell=buildWarehouseStops(rows);
+  assert.equal(dwell.length,1);
+  assert.equal(dwell[0].durationSeconds,600);
+  assert.equal(dwell[0].type,'warehouse_stop');
 });
 
 test('the initial origin warehouse dwell is excluded and the route completes at a different warehouse',()=>{
@@ -365,13 +371,13 @@ function history(samples,includePoints=true){
   return buildTrips(rows.reverse(),{vehicleId:'A',includePoints})[0];
 }
 
-test('intermediate stops require more than ten minutes and recurring fixes',()=>{
-  for(const s of [599,600,601]){
+test('intermediate stops require at least ten minutes and recurring fixes',()=>{
+  for(const s of [599,599.999,600,600.001,601]){
     const samples=[[0],[100],[200],[300],[400],[500],[s]];
     const trip=history(samples);
-    assert.equal(trip.stops.length,s>600?1:0);
+    assert.equal(trip.stops.length,s>=600?1:0);
     assert.deepEqual(trip.stops,history(samples,false).stops);
-    if(s>600)assert.equal(trip.stops[0].durationSeconds,s);
+    if(s>=600)assert.equal(trip.stops[0].durationSeconds,Math.floor(s));
   }
   for(const samples of [[[0],[1200]],[[0],[60],[2100]],[[0],[360,{speed:5/3.6}],[720]],
     [[0],[350,{latitude:51.04}],[700]],[[0],[300,{speed:null}],[700]]]){
@@ -395,7 +401,7 @@ test('sparse fixes support a stop without changing track or distance',()=>{
 
 test('raw fixes never mix vehicles, drivers or shifts',()=>{
   for(const props of [{vehicle_id:'B'},{driver_key:'Q'},{shift_number:2},{shift_date:'2025-01-02'}]){
-    assert.deepEqual(history([[0],[300],[720,{accuracy:100,...props}]]).stops,[]);
+    for(const duration of [600,720])assert.deepEqual(history([[0],[300],[duration,{accuracy:100,...props}]]).stops,[]);
   }
 });
 
@@ -426,4 +432,29 @@ test('stationary speed noise below 5 km/h is tolerated but slow drift is exclude
   assert.equal(history(samples(4.99)).stops.length,1);
   assert.equal(history(samples(5)).stops.length,0);
   assert.equal(history(samples(2,0.00015)).stops.length,0);
+});
+
+
+test('lack of measured stationary evidence at 600 seconds never fabricates a stop',()=>{
+  for(const lost of [{speed:null},{accuracy:null},{accuracy:101}]){
+    const trip=history([[0],[300,lost],[600]]);
+    assert.ok(trip);
+    assert.deepEqual(trip.stops,[]);
+  }
+});
+
+test('same-shift telemetry gap counts as non-driving duration but not confirmed stationary stop',()=>{
+  const at=s=>Date.UTC(2025,0,1)+s*1000;
+  const identity={vehicle_id:'A',driver_key:'P',shift_date:'2025-01-01',shift_number:1};
+  const rows=[
+    point(901,at(0),51,17,10),
+    point(902,at(60),51.006,17,10),
+    point(903,at(70),51.006,17,0),
+    point(904,at(6970),51.006,17,0),
+    point(905,at(7030),51.012,17,10)
+  ].map(row=>({...row,...identity}));
+  const trips=buildTrips(rows,{vehicleId:'A',includePoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].stopSeconds,6900);
+  assert.deepEqual(trips[0].stops,[]);
 });
