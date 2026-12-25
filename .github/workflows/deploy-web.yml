@@ -1,4 +1,4 @@
-name: GP legacy redirect PREVIEW ONLY
+name: GP legacy redirect PROMOTE VERIFIED PREVIEW
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  preview:
+  promote:
     if: github.ref == 'refs/heads/ops/gp-default-redirect-251225'
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -23,7 +23,8 @@ jobs:
       BACKUP: gp-legacy-backup-251225
       PREVIEW: gp-legacy-redirect-251225
       EXPECTED_OLD: 03cdbedbd67df133
-      EXPECTED_PREVIEW: 0c2b3944a49fcbc6
+      EXPECTED_PREVIEW: e1f63960f04bcc51
+      EXPECTED_PREVIEW_URL: https://grafik-pracy-c9006--gp-legacy-redirect-251225-r8feq0si.web.app
     steps:
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -47,117 +48,156 @@ jobs:
               json.dump(data, file)
           print("Existing Firebase account matches the project")
           PY
-      - name: Verify existing rollback copy and preview identity
+      - name: Verify exact old, backup, preview and separate site releases
         run: |
           set -euo pipefail
-          firebase hosting:sites:list --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-sites.json"
-          python - <<'PY'
-          import json, os
-          data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-sites.json")))
-          root=data.get("result",data)
-          sites=root.get("sites",[]) if isinstance(root,dict) else root
-          ids={s.get("site") or s.get("name","").rsplit("/",1)[-1] for s in sites}
-          assert {os.environ["SITE"],os.environ["GP"],os.environ["GF"]} <= ids, "All three verified sites required"
-          print("Verified three separate Hosting sites")
-          PY
-          mkdir -p "$RUNNER_TEMP/gp-legacy-redirect/public"
-          cd "$RUNNER_TEMP/gp-legacy-redirect"
+          mkdir -p "$RUNNER_TEMP/gp-legacy-promote/public"
+          cd "$RUNNER_TEMP/gp-legacy-promote"
           printf '%s\n' '{"hosting":{"target":"legacy-redirect","public":"public"}}' > firebase.json
           printf '%s\n' '{"projects":{"default":"grafik-pracy-c9006"},"targets":{"grafik-pracy-c9006":{"hosting":{"legacy-redirect":["grafik-pracy-c9006"]}}}}' > .firebaserc
-          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Backup preparation</title>' > public/index.html
-          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-before.json"
-          cat > "$RUNNER_TEMP/check_legacy.py" <<'PY'
+          cat > "$RUNNER_TEMP/redirect-state.sh" <<'SH'
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gp-legacy-promote"
+          phase="$1"
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/state-default-$phase.json"
+          firebase hosting:channel:list --site "$GP" --project "$PROJECT" --json > "$RUNNER_TEMP/state-gp-$phase.json"
+          firebase hosting:channel:list --site "$GF" --project "$PROJECT" --json > "$RUNNER_TEMP/state-gf-$phase.json"
+          SH
+          cat > "$RUNNER_TEMP/redirect-state.py" <<'PY'
           import json,os,sys
-          def load(path):
-              data=json.load(open(path))
-              root=data.get("result",data)
-              channels=root.get("channels",[]) if isinstance(root,dict) else root
-              if not isinstance(channels,list): raise ValueError("Unexpected channel list")
-              return {(c.get("name") or c.get("id","")).rsplit("/",1)[-1]:c for c in channels}
+          root=os.environ["RUNNER_TEMP"]
+          def load(kind,phase):
+              data=json.load(open(os.path.join(root,f"state-{kind}-{phase}.json")))["result"]
+              channels=data["channels"] if isinstance(data,dict) else data
+              return {c["name"].rsplit("/",1)[-1]:c for c in channels}
           def version(channel):
               value=channel.get("release",{}).get("version","")
               if isinstance(value,dict): value=value.get("name","")
               return value.rsplit("/",1)[-1]
-          before=load(sys.argv[1])
-          live=version(before["live"])
-          print("Actual live version:",repr(live),"release time:",before["live"].get("release",{}).get("releaseTime"),"release keys:",sorted(before["live"].get("release",{}).keys()))
-          assert live==os.environ["EXPECTED_OLD"] and before["live"].get("release",{}).get("releaseTime")=="2026-12-14T23:45:13.046Z", "Default live release changed; abort"
-          assert version(before[os.environ["BACKUP"]])==live, "Rollback copy must match exact old live version"
-          if len(sys.argv)==2:
-              assert version(before[os.environ["PREVIEW"]])==os.environ["EXPECTED_PREVIEW"], "Unexpected preview change; abort"
-              print("Confirmed current default and preserved backup:",live)
+          def live(kind,phase):
+              return version(load(kind,phase).get("live",{}))
+          pre=load("default","before")
+          old=os.environ["EXPECTED_OLD"]
+          preview=os.environ["EXPECTED_PREVIEW"]
+          assert version(pre["live"])==old and pre["live"]["release"]["releaseTime"]=="2026-12-14T23:45:13.046Z"
+          assert version(pre[os.environ["BACKUP"]])==old
+          assert version(pre[os.environ["PREVIEW"]])==preview
+          assert pre[os.environ["PREVIEW"]]["url"].rstrip("/")==os.environ["EXPECTED_PREVIEW_URL"]
+          gp=live("gp","before")
+          gf=live("gf","before")
+          assert gp.endswith("92f855"), "Dedicated GP release changed before promotion"
+          assert not gf, "3GF release changed before promotion"
+          if sys.argv[1]=="before":
+              print("PRECHECK PASS. Old/backup:",old,"tested preview:",preview,"dedicated GP:",gp,"3GF version:",gf or "none")
           else:
-              after=load(sys.argv[2])
-              assert version(after["live"])==live, "Live changed during preparation"
-              assert version(after[os.environ["BACKUP"]])==live, "Backup does not match old live version"
-              print("Rollback copy matches live version:",live)
+              post=load("default","after")
+              assert version(post["live"])==preview, "Live is not exact tested preview version"
+              assert version(post[os.environ["BACKUP"]])==old, "Backup changed"
+              assert live("gp","after")==gp and live("gf","after")==gf, "Dedicated site changed"
+              print("POSTCHECK PASS. Default exact tested version:",preview,"GP and 3GF unchanged, backup retained")
           PY
-          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json"
-      - name: Create isolated redirect preview configuration
+          bash "$RUNNER_TEMP/redirect-state.sh" before
+          python "$RUNNER_TEMP/redirect-state.py" before
+      - name: Retest preview and reserved namespace on old site
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/gp-legacy-redirect/public"
-          cd "$RUNNER_TEMP/gp-legacy-redirect"
-          python - <<'PY'
-          import json,os
-          project,site,gp=os.environ["PROJECT"],os.environ["SITE"],os.environ["GP"]
-          assert site==project and gp==project+"-gp"
-          target="legacy-redirect"
-          host="https://"+gp+".web.app"
-          cfg={"hosting":{"target":target,"public":"public","ignore":["firebase.json","**/.*","**/node_modules/**"],"redirects":[{"source":"/","destination":host+"/","type":302},{"regex":"^/(?P<path>(?:[^_./][^/]*|_[^_/][^/]*|__[^/][^/]*)(?:/.*)?)$","destination":host+"/:path","type":302}]}}
-          rc={"projects":{"default":project},"targets":{project:{"hosting":{target:[site]}}}}
-          json.dump(cfg,open("firebase.json","w"))
-          json.dump(rc,open(".firebaserc","w"))
-          open("public/index.html","w").write('<!doctype html><meta charset="utf-8"><title>Grafik Pracy</title><p>Grafik Pracy przeniesiono: <a href="https://grafik-pracy-c9006-gp.web.app/">Otwórz aktualny grafik</a>.</p>')
-          print("Preview configuration targets default site only; 302, no live deployment")
-          PY
-          firebase hosting:channel:deploy "$PREVIEW" --only legacy-redirect --expires 1d --no-authorized-domains --project "$PROJECT" --non-interactive
-      - name: Verify the preview and ensure live remains unchanged
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/gp-legacy-redirect"
-          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-after.json"
-          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-after.json"
-          python - <<'PY'
-          import json,os,urllib.request,urllib.error,urllib.parse,time
-          root=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-after.json")))["result"]
-          channels=root["channels"] if isinstance(root,dict) else root
-          preview=next(c for c in channels if c["name"].rsplit("/",1)[-1]==os.environ["PREVIEW"])
-          url=preview["url"].rstrip("/")
-          parsed=urllib.parse.urlsplit(url)
-          assert parsed.scheme=="https" and parsed.hostname.startswith(os.environ["SITE"]+"--"+os.environ["PREVIEW"]) and parsed.hostname.endswith(".web.app")
-          print("Preview URL:",url)
+          cat > "$RUNNER_TEMP/redirect-http.py" <<'PY'
+          import json,os,sys,time,urllib.request,urllib.error,urllib.parse
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*args,**kwargs): return None
           opener=urllib.request.build_opener(NoRedirect)
+          gp=os.environ["GP"]+".web.app"
+          old="https://"+os.environ["SITE"]+".web.app"
+          alias="https://"+os.environ["SITE"]+".firebaseapp.com"
+          gf="https://"+os.environ["GF"]+".web.app"
+          preview=os.environ["EXPECTED_PREVIEW_URL"]
+          reserved=["/__/auth/handler","/__/firebase/init.json","/.well-known/assetlinks.json"]
+          paths=["/","/?pracownik=P","/sample/deep?x=hello%20world&x=two","/?next=https%3A%2F%2Fexample.invalid%2F"]
           def fetch(origin,path):
-              request=urllib.request.Request(origin+path,headers={"Cache-Control":"no-cache","User-Agent":"GP-Migration-Test/1"})
+              req=urllib.request.Request(origin+path,headers={"Cache-Control":"no-cache","User-Agent":"GP-Migration-Test/1"})
               try:
-                  with opener.open(request,timeout=10) as r: return r.status,r.headers.get("Location","")
-              except urllib.error.HTTPError as e: return e.code,e.headers.get("Location","")
-          def verify():
-              checks=["/","/?pracownik=P","/sample/deep?x=hello%20world&x=two","/?next=https%3A%2F%2Fexample.invalid%2F"]
-              for path in checks:
-                  status,loc=fetch(url,path)
+                  with opener.open(req,timeout=10) as r: return [r.status,r.headers.get("Location","")]
+              except urllib.error.HTTPError as e: return [e.code,e.headers.get("Location","")]
+          def redirects(origin):
+              for path in paths:
+                  status,loc=fetch(origin,path)
                   src,dst=urllib.parse.urlsplit(path),urllib.parse.urlsplit(loc)
-                  assert status==302 and dst.scheme=="https" and dst.netloc==os.environ["GP"]+".web.app" and dst.path==src.path and urllib.parse.parse_qsl(dst.query,keep_blank_values=True)==urllib.parse.parse_qsl(src.query,keep_blank_values=True), f"Redirect mismatch for {src.path}: {status}, location={loc}"
-              old="https://"+os.environ["SITE"]+".web.app"
-              for path in ["/__/auth/handler","/__/firebase/init.json"]:
-                  old_status,old_loc=fetch(old,path)
-                  status,loc=fetch(url,path)
-                  assert status in (200,404) and not loc, f"Reserved namespace intercepted: {path} {status}, location={loc}"
-                  print("Reserved namespace preview not redirected:",path,status,"(live baseline",old_status,")")
-              assert fetch(old,"/")[0]==200, "Original live root no longer returns 200"
-          for attempt in range(3):
-              try:
-                  verify()
-                  print("PASS 4 redirect scenarios (path/query/fixed host) + 2 reserved namespace checks + original live root")
-                  break
-              except (AssertionError,OSError) as exc:
-                  if attempt==2: raise
-                  print("Preview propagation check pending:",str(exc))
-                  time.sleep(8)
+                  assert status==302 and dst.scheme=="https" and dst.netloc==gp and dst.path==src.path and urllib.parse.parse_qsl(dst.query,keep_blank_values=True)==urllib.parse.parse_qsl(src.query,keep_blank_values=True), f"Redirect mismatch for {src.path}: {status}, location={loc}"
+          snapshot=os.path.join(os.environ["RUNNER_TEMP"],"redirect-http-before.json")
+          if sys.argv[1]=="before":
+              assert fetch(old,"/")==[200,""], "Old live root changed"
+              assert fetch(alias,"/")==[200,""], "Old firebaseapp alias changed"
+              state={"reserved":{path:fetch(old,path) for path in reserved},"alias_reserved":{path:fetch(alias,path) for path in reserved},"gp":fetch("https://"+gp,"/"),"gf":fetch(gf,"/")}
+              assert state["gp"]==[200,""] and state["gf"][0]==404
+              assert all(not x[1] for x in state["reserved"].values()) and state["reserved"][reserved[0]]==[200,""] and state["reserved"][reserved[1]]==[200,""]
+              redirects(preview)
+              assert all(fetch(preview,path)==state["reserved"][path] for path in reserved)
+              json.dump(state,open(snapshot,"w"))
+              print("PRECHECK PASS: four preview redirects, 3 reserved URLs unchanged; GP root and 3GF baseline captured; old roots 200")
+          else:
+              state=json.load(open(snapshot))
+              redirects(old)
+              redirects(alias)
+              assert all(fetch(old,path)==state["reserved"][path] for path in reserved), "Reserved namespace changed on web.app"
+              assert all(fetch(alias,path)==state["alias_reserved"][path] for path in reserved), "Reserved namespace changed on firebaseapp alias"
+              assert fetch("https://"+gp,"/")==state["gp"] and fetch(gf,"/")==state["gf"], "Dedicated sites HTTP response changed"
+              print("POSTCHECK PASS: four live redirects each on web.app and firebaseapp, reserved URLs retained, GP and 3GF unchanged")
           PY
+          python "$RUNNER_TEMP/redirect-http.py" before
+      - name: Promote exact tested Firebase Hosting version and verify or roll back
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gp-legacy-promote"
+          # Re-read channels immediately before the single targeted production change.
+          bash "$RUNNER_TEMP/redirect-state.sh" before
+          python "$RUNNER_TEMP/redirect-state.py" before
+          python "$RUNNER_TEMP/redirect-http.py" before
+          # The live channel already exists. This exact-version clone cannot create a new Auth domain.
+          if firebase hosting:clone "$PROJECT:$SITE@$EXPECTED_PREVIEW" "$PROJECT:$SITE:live" --non-interactive; then
+            echo "Exact tested version promoted to the default site only"
+          else
+            echo "Clone reported a failure; verifying actual state before any rollback"
+          fi
+          ok=0
+          for n in 1 2 3; do
+            if bash "$RUNNER_TEMP/redirect-state.sh" after && python "$RUNNER_TEMP/redirect-state.py" after && python "$RUNNER_TEMP/redirect-http.py" after; then
+              ok=1
+              break
+            fi
+            sleep 7
+          done
+          if [ "$ok" -eq 1 ]; then
+            echo "FINAL PASS: live redirect deployed and all guards passed"
+            exit 0
+          fi
+          # Roll back only our own exact version. Never replace an unrelated intervening release.
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/rollback-check.json"
+          CURRENT="$(python - <<'PY'
+          import os,json
+          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"rollback-check.json")))["result"]
+          channels=d["channels"] if isinstance(d,dict) else d
+          c=next(x for x in channels if x["name"].endswith("/channels/live"))
+          v=c.get("release",{}).get("version","")
+          print((v.get("name","") if isinstance(v,dict) else v).rsplit("/",1)[-1])
+          PY
+          )"
+          if [ "$CURRENT" = "$EXPECTED_PREVIEW" ]; then
+            firebase hosting:clone "$PROJECT:$SITE@$EXPECTED_OLD" "$PROJECT:$SITE:live" --non-interactive
+            firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/rollback-after.json"
+            python - <<'PY'
+          import os,json
+          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"rollback-after.json")))["result"]
+          channels=d["channels"] if isinstance(d,dict) else d
+          c=next(x for x in channels if x["name"].endswith("/channels/live"))
+          assert c["release"]["version"]["name"].rsplit("/",1)[-1]==os.environ["EXPECTED_OLD"]
+          print("Rollback confirmed to the exact original version")
+          PY
+          elif [ "$CURRENT" = "$EXPECTED_OLD" ]; then
+            echo "Original live version is still in place; no rollback needed"
+          else
+            echo "::error::Unexpected intervening live version; no overwrite"
+          fi
+          exit 1
       - name: Remove temporary service account file
         if: always()
         run: rm -f "$RUNNER_TEMP/firebase-legacy-redirect.json"
