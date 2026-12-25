@@ -12,6 +12,10 @@ on:
       - "!GrafikPracy_Final/**/__tests__/**"
       - ".github/workflows/build-apk.yml"
 
+concurrency:
+  group: gp-official-apk-release
+  cancel-in-progress: false
+
 permissions:
   contents: write
   issues: read
@@ -267,8 +271,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "::error::Release already exists; refusing to overwrite."
+          # An API error is not evidence that a release or tag is unused.
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases" --paginate |
+               jq -s -e --arg tag "v$VERSION" 'all(.[][]; .tag_name != $tag)' >/dev/null ||
+             ! gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" |
+               jq -e --arg ref "refs/tags/v$VERSION" 'all(.[]; .ref != $ref)' >/dev/null; then
+            echo "::error::Release/tag already exists or could not be verified; refusing publication."
             exit 1
           fi
           notes="RELEASE_NOTES_v$VERSION.md"
@@ -280,15 +288,13 @@ jobs:
           test -s "$RUNNER_TEMP/gp-release-notes.md"
 
       - name: Publish APK as latest GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.app_version.outputs.value }}
-          name: Grafik Pracy v${{ steps.app_version.outputs.value }}
-          body_path: ${{ runner.temp }}/gp-release-notes.md
-          files: GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk
-          make_latest: true
-          overwrite_files: false
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-# Trigger fresh APK build after synchronization retry update.
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Create only: unlike an upsert, gh release create refuses an existing release.
+          gh release create "v$VERSION" android/app/build/outputs/apk/release/app-release.apk \
+            --target "$GITHUB_SHA" --title "Grafik Pracy v$VERSION" \
+            --notes-file "$RUNNER_TEMP/gp-release-notes.md" --latest
