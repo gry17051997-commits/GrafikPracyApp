@@ -1,7 +1,8 @@
 import {validTripStops} from './validTripStops.js';
+import {tripGoogleMapsUrl} from './tripGoogleMapsUrl.js';
 import TripStops from './TripStops';
 import React, {useEffect, useRef, useState} from 'react';
-import {Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {WebView} from 'react-native-webview';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
@@ -91,6 +92,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [error, setError] = useState('');
   const [matchedSegments, setMatchedSegments] = useState([]);
   const [matchingStatus, setMatchingStatus] = useState('');
+  const [routeLinkError,setRouteLinkError]=useState('');
   const [driverFilter,setDriverFilter]=useState('all');
   const [periodFilter,setPeriodFilter]=useState('all');
   const [dateFilter,setDateFilter]=useState('');
@@ -99,7 +101,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const closeDetail=()=>{
     detailSequenceRef.current++;
     setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
-    setEditError('');setMatchedSegments([]);setMatchingStatus('');
+    setEditError('');setMatchedSegments([]);setMatchingStatus('');setRouteLinkError('');
   };
   const isAccessDenied=e=>e?.status===401||e?.status===403;
   // Invalidate every response started under the revoked authorization, not just the detail request.
@@ -242,6 +244,20 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }
   };
   const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
+  const routeSelectionRef=useRef(selected);
+  routeSelectionRef.current=selected;
+  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
+  const routeEpoch=authorizationEpochRef.current;
+  const isCurrentRoute=()=>!!selected&&routeSelectionRef.current===selected&&
+    routeSequence===detailSequenceRef.current&&routeContext===tripContextRef.current&&
+    routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
+    contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
+  const googleRouteUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points):null;
+  const openTripInGoogleMaps=async()=>{
+    if(!googleRouteUrl||!isCurrentRoute())return;
+    try{setRouteLinkError('');await Linking.openURL(googleRouteUrl);}
+    catch{if(isCurrentRoute())setRouteLinkError('Nie udało się otworzyć Map Google.');}
+  };
   const card = {backgroundColor:'#141922',borderRadius:18,padding:14,marginBottom:10,borderWidth:1,borderColor:'#303a4a'};
   const title = {color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7};
   const sub = {color:'#aeb8c8',fontSize:12,marginTop:4};
@@ -284,6 +300,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
                 {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
+              <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={openTripInGoogleMaps}>
+                <Text style={buttonText}>Otwórz całą trasę w Mapach Google</Text>
+              </TouchableOpacity>
+              <Text style={sub}>{googleRouteUrl?'Przybliżony przebieg przez punkty GPS. Mapy Google mogą wyznaczyć inną trasę.':'Brak wystarczających poprawnych punktów GPS.'}</Text>
+              {routeLinkError?<Text style={[sub,{color:'#f59e0b'}]}>{routeLinkError}</Text>:null}
               <TripStops stops={selected.stops}/>
 
             </> : null}

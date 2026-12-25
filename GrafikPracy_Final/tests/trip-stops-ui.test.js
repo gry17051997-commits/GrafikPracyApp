@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {validTripStops} from '../validTripStops.js';
+import {tripGoogleMapsUrl} from '../tripGoogleMapsUrl.js';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const source=readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
@@ -85,7 +86,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
       }};
     function thisRef(value){const index=cursor++;return hooks[index]??={current:value};}
     const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},
-      './TripStops':'TripStops','./validTripStops.js':{validTripStops},
+      './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
       './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>''},
       './apiClient':{apiGetGpsTrip:async()=>({vehicleId:'A',trip})}};
@@ -107,3 +108,126 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
     assert.ok(html.includes('"markers":'+JSON.stringify(legacy?[]:[[51,17,1],[52,17,2]])));
   });
 }
+
+// Route helper uses synthetic coordinates only and never calls a network endpoint.
+const p=(lat,lon,t=0,accuracy=10)=>({latitude:lat,longitude:lon,observedAt:new Date(1700000000000+t*1000).toISOString(),accuracy});
+const query=points=>new URL(tripGoogleMapsUrl(points)).searchParams;
+test('two points work irrespective of stops',()=>{const q=query([p(10,20),p(10.01,20.01,1)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('destination'),'10.010000,20.010000');assert.equal(q.get('waypoints'),null)});
+test('chronological route and intermediate sample included',()=>{const q=query([p(10.04,20,4),p(10,20,0),p(10.02,20.02,2)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('waypoints'),'10.020000,20.020000');});
+test('dense route capped to 3 ordered intermediate positions',()=>{const q=query(Array.from({length:200},(_,i)=>p(10+i/1000,20,i)));const w=q.get('waypoints').split('|').map(x=>Number(x.split(',')[0]));assert.equal(w.length,3);assert.ok(w[0]<w[1]&&w[1]<w[2]);});
+test('missing/inaccurate/out of range data never creates fake markers',()=>{const q=query([{...p(null,20,0)},p(10,20,1),p(11,20,2,101),p(91,20,3),p(10.02,20,4)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('waypoints'),null);});
+test('no valid route means null',()=>{assert.equal(tripGoogleMapsUrl([]),null);assert.equal(tripGoogleMapsUrl([p(0,0),p(10,20)]),null);assert.equal(tripGoogleMapsUrl([p(10,20),p(10,20,1)]),null);});
+test('closed loop treated as recorded waypoints not simply empty',()=>{const q=query([p(10,20),p(11,20,1),p(10,20,2)]);assert.equal(q.get('origin'),q.get('destination'));assert.equal(q.get('waypoints'),'11.000000,20.000000');});
+test('only explicit Google Maps URL with correct encoding',()=>{const url=tripGoogleMapsUrl([p(10,20),p(10.01,20,1),p(10.02,20,2),p(10.03,20,3)]);assert.equal(new URL(url).origin,'https://www.google.com');assert.equal(new URL(url).searchParams.get('api'),'1');assert.ok(url.length<2048);assert.ok(url.includes('%7C'));});
+
+test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p(10,20),p(10.01,20,1,-1),p(10.02,20,2,'unknown'),p(10.03,20,3,true),p(10.04,20,4)]);assert.equal(q.get('waypoints'),null);});
+
+// Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
+function routePanelHarness(os,fixtures){
+  const cells=[],effects=[],links=[];
+  let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation;
+  const react={
+    useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
+    useRef(value){const i=cursor++;return cells[i]??={current:value};},
+    useEffect(fn,deps){
+      const i=cursor++,previous=cells[i];
+      if(JSON.stringify(previous?.deps)!==JSON.stringify(deps)){
+        cells[i]={deps};effects.push(()=>{previous?.cleanup?.();cells[i].cleanup=fn();});
+      }
+    },
+    createElement(type,props,...children){return {type,props:props||{},children};}
+  };
+  const reactNative={Platform:{OS:os},Linking:{openURL:async url=>{links.push(url);return linkImplementation?.(url);}}};
+  for(const name of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])reactNative[name]=name;
+  const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},
+    './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
+    './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
+    './apiClient':{
+      apiGetGpsTrips:async id=>{if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
+      apiGetGpsTrip:async (id,tripId)=>({vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)}),
+      apiPatchGpsPoint:async()=>({ok:true})
+    }};
+  const transformed=transformSync(readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[
+    require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')
+  ]});
+  const out={};
+  new Function('exports','require','setInterval','clearInterval',transformed.code)(out,id=>modules[id],()=>1,()=>{});
+  const render=()=>{cursor=0;const tree=out.default({vehicleId});const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
+  const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
+  const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
+  const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
+  return {render,button,textOf,links,selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+}
+const routeTrip=(id,lat,vehicleId='A',points=2)=>({
+  id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
+  distanceKm:lat,durationSeconds:600,averageSpeedKmh:30,stops:[],
+  points:Array.from({length:points},(_,i)=>p(lat+i/1000,20+i/1000,i))
+});
+const routeButton='Otwórz całą trasę w Mapach Google';
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+async function showRoute(h,km){
+  await h.button(h.render(),km.toFixed(1)+' km').props.onPress();
+  return h.render();
+}
+for(const os of ['web','android'])test(os+' actual route button works with zero stops only on explicit click',async()=>{
+  const h=routePanelHarness(os,[routeTrip('first',10)]);
+  h.render();await settle();
+  const tree=await showRoute(h,10);
+  const btn=h.button(tree,routeButton);
+  assert.ok(btn);assert.equal(btn.props.disabled,false);assert.equal(h.links.length,0);
+  assert.match(h.textOf(tree),/Przybliżony przebieg przez punkty GPS/);
+  await btn.props.onPress();
+  assert.equal(h.links.length,1);assert.equal(new URL(h.links[0]).searchParams.get('origin'),'10.000000,20.000000');
+});
+test('actual button disables incomplete route and click cannot start navigation',async()=>{
+  const h=routePanelHarness('android',[routeTrip('single',10,'A',1)]);
+  h.render();await settle();
+  const tree=await showRoute(h,10),btn=h.button(tree,routeButton);
+  assert.equal(btn.props.disabled,true);assert.match(h.textOf(tree),/Brak wystarczających poprawnych punktów GPS/);
+  await btn.props.onPress();assert.equal(h.links.length,0);
+});
+test('pre-existing callback cannot leak another trip in same vehicle; current trip can open repeatedly',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('second',11)]);
+  h.render();await settle();
+  const old=h.button(await showRoute(h,10),routeButton).props.onPress;
+  const current=h.button(await showRoute(h,11),routeButton).props.onPress;
+  await old();assert.equal(h.links.length,0);
+  await current();assert.equal(h.links.length,1);
+  assert.equal(new URL(h.links[0]).searchParams.get('origin'),'11.000000,20.000000');
+  await h.button(h.render(),'ODŚWIEŻ HISTORIĘ').props.onPress();
+  await h.button(h.render(),routeButton).props.onPress();assert.equal(h.links.length,2);
+});
+for(const stale of ['vehicle','range','403','closed'])test('stale callback blocked after '+stale,async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);
+  h.render();await settle();const tree=await showRoute(h,10),old=h.button(tree,routeButton).props.onPress;
+  if(stale==='vehicle'){h.selectVehicle('B');h.render();await settle();}
+  else if(stale==='range'){h.button(tree,'Powyżej 30 dni').props.onPress();h.render();await settle();}
+  else if(stale==='403'){h.deny();await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();}
+  else h.button(tree,'ZAMKNIJ PRZEJAZD').props.onPress();
+  await old();assert.equal(h.links.length,0);assert.equal(h.button(h.render(),routeButton),undefined);
+});
+test('foreign trip detail cannot display/open a route link',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);
+  h.render();await settle();h.setForeign();
+  const tree=await showRoute(h,10);assert.equal(h.button(tree,routeButton),undefined);
+  assert.match(h.textOf(tree),/HISTORY_VEHICLE_MISMATCH/);assert.equal(h.links.length,0);
+});
+test('failed Links invocation is reported only for current detail',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('second',11)]);
+  h.render();await settle();let tree=await showRoute(h,10);
+  h.setLinkImplementation(()=>Promise.reject(Error('offline')));
+  await h.button(tree,routeButton).props.onPress();assert.match(h.textOf(h.render()),/Nie udało się otworzyć Map Google/);
+  let reject; h.setLinkImplementation(()=>new Promise((resolve,r)=>{reject=r;}));
+  tree=h.render();const inflight=h.button(tree,routeButton).props.onPress();
+  tree=await showRoute(h,11);reject(Error('late'));await inflight;
+  assert.doesNotMatch(h.textOf(h.render()),/Nie udało się otworzyć Map Google/);
+});
+
+test('many-point closed loop keeps a distinct detour even when samples repeat its origin',()=>{
+  const points=Array.from({length:17},(_,i)=>i%2?p(10.01+i/1000,20,i):p(10,20,i));
+  // Force selected indices in the helper's three-point sampling to equal origin
+  // (interior indices 3,7,11 in this length); consecutive duplicates are avoided.
+  const q=query(points);
+  assert.equal(q.get('origin'),q.get('destination'));
+  assert.ok(q.get('waypoints').split('|').some(w=>w!=='10.000000,20.000000'));
+});
