@@ -24,3 +24,23 @@ test('null, blank, nonfinite and out-of-range positions do not become map marker
  const result=resolveHistoryVehicles([a,vehicle('c','C','',10),vehicle('d','D',Infinity,10),vehicle('e','E',100,10),b],'ABC');
  assert.deepEqual(result.fleet.map(x=>x.id),['b']); assert.equal(result.historyVehicle.id,'a');
 });
+
+test('dashboard labels fallback vehicle explicitly and suppresses unrelated report suggestions',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+ assert.match(dashboard,/const fallbackPosition=/);
+ assert.match(dashboard,/if\(location&&!stale&&!fallbackPosition\)/);
+ assert.match(dashboard,/Brak pozycji GPS wybranego pojazdu/);
+ assert.match(dashboard,/POZYCJA POJAZDU:/);
+});
+
+test('fleet retry is visibly busy while the bounded read is running',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+ const client=readFileSync(new URL('../apiClient.js',import.meta.url),'utf8');
+ assert.match(dashboard,/inFlight=true;setFleetLoading\(true\)/);
+ assert.match(dashboard,/finally\{inFlight=false;if\(active\)setFleetLoading\(false\)/);
+ assert.match(dashboard,/disabled=\{fleetLoading\}/);
+ assert.match(dashboard,/POBIERANIE POJAZDÓW…/);
+ assert.match(client,/api\('\/gps\/vehicles',\{timeoutMs:20000\}\)/);
+});

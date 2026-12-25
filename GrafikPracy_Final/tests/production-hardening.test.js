@@ -1306,6 +1306,18 @@ test('Now dashboard WWW preview loads raster tiles directly without a remote scr
   assert.match(web, /onError=/);
 });
 
+test('web mini map offers manual retry for failed tiles without changing their URL', () => {
+  const source=fs.readFileSync(new URL('../NowDashboard.js', import.meta.url), 'utf8');
+  const web=source.slice(source.indexOf('function WebMiniMap('),source.indexOf('function FleetVehicleCard('));
+  assert.match(web, /Ponów mapę/);
+  assert.match(web, /retryFailedTiles/);
+  assert.match(web, /outcome!=='error'/);
+  assert.match(web, /const canRetry=failed>0/);
+  assert.match(web, /nadal oczekują na odpowiedź/);
+  assert.match(web, /src=\{tile\.url\}/);
+  assert.doesNotMatch(web, /setInterval\(|[?&](cache|retry|timestamp)=/);
+});
+
 test('web mini map accepts real zero coordinates and safe decimal strings only', async () => {
   const {webMapPosition} = await import('../webMiniMap.js');
   assert.deepEqual(webMapPosition({latitude:0,longitude:0}), {lat:0,lon:0});

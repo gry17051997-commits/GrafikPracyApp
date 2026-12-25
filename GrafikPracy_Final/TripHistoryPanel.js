@@ -117,34 +117,50 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   };
   useEffect(() => {
     let active=true;
-    let inFlightEpoch=null;
+    let inFlightEpoch=null,inFlightPromise=null,queuedManualEpoch=null,queuedManualPromise=null;
     const contextId=++tripContextRef.current;
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
-    const loadTrips=async(manual=false)=>{
+    const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
       const epoch=authorizationEpochRef.current;
-      if(inFlightEpoch===epoch)return;
+      if(inFlightEpoch===epoch){
+        if(!manual)return inFlightPromise;
+        setRefreshing(true);
+        if(queuedManualEpoch===epoch)return queuedManualPromise;
+        queuedManualEpoch=epoch;
+        queuedManualPromise=inFlightPromise.then(()=>{
+          if(queuedManualEpoch!==epoch)return;
+          queuedManualEpoch=null;queuedManualPromise=null;
+          if(!isCurrentContext()||epoch!==authorizationEpochRef.current)return;
+          return loadTrips(true);
+        });
+        return queuedManualPromise;
+      }
       inFlightEpoch=epoch;
       const isCurrent=()=>isCurrentContext()&&epoch===authorizationEpochRef.current;
       if(manual)setRefreshing(true);
-      try{
-        const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
-        if(!isCurrent())return;
-        if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
-        if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
-        accessDeniedRef.current=false;
-        setTrips(rows);setLoadedKey(contextKey);setHistoryError('');
-      }catch(e){
-        if(!isCurrent())return;
-        if(isAccessDenied(e)){invalidateAccess();return;}
-        if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
-        setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
-      }finally{
-        if(inFlightEpoch===epoch)inFlightEpoch=null;
-        if(manual&&isCurrent())setRefreshing(false);
-      }
+      const operation=(async()=>{
+        try{
+          const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
+          if(!isCurrent())return;
+          if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
+          if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
+          accessDeniedRef.current=false;
+          setTrips(rows);setLoadedKey(contextKey);setHistoryError('');
+        }catch(e){
+          if(!isCurrent())return;
+          if(isAccessDenied(e)){invalidateAccess();return;}
+          if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
+          setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
+        }finally{
+          if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
+          if(manual&&isCurrent()&&queuedManualEpoch!==epoch)setRefreshing(false);
+        }
+      })();
+      inFlightPromise=operation;
+      return operation;
     };
     loaderRef.current=loadTrips;
     loadTrips();

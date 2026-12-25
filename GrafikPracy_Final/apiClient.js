@@ -6,15 +6,32 @@ export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={}}={}){if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');const t=await token();const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;}
+export async function api(path,{method='GET',body,headers={},timeoutMs=0}={}){
+  if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
+  const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
+  let timeoutId;
+  const request=async()=>{
+    const t=await token();const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;
+    const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
+    let data=null;try{data=await r.json();}catch{}
+    if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
+  };
+  if(!controller)return request();
+  try{
+    const deadline=new Promise((_,reject)=>{
+      timeoutId=setTimeout(()=>{const error=new Error('Przekroczono czas pobierania danych GPS. Spróbuj ponownie.');error.code='GPS_READ_TIMEOUT';reject(error);controller.abort();},timeoutMs);
+    });
+    return await Promise.race([request(),deadline]);
+  }finally{clearTimeout(timeoutId);}
+}
 export async function apiLogin(email,password){const data=await api('/auth/login',{method:'POST',body:{email,password}});await AsyncStorage.setItem(API_TOKEN_KEY,data.token);return data.user;}
 export async function apiLogout(){try{await api('/auth/logout',{method:'POST'});}finally{await AsyncStorage.removeItem(API_TOKEN_KEY);}}
 export async function apiMe(){return (await api('/me')).user;}
 export async function apiPatchSchedule(w,p){return api('/schedules/'+encodeURIComponent(w)+'/patch',{method:'PATCH',body:p});}
 export async function apiApproveProposal(id,p){return api('/proposals/'+encodeURIComponent(id)+'/approve',{method:'POST',body:p});}
 export async function apiRejectProposal(id){return api('/proposals/'+encodeURIComponent(id)+'/reject',{method:'POST',body:{}});}
-export async function apiGetGps(){return (await api('/gps/vehicles')).vehicles;}
-export async function apiGetMatchedHistory(vehicleId){return api('/gps/'+encodeURIComponent(vehicleId)+'/history?matched=1');}
+export async function apiGetGps(){return (await api('/gps/vehicles',{timeoutMs:20000})).vehicles;}
+export async function apiGetMatchedHistory(vehicleId){return api('/gps/'+encodeURIComponent(vehicleId)+'/history?matched=1',{timeoutMs:20000});}
 export async function apiGetMyGps(){return (await api('/gps/mine')).vehicle;}
 export async function apiPostGps(payload,deviceToken){
   if(!API_BASE_URL)throw new Error('Brak centralnego API.');
@@ -119,6 +136,6 @@ export function onSnapshot(target,options,callback,errorCallback){
 export async function runTransaction(_db,fn){const pending=[];const tx={get:getDoc,update:(r,d)=>{const p=updateDoc(r,d);pending.push(p);return p;},set:(r,d)=>{const p=setDoc(r,d);pending.push(p);return p;}};const result=await fn(tx);await Promise.all(pending);return result;}
 
 function assertHistoryVehicle(value,vehicleId){if(!vehicleId||String(value?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');}
-export async function apiGetGpsTrips(vehicleId,{range='recent'}={}){const suffix=range==='older'?'?range=older':'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix);assertHistoryVehicle(data,vehicleId);if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);return data.trips;}
-export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent'}={}){const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');const suffix=params.toString()?'?'+params.toString():'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix);assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');return matched?data:data.trip;}
+export async function apiGetGpsTrips(vehicleId,{range='recent'}={}){const suffix=range==='older'?'?range=older':'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);return data.trips;}
+export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent'}={}){const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');const suffix=params.toString()?'?'+params.toString():'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');return matched?data:data.trip;}
 export async function apiPatchGpsPoint(vehicleId,pointId,payload){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload});}

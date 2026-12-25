@@ -187,3 +187,39 @@ test('stale denied epoch cannot overwrite a newly authorized result',async()=>{
  old.reject({status:401});await first;
  assert.deepEqual(render().trips,[trip]);assert.equal(render().historyError,'');
 });
+
+test('manual refresh during automatic polling is coalesced into one fresh request',async()=>{
+ const {render,gets,timer}=await boot();
+ const automatic=timer(),old=gets.shift();
+ const manual=render().refreshTrips();
+ assert.equal(render().refreshing,true);
+ const repeated=render().refreshTrips();assert.equal(gets.length,0);
+ old.resolve([trip]);await automatic;await tick();
+ assert.equal(gets.length,1);const next={...trip,id:'updated'};
+ gets.shift().resolve([next]);await Promise.all([manual,repeated]);
+ assert.equal(render().refreshing,false);assert.equal(render().trips[0].id,'updated');
+});
+
+test('manual queued refresh starts after transient failure, then recovers',async()=>{
+ const {render,gets,timer}=await boot();
+ const automatic=timer(),pending=gets.shift();
+ const manual=render().refreshTrips();assert.equal(render().refreshing,true);
+ pending.reject(new Error('Przekroczono czas pobierania danych GPS.'));await automatic;await tick();
+ assert.equal(gets.length,1);gets.shift().resolve([trip]);await manual;
+ assert.equal(render().historyError,'');assert.equal(render().refreshing,false);
+});
+
+const apiBody=source.slice(source.indexOf('async function token()'),source.indexOf('export async function apiLogin(')).replace(/^export /gm,'');
+const createRealApi=fetch=>new Function('fetch','AsyncStorage','API_BASE_URL','API_TOKEN_KEY',apiBody+'; return api;')(fetch,{getItem:async()=>null},'https://fixture.invalid/api','fixture');
+test('optional read deadline settles a hung fetch and aborts it',async()=>{
+ let signal;const api=createRealApi(async(_,options)=>{signal=options.signal;return new Promise(()=>{});});
+ const settled=await Promise.race([api('/gps/vehicles',{timeoutMs:10}).then(()=>({valid:false}),error=>({code:error.code})),new Promise(resolve=>setTimeout(()=>resolve({hung:true}),150))]);
+ assert.equal(settled.code,'GPS_READ_TIMEOUT');assert.equal(signal.aborted,true);
+});
+test('read deadline also bounds a stalled JSON body and preserves normal GET success',async()=>{
+ let signal;const api=createRealApi(async(_,options)=>{signal=options.signal;return {ok:true,json:()=>new Promise(()=>{})};});
+ const settled=await Promise.race([api('/gps/vehicles',{timeoutMs:10}).then(()=>({valid:false}),error=>({code:error.code})),new Promise(resolve=>setTimeout(()=>resolve({hung:true}),150))]);
+ assert.equal(settled.code,'GPS_READ_TIMEOUT');assert.equal(signal.aborted,true);
+ const normal=createRealApi(async()=>({ok:true,json:async()=>({vehicles:[]})}));
+ assert.deepEqual(await normal('/gps/vehicles',{timeoutMs:100}),{vehicles:[]});
+});

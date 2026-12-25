@@ -73,10 +73,11 @@ const buildLiveMapHtml=(current,rows,liveUpdates=false,personColors={},warehouse
 
 export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10,cloudUser=null}){
  const [location,setLocation]=useState(null),[fleet,setFleet]=useState([]),[history,setHistory]=useState([]),[matchedRoute,setMatchedRoute]=useState(null),[locationError,setLocationError]=useState(''),[locationAddress,setLocationAddress]=useState('Ustalanie adresu…'),[selectedPoint,setSelectedPoint]=useState(null);
- const [historyVehicle,setHistoryVehicle]=useState(null),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState('');
+ const [historyVehicle,setHistoryVehicle]=useState(null),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState(''),[fleetLoading,setFleetLoading]=useState(false);
  const reloadFleet=useRef(null),selectedVehicleRef=useRef('');
  const historyVehicleId=historyVehicle?.vehicle_id||historyVehicle?.id||'';
  const liveVehicleId=location?.vehicle_id||location?.id||'';
+ const fallbackPosition=!!historyVehicleId&&!!liveVehicleId&&String(historyVehicleId)!==String(liveVehicleId);
  const nativeMapRef=useRef(null),nativeMapLoaded=useRef(false);
  const [driverFilter,setDriverFilter]=useState('all');
  const [periodFilter,setPeriodFilter]=useState('week');
@@ -109,18 +110,19 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
   setFleetStatus('loading');setFleetMessage('');setLocationError('');
   const load=async()=>{
    if(!active||inFlight)return;
-   inFlight=true;
+   inFlight=true;setFleetLoading(true);
    try{
     const rows=await apiGetGps();if(!active)return;
     const {historyVehicle:vehicle,location:position,fleet:ordered}=resolveHistoryVehicles(rows,vehicleRegistration,selectedVehicleRef.current);
     selectedVehicleRef.current=vehicle?.vehicle_id||vehicle?.id||'';
     setHistoryVehicle(vehicle);setFleet(ordered);setLocation(position);
     setFleetStatus(vehicle?'ready':'empty');setFleetMessage('');
-    setLocationError(position?(ordered.some(x=>Date.now()-serverMillis(x.updatedAt)>180000)?'Co najmniej jeden pojazd ma lokalizację starszą niż 3 minuty.':''):'Brak bieżącej pozycji wybranego pojazdu.');
+    const different=vehicle&&position&&String(vehicle.vehicle_id||vehicle.id)!==String(position.vehicle_id||position.id);
+    setLocationError(different?'Brak pozycji GPS wybranego pojazdu '+(vehicle.registration||vehicle.name||vehicle.id)+'. Pokazujemy ostatnią pozycję pojazdu '+(position.registration||position.name||position.id)+'.':position?(ordered.some(x=>Date.now()-serverMillis(x.updatedAt)>180000)?'Co najmniej jeden pojazd ma lokalizację starszą niż 3 minuty.':''):'Brak bieżącej pozycji wybranego pojazdu.');
    }catch(e){if(!active)return;const failure=fleetFailureState(e);
     if(failure.clear){selectedVehicleRef.current='';setHistoryVehicle(null);setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);}
     setFleetStatus(failure.clear?'denied':'error');setFleetMessage(failure.message);setLocationError(failure.message);
-   }finally{inFlight=false;}
+   }finally{inFlight=false;if(active)setFleetLoading(false);}
   };
   reloadFleet.current=load;load();
   return()=>{active=false;if(reloadFleet.current===load)reloadFleet.current=null;};
@@ -135,7 +137,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
  const currentRegistration=String(location?.registration||vehicleRegistration).trim().toUpperCase();
  const last=reportHistory?.find(r=>currentRegistration&&String(r?.text||'').trim().toUpperCase().startsWith(currentRegistration+' '))||null;
  let suggestion=null;
- if(location&&!stale){
+ if(location&&!stale&&!fallbackPosition){
    let candidate=null;
    if(nearby&&nearby.distance<=220){const previousStatus=String(last?.status||'');const status=previousStatus==='Czekam na rozładunek'||previousStatus==='Czekam na załadunek'?previousStatus:'Zaczynam pracę, jestem na miejscu';candidate={status,warehouse:nearby.name,distance:Math.round(nearby.distance),text:String(location.registration||vehicleRegistration).toUpperCase()+' '+nearby.name+' '+status.toLowerCase()};}
    else if(speed>=8)candidate={status:'W drodze',from:'',to:'',text:String(location.registration||vehicleRegistration).toUpperCase()+' w drodze'};
@@ -152,10 +154,11 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
  const historyRows=useMemo(()=>buildGpsEvents(history).slice(-6).reverse(),[history]);
  return <ScrollView style={{flex:1,padding:12}} contentContainerStyle={{paddingBottom:130}}>
   <View style={styles.header}><Text style={styles.title}>📍 LOKALIZACJA LIVE</Text><Text style={styles.sub}>Telefon → centralny API → aplikacja</Text></View>
-  <View style={styles.card}><Text style={styles.big}>{location?(stale?'🟠 NIEAKTUALNA':(speed>5?'🚚 ONLINE · W RUCHU':'🅿️ ONLINE · POSTÓJ')):'🔴 BRAK SYGNAŁU'}</Text><Text style={styles.main}>{location?locationAddress:'Czekam na pierwszy punkt GPS…'}</Text>{location&&<Text style={styles.sub}>{Number(location.latitude).toFixed(5)+', '+Number(location.longitude).toFixed(5)}</Text>}{location&&<Text style={styles.sub}>Aktualizacja: {ageText(location.updatedAt)} · ±{Math.round(Number(location.accuracy||0))} m · {speed} km/h · {location.registration}</Text>}{!!locationError&&<Text style={styles.error}>⚠️ {locationError}</Text>}<TouchableOpacity style={styles.button} onPress={openMap}><Text style={styles.buttonText}>🗺️ OTWÓRZ MAPĘ</Text></TouchableOpacity></View>
-  <View style={styles.card}><Text style={styles.section}>🤖 SUGESTIA RAPORTU</Text>{suggestion?<><Text style={styles.suggestion}>{suggestion.text}</Text><TouchableOpacity style={styles.button} onPress={()=>onApplySuggestion&&onApplySuggestion(suggestion)}><Text style={styles.buttonText}>📋 UŻYJ TEJ FORMUŁKI</Text></TouchableOpacity></>:<Text style={styles.sub}>Brak wystarczających danych.</Text>}</View>
-  <View style={styles.card}><Text style={styles.section}>🏭 NAJBLIŻSZY MAGAZYN</Text><Text style={styles.main}>{nearby?nearby.name+' · '+Math.round(nearby.distance)+' m':'Brak skonfigurowanych stref GPS.'}</Text></View>
+  <View style={styles.card}>{location?<Text style={styles.section}>POZYCJA POJAZDU: {location.registration||location.name||liveVehicleId}</Text>:historyVehicleId?<Text style={styles.section}>WYBRANY POJAZD: {historyVehicle.registration||historyVehicle.name||historyVehicleId}</Text>:null}<Text style={styles.big}>{location?(stale?'🟠 NIEAKTUALNA':(speed>5?'🚚 ONLINE · W RUCHU':'🅿️ ONLINE · POSTÓJ')):'🔴 BRAK SYGNAŁU'}</Text><Text style={styles.main}>{location?locationAddress:'Czekam na pierwszy punkt GPS…'}</Text>{location&&<Text style={styles.sub}>{Number(location.latitude).toFixed(5)+', '+Number(location.longitude).toFixed(5)}</Text>}{location&&<Text style={styles.sub}>Aktualizacja: {ageText(location.updatedAt)} · ±{Math.round(Number(location.accuracy||0))} m · {speed} km/h · {location.registration}</Text>}{!!locationError&&<Text style={styles.error}>⚠️ {locationError}</Text>}<TouchableOpacity style={styles.button} onPress={openMap}><Text style={styles.buttonText}>🗺️ OTWÓRZ MAPĘ</Text></TouchableOpacity></View>
+  <View style={styles.card}><Text style={styles.section}>🤖 SUGESTIA RAPORTU</Text>{suggestion?<><Text style={styles.suggestion}>{suggestion.text}</Text><TouchableOpacity style={styles.button} onPress={()=>onApplySuggestion&&onApplySuggestion(suggestion)}><Text style={styles.buttonText}>📋 UŻYJ TEJ FORMUŁKI</Text></TouchableOpacity></>:<Text style={styles.sub}>{fallbackPosition?'Brak pozycji wybranego pojazdu. Sugestia raportu wstrzymana.':'Brak wystarczających danych.'}</Text>}</View>
+  <View style={styles.card}><Text style={styles.section}>🏭 NAJBLIŻSZY MAGAZYN{fallbackPosition?' · '+(location.registration||location.name||liveVehicleId):''}</Text><Text style={styles.main}>{nearby?nearby.name+' · '+Math.round(nearby.distance)+' m':'Brak skonfigurowanych stref GPS.'}</Text></View>
   <View style={styles.card}><Text style={styles.section}>🗺️ LIVE MAPA FLOTY · {fleet.length} POJAZD(Y)</Text>
+   {fallbackPosition&&<Text style={styles.sub}>Ślad bieżący: {location.registration||location.name||liveVehicleId}. Historia poniżej: {historyVehicle.registration||historyVehicle.name||historyVehicleId}.</Text>}
    <Text style={styles.sub}>FILTRY TRAS NA MAPIE</Text>
    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,marginTop:7}}>
     {['all',...Array.from(new Set(history.map(point=>String(point.driver_key||point.driverKey||'UNASSIGNED'))))].map(key=><TouchableOpacity key={key} onPress={()=>setDriverFilter(key)} style={{backgroundColor:driverFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{key==='all'?'Wszyscy':key==='UNASSIGNED'?'Nieprzypisany':history.find(point=>String(point.driver_key||point.driverKey||'UNASSIGNED')===key)?.driver_name||key}</Text></TouchableOpacity>)}
@@ -165,7 +168,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
     {[['all','Każda zmiana'],['first','I zmiana'],['second','II zmiana']].map(([key,label])=><TouchableOpacity key={key} onPress={()=>setShiftFilter(key)} style={{backgroundColor:shiftFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{label}</Text></TouchableOpacity>)}
    </ScrollView>
    <TextInput value={dateFilter} onChangeText={setDateFilter} placeholder="Data: RRRR-MM-DD" placeholderTextColor="#8290a4" style={{color:'#fff',borderWidth:1,borderColor:'#39465a',borderRadius:9,padding:10,marginTop:8}}/>
-   <Text style={styles.sub}>Mapa pokazuje wyłącznie przejazdy bieżącej zmiany. Każdy kierowca ma osobny kolor. Po rozpoczęciu kolejnej zmiany ślad bieżący zaczyna się od nowa, a poprzednie trasy pozostają w Historii tras.</Text><Text style={styles.sub}>Niebieska linia oznacza przejazdy, znacznik pokazuje aktualną pozycję. Mapa odświeża się co 10 sekund.</Text><View style={styles.mapWrap}>{location?(Platform.OS==='web'?<iframe title="mapa live z trasą" style={{width:'100%',height:'100%',border:0}} srcDoc={buildLiveMapHtml(location,currentShiftHistory,false,personColors,warehouseGeo)}/>:<WebView ref={nativeMapRef} key="gps-live-map" originWhitelist={['*']} mixedContentMode="compatibility" source={{html:buildLiveMapHtml(null,[],true,personColors,warehouseGeo),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>{nativeMapLoaded.current=true;nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize(window.innerWidth,window.innerHeight); true;');syncNativeMap();}} onError={()=>{nativeMapLoaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#11151c'}}/>):<Text style={styles.sub}>Mapa pojawi się po odebraniu lokalizacji.</Text>}</View>{location&&<TouchableOpacity style={styles.button} onPress={open3gf}><Text style={styles.buttonText}>↗ OTWÓRZ POJAZD W 3GF</Text></TouchableOpacity>}</View>
+   <Text style={styles.sub}>Mapa pokazuje wyłącznie przejazdy bieżącej zmiany. Każdy kierowca ma osobny kolor. Po rozpoczęciu kolejnej zmiany ślad bieżący zaczyna się od nowa, a poprzednie trasy pozostają w Historii tras.</Text><Text style={styles.sub}>Niebieska linia oznacza przejazdy, znacznik pokazuje aktualną pozycję. Mapa odświeża się co 10 sekund.</Text><View style={styles.mapWrap}>{location?(Platform.OS==='web'?<iframe title="mapa live z trasą" style={{width:'100%',height:'100%',border:0}} srcDoc={buildLiveMapHtml(location,currentShiftHistory,false,personColors,warehouseGeo)}/>:<WebView ref={nativeMapRef} key="gps-live-map" originWhitelist={['*']} mixedContentMode="compatibility" source={{html:buildLiveMapHtml(null,[],true,personColors,warehouseGeo),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled setSupportMultipleWindows={false} androidLayerType="hardware" nestedScrollEnabled onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>{nativeMapLoaded.current=true;nativeMapRef.current?.injectJavaScript('window.setMapSize&&window.setMapSize(window.innerWidth,window.innerHeight); true;');syncNativeMap();}} onError={()=>{nativeMapLoaded.current=false;}} style={{flex:1,width:'100%',alignSelf:'stretch',backgroundColor:'#11151c'}}/>):<Text style={styles.sub}>Mapa pojawi się po odebraniu lokalizacji.</Text>}</View>{location&&<TouchableOpacity style={styles.button} onPress={open3gf}><Text style={styles.buttonText}>{fallbackPosition?'↗ OTWÓRZ '+(location.registration||location.name||liveVehicleId)+' W 3GF':'↗ OTWÓRZ POJAZD W 3GF'}</Text></TouchableOpacity>}</View>
 
 
 
@@ -175,7 +178,7 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
    {fleetStatus==='loading'?<Text style={styles.sub}>Pobieranie listy pojazdów…</Text>:null}
    {fleetStatus==='empty'?<Text style={styles.sub}>Brak dostępnych aktywnych pojazdów.</Text>:null}
    {fleetMessage?<Text style={styles.error}>{fleetMessage}</Text>:null}
-   {fleetStatus!=='ready'?<TouchableOpacity style={styles.button} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>PONÓW POBIERANIE POJAZDÓW</Text></TouchableOpacity>:null}
+   {fleetStatus!=='ready'?<TouchableOpacity style={[styles.button,fleetLoading&&{opacity:.6}]} disabled={fleetLoading} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>{fleetLoading?'POBIERANIE POJAZDÓW…':'PONÓW POBIERANIE POJAZDÓW'}</Text></TouchableOpacity>:null}
   </View>
   {historyVehicleId ? <TripHistoryPanel vehicleId={historyVehicleId} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
  </ScrollView>;

@@ -28,7 +28,11 @@ function WebMiniMap({lat, lon, title}) {
  const [outcomes,setOutcomes]=useState({}),[timedOut,setTimedOut]=useState(false);
  const tiles=useMemo(()=>visibleWebMapTiles(lat,lon,size.width,size.height),[lat,lon,size.width,size.height]);
  const signature=tiles.map(tile=>tile.key).join('|');
- const storeOutcome=(key,result)=>setOutcomes(previous=>previous[key]===result?previous:{...previous,[key]:result});
+ const storeOutcome=(key,attempt,outcome)=>setOutcomes(previous=>{
+   const current=previous[key];
+   if((current?.attempt||0)!==attempt||current?.outcome===outcome)return previous;
+   return {...previous,[key]:{attempt,outcome}};
+ });
  useEffect(()=>{
    const keys=new Set(signature.split('|'));
    setOutcomes(previous=>Object.fromEntries(Object.entries(previous).filter(([key])=>keys.has(key))));
@@ -36,14 +40,30 @@ function WebMiniMap({lat, lon, title}) {
    const timer=setTimeout(()=>setTimedOut(true),12000);
    return()=>clearTimeout(timer);
  },[signature]);
- const failed=tiles.filter(tile=>outcomes[tile.key]==='error').length;
- const loaded=tiles.filter(tile=>outcomes[tile.key]==='loaded').length;
- const status=(failed===tiles.length&&failed>0)||(timedOut&&!loaded)?'Podgląd mapy niedostępny. Otwórz mapę osobno.':failed?'Niektóre kafle mapy niedostępne. Otwórz mapę osobno.':timedOut&&loaded<tiles.length?'Niektóre kafle mapy niedostępne. Otwórz mapę osobno.':loaded<tiles.length||!tiles.length?'Ładowanie mapy…':'';
+ const failed=tiles.filter(tile=>outcomes[tile.key]?.outcome==='error').length;
+ const loaded=tiles.filter(tile=>outcomes[tile.key]?.outcome==='loaded').length;
+ const canRetry=failed>0;
+ const retryFailedTiles=()=>{
+   setOutcomes(previous=>{
+     const next={...previous};
+     for(const tile of tiles){
+       const current=previous[tile.key];
+       // Only terminal failures are retried: the browser can coalesce a still-pending image request.
+       if(current?.outcome!=='error')continue;
+       next[tile.key]={attempt:(current?.attempt||0)+1,outcome:'loading'};
+     }
+     return next;
+   });
+ };
+ const status=failed===tiles.length&&failed>0?'Podgląd mapy niedostępny. Otwórz mapę osobno.':failed?'Niektóre kafle mapy niedostępne. Otwórz mapę osobno.':timedOut&&loaded<tiles.length&&tiles.length?'Kafle mapy nadal oczekują na odpowiedź. Otwórz mapę osobno.':loaded<tiles.length||!tiles.length?'Ładowanie mapy…':'';
  return <View style={{flex:1,width:'100%',maxWidth:1024,alignSelf:'center',position:'relative',overflow:'hidden'}} onLayout={event=>{const {width,height}=event.nativeEvent.layout;setSize(previous=>previous.width===Math.round(width)&&previous.height===Math.round(height)?previous:{width:Math.round(width),height:Math.round(height)});}}>
    <div role="group" aria-label={title} style={{position:'absolute',inset:0,overflow:'hidden',background:'#101722'}}>
-    {tiles.map(tile=><img key={tile.key} data-map-tile="true" alt="" draggable={false} src={tile.url} referrerPolicy="strict-origin-when-cross-origin" onLoad={()=>storeOutcome(tile.key,'loaded')} onError={()=>storeOutcome(tile.key,'error')} style={{position:'absolute',left:tile.left,top:tile.top,width:256,height:256,pointerEvents:'none',visibility:outcomes[tile.key]==='error'?'hidden':'visible'}}/>)}
+    {tiles.map(tile=>{
+      const attempt=outcomes[tile.key]?.attempt||0;
+      return <img key={tile.key+':'+attempt} data-map-tile="true" alt="" draggable={false} src={tile.url} referrerPolicy="strict-origin-when-cross-origin" onLoad={()=>storeOutcome(tile.key,attempt,'loaded')} onError={()=>storeOutcome(tile.key,attempt,'error')} style={{position:'absolute',left:tile.left,top:tile.top,width:256,height:256,pointerEvents:'none',visibility:outcomes[tile.key]?.outcome==='error'?'hidden':'visible'}}/>;
+    })}
     <div data-map-marker="true" aria-hidden="true" style={{position:'absolute',left:'50%',top:'50%',width:16,height:16,transform:'translate(-50%,-50%)',border:'3px solid white',borderRadius:'50%',background:'#2878ff',boxSizing:'border-box',boxShadow:'0 0 4px #101722'}}/>
-    {status?<div role="status" style={{position:'absolute',left:6,right:6,top:6,background:'#101722',color:'#e5edff',font:'12px sans-serif',padding:5,borderRadius:4}}>{status}</div>:null}
+    {status?<div style={{position:'absolute',left:6,right:6,top:6,background:'#101722',color:'#e5edff',font:'12px sans-serif',padding:5,borderRadius:4}}><span role="status">{status}</span>{canRetry?<button type="button" onClick={retryFailedTiles} style={{display:'block',marginTop:4,font:'12px sans-serif',padding:'4px 8px',borderRadius:4,border:'1px solid #71819b',background:'#243550',color:'#fff',cursor:'pointer'}}>Ponów mapę</button>:null}</div>:null}
     <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style={{position:'absolute',bottom:0,right:0,background:'rgba(255,255,255,.92)',color:'#164e8a',font:'11px sans-serif',padding:'2px 4px'}}>© OpenStreetMap contributors</a>
    </div>
  </View>;
