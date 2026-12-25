@@ -1,53 +1,155 @@
-name: Deploy Web App
+name: GP legacy redirect PREVIEW ONLY
 
-# Legacy/manual deployment path. Automatic production deploys use web.yml
-# so two independent workflows cannot race while publishing the same site.
 on:
   workflow_dispatch:
 
-jobs:
-  deploy_web:
-    name: Build and deploy web
-    runs-on: ubuntu-latest
-    env:
-      EXPO_PUBLIC_API_URL: https://grafik-pracy-api-fra.onrender.com
-    steps:
-      - name: Pobierz repozytorium
-        uses: actions/checkout@v4
+permissions:
+  contents: read
 
-      - name: Zainstaluj Node.js
+concurrency:
+  group: gp-default-redirect-maintenance
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/ops/gp-default-redirect-251225'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PROJECT: grafik-pracy-c9006
+      SITE: grafik-pracy-c9006
+      GP: grafik-pracy-c9006-gp
+      GF: grafik-pracy-c9006-3gf
+      BACKUP: gp-legacy-backup-251225
+      PREVIEW: gp-legacy-redirect-251225
+      EXPECTED_OLD: 7df133
+      GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-legacy-redirect.json
+    steps:
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: GrafikPracy_Final/package-lock.json
-
-      - name: Zainstaluj zależności
-        working-directory: GrafikPracy_Final
-        run: npm ci
-
-      - name: Zweryfikuj konfigurację centralnego API
-        run: |
-          test -n "$EXPO_PUBLIC_API_URL"
-          node -e "const u = new URL(process.env.EXPO_PUBLIC_API_URL); if (u.protocol !== 'https:') process.exit(1); console.log('Central API URL configured:', u.origin)"
-
-      - name: Zbuduj wersję web
-        working-directory: GrafikPracy_Final
-        run: npx expo export --platform web --output-dir web-dist
-
-      - name: Zainstaluj Firebase CLI
-        run: npm install -g firebase-tools
-
-      - name: Przygotuj konto serwisowe
+          node-version: 22
+      - name: Install pinned Firebase CLI
+        run: npm install --global firebase-tools@16.0.1
+      - name: Prepare existing service account for Hosting only
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo "Brak sekretu FIREBASE_SERVICE_ACCOUNT"; exit 1; }
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
-          node -e "JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/firebase-service-account.json','utf8')); console.log('JSON konta serwisowego: OK')"
-
-      - name: Wdróż Firebase Hosting
-        working-directory: GrafikPracy_Final
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: firebase deploy --only hosting --project grafik-pracy-c9006 --non-interactive
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import json, os
+          data = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
+          assert data.get("project_id") == os.environ["PROJECT"], "Service account project mismatch"
+          with open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"], "w", encoding="utf-8") as file:
+              json.dump(data, file)
+          print("Existing Firebase account matches the project")
+          PY
+      - name: Validate sites and reserve rollback copy
+        run: |
+          set -euo pipefail
+          firebase hosting:sites:list --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-sites.json"
+          python - <<'PY'
+          import json, os
+          data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-sites.json")))
+          root=data.get("result",data)
+          sites=root.get("sites",[]) if isinstance(root,dict) else root
+          ids={s.get("site") or s.get("name","").rsplit("/",1)[-1] for s in sites}
+          assert {os.environ["SITE"],os.environ["GP"],os.environ["GF"]} <= ids, "All three verified sites required"
+          print("Verified three separate Hosting sites")
+          PY
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-before.json"
+          cat > "$RUNNER_TEMP/check_legacy.py" <<'PY'
+          import json,os,sys
+          def load(path):
+              data=json.load(open(path))
+              root=data.get("result",data)
+              channels=root.get("channels",[]) if isinstance(root,dict) else root
+              if not isinstance(channels,list): raise ValueError("Unexpected channel list")
+              return {(c.get("name") or c.get("id","")).rsplit("/",1)[-1]:c for c in channels}
+          def version(channel):
+              value=channel.get("release",{}).get("version","")
+              if isinstance(value,dict): value=value.get("name","")
+              return value.rsplit("/",1)[-1]
+          before=load(sys.argv[1])
+          live=version(before["live"])
+          assert live.startswith(os.environ["EXPECTED_OLD"]), "Default live release changed; abort"
+          if len(sys.argv)==2:
+              assert os.environ["BACKUP"] not in before and os.environ["PREVIEW"] not in before, "A reserved channel already exists; abort"
+              print("Confirmed current default version:",live)
+          else:
+              after=load(sys.argv[2])
+              assert version(after["live"])==live, "Live changed during preparation"
+              assert version(after[os.environ["BACKUP"]])==live, "Backup does not match old live version"
+              print("Rollback copy matches live version:",live)
+          PY
+          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json"
+          firebase hosting:clone "$SITE:live" "$SITE:$BACKUP" --project "$PROJECT" --non-interactive
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-backed.json"
+          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-backed.json"
+      - name: Create isolated redirect preview configuration
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gp-legacy-redirect/public"
+          cd "$RUNNER_TEMP/gp-legacy-redirect"
+          python - <<'PY'
+          import json,os
+          project,site,gp=os.environ["PROJECT"],os.environ["SITE"],os.environ["GP"]
+          assert site==project and gp==project+"-gp"
+          target="legacy-redirect"
+          host="https://"+gp+".web.app"
+          cfg={"hosting":{"target":target,"public":"public","ignore":["firebase.json","**/.*","**/node_modules/**"],"redirects":[{"source":"/","destination":host+"/","type":302},{"source":"/:path*","destination":host+"/:path","type":302}]}}
+          rc={"projects":{"default":project},"targets":{project:{"hosting":{target:[site]}}}}
+          json.dump(cfg,open("firebase.json","w"))
+          json.dump(rc,open(".firebaserc","w"))
+          open("public/index.html","w").write('<!doctype html><meta charset="utf-8"><title>Grafik Pracy</title><p>Grafik Pracy przeniesiono: <a href="https://grafik-pracy-c9006-gp.web.app/">Otwórz aktualny grafik</a>.</p>')
+          print("Preview configuration targets default site only; 302, no live deployment")
+          PY
+          firebase hosting:channel:deploy "$PREVIEW" --only legacy-redirect --expires 1d --project "$PROJECT" --non-interactive
+      - name: Verify the preview and ensure live remains unchanged
+        run: |
+          set -euo pipefail
+          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-after.json"
+          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-after.json"
+          python - <<'PY'
+          import json,os,urllib.request,urllib.error,urllib.parse,time
+          root=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-after.json")))["result"]
+          channels=root["channels"] if isinstance(root,dict) else root
+          preview=next(c for c in channels if c["name"].rsplit("/",1)[-1]==os.environ["PREVIEW"])
+          url=preview["url"].rstrip("/")
+          parsed=urllib.parse.urlsplit(url)
+          assert parsed.scheme=="https" and parsed.hostname.startswith(os.environ["SITE"]+"--"+os.environ["PREVIEW"]) and parsed.hostname.endswith(".web.app")
+          print("Preview URL:",url)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def fetch(origin,path):
+              request=urllib.request.Request(origin+path,headers={"Cache-Control":"no-cache","User-Agent":"GP-Migration-Test/1"})
+              try:
+                  with opener.open(request,timeout=10) as r: return r.status,r.headers.get("Location","")
+              except urllib.error.HTTPError as e: return e.code,e.headers.get("Location","")
+          def verify():
+              checks=["/","/?pracownik=P","/sample/deep?x=hello%20world&x=two","/?next=https%3A%2F%2Fexample.invalid%2F"]
+              for path in checks:
+                  status,loc=fetch(url,path)
+                  src,dst=urllib.parse.urlsplit(path),urllib.parse.urlsplit(loc)
+                  assert status==302 and dst.scheme=="https" and dst.netloc==os.environ["GP"]+".web.app" and dst.path==src.path and urllib.parse.parse_qsl(dst.query,keep_blank_values=True)==urllib.parse.parse_qsl(src.query,keep_blank_values=True), f"Redirect mismatch for {src.path}: {status}, location={loc}"
+              old="https://"+os.environ["SITE"]+".web.app"
+              for path in ["/__/auth/handler","/__/firebase/init.json"]:
+                  old_status,old_loc=fetch(old,path)
+                  status,loc=fetch(url,path)
+                  assert status==old_status and urllib.parse.urlsplit(loc).hostname!=os.environ["GP"]+".web.app", f"Reserved namespace changed: {path} {old_status}/{status}"
+              assert fetch(old,"/")[0]==200, "Original live root no longer returns 200"
+          for attempt in range(3):
+              try:
+                  verify()
+                  print("PASS 4 redirect scenarios (path/query/fixed host) + 2 reserved namespace checks + original live root")
+                  break
+              except (AssertionError,OSError) as exc:
+                  if attempt==2: raise
+                  print("Preview propagation check pending:",str(exc))
+                  time.sleep(8)
+          PY
+      - name: Remove temporary service account file
+        if: always()
+        run: rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
