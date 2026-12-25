@@ -1,0 +1,71 @@
+// The central API is authoritative for planned duration. Do not infer a new
+// system from old per-slot times or rewrite history as part of validation.
+const DEFAULT_TIMES={
+  10:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
+  12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
+};
+const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const has=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
+const override=value=>value!==null&&value!==undefined&&value!=='';
+const minute=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+  ? Number(value.slice(0,2))*60+Number(value.slice(3,5)) : null;
+const invalid=(reason,extra={})=>({ok:false,reason,...extra});
+function validateRange(start,end,hours,slot){
+  const a=minute(start),b=minute(end);
+  if(a===null||b===null)return invalid('SCHEDULE_TIME_INVALID',{slot});
+  const actualMinutes=(b-a+1440)%1440,expectedMinutes=hours*60;
+  return actualMinutes===expectedMinutes?{ok:true}:invalid('SCHEDULE_SHIFT_DURATION_MISMATCH',{slot,expectedMinutes,actualMinutes});
+}
+function slotsFrom(payload){
+  // The canonical map is authoritative when present; `week` is a read-only
+  // legacy representation and may contain superseded values after a patch.
+  if(has(payload,'shifts')){
+    if(!object(payload.shifts))return null;
+    const slots=[];
+    for(const [key,shift] of Object.entries(payload.shifts)){
+      const match=/^shift_\d{4}-\d{2}-\d{2}_([12])$/.exec(key);
+      if(!match||!object(shift))return null;
+      slots.push({slot:key,number:Number(match[1]),shift});
+    }
+    return slots;
+  }
+  if(has(payload,'week')){
+    if(!Array.isArray(payload.week))return null;
+    const slots=[];
+    for(const [d,day] of payload.week.entries()){
+      if(!object(day)||!Array.isArray(day.shifts)||day.shifts.length>2)return null;
+      for(const [i,shift] of day.shifts.entries()){
+        if(!object(shift))return null;
+        slots.push({slot:`day_${d+1}_${i+1}`,number:i+1,shift});
+      }
+    }
+    return slots;
+  }
+  return [];
+}
+export function validateScheduleDuration(payload){
+  if(!object(payload))return invalid('SCHEDULE_PAYLOAD_INVALID');
+  const slots=slotsFrom(payload);
+  if(slots===null)return invalid('SCHEDULE_SLOT_INVALID');
+  const planned=slots.some(({shift})=>Boolean(shift.person)||override(shift.startTime)||override(shift.endTime));
+  // Vacant, genuinely empty schedules do not need a fictitious planned shift.
+  if(payload.config==null){return planned?invalid('SCHEDULE_SYSTEM_REQUIRED'):{ok:true};}
+  if(!object(payload.config))return invalid('SCHEDULE_SYSTEM_INVALID');
+  const rawHours=payload.config.hours;
+  if(![10,12,'10','12'].includes(rawHours))return invalid('SCHEDULE_SYSTEM_INVALID');
+  const hours=Number(rawHours);
+  // Mirrors the existing 10h/12h defaults only when the explicit system is
+  // known. Missing system is never silently replaced by the current global one.
+  const times=payload.config.times??DEFAULT_TIMES[hours];
+  if(!object(times))return invalid('SCHEDULE_TIME_INVALID');
+  for(const slot of [1,2]){
+    const result=validateRange(times['s'+slot],times['e'+slot],hours,'config_'+slot);
+    if(!result.ok)return result;
+  }
+  for(const {slot,number,shift} of slots){
+    if(!shift.person&&!override(shift.startTime)&&!override(shift.endTime))continue;
+    const result=validateRange(override(shift.startTime)?shift.startTime:times['s'+number],override(shift.endTime)?shift.endTime:times['e'+number],hours,slot);
+    if(!result.ok)return result;
+  }
+  return {ok:true};
+}

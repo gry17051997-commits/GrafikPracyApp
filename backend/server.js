@@ -9,6 +9,7 @@ import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {validateWarehouseGeoPayload} from './warehouseZoneValidation.js';
+import {validateScheduleDuration} from './scheduleDurationValidation.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -582,7 +583,9 @@ app.get('/api/schedules/:weekId',auth,async(req,res)=>{
   res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
 });
 app.put('/api/schedules/:weekId',auth,admin,scheduleWriteLimit,async(req,res)=>{
-  const payload=req.body?.payload&&typeof req.body.payload==='object'?req.body.payload:{};
+  const payload=req.body?.payload;
+  const validation=validateScheduleDuration(payload);
+  if(!validation.ok)return res.status(400).json({error:validation.reason,...validation});
   const r=await q('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING doc_id,payload,revision,updated_at,updated_by',['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
   const row=r.rows[0];
   res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
@@ -680,6 +683,8 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  if(conflicts.length){await client.query('ROLLBACK');return res.status(409).json({error:'SCHEDULE_FIELD_CONFLICT',conflicts});}
  for(const [k,v] of Object.entries(slots)){if(v===null)delete shifts[k];else shifts[k]=v;}
  const next={...payload,weekId,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};if(hasConfig)next.config=b.config;
+ const validation=validateScheduleDuration(next);
+ if(!validation.ok){await client.query('ROLLBACK');return res.status(400).json({error:validation.reason,...validation});}
  const u=await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 RETURNING revision,payload,updated_at',['schedules',weekId,JSON.stringify(next),req.user.id]);
  await client.query('COMMIT');res.json({ok:true,revision:u.rows[0].revision,data:u.rows[0].payload,updatedAt:u.rows[0].updated_at});
  }catch(e){try{await client.query('ROLLBACK');}catch{}console.error('Schedule patch failed',e);res.status(500).json({error:'SCHEDULE_PATCH_FAILED'});}finally{client.release();}
@@ -696,6 +701,8 @@ app.post('/api/proposals/:proposalId/approve',auth,admin,proposalWriteLimit,asyn
  const data=sr.rows[0].payload||{},shifts=normalizeScheduleShifts(data,weekId),x=shifts[aKey],y=shifts[bKey],ea=p.fromExpectedPerson??p.fromPerson??null,eb=p.toExpectedPerson??p.toPerson??null;
  if(!x||!y||x.person!==ea||y.person!==eb||x.locked||y.locked){await client.query('ROLLBACK');return res.status(409).json({error:'PROPOSAL_STALE'});}
  shifts[aKey]={...x,person:y.person,manual:true};shifts[bKey]={...y,person:x.person,manual:true};const next={...data,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};
+ const validation=validateScheduleDuration(next);
+ if(!validation.ok){await client.query('ROLLBACK');return res.status(400).json({error:validation.reason,...validation});}
  await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['schedules',weekId,JSON.stringify(next),req.user.id]);
  const np={...p,status:'approved',approvedAt:new Date().toISOString(),approvedBy:req.user.id};await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['proposals',pid,JSON.stringify(np),req.user.id]);
  await client.query('COMMIT');res.json({ok:true,schedule:next,proposal:np});
