@@ -26,10 +26,13 @@ export function shiftTime(times,slot,shift=null) {
 }
 
 
+export const hasSupportedWeekSystem=hours=>[10,12,'10','12'].includes(hours);
+const hasOverride=value=>value!==null&&value!==undefined&&value!=='';
+export const hasPlannedShifts=week=>(week||[]).some(day=>(day?.shifts||[]).some(shift=>shift&&(shift.person||hasOverride(shift.startTime)||hasOverride(shift.endTime))));
 // A weekly system determines the planned duration, not a particular start time.
 export function validateShiftLength(start,end,hours) {
   const system=Number(hours);
-  if(system!==10&&system!==12)return {ok:false,reason:'INVALID_SYSTEM'};
+  if(!hasSupportedWeekSystem(hours))return {ok:false,reason:'INVALID_SYSTEM'};
   const toMinutes=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
     ? Number(value.slice(0,2))*60+Number(value.slice(3,5)) : null;
   const a=toMinutes(start),b=toMinutes(end);
@@ -46,13 +49,66 @@ export function validateWeeklyTimes(times,hours,week=[]) {
   // Retain existing explicit overrides; never silently normalize historical shifts.
   for(const [dayIndex,day] of (week||[]).entries()){
     for(const [shiftIndex,shift] of (day?.shifts||[]).entries()){
-      if(!shift||(!shift.startTime&&!shift.endTime))continue;
+      if(!shift||(!hasOverride(shift.startTime)&&!hasOverride(shift.endTime)))continue;
       const slot=shiftIndex+1;
-      const result=validateShiftLength(shift.startTime||times['s'+slot],shift.endTime||times['e'+slot],hours);
+      const result=validateShiftLength(hasOverride(shift.startTime)?shift.startTime:times['s'+slot],hasOverride(shift.endTime)?shift.endTime:times['e'+slot],hours);
       if(!result.ok)return {...result,slot,dayIndex};
     }
   }
   return {ok:true};
+}
+
+
+export function validateWeekPlan({config,week,hours,times}) {
+  if(hasPlannedShifts(week)&&!hasSupportedWeekSystem(config?.hours))return {ok:false,reason:'SYSTEM_REQUIRED'};
+  return validateWeeklyTimes(times,hours,week);
+}
+
+const isFlatBackupTimes=value=>value&&typeof value==='object'&&['s1','e1','s2','e2'].some(field=>Object.prototype.hasOwnProperty.call(value,field));
+export const backupDefaultTimes=(data,defaults)=>isFlatBackupTimes(data.times)?data.times:(data.times?.[data.hours]??defaults[data.hours]);
+export function validateBackupWeekTimes(data,defaults) {
+  const weeks=data.weeks||{},configs=data.weekConfigs||{};
+  for(const key of new Set([...Object.keys(weeks),...Object.keys(configs)])){
+    const week=weeks[key]||[],config=configs[key];
+    if(!hasSupportedWeekSystem(config?.hours)){
+      if(config?.hours!==undefined&&config.hours!==null)return {ok:false,reason:'INVALID_SYSTEM',weekId:key};
+      if(hasPlannedShifts(week)||config?.times)return {ok:false,reason:'SYSTEM_REQUIRED',weekId:key};
+      continue;
+    }
+    const result=validateWeeklyTimes(config.times??defaults[config.hours],config.hours,week);
+    if(!result.ok)return {...result,weekId:key};
+  }
+  if(isFlatBackupTimes(data.times)){
+    const result=validateWeeklyTimes(data.times,data.hours);
+    if(!result.ok)return {...result,weekId:'ustawienia domyślne'};
+  }
+  for(const system of [10,12]){
+    if(data.times?.[system]!==undefined){
+      const result=validateWeeklyTimes(data.times[system],system);
+      if(!result.ok)return {...result,weekId:'ustawienia domyślne'};
+    }
+  }
+  return {ok:true};
+}
+
+// Plan every addition first; one invalid future configuration aborts the batch.
+export function planAutomaticWeeks({keys,weeks,configs,baseKey,baseConfig,defaults}) {
+  const pending=keys.filter(key=>!weeks[key]);
+  if(!pending.length)return {ok:true,additions:{},nextConfigs:{}};
+  const validation=validateWeekPlan({config:configs[baseKey],week:weeks[baseKey],hours:baseConfig.hours,times:baseConfig.times??defaults[baseConfig.hours]});
+  if(!validation.ok)return {...validation,weekId:baseKey};
+  const additions={},nextConfigs={};
+  for(const key of pending){
+    const existing=configs[key];
+    const config=existing||{hours:baseConfig.hours,rotation:baseConfig.rotation,warehouse:baseConfig.warehouse,times:baseConfig.times??defaults[baseConfig.hours]};
+    if(!hasSupportedWeekSystem(config.hours))return {ok:false,reason:'SYSTEM_REQUIRED',weekId:key};
+    const week=generateWeek(config.rotation||baseConfig.rotation,config.warehouse||baseConfig.warehouse);
+    const result=validateWeeklyTimes(config.times??defaults[config.hours],config.hours,week);
+    if(!result.ok)return {...result,weekId:key};
+    additions[key]=week;
+    if(!existing)nextConfigs[key]=config;
+  }
+  return {ok:true,additions,nextConfigs};
 }
 
 export function hexToRgb(hex) {
