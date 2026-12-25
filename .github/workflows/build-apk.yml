@@ -14,6 +14,8 @@ on:
 
 permissions:
   contents: write
+  issues: read
+  pull-requests: read
 
 jobs:
   build-apk:
@@ -73,6 +75,28 @@ jobs:
         run: |
           echo "value=$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
           echo "code=$(node -p 'require("./app.json").expo.android.versionCode')" >> "$GITHUB_OUTPUT"
+
+      - name: Require independent production deployment gate for GP 1.57
+        if: steps.app_version.outputs.value == '1.57'
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="RELEASE-GATE 1.57 $GITHUB_SHA PASS"
+          # The owner account records this exact marker only after checking
+          # this merge SHA on Render and the dedicated GP Hosting deployment.
+          for attempt in $(seq 1 36); do
+            if gh api "repos/$GITHUB_REPOSITORY/issues/199/comments" --paginate |
+               jq -s -e --arg expected "$expected" 'any(.[][]; .user.login == "gry17051997-commits" and .body == $expected)' >/dev/null; then
+              echo "Exact production deployment gate confirmed for $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Missing independent production deployment confirmation for $GITHUB_SHA. Publication blocked."
+          exit 1
 
       - name: Verify release version is newer than latest official release
         env:
@@ -236,15 +260,34 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Prepare release notes and recheck unused tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          notes="RELEASE_NOTES_v$VERSION.md"
+          if [ -f "$notes" ]; then
+            sed '/^Kandydat do wydania\./d' "$notes" > "$RUNNER_TEMP/gp-release-notes.md"
+          else
+            printf '%s\n' 'Oficjalna wersja APK aplikacji Grafik Pracy.' > "$RUNNER_TEMP/gp-release-notes.md"
+          fi
+          test -s "$RUNNER_TEMP/gp-release-notes.md"
+
       - name: Publish APK as latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.app_version.outputs.value }}
           name: Grafik Pracy v${{ steps.app_version.outputs.value }}
-          body: "Oficjalna wersja APK aplikacji Grafik Pracy. Pobierz plik APK i zatwierdź instalację na Androidzie."
+          body_path: ${{ runner.temp }}/gp-release-notes.md
           files: GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk
           make_latest: true
-          overwrite_files: true
+          overwrite_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
