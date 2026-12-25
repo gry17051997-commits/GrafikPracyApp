@@ -79,6 +79,7 @@ jobs:
               return value.rsplit("/",1)[-1]
           before=load(sys.argv[1])
           live=version(before["live"])
+          print("Actual live version:",repr(live),"release time:",before["live"].get("release",{}).get("releaseTime"),"release keys:",sorted(before["live"].get("release",{}).keys()))
           assert live.startswith(os.environ["EXPECTED_OLD"]), "Default live release changed; abort"
           if len(sys.argv)==2:
               assert os.environ["BACKUP"] not in before and os.environ["PREVIEW"] not in before, "A reserved channel already exists; abort"
