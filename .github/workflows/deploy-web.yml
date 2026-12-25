@@ -22,7 +22,7 @@ jobs:
       GF: grafik-pracy-c9006-3gf
       BACKUP: gp-legacy-backup-251225
       PREVIEW: gp-legacy-redirect-251225
-      EXPECTED_OLD: 7df133
+      EXPECTED_OLD: 03cdbedbd67df133
     steps:
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -80,7 +80,7 @@ jobs:
           before=load(sys.argv[1])
           live=version(before["live"])
           print("Actual live version:",repr(live),"release time:",before["live"].get("release",{}).get("releaseTime"),"release keys:",sorted(before["live"].get("release",{}).keys()))
-          assert live.startswith(os.environ["EXPECTED_OLD"]), "Default live release changed; abort"
+          assert live==os.environ["EXPECTED_OLD"] and before["live"].get("release",{}).get("releaseTime")=="2026-12-14T23:45:13.046Z", "Default live release changed; abort"
           if len(sys.argv)==2:
               assert os.environ["BACKUP"] not in before and os.environ["PREVIEW"] not in before, "A reserved channel already exists; abort"
               print("Confirmed current default version:",live)
