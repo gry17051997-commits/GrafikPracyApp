@@ -5,7 +5,7 @@ import {WebView} from 'react-native-webview';
 import TripHistoryPanel from './TripHistoryPanel';
 import {getWarehouseLocations} from './warehouseLocations';
 import useSecondTicker from './hooks/useSecondTicker';
-const normalizeVehicleId=value=>String(value||'').trim().toUpperCase().replace(/[^A-Z0-9ĄĆĘŁŃÓŚŹŻ]+/gi,'_').slice(0,40);
+import {resolveHistoryVehicles,fleetFailureState} from './historyVehicleSelection.mjs';
 
 const serverMillis=v=>{if(typeof v==='number')return v;if(typeof v==='string')return Date.parse(v)||0;if(typeof v?.toMillis==='function')return v.toMillis();return 0;};
 const distanceMeters=(a,b)=>{if(!a||!b)return Infinity;const R=6371000,p1=a.latitude*Math.PI/180,p2=b.latitude*Math.PI/180,dp=(b.latitude-a.latitude)*Math.PI/180,dl=(b.longitude-a.longitude)*Math.PI/180,x=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;return 2*R*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));};
@@ -71,8 +71,12 @@ const buildLiveMapHtml=(current,rows,liveUpdates=false,personColors={},warehouse
  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;width:100%;margin:0;background:#101722}.leaflet-control-attribution{font-size:9px}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>const personColors=${colorsJson};const map=L.map("map",{zoomControl:true,preferCanvas:true}).setView([51.0,16.8],7);const renderer=L.canvas({padding:0.5});let activeTileUrl=${JSON.stringify(tileUrl)};let tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:${JSON.stringify(tileAttribution)}}).addTo(map);let usedOsmFallback=false;tileLayer.on("tileerror",function(){if(!usedOsmFallback&&activeTileUrl.indexOf("api.maptiler.com")>=0){usedOsmFallback=true;map.removeLayer(tileLayer);activeTileUrl="https://tile.openstreetmap.org/{z}/{x}/{y}.png";tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);}});const layerGroup=L.layerGroup().addTo(map);let didInitialFit=false,lastVehicleId=null;function invalidateMap(){requestAnimationFrame(()=>map.invalidateSize(true));}map.whenReady(()=>{invalidateMap();setTimeout(invalidateMap,250);});window.addEventListener("resize",()=>invalidateMap());window.setMapSize=function(width,height){const el=document.getElementById("map");if(el&&width>0&&height>0){el.style.width=Math.round(width)+"px";el.style.height=Math.round(height)+"px";invalidateMap();setTimeout(invalidateMap,100);}};function updateMap(d){layerGroup.clearLayers();let bounds=[];(d.warehouses||[]).forEach(w=>{if(Array.isArray(w.boundary)&&w.boundary.length>=3){const ring=w.boundary.map(p=>[p.latitude,p.longitude]);const boundaryColor=w.name==='GLP B'?'#38bdf8':'#a78bfa';L.polygon(ring,{color:boundaryColor,weight:2,fillColor:boundaryColor,fillOpacity:.14}).addTo(layerGroup);bounds.push(...ring);}const marker=L.circleMarker([w.latitude,w.longitude],{radius:8,color:'#fff',weight:2,fillColor:'#f59e0b',fillOpacity:1}).addTo(layerGroup);marker.bindTooltip(w.name,{permanent:true,direction:'top'});marker.bindPopup('<b>'+w.name+'</b><br><a href=\"'+w.mapUrl+'\" target=\"_blank\">Otwórz w Google Maps</a>');bounds.push([w.latitude,w.longitude]);});(d.segments||[]).forEach(segment=>{const points=Array.isArray(segment)?segment:segment.points;const color=personColors[segment.driverKey]||'#2d7cff';if(points&&points.length>1)L.polyline(points,{color,weight:5,opacity:.9,renderer}).addTo(layerGroup);bounds.push(...(points||[]));});(d.vehicles||(d.current?[d.current]:[])).forEach((vehicle,index)=>{const palette=["#22c55e","#38bdf8","#f59e0b","#e879f9","#fb7185"];const marker=L.circleMarker([vehicle.lat,vehicle.lon],{radius:10,color:"#fff",weight:3,fillColor:palette[index%palette.length],fillOpacity:1}).addTo(layerGroup);marker.bindTooltip(vehicle.registration||("Pojazd "+(index+1)),{permanent:true,direction:"top",className:"vehicle-label"});marker.bindPopup("<b>"+(vehicle.registration||("Pojazd "+(index+1)))+"</b><br>Prędkość: "+Math.round(vehicle.speed*3.6)+" km/h<br>Aktualizacja: "+(vehicle.time?new Date(vehicle.time).toLocaleTimeString("pl-PL"):"brak danych"));bounds.push([vehicle.lat,vehicle.lon]);});const vehicleChanged=!!d.vehicleId&&d.vehicleId!==lastVehicleId;if(!didInitialFit||vehicleChanged){if(bounds.length>1)map.fitBounds(bounds,{padding:[20,20],maxZoom:16});else if(bounds.length===1)map.setView(bounds[0],15);didInitialFit=true;lastVehicleId=d.vehicleId||lastVehicleId;invalidateMap();}}window.updateMapData=function(json){try{updateMap(JSON.parse(json));}catch(e){}};updateMap(${initialData});</script></body></html>`;
 };
 
-export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10}){
+export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10,cloudUser=null}){
  const [location,setLocation]=useState(null),[fleet,setFleet]=useState([]),[history,setHistory]=useState([]),[matchedRoute,setMatchedRoute]=useState(null),[locationError,setLocationError]=useState(''),[locationAddress,setLocationAddress]=useState('Ustalanie adresu…'),[selectedPoint,setSelectedPoint]=useState(null);
+ const [historyVehicle,setHistoryVehicle]=useState(null),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState('');
+ const reloadFleet=useRef(null),selectedVehicleRef=useRef('');
+ const historyVehicleId=historyVehicle?.vehicle_id||historyVehicle?.id||'';
+ const liveVehicleId=location?.vehicle_id||location?.id||'';
  const nativeMapRef=useRef(null),nativeMapLoaded=useRef(false);
  const [driverFilter,setDriverFilter]=useState('all');
  const [periodFilter,setPeriodFilter]=useState('week');
@@ -97,9 +101,33 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
  const syncNativeMap=()=>{if(!nativeMapLoaded.current||!nativeMapRef.current)return;const payload=JSON.stringify(mapData).replace(/</g,'\\u003c');nativeMapRef.current.injectJavaScript('window.updateMapData('+JSON.stringify(payload)+'); true;');};
  useEffect(()=>{syncNativeMap();},[mapData]);
 
- const load=async()=>{try{const rows=await apiGetGps();const ordered=(Array.isArray(rows)?rows:[]).map(x=>({...x,updatedAt:x.observed_at})).filter(x=>Number.isFinite(Number(x.latitude))&&Number.isFinite(Number(x.longitude))).sort((a,b)=>serverMillis(b.updatedAt)-serverMillis(a.updatedAt));setFleet(ordered);const requested=normalizeVehicleId(vehicleRegistration);const selected=ordered.find(x=>requested&&normalizeVehicleId(x.registration||x.id)===requested)||ordered[0]||null;if(!selected){setLocationError('API nie zwróciło pozycji żadnego aktywnego pojazdu.');return;}setLocation(selected);setLocationError(ordered.some(x=>Date.now()-serverMillis(x.updatedAt)>180000)?'Co najmniej jeden pojazd ma lokalizację starszą niż 3 minuty.':'');}catch(e){setLocationError(e?.status===401?'Brak autoryzacji API. Zachowuję ostatnią znaną lokalizację.':'Błąd połączenia z API. Zachowuję ostatnią znaną lokalizację i pokazuję jej wiek.');}};
- useEffect(()=>{load();},[vehicleRegistration,refreshTick]);
- useEffect(()=>{const vehicleId=location?.vehicle_id||location?.id;if(!vehicleId)return;let cancelled=false;const loadMatched=async()=>{try{const data=await apiGetMatchedHistory(vehicleId);if(cancelled)return;setHistory((data.history||[]).map(x=>({...x,updatedAt:x.observed_at})));setMatchedRoute({vehicleId:String(vehicleId),matched:data.matched===true,segments:Array.isArray(data.matchedSegments)?data.matchedSegments:[]});}catch{if(!cancelled)setMatchedRoute({vehicleId:String(vehicleId),matched:false,segments:[]});}};loadMatched();return()=>{cancelled=true;};},[location?.vehicle_id,location?.id,matchedRefreshTick]);
+ // The fleet endpoint authorizes the vehicle ID even when its live fix is missing.
+ // Poll without overlapping requests; a late response from a previous user/registration is ignored.
+ useEffect(()=>{
+  let active=true,inFlight=false;
+  selectedVehicleRef.current='';setHistoryVehicle(null);setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);
+  setFleetStatus('loading');setFleetMessage('');setLocationError('');
+  const load=async()=>{
+   if(!active||inFlight)return;
+   inFlight=true;
+   try{
+    const rows=await apiGetGps();if(!active)return;
+    const {historyVehicle:vehicle,location:position,fleet:ordered}=resolveHistoryVehicles(rows,vehicleRegistration,selectedVehicleRef.current);
+    selectedVehicleRef.current=vehicle?.vehicle_id||vehicle?.id||'';
+    setHistoryVehicle(vehicle);setFleet(ordered);setLocation(position);
+    setFleetStatus(vehicle?'ready':'empty');setFleetMessage('');
+    setLocationError(position?(ordered.some(x=>Date.now()-serverMillis(x.updatedAt)>180000)?'Co najmniej jeden pojazd ma lokalizację starszą niż 3 minuty.':''):'Brak bieżącej pozycji wybranego pojazdu.');
+   }catch(e){if(!active)return;const failure=fleetFailureState(e);
+    if(failure.clear){selectedVehicleRef.current='';setHistoryVehicle(null);setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);}
+    setFleetStatus(failure.clear?'denied':'error');setFleetMessage(failure.message);setLocationError(failure.message);
+   }finally{inFlight=false;}
+  };
+  reloadFleet.current=load;load();
+  return()=>{active=false;if(reloadFleet.current===load)reloadFleet.current=null;};
+ },[vehicleRegistration,cloudUser?.uid,cloudUser?.role]);
+ useEffect(()=>{reloadFleet.current?.();},[refreshTick]);
+ useEffect(()=>{setHistory([]);setMatchedRoute(null);},[liveVehicleId]);
+ useEffect(()=>{const vehicleId=liveVehicleId;if(!vehicleId)return;let cancelled=false;const loadMatched=async()=>{try{const data=await apiGetMatchedHistory(vehicleId);if(cancelled)return;setHistory((data.history||[]).map(x=>({...x,updatedAt:x.observed_at})));setMatchedRoute({vehicleId:String(vehicleId),matched:data.matched===true,segments:Array.isArray(data.matchedSegments)?data.matchedSegments:[]});}catch{if(!cancelled)setMatchedRoute({vehicleId:String(vehicleId),matched:false,segments:[]});}};loadMatched();return()=>{cancelled=true;};},[liveVehicleId,matchedRefreshTick]);
  useEffect(()=>{let cancelled=false;if(!location){setLocationAddress('Brak adresu lokalizacji');return;}setLocationAddress('Ustalanie adresu…');const timer=setTimeout(async()=>{const address=await geocodeAddress(location);if(!cancelled)setLocationAddress(address||'Nie udało się ustalić adresu');},350);return()=>{cancelled=true;clearTimeout(timer);};},[location?.latitude?Math.round(Number(location.latitude)*10000):null,location?.longitude?Math.round(Number(location.longitude)*10000):null]);
  const warehouses=getWarehouseLocations(warehouseGeo);
  const nearby=useMemo(()=>{if(!location)return null;return warehouses.filter(w=>w.latitude&&w.longitude).map(w=>({...w,distance:distanceMeters(location,w)})).sort((a,b)=>a.distance-b.distance)[0]||null;},[location,warehouseGeo]);
@@ -141,7 +169,15 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
 
 
 
-  {location?.vehicle_id||location?.id ? <TripHistoryPanel vehicleId={location.vehicle_id||location.id} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
+  <View style={styles.card}>
+   <Text style={styles.section}>POJAZD HISTORII TRAS</Text>
+   {historyVehicleId?<Text style={styles.main}>{historyVehicle.registration||historyVehicle.name||historyVehicleId}</Text>:null}
+   {fleetStatus==='loading'?<Text style={styles.sub}>Pobieranie listy pojazdów…</Text>:null}
+   {fleetStatus==='empty'?<Text style={styles.sub}>Brak dostępnych aktywnych pojazdów.</Text>:null}
+   {fleetMessage?<Text style={styles.error}>{fleetMessage}</Text>:null}
+   {fleetStatus!=='ready'?<TouchableOpacity style={styles.button} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>PONÓW POBIERANIE POJAZDÓW</Text></TouchableOpacity>:null}
+  </View>
+  {historyVehicleId ? <TripHistoryPanel vehicleId={historyVehicleId} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
  </ScrollView>;
 }
 const buildGpsEvents=rows=>{
