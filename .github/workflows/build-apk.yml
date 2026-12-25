@@ -80,20 +80,39 @@ jobs:
           echo "value=$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
           echo "code=$(node -p 'require("./app.json").expo.android.versionCode')" >> "$GITHUB_OUTPUT"
 
-      - name: Require independent production deployment gate for GP 1.57
-        if: steps.app_version.outputs.value == '1.57'
+      - name: Require independent production deployment gate for official GP APK
         timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
         shell: bash
         run: |
           set -euo pipefail
-          expected="RELEASE-GATE 1.57 $GITHUB_SHA PASS"
-          # The owner account records this exact marker only after checking
-          # this merge SHA on Render and the dedicated GP Hosting deployment.
+          case "$VERSION" in
+            1.57) RELEASE_PR=199 ;;
+            1.58) RELEASE_PR=201 ;;
+            *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
+          esac
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid release commit SHA."; exit 1
+          fi
+          # Require the exact final merge commit into this repository's main branch.
+          PR_JSON="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR")"
+          MERGED_AT="$(jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            select(.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and
+              .base.repo.full_name == $repo and (.merged_at | type == "string")) |
+            .merged_at | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+          ' <<< "$PR_JSON")"
+          expected="RELEASE-GATE $VERSION $GITHUB_SHA PASS"
           for attempt in $(seq 1 36); do
-            if gh api "repos/$GITHUB_REPOSITORY/issues/199/comments" --paginate |
-               jq -s -e --arg expected "$expected" 'any(.[][]; .user.login == "gry17051997-commits" and .body == $expected)' >/dev/null; then
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$RELEASE_PR/comments" --paginate |
+                jq -s -e --arg expected "$expected" --arg merged "$MERGED_AT" '
+                  all(.[]; type == "array") and
+                  any(.[][]; .user.login == "gry17051997-commits" and .user.id == 320743144 and
+                    .body == $expected and (.created_at | type == "string") and
+                    (.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+                    .created_at > $merged and .updated_at == .created_at)
+                ' >/dev/null; then
               echo "Exact production deployment gate confirmed for $GITHUB_SHA"
               exit 0
             fi
@@ -206,12 +225,61 @@ jobs:
           NEW_REPORT="$RUNNER_TEMP/new-apksigner-report.txt"
           "$APKSIGNER" verify --verbose --print-certs "$OLD_APK" > "$OLD_REPORT" 2>&1
           "$APKSIGNER" verify --verbose --print-certs "$NEW_APK" > "$NEW_REPORT" 2>&1
-          CERT_OLD="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$OLD_REPORT")"
-          CERT_NEW="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$NEW_REPORT")"
-          if [ -z "$CERT_OLD" ] || [ -z "$CERT_NEW" ] || [ "$CERT_OLD" != "$CERT_NEW" ]; then
-            echo "::error::APK signing certificate differs from the latest published release."
-            cat "$OLD_REPORT"
-            cat "$NEW_REPORT"
+          OLD_CERTS="$RUNNER_TEMP/old-apk-certs.txt"
+          NEW_CERTS="$RUNNER_TEMP/new-apk-certs.txt"
+          echo "Android Build Tools: $(basename "$BUILD_TOOLS")"
+          "$APKSIGNER" version
+          # Build Tools 37 labels v2 signing certificates differently from older SDKs.
+          # Parse complete, numbered signer sets only; never use source stamp or lineage.
+          extract_apk_certs() {
+            local report="$1" output="$2"
+            if ! awk '
+              /^Number of signers:/ {
+                if ($0 !~ /^Number of signers: [1-9][0-9]*$/ || ++count_lines != 1) bad=1
+                expected=$NF+0
+                next
+              }
+              /^Verified using / {
+                if ($0 !~ /^Verified using v[0-9]+([.][0-9]+)? scheme .*: (true|false)$/ || scheme_seen[$3]++) bad=1
+                if ($3=="v2" && $NF=="true") v2++
+                if ($3!="v1" && $3!="v2" && $NF=="true") bad=1
+                next
+              }
+              /^Source Stamp Signer:? certificate SHA-256 digest:/ { stamps++; next }
+              /certificate SHA-256 digest:/ {
+                if ($0 ~ /^Signer #[1-9][0-9]* certificate SHA-256 digest: /) {
+                  kind="legacy"; index_text=$2; sub(/^#/, "", index_text)
+                } else if ($0 ~ /^V2 Signer: certificate SHA-256 digest: /) {
+                  kind="v2-single"; index_text=1
+                } else if ($0 ~ /^V2 Signer #[1-9][0-9]*: certificate SHA-256 digest: /) {
+                  kind="v2-numbered"; index_text=$3; sub(/^#/, "", index_text); sub(/:$/, "", index_text)
+                } else { bad=1; next }
+                if (mode != "" && mode != kind) bad=1
+                mode=kind
+                if (seen[index_text]++ || length($NF)!=64 || $NF !~ /^[[:xdigit:]]+$/ ||
+                    split($0, parts, "certificate SHA-256 digest: ")!=2 || parts[2]!=$NF ||
+                    digest_seen[tolower($NF)]++) bad=1
+                else { digests[index_text]=tolower($NF); actual++ }
+              }
+              END {
+                if (v2!=1 || count_lines!=1 || expected!=actual || expected<1 ||
+                    (mode=="v2-single" && expected!=1) ||
+                    (mode=="v2-numbered" && expected<2)) bad=1
+                for (i in digests) if (i<1 || i>expected) bad=1
+                printf "APK signer report: format=%s declared=%d parsed=%d sourceStamp=%d v2=%d\n",
+                  mode, expected, actual, stamps, v2 > "/dev/stderr"
+                if (bad) exit 1
+                for (i in digests) print digests[i]
+              }
+            ' "$report" | sort > "$output"; then
+              echo "::error::APK signing certificate set is missing, malformed or unsupported."
+              return 1
+            fi
+          }
+          if ! extract_apk_certs "$OLD_REPORT" "$OLD_CERTS" ||
+             ! extract_apk_certs "$NEW_REPORT" "$NEW_CERTS" ||
+             ! cmp -s "$OLD_CERTS" "$NEW_CERTS"; then
+            echo "::error::APK signing certificate set differs from the latest published release or could not be verified."
             exit 1
           fi
           OLD_BADGING="$("$AAPT" dump badging "$OLD_APK" | sed -n '1p')"
