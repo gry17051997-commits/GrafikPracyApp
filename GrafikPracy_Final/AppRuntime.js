@@ -38,6 +38,7 @@ import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap,
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
+import {validateShiftLength, validateWeeklyTimes, validateWeekPlan, validateBackupWeekTimes, backupDefaultTimes, hasSupportedWeekSystem, hasPlannedShifts, planAutomaticWeeks} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -333,16 +334,12 @@ function AppContent() {
     const base=monday(weekStart);
     const baseKey=iso(base);
     const baseCfg=weekConfigs[baseKey]||{hours,rotation,warehouse,times};
-    const additions={};
-    for(let i=1;i<=4;i++){
-      const d=addDays(base,i*7),key=iso(d);
-      if(!weeks[key]){
-        additions[key]=generateWeek(baseCfg.rotation||rotation,baseCfg.warehouse||warehouse).map(day=>({...day,shifts:day.shifts.map(s=>({...s,warehouse:s.warehouse||baseCfg.warehouse||warehouse}))}));
-      }
-    }
-    if(Object.keys(additions).length){
-      setWeeks(prev=>{const next={...prev};Object.keys(additions).forEach(k=>{if(!next[k])next[k]=additions[k];});return next;});
-      setWeekConfigs(prev=>{const next={...prev};Object.keys(additions).forEach(k=>{if(!next[k])next[k]={hours:baseCfg.hours||hours,rotation:baseCfg.rotation||rotation,warehouse:baseCfg.warehouse||warehouse,times:DEFAULT_TIMES[baseCfg.hours||hours]};});return next;});
+    const keys=Array.from({length:4},(_,i)=>iso(addDays(base,(i+1)*7)));
+    const plan=planAutomaticWeeks({keys,weeks,configs:weekConfigs,baseKey,baseConfig:{...baseCfg,rotation:baseCfg.rotation||rotation,warehouse:baseCfg.warehouse||warehouse},defaults:DEFAULT_TIMES});
+    if(!plan.ok){setCloudError('Generator wstrzymany: niepotwierdzony lub niespójny system godzinowy w tygodniu '+plan.weekId+'.');return;}
+    if(Object.keys(plan.additions).length){
+      setWeeks(prev=>{const next={...prev};Object.keys(plan.additions).forEach(k=>{if(!next[k])next[k]=plan.additions[k];});return next;});
+      setWeekConfigs(prev=>{const next={...prev};Object.keys(plan.nextConfigs).forEach(k=>{if(!next[k])next[k]=plan.nextConfigs[k];});return next;});
     }
   },[ready,autoGenerateWeeks,cloudRole,readOnly,weekStart,weeks,weekConfigs,hours,rotation,warehouse,times]);
 
@@ -391,6 +388,7 @@ function AppContent() {
   const currentWeekTimes = currentWeekConfig.times || DEFAULT_TIMES[currentWeekHours] || times;
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
+  const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -956,6 +954,8 @@ function AppContent() {
       const dirtyAtSave=new Set(localDirtyShiftKeysRef.current[weekKeyAtSave] || []);
 
       const config=configsAtSave[weekKeyAtSave] || {hours,rotation,warehouse,times};
+      const validation=validateWeekPlan({config:configsAtSave[weekKeyAtSave],week:localWeek,hours:config.hours,times:config.times??DEFAULT_TIMES[config.hours]});
+      if(!validation.ok){setCloudError('Zapis grafiku wstrzymany: '+weekTimeValidationMessage(validation,config.hours));return;}
       const configDirtyAtSave = localDirtyWeekConfigRef.current[weekKeyAtSave] === true;
       try {
         if (dirtyAtSave.size === 0 && !configDirtyAtSave) {
@@ -1589,32 +1589,45 @@ function AppContent() {
     }));
   };
 
+  const notifyScheduleTime = (title,message) => {
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.alert==='function')window.alert(title+'\n'+message);
+    else Alert.alert(title,message);
+  };
+
+  const weekTimeValidationMessage = (validation,system) => {
+    if(validation.reason==='SYSTEM_REQUIRED')return 'Ten tydzień nie ma potwierdzonego wspólnego systemu. Wybierz 10 h lub 12 h i potwierdź zgodny plan. Dane nie zostały zmienione.';
+    if(validation.reason==='INVALID_SYSTEM')return 'Wybierz obowiązujący system 10 h lub 12 h.';
+    if(validation.reason==='INVALID_TIME')return 'Wpisz poprawne godziny w formacie HH:MM, np. 06:00.';
+    const where=Number.isInteger(validation.dayIndex)?' (dzień '+(validation.dayIndex+1)+', zmiana '+validation.slot+')':'';
+    return 'Każda zmiana w tym tygodniu musi trwać '+system+' h. Sprawdź indywidualne godziny'+where+'. Dane nie zostały zmienione.';
+  };
+
   const changeHours = h => {
-    if (readOnly || h === currentWeekHours) return;
-    setWeekConfigs(prev=>({...prev,[wkKey]:{
-      ...(prev[wkKey]||{}),
-      hours:h,
-      times:DEFAULT_TIMES[h],
-      rotation:prev[wkKey]?.rotation||rotation,
-      warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
-    }}));
-    setWeekTimesDraft({...DEFAULT_TIMES[h]});
+    if (readOnly || (hasSupportedWeekSystem(currentWeekConfig.hours)&&h === Number(currentWeekHours))) return;
+    const proposed=DEFAULT_TIMES[h];
+    const validation=validateWeeklyTimes(proposed,h,currentWeek);
+    if(!validation.ok){notifyScheduleTime('Niespójny system godzinowy',weekTimeValidationMessage(validation,h));return;}
+    const apply=()=>{
+      setWeekConfigs(prev=>({...prev,[wkKey]:{
+        ...(prev[wkKey]||{}),
+        hours:h,
+        times:proposed,
+        rotation:prev[wkKey]?.rotation||rotation,
+        warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
+      }}));
+      setWeekTimesDraft({...proposed});
+    };
+    const message='Tydzień '+wkKey+': '+(hasSupportedWeekSystem(currentWeekConfig.hours)?'zmiana systemu z '+currentWeekHours+' h na '+h+' h':'potwierdzenie brakującego systemu '+h+' h')+' dla wszystkich pracowników. Zmieni domyślne godziny i planowane rozliczenie całego tygodnia; obsada, magazyny i indywidualne godziny pozostaną bez zmian. Potwierdzasz?';
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+      if(window.confirm(message))apply();
+    }else Alert.alert('Zmień system całego tygodnia',message,[{text:'Anuluj',style:'cancel'},{text:'Zmień',onPress:apply}]);
   };
 
   const changeWeekTimes = () => {
     if (readOnly) return;
     const next={...weekTimesDraft};
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!['s1','e1','s2','e2'].every(field=>validTime(next[field]))){
-      Alert.alert('Nieprawidłowe godziny','Wpisz wszystkie godziny w formacie HH:MM, np. 06:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(start,end)=>(minutes(end)-minutes(start)+1440)%1440;
-    if([['s1','e1'],['s2','e2']].some(([start,end])=>duration(next[start],next[end])<60||duration(next[start],next[end])>16*60)){
-      Alert.alert('Nieprawidłowy przedział','Każda zmiana musi trwać od 1 do 16 godzin.');
-      return;
-    }
+    const validation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:next});
+    if(!validation.ok){notifyScheduleTime('Niespójne godziny tygodnia',weekTimeValidationMessage(validation,currentWeekHours));return;}
     setWeekConfigs(prev=>({...prev,[wkKey]:{
       ...(prev[wkKey]||{}),
       hours:currentWeekHours,
@@ -1623,7 +1636,7 @@ function AppContent() {
       warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
     }}));
     setWeekTimesDraft(next);
-    Alert.alert('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
+    notifyScheduleTime('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
   };
 
   // Zmiana magazynu tygodnia nie ingeruje w obsadę ani blokady zmian.
@@ -1869,21 +1882,28 @@ function AppContent() {
     return [...new Set(errors)];
   };
 
-  const regenerate = () => {
+  const regenerate = (applyTimes=false) => {
     if (readOnly) return;
-    Alert.alert('Wygenerować grafik?', 'Generator uwzględni blokady, dni wolne oraz ustawione warunki.', [
-      {text:'Anuluj',style:'cancel'},
-      {text:'Generuj',onPress:()=>{
-        const generated=generateAdvancedWeek();
-        if(!generated) return;
-        const errors=validateGeneratedWeek(generated,currentWeek);
-        if(errors.length){
-          Alert.alert('Nieprawidłowy grafik',errors.join('\n'));
-          return;
-        }
-        setWeek(generated);
-      }}
-    ]);
+    const proposed=applyTimes===true?{...weekTimesDraft}:currentWeekTimes;
+    const validation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:proposed});
+    if(!validation.ok){notifyScheduleTime('Generator wstrzymany',weekTimeValidationMessage(validation,currentWeekHours));return;}
+    const run=()=>{
+      const generated=generateAdvancedWeek();
+      if(!generated)return;
+      const result=validateWeeklyTimes(proposed,currentWeekHours,generated);
+      if(!result.ok){notifyScheduleTime('Nieprawidłowy grafik',weekTimeValidationMessage(result,currentWeekHours));return;}
+      const errors=validateGeneratedWeek(generated,currentWeek);
+      if(errors.length){notifyScheduleTime('Nieprawidłowy grafik',errors.join('\n'));return;}
+      if(applyTimes===true||!hasSupportedWeekSystem(currentWeekConfig.hours)){
+        setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:currentWeekHours,times:proposed,rotation:prev[wkKey]?.rotation||rotation,warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse}}));
+        setWeekTimesDraft({...proposed});
+      }
+      setWeek(generated);
+    };
+    const message='Generator uwzględni blokady, dni wolne oraz ustawione warunki i wspólny system '+currentWeekHours+' h.';
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+      if(window.confirm(message))run();
+    }else Alert.alert('Wygenerować grafik?',message,[{text:'Anuluj',style:'cancel'},{text:'Generuj',onPress:run}]);
   };
 
   const updateShift = (dayIndex,shiftIndex,patch) => {
@@ -1911,16 +1931,11 @@ function AppContent() {
 
   const saveShiftTimes = () => {
     if(!edit || readOnly) return;
+    if(hasPlannedShifts(currentWeek)&&!hasSupportedWeekSystem(currentWeekConfig.hours)){notifyScheduleTime('Brak potwierdzonego systemu',weekTimeValidationMessage({reason:'SYSTEM_REQUIRED'},currentWeekHours));return;}
     const {start,end}=editShiftTimesDraft;
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!validTime(start)||!validTime(end)){
-      Alert.alert('Nieprawidłowe godziny','Wpisz godziny w formacie HH:MM, np. 07:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(minutes(end)-minutes(start)+1440)%1440;
-    if(duration<60||duration>16*60){
-      Alert.alert('Nieprawidłowy przedział','Zmiana musi trwać od 1 do 16 godzin.');
+    const validation=validateShiftLength(start,end,currentWeekHours);
+    if(!validation.ok){
+      notifyScheduleTime('Niespójne godziny zmiany',weekTimeValidationMessage(validation,currentWeekHours));
       return;
     }
     updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end});
@@ -2145,10 +2160,11 @@ function AppContent() {
 
   const changeRotation = k => {
     if (readOnly) return;
+    if(!weekPlanValidation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(weekPlanValidation,currentWeekHours));return;}
     const currentRotation = weekConfigs[wkKey]?.rotation || rotation;
     if (k === currentRotation) return;
     setRotation(k);
-    setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:prev[wkKey]?.hours||hours,times:prev[wkKey]?.times||times,rotation:k,warehouse:prev[wkKey]?.warehouse||warehouse}}));
+    setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:currentWeekHours,times:currentWeekTimes,rotation:k,warehouse:prev[wkKey]?.warehouse||warehouse}}));
     setWeeks(prev => {
       const existing = prev[wkKey];
       if (!existing) return {...prev,[wkKey]:generateWeek(k,warehouse)};
@@ -2175,12 +2191,15 @@ function AppContent() {
     if (Number.isNaN(setupDate.getTime())) return;
     const key=iso(setupDate);
     const cfg={hours:weekSetupHours,rotation:weekSetupRotation,warehouse:weekSetupWarehouse,times:DEFAULT_TIMES[weekSetupHours]};
+    const proposed=weeks[key]||generateWeek(weekSetupRotation,weekSetupWarehouse);
+    const validation=validateWeeklyTimes(cfg.times,cfg.hours,proposed);
+    if(!validation.ok){notifyScheduleTime('Nieprawidłowy tydzień',weekTimeValidationMessage(validation,cfg.hours));return;}
     setWeekConfigs(prev=>({...prev,[key]:cfg}));
     setHours(weekSetupHours);
     setRotation(weekSetupRotation);
     setWarehouse(weekSetupWarehouse);
     setTimes(DEFAULT_TIMES[weekSetupHours]);
-    setWeeks(prev=>({...prev,[key]:prev[key]||generateWeek(weekSetupRotation,weekSetupWarehouse)}));
+    setWeeks(prev=>({...prev,[key]:prev[key]||proposed}));
     setWeekStart(weekSetup);
     setDismissedWeekSetupKey(key);
     setWeekSetup(null);
@@ -2286,6 +2305,7 @@ function AppContent() {
   };
 
   const restoreBackup = () => {
+    if(readOnly)return;
     try {
       const data = JSON.parse(backupText);
       const validHours = value => value === 10 || value === 12;
@@ -2315,6 +2335,8 @@ function AppContent() {
       if (!validHours(data.hours) || !validRotation(data.rotation) || !isValidScheduleWeekMap(data.weeks) || !validWeekConfigs(data.weekConfigs || {}) || !validCustomPeople(data.customPeople) || !isValidScheduleConditions(data.conditions || []) || !validBalances(data.recoveryBalances || {}) || !validLedger(data.recoveryLedger || [])) {
         throw new Error('bad-schema');
       }
+      const validation=validateBackupWeekTimes(data,DEFAULT_TIMES);
+      if(!validation.ok){notifyScheduleTime('Kopia nie została przywrócona','Tydzień/konfiguracja '+validation.weekId+': '+weekTimeValidationMessage(validation,data.weekConfigs?.[validation.weekId]?.hours||data.hours));return;}
       setHours(data.hours);
       setRotation(data.rotation || 'P');
       setWarehouse(data.warehouse || 'PNT B');
@@ -2344,11 +2366,11 @@ function AppContent() {
       setWarehouseGeo(data.warehouseGeo || {});
       setRecoveryBalances(normalizeRecoveryBalances(data.recoveryBalances,backupPersonKeys));
       setRecoveryLedger(normalizeRecoveryLedger(data.recoveryLedger,backupPersonKeys));
-      setTimes(data.times?.[data.hours || 10] || DEFAULT_TIMES[data.hours || 10]);
+      setTimes(backupDefaultTimes(data,DEFAULT_TIMES));
       setBackupModal(false);
-      Alert.alert('Gotowe','Kopia została przywrócona.');
+      notifyScheduleTime('Gotowe','Kopia została przywrócona.');
     } catch(e) {
-      Alert.alert('Nieprawidłowa kopia','Wklej pełny plik JSON wyeksportowany z aplikacji.');
+      notifyScheduleTime('Nieprawidłowa kopia','Wklej pełny plik JSON wyeksportowany z aplikacji.');
     }
   };
 
@@ -2620,6 +2642,7 @@ function AppContent() {
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
+      {!weekPlanValidation.ok&&<Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem; nie zmieniono istniejącego planu.</Text>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
         onPress={()=>setShowScheduleControls(value=>!value)}
@@ -2680,29 +2703,29 @@ function AppContent() {
 
       <Text style={S.section}>Domyślny magazyn</Text>
       {WAREHOUSES.map(w=>
-        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
+        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; if(!weekPlanValidation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(weekPlanValidation,currentWeekHours));return;} const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:currentWeekHours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times:currentWeekTimes}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
           <Text style={S.optionText}>{w}</Text>
           {warehouse===w&&<Text style={S.check}>✓</Text>}
         </TouchableOpacity>
       )}
 
-      <Text style={S.section}>Godziny zmian: {hours} h</Text>
+      <Text style={S.section}>Godziny zmian: {currentWeekHours} h</Text>
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
-      <TouchableOpacity style={S.generateFull} onPress={regenerate}>
+      <TouchableOpacity style={S.generateFull} onPress={()=>regenerate(true)}>
         <Text style={S.btnText}>⚡ ZASTOSUJ I PRZELICZ GRAFIK</Text>
       </TouchableOpacity>
 
@@ -3045,29 +3068,29 @@ const settings = (
 
       <Text style={S.section}>Domyślny magazyn</Text>
       {WAREHOUSES.map(w=>
-        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
+        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; if(!weekPlanValidation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(weekPlanValidation,currentWeekHours));return;} const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:currentWeekHours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times:currentWeekTimes}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
           <Text style={S.optionText}>{w}</Text>
           {warehouse===w&&<Text style={S.check}>✓</Text>}
         </TouchableOpacity>
       )}
 
-      <Text style={S.section}>Godziny zmian: {hours} h</Text>
+      <Text style={S.section}>Godziny zmian: {currentWeekHours} h</Text>
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
-      <TouchableOpacity style={S.generateFull} onPress={regenerate}>
+      <TouchableOpacity style={S.generateFull} onPress={()=>regenerate(true)}>
         <Text style={S.btnText}>⚡ ZASTOSUJ I PRZELICZ GRAFIK</Text>
       </TouchableOpacity>
 
