@@ -1,19 +1,24 @@
-name: Deploy Web App
+name: Validate Web App (manual)
 
-# Legacy/manual deployment path. Automatic production deploys use web.yml
-# so two independent workflows cannot race while publishing the same site.
+# Manual validation only. Production deployment is handled by web.yml.
+# Never deploy to Firebase from this workflow.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
 
 jobs:
-  deploy_web:
-    name: Build and deploy web
+  validate_web:
+    name: Validate web export
     runs-on: ubuntu-latest
     env:
       EXPO_PUBLIC_API_URL: https://grafik-pracy-api-fra.onrender.com
     steps:
       - name: Pobierz repozytorium
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Zainstaluj Node.js
         uses: actions/setup-node@v4
@@ -35,19 +40,6 @@ jobs:
         working-directory: GrafikPracy_Final
         run: npx expo export --platform web --output-dir web-dist
 
-      - name: Zainstaluj Firebase CLI
-        run: npm install -g firebase-tools
-
-      - name: Przygotuj konto serwisowe
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo "Brak sekretu FIREBASE_SERVICE_ACCOUNT"; exit 1; }
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
-          node -e "JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/firebase-service-account.json','utf8')); console.log('JSON konta serwisowego: OK')"
-
-      - name: Wdróż Firebase Hosting
+      - name: Zweryfikuj eksport WWW
         working-directory: GrafikPracy_Final
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: firebase deploy --only hosting --project grafik-pracy-c9006 --non-interactive
+        run: test -s web-dist/index.html
