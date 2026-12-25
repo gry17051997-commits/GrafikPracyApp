@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       EXPO_PUBLIC_API_URL: https://grafik-pracy-api-fra.onrender.com
+      EXPO_PUBLIC_MAPTILER_KEY: ${{ secrets.EXPO_PUBLIC_MAPTILER_KEY }}
     defaults:
       run:
         working-directory: GrafikPracy_Final
@@ -51,6 +52,13 @@ jobs:
         run: |
           test -n "$EXPO_PUBLIC_API_URL"
           node -e "const u = new URL(process.env.EXPO_PUBLIC_API_URL); if (u.protocol !== 'https:') process.exit(1); console.log('Central API URL configured:', u.origin)"
+
+      - name: Verify map configuration
+        run: |
+          if [ -z "$EXPO_PUBLIC_MAPTILER_KEY" ]; then
+            echo "::error::EXPO_PUBLIC_MAPTILER_KEY is missing; the Now dashboard map would render a broken iframe."
+            exit 1
+          fi
 
       - name: Export Expo web
         run: npx expo export --platform web
