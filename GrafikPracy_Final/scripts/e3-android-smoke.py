@@ -145,7 +145,7 @@ def verify_keyboard(width, height):
     capture(f"android-summary-{width}")
     print(f"E3 Android {width}dp: keyboard, scroll and navigation PASS", flush=True)
 
-def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
+def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link="", *, wifi_status=""):
     defaults = re.findall(r"(?m)^[ \t]*Active default network:[ \t]*([^\r\n]+)", connectivity, re.I)
     networks = re.findall(r"(?m)^[ \t]*Current Networks:[ \t]*\r?\n([\s\S]*?)(?=^[ \t]*Status for known UIDs:)", connectivity)
     dummy_verified = bool(re.search(r"(?m)^[ \t]+dummy(?:[ \t]+[^\r\n]*)?$", dummy_link)
@@ -167,16 +167,21 @@ def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link="
                     safe = bool(re.match(r"^(?:(?:local|multicast) )?(?:fe80:[0-9a-f:]+(?:/64)?|ff00::/8) dev dummy0(?: |$)", line, re.I))
         if not safe:
             rejected.append(line)
+    # Android WifiSettingsStore records 3 when Wi-Fi is disabled by airplane mode.
+    # Require the live service's independent disabled report as well as an off setting.
+    # Source: AOSP Android 15 WifiSettingsStore.java, WIFI_DISABLED_APM_ON.
+    wifi_state_lines = re.findall(r"(?m)^[ \t]*Wifi is (enabled|disabled)[ \t]*$", wifi_status)
     return {
-        "airplane": airplane == "1", "wifi": wifi == "0",
+        "airplane": airplane == "1",
+        "wifi": (wifi == "0" or (wifi == "3" and airplane == "1")) and wifi_state_lines == ["disabled"],
         "default_network": len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"),
         "current_networks": len(networks) == 1 and not networks[0].strip(),
         "routes": not rejected, "rejected_routes": rejected,
         "dummy_verified": dummy_verified,
     }
 
-def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
-    checks = isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)
+def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link="", *, wifi_status=""):
+    checks = isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)
     return all(checks[key] for key in ("airplane", "wifi", "default_network", "current_networks", "routes"))
 
 def test_isolation():
@@ -184,20 +189,32 @@ def test_isolation():
     dummy = "3: dummy0: <BROADCAST,NOARP,UP> mtu 1500\n    dummy addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535"
     v4 = "default dev dummy0 table dummy0 proto static scope link\nlocal 127.0.0.0/8 dev lo\nlocal 127.0.0.1 dev lo\nbroadcast 127.255.255.255 dev lo"
     v6 = "fe80::/64 dev dummy0 table dummy0 proto kernel metric 256 pref medium\ndefault dev dummy0 table dummy0 proto static metric 1024 pref medium\nlocal ::1 dev lo\nlocal fe80::1846:51ff:fe43:abc1 dev dummy0\nmulticast ff00::/8 dev dummy0"
-    assert isolated("1", "0", "", "", good)
-    assert isolated("1", "0", v4, v6, good, dummy)
+    disabled = "Wifi is disabled\nWifi scanning is only available when wifi is enabled"
+    def check(*args):
+        return isolated(*args, wifi_status=disabled)
+    assert check("1", "0", "", "", good)
+    assert check("1", "0", v4, v6, good, dummy)
     for bad in ("tun", "dummy_fake"):
-        assert not isolated("1", "0", v4, v6, good, dummy.replace("    dummy ", "    " + bad + " "))
-    assert not isolated("1", "0", v4, v6, good)
+        assert not check("1", "0", v4, v6, good, dummy.replace("    dummy ", "    " + bad + " "))
+    assert not check("1", "0", v4, v6, good)
     for bad in ("default dev eth0", "10.0.2.0/24 dev eth0", "192.168.1.0/24 dev wlan0", "default via 10.0.2.2 dev dummy0", "default dev dummy0 table main"):
-        assert not isolated("1", "0", v4 + "\n" + bad, v6, good, dummy)
-    assert not isolated("1", "0", v4, v6 + "\ndefault via fe80::1", good, dummy)
-    assert not isolated("1", "0", v4, v6, good.replace("none", "100"), dummy)
-    assert not isolated("1", "0", v4, v6, good.replace("Current Networks:\n", "Current Networks:\n  NetworkAgentInfo wlan0\n"), dummy)
-    assert not isolated("1", "0", "", "", "Active default network: none")
-    assert not isolated("1", "0", "", "", good + "\nActive default network: 100")
-    assert not isolated("0", "0", "", "", good)
-    assert not isolated("1", "1", "", "", good)
+        assert not check("1", "0", v4 + "\n" + bad, v6, good, dummy)
+    assert not check("1", "0", v4, v6 + "\ndefault via fe80::1", good, dummy)
+    assert not check("1", "0", v4, v6, good.replace("none", "100"), dummy)
+    assert not check("1", "0", v4, v6, good.replace("Current Networks:\n", "Current Networks:\n  NetworkAgentInfo wlan0\n"), dummy)
+    assert not check("1", "0", "", "", "Active default network: none")
+    assert not check("1", "0", "", "", good + "\nActive default network: 100")
+    assert not check("0", "0", "", "", good)
+    assert not check("1", "1", "", "", good)
+    assert check("1", "3", v4, v6, good, dummy)
+    assert not check("0", "3", v4, v6, good, dummy)
+    assert not check("1", "2", v4, v6, good, dummy)
+    assert not check("1", "unknown", v4, v6, good, dummy)
+    assert not check("1", "3", v4 + "\ndefault dev wlan0", v6, good, dummy)
+    for status in ("", "Wifi is enabled", "Wifi is disabled\nWifi is enabled", "unknown"):
+        assert not isolated("1", "3", v4, v6, good, dummy, wifi_status=status)
+        assert not isolated("1", "0", v4, v6, good, dummy, wifi_status=status)
+
 
 if __name__ == "__main__":
     test_isolation()
@@ -234,17 +251,18 @@ if __name__ == "__main__":
     while time.monotonic() < deadline:
         airplane = adb("shell", "settings", "get", "global", "airplane_mode_on")
         wifi = adb("shell", "settings", "get", "global", "wifi_on")
+        wifi_status = adb("shell", "cmd", "wifi", "status")
         routes = adb("shell", "ip", "-4", "route", "show", "table", "all")
         routes6 = adb("shell", "ip", "-6", "route", "show", "table", "all")
         connectivity = adb("shell", "dumpsys", "connectivity")
         dummy_link = adb("shell", "ip", "-details", "link", "show", "dev", "dummy0", check=False)
-        if isolated(airplane, wifi, routes, routes6, connectivity, dummy_link):
+        if isolated(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status):
             print("Emulator network isolation verified", flush=True)
             break
         time.sleep(2)
     else:
-        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link)))
-        print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)), flush=True)
+        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status)))
+        print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)), flush=True)
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
     adb("install", "-g", sys.argv[1])
     launch()
