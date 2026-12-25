@@ -25,6 +25,36 @@ export function shiftTime(times,slot,shift=null) {
   return start+'–'+end;
 }
 
+
+// A weekly system determines the planned duration, not a particular start time.
+export function validateShiftLength(start,end,hours) {
+  const system=Number(hours);
+  if(system!==10&&system!==12)return {ok:false,reason:'INVALID_SYSTEM'};
+  const toMinutes=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+    ? Number(value.slice(0,2))*60+Number(value.slice(3,5)) : null;
+  const a=toMinutes(start),b=toMinutes(end);
+  if(a===null||b===null)return {ok:false,reason:'INVALID_TIME'};
+  const minutes=(b-a+1440)%1440;
+  return minutes===system*60?{ok:true,minutes}:{ok:false,reason:'WRONG_LENGTH',minutes};
+}
+
+export function validateWeeklyTimes(times,hours,week=[]) {
+  for(const slot of [1,2]){
+    const result=validateShiftLength(times?.['s'+slot],times?.['e'+slot],hours);
+    if(!result.ok)return {...result,slot};
+  }
+  // Retain existing explicit overrides; never silently normalize historical shifts.
+  for(const [dayIndex,day] of (week||[]).entries()){
+    for(const [shiftIndex,shift] of (day?.shifts||[]).entries()){
+      if(!shift||(!shift.startTime&&!shift.endTime))continue;
+      const slot=shiftIndex+1;
+      const result=validateShiftLength(shift.startTime||times['s'+slot],shift.endTime||times['e'+slot],hours);
+      if(!result.ok)return {...result,slot,dayIndex};
+    }
+  }
+  return {ok:true};
+}
+
 export function hexToRgb(hex) {
   const value=String(hex||'').replace('#','');
   const number=parseInt(value,16);

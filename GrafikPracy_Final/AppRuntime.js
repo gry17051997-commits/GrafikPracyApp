@@ -38,6 +38,7 @@ import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap,
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
+import {validateShiftLength, validateWeeklyTimes} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -1589,32 +1590,44 @@ function AppContent() {
     }));
   };
 
+  const notifyScheduleTime = (title,message) => {
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.alert==='function')window.alert(title+'\n'+message);
+    else Alert.alert(title,message);
+  };
+
+  const weekTimeValidationMessage = (validation,system) => {
+    if(validation.reason==='INVALID_SYSTEM')return 'Wybierz obowiązujący system 10 h lub 12 h.';
+    if(validation.reason==='INVALID_TIME')return 'Wpisz poprawne godziny w formacie HH:MM, np. 06:00.';
+    const where=Number.isInteger(validation.dayIndex)?' (dzień '+(validation.dayIndex+1)+', zmiana '+validation.slot+')':'';
+    return 'Każda zmiana w tym tygodniu musi trwać '+system+' h. Sprawdź indywidualne godziny'+where+'. Dane nie zostały zmienione.';
+  };
+
   const changeHours = h => {
-    if (readOnly || h === currentWeekHours) return;
-    setWeekConfigs(prev=>({...prev,[wkKey]:{
-      ...(prev[wkKey]||{}),
-      hours:h,
-      times:DEFAULT_TIMES[h],
-      rotation:prev[wkKey]?.rotation||rotation,
-      warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
-    }}));
-    setWeekTimesDraft({...DEFAULT_TIMES[h]});
+    if (readOnly || h === Number(currentWeekHours)) return;
+    const proposed=DEFAULT_TIMES[h];
+    const validation=validateWeeklyTimes(proposed,h,currentWeek);
+    if(!validation.ok){notifyScheduleTime('Niespójny system godzinowy',weekTimeValidationMessage(validation,h));return;}
+    const apply=()=>{
+      setWeekConfigs(prev=>({...prev,[wkKey]:{
+        ...(prev[wkKey]||{}),
+        hours:h,
+        times:proposed,
+        rotation:prev[wkKey]?.rotation||rotation,
+        warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
+      }}));
+      setWeekTimesDraft({...proposed});
+    };
+    const message='Tydzień '+wkKey+': zmiana systemu z '+currentWeekHours+' h na '+h+' h dla wszystkich pracowników. Zmieni domyślne godziny i planowane rozliczenie całego tygodnia; obsada, magazyny i indywidualne godziny pozostaną bez zmian. Potwierdzasz?';
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+      if(window.confirm(message))apply();
+    }else Alert.alert('Zmień system całego tygodnia',message,[{text:'Anuluj',style:'cancel'},{text:'Zmień',onPress:apply}]);
   };
 
   const changeWeekTimes = () => {
     if (readOnly) return;
     const next={...weekTimesDraft};
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!['s1','e1','s2','e2'].every(field=>validTime(next[field]))){
-      Alert.alert('Nieprawidłowe godziny','Wpisz wszystkie godziny w formacie HH:MM, np. 06:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(start,end)=>(minutes(end)-minutes(start)+1440)%1440;
-    if([['s1','e1'],['s2','e2']].some(([start,end])=>duration(next[start],next[end])<60||duration(next[start],next[end])>16*60)){
-      Alert.alert('Nieprawidłowy przedział','Każda zmiana musi trwać od 1 do 16 godzin.');
-      return;
-    }
+    const validation=validateWeeklyTimes(next,currentWeekHours,currentWeek);
+    if(!validation.ok){notifyScheduleTime('Niespójne godziny tygodnia',weekTimeValidationMessage(validation,currentWeekHours));return;}
     setWeekConfigs(prev=>({...prev,[wkKey]:{
       ...(prev[wkKey]||{}),
       hours:currentWeekHours,
@@ -1623,7 +1636,7 @@ function AppContent() {
       warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
     }}));
     setWeekTimesDraft(next);
-    Alert.alert('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
+    notifyScheduleTime('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
   };
 
   // Zmiana magazynu tygodnia nie ingeruje w obsadę ani blokady zmian.
@@ -1912,15 +1925,9 @@ function AppContent() {
   const saveShiftTimes = () => {
     if(!edit || readOnly) return;
     const {start,end}=editShiftTimesDraft;
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!validTime(start)||!validTime(end)){
-      Alert.alert('Nieprawidłowe godziny','Wpisz godziny w formacie HH:MM, np. 07:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(minutes(end)-minutes(start)+1440)%1440;
-    if(duration<60||duration>16*60){
-      Alert.alert('Nieprawidłowy przedział','Zmiana musi trwać od 1 do 16 godzin.');
+    const validation=validateShiftLength(start,end,currentWeekHours);
+    if(!validation.ok){
+      notifyScheduleTime('Niespójne godziny zmiany',weekTimeValidationMessage(validation,currentWeekHours));
       return;
     }
     updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end});
