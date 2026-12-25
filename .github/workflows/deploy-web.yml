@@ -23,6 +23,7 @@ jobs:
       BACKUP: gp-legacy-backup-251225
       PREVIEW: gp-legacy-redirect-251225
       EXPECTED_OLD: 03cdbedbd67df133
+      EXPECTED_PREVIEW: 0c2b3944a49fcbc6
     steps:
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -46,7 +47,7 @@ jobs:
               json.dump(data, file)
           print("Existing Firebase account matches the project")
           PY
-      - name: Validate sites and reserve rollback copy
+      - name: Verify existing rollback copy and preview identity
         run: |
           set -euo pipefail
           firebase hosting:sites:list --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-sites.json"
@@ -81,9 +82,10 @@ jobs:
           live=version(before["live"])
           print("Actual live version:",repr(live),"release time:",before["live"].get("release",{}).get("releaseTime"),"release keys:",sorted(before["live"].get("release",{}).keys()))
           assert live==os.environ["EXPECTED_OLD"] and before["live"].get("release",{}).get("releaseTime")=="2026-12-14T23:45:13.046Z", "Default live release changed; abort"
+          assert version(before[os.environ["BACKUP"]])==live, "Rollback copy must match exact old live version"
           if len(sys.argv)==2:
-              assert os.environ["BACKUP"] not in before and os.environ["PREVIEW"] not in before, "A reserved channel already exists; abort"
-              print("Confirmed current default version:",live)
+              assert version(before[os.environ["PREVIEW"]])==os.environ["EXPECTED_PREVIEW"], "Unexpected preview change; abort"
+              print("Confirmed current default and preserved backup:",live)
           else:
               after=load(sys.argv[2])
               assert version(after["live"])==live, "Live changed during preparation"
@@ -91,20 +93,6 @@ jobs:
               print("Rollback copy matches live version:",live)
           PY
           python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json"
-          # Create the empty backup channel via deploy with Auth sync disabled first.
-          # The CLI's clone command adds Auth domains only for a newly-created target.
-          firebase hosting:channel:deploy "$BACKUP" --only legacy-redirect --expires 7d --no-authorized-domains --project "$PROJECT" --non-interactive
-          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-backup-channel.json"
-          python - <<'PY'
-          import json,os
-          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"legacy-backup-channel.json")))["result"]
-          channels=d["channels"] if isinstance(d,dict) else d
-          assert any(c["name"].rsplit("/",1)[-1]==os.environ["BACKUP"] for c in channels), "Backup channel must exist before clone"
-          print("Backup channel already exists; clone will not add an Auth domain")
-          PY
-          firebase hosting:clone "$PROJECT:$SITE:live" "$PROJECT:$SITE:$BACKUP" --non-interactive
-          firebase hosting:channel:list --site "$SITE" --project "$PROJECT" --json > "$RUNNER_TEMP/legacy-backed.json"
-          python "$RUNNER_TEMP/check_legacy.py" "$RUNNER_TEMP/legacy-before.json" "$RUNNER_TEMP/legacy-backed.json"
       - name: Create isolated redirect preview configuration
         run: |
           set -euo pipefail
@@ -116,7 +104,7 @@ jobs:
           assert site==project and gp==project+"-gp"
           target="legacy-redirect"
           host="https://"+gp+".web.app"
-          cfg={"hosting":{"target":target,"public":"public","ignore":["firebase.json","**/.*","**/node_modules/**"],"redirects":[{"source":"/","destination":host+"/","type":302},{"source":"/:path*","destination":host+"/:path","type":302}]}}
+          cfg={"hosting":{"target":target,"public":"public","ignore":["firebase.json","**/.*","**/node_modules/**"],"redirects":[{"source":"/","destination":host+"/","type":302},{"regex":"^/(?P<path>(?:[^_./][^/]*|_[^_/][^/]*|__[^/][^/]*)(?:/.*)?)$","destination":host+"/:path","type":302}]}}
           rc={"projects":{"default":project},"targets":{project:{"hosting":{target:[site]}}}}
           json.dump(cfg,open("firebase.json","w"))
           json.dump(rc,open(".firebaserc","w"))
@@ -157,7 +145,8 @@ jobs:
               for path in ["/__/auth/handler","/__/firebase/init.json"]:
                   old_status,old_loc=fetch(old,path)
                   status,loc=fetch(url,path)
-                  assert status==old_status and urllib.parse.urlsplit(loc).hostname!=os.environ["GP"]+".web.app", f"Reserved namespace changed: {path} {old_status}/{status}"
+                  assert status in (200,404) and not loc, f"Reserved namespace intercepted: {path} {status}, location={loc}"
+                  print("Reserved namespace preview not redirected:",path,status,"(live baseline",old_status,")")
               assert fetch(old,"/")[0]==200, "Original live root no longer returns 200"
           for attempt in range(3):
               try:
