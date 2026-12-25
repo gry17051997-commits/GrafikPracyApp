@@ -80,20 +80,39 @@ jobs:
           echo "value=$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
           echo "code=$(node -p 'require("./app.json").expo.android.versionCode')" >> "$GITHUB_OUTPUT"
 
-      - name: Require independent production deployment gate for GP 1.57
-        if: steps.app_version.outputs.value == '1.57'
+      - name: Require independent production deployment gate for official GP APK
         timeout-minutes: 12
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
         shell: bash
         run: |
           set -euo pipefail
-          expected="RELEASE-GATE 1.57 $GITHUB_SHA PASS"
-          # The owner account records this exact marker only after checking
-          # this merge SHA on Render and the dedicated GP Hosting deployment.
+          case "$VERSION" in
+            1.57) RELEASE_PR=199 ;;
+            1.58) RELEASE_PR=201 ;;
+            *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
+          esac
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid release commit SHA."; exit 1
+          fi
+          # Require the exact final merge commit into this repository's main branch.
+          PR_JSON="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR")"
+          MERGED_AT="$(jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            select(.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and
+              .base.repo.full_name == $repo and (.merged_at | type == "string")) |
+            .merged_at | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+          ' <<< "$PR_JSON")"
+          expected="RELEASE-GATE $VERSION $GITHUB_SHA PASS"
           for attempt in $(seq 1 36); do
-            if gh api "repos/$GITHUB_REPOSITORY/issues/199/comments" --paginate |
-               jq -s -e --arg expected "$expected" 'any(.[][]; .user.login == "gry17051997-commits" and .body == $expected)' >/dev/null; then
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$RELEASE_PR/comments" --paginate |
+                jq -s -e --arg expected "$expected" --arg merged "$MERGED_AT" '
+                  all(.[]; type == "array") and
+                  any(.[][]; .user.login == "gry17051997-commits" and .user.id == 320743144 and
+                    .body == $expected and (.created_at | type == "string") and
+                    (.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+                    .created_at > $merged and .updated_at == .created_at)
+                ' >/dev/null; then
               echo "Exact production deployment gate confirmed for $GITHUB_SHA"
               exit 0
             fi
@@ -206,10 +225,15 @@ jobs:
           NEW_REPORT="$RUNNER_TEMP/new-apksigner-report.txt"
           "$APKSIGNER" verify --verbose --print-certs "$OLD_APK" > "$OLD_REPORT" 2>&1
           "$APKSIGNER" verify --verbose --print-certs "$NEW_APK" > "$NEW_REPORT" 2>&1
-          CERT_OLD="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$OLD_REPORT")"
-          CERT_NEW="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$NEW_REPORT")"
-          if [ -z "$CERT_OLD" ] || [ -z "$CERT_NEW" ] || [ "$CERT_OLD" != "$CERT_NEW" ]; then
-            echo "::error::APK signing certificate differs from the latest published release."
+          OLD_CERTS="$RUNNER_TEMP/old-apk-certs.txt"
+          NEW_CERTS="$RUNNER_TEMP/new-apk-certs.txt"
+          awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$OLD_REPORT" | sort > "$OLD_CERTS"
+          awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$NEW_REPORT" | sort > "$NEW_CERTS"
+          if ! test -s "$OLD_CERTS" || ! test -s "$NEW_CERTS" ||
+             grep -Eqv '^[0-9a-fA-F]{64}$' "$OLD_CERTS" ||
+             grep -Eqv '^[0-9a-fA-F]{64}$' "$NEW_CERTS" ||
+             ! cmp -s "$OLD_CERTS" "$NEW_CERTS"; then
+            echo "::error::APK signing certificate set differs from the latest published release or could not be verified."
             cat "$OLD_REPORT"
             cat "$NEW_REPORT"
             exit 1
