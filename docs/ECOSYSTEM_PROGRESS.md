@@ -2,6 +2,11 @@
 
 > Kanoniczne źródło prawdy dla zakresu, statusów zadań i dowodów obu aplikacji. Aktualizuj ten plik po każdym rzeczywistym etapie prac. Nie traktuj go jako raportu z samej analizy.
 
+## Grafik Pracy 1.57/60 | 25.12.2026
+
+- [Oficjalne wydanie](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.57) opublikowano o 07:52 CET. Tag wskazuje merge `7b257ca7a9c9a41951a19cf9826a6280c16d7fc9` z PR #199. [Oficjalny APK](https://github.com/gry17051997-commits/GrafikPracyApp/releases/download/v1.57/app-release.apk) pobrano i zweryfikowano. Rozmiar 59 572 199 B, ZIP bez błędów, SHA-256 `88d0cf0fb0d4aca1b68000badee55ac619d7f1ac0801b227b4cefa1ec9ee2ffc` zgodny z metadanymi GitHub.
+- [Oficjalny build](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51736212069/job/159944862449) zakończył się sukcesem, w tym weryfikacja zgodności podpisu i aktualizacja 1.56 → 1.57 na emulatorze. Produkcyjne API i WWW na zatwierdzonym commicie zweryfikowano przed publikacją. [Dowody wdrożenia](https://github.com/gry17051997-commits/GrafikPracyApp/pull/199#issuecomment-8058284002).
+
 ## Zasady nadrzędne
 
 - Zakres obejmuje uzgodnione funkcje i stabilizację GrafikPracyApp oraz 3GF.
