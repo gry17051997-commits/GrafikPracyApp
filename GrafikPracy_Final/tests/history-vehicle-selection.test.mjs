@@ -98,3 +98,9 @@ test('malformed or ambiguous fleet cannot authorize selection and clears context
  assert.match(invalid.message,/Nieprawidłowa/);
  assert.equal(fleetFailureState({status:503}).clear,false);
 });
+
+test('selector exposes pressed state on web and native selected state',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+ assert.match(dashboard,/accessibilityState=\{\{selected\}\} aria-pressed=\{Platform\.OS==='web'\?selected:undefined\}/);
+});

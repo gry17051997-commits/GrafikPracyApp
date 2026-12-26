@@ -190,7 +190,7 @@ function LiveLocationDashboardSession({vehicleRegistration='',warehouseGeo={},re
     {authorized.map(vehicle=>{
       const id=String(vehicle.vehicle_id??vehicle.id),selected=id===String(historyVehicleId);
       const label=vehicle.registration||vehicle.name||id;
-      return <TouchableOpacity key={id} accessibilityRole="button" accessibilityLabel={'Historia tras: '+label} accessibilityState={{selected}} onPress={()=>setHistorySelection(previous=>chooseHistoryVehicle(previous,id))} style={{backgroundColor:selected?'#315b91':'#303a4a',maxWidth:'100%',padding:10,borderRadius:9,borderWidth:1,borderColor:selected?'#75a1ff':'#39465a'}}><Text style={{color:'#fff',fontWeight:selected?'900':'600'}}>{label}</Text></TouchableOpacity>;
+      return <TouchableOpacity key={id} accessibilityRole="button" accessibilityLabel={'Historia tras: '+label} accessibilityState={{selected}} aria-pressed={Platform.OS==='web'?selected:undefined} onPress={()=>setHistorySelection(previous=>chooseHistoryVehicle(previous,id))} style={{backgroundColor:selected?'#315b91':'#303a4a',maxWidth:'100%',padding:10,borderRadius:9,borderWidth:1,borderColor:selected?'#75a1ff':'#39465a'}}><Text style={{color:'#fff',fontWeight:selected?'900':'600'}}>{label}</Text></TouchableOpacity>;
     })}
    </View>
    {fleetStatus==='loading'?<Text style={styles.sub}>Pobieranie listy pojazdów…</Text>:null}
