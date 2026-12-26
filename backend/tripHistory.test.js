@@ -458,3 +458,106 @@ test('same-shift telemetry gap counts as non-driving duration but not confirmed 
   assert.equal(trips[0].stopSeconds,6900);
   assert.deepEqual(trips[0].stops,[]);
 });
+
+
+const outsideOptions={requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,includePoints:true,vehicleId:'A'};
+function outsideRows(dwell=[],{driverKey='P',shiftNumber=1,withShift=true}={}){
+  const at=s=>Date.UTC(2026,0,1)+s*1000;
+  const identity=withShift?{vehicle_id:'A',driver_key:driverKey,shift_date:'2026-01-01',shift_number:shiftNumber}:{vehicle_id:'A'};
+  return [{...point(1,at(0),51.1,17.1,10),...identity},
+    {...point(2,at(60),51.106,17.1,10),...identity},
+    ...dwell.map(([s,props],i)=>({...point(i+3,at(70+s),51.106,17.1,0),...identity,...props}))];
+}
+test('outside-warehouse policy exposes previously hidden movement without changing legacy opt-in',()=>{
+  const rows=outsideRows();
+  assert.equal(buildTrips(rows,{...outsideOptions,allowOutsideWarehouseTrips:false}).length,0);
+  const [trip]=buildTrips(rows,outsideOptions);
+  assert.equal(trip.id,'trip-1');
+  assert.equal(trip.startWarehouse,null);
+  assert.equal(trip.endWarehouse,null);
+  assert.ok(trip.distanceMetersExact>=500);
+  assert.equal(trip.completed,false);
+});
+test('outside route closes at first fix of at least 600 seconds of observed dwell; later motion starts a new route',()=>{
+  for(const duration of [599,599.999,600,600.001,601]){
+    const rows=outsideRows([0,100,200,300,400,500,duration].map(s=>[s]));
+    const [trip]=buildTrips(rows,outsideOptions);
+    assert.equal(trip.completed,duration>=600);
+    assert.equal(trip.id,'trip-1');
+    assert.equal(trip.endedAt,duration>=600?rows[2].observed_at:rows.at(-1).observed_at);
+  }
+  const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s]));
+  const [closed]=buildTrips(rows,outsideOptions);
+  const continued=[...rows,
+    {...rows.at(-1),id:10,observed_at:new Date(Date.parse(rows.at(-1).observed_at)+60000).toISOString()},
+    {...rows.at(-1),id:11,observed_at:new Date(Date.parse(rows.at(-1).observed_at)+120000).toISOString(),latitude:51.112,speed:10}];
+  const trips=buildTrips(continued.reverse(),outsideOptions);
+  assert.equal(trips.length,2);
+  assert.deepEqual(trips[1],closed);
+  assert.equal(trips[0].id,'trip-10');
+  assert.equal(trips[0].completed,false);
+});
+test('outside completion rejects gaps, duplicate timestamps, unknown velocity, coarse or untrusted fixes, crawling drift',()=>{
+  const full=[0,100,200,300,400,500,600].map(s=>[s]);
+  const cases=[
+    [[0],[600]],[[0],[100],[600]],[[0],[0],[600]],
+    full.map(([s])=>[s,s===300?{speed:null}:{}]),
+    full.map(([s])=>[s,s===300?{accuracy:100}:{}]),
+    full.map(([s])=>[s,s===300?{accuracy:null}:{}]),
+    full.map(([s])=>[s,s===300?{vehicle_id:'B'}:{}]),
+    full.map(([s])=>[s,{speed:2/3.6,latitude:51.106+s/600*0.0003}]),
+    full.map(([s])=>[s,s===300?{latitude:51.107}:{}])
+  ];
+  for(const dwell of cases){
+    const trips=buildTrips(outsideRows(dwell),outsideOptions);
+    assert.ok(trips.some(trip=>trip.distanceMetersExact>=500));
+    assert.ok(trips.every(trip=>!trip.completed));
+  }
+});
+test('outside route never joins a driver or shift after a partially observed stop',()=>{
+  for(const identity of [{driver_key:'M'},{shift_number:2}]){
+    const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s,s>=400?identity:{}]));
+    const trips=buildTrips(rows,outsideOptions);
+    assert.equal(trips.length,1);
+    assert.equal(trips[0].completed,false);
+    assert.equal(trips[0].driverKey,'P');
+    assert.equal(trips[0].shiftNumber,1);
+  }
+});
+test('outside policy leaves warehouse-origin, same-shift and unassigned-gap warehouse rules exactly unchanged',()=>{
+  const rows=[
+    point(100,'2026-01-01T08:00:00Z',50.9989,16.9647,10),
+    point(101,'2026-01-01T08:01:00Z',51.0049,16.9647,10),
+    point(102,'2026-01-01T09:00:00Z',51.0049,16.9647,10),
+    point(103,'2026-01-01T09:01:00Z',51.0109,16.9647,10),
+    ...[0,100,200,300,400,500,600].map((s,i)=>point(104+i,Date.UTC(2026,0,1,9,2)+1000*s,51.0109,16.9647,0))
+  ];
+  const legacy=buildTrips(rows,{...outsideOptions,allowOutsideWarehouseTrips:false});
+  assert.equal(legacy.length,1);
+  assert.ok(legacy[0].startWarehouse);
+  assert.equal(legacy[0].completed,false);
+  assert.deepEqual(buildTrips(rows,outsideOptions),legacy);
+  const shifted=rows.map(row=>({...row,driver_key:'P',shift_date:'2026-01-01',shift_number:1}));
+  assert.deepEqual(buildTrips(shifted,outsideOptions),buildTrips(shifted,{...outsideOptions,allowOutsideWarehouseTrips:false}));
+});
+test('outside policy retains 500m minimum and excludes disconnected unassigned gaps from completion',()=>{
+  const tooShort=outsideRows([0,100,200,300,400,500,600].map(s=>[s])).map(row=>({...row,latitude:row.id===1?51.1:51.101}));
+  assert.deepEqual(buildTrips(tooShort,outsideOptions),[]);
+  const rows=outsideRows([], {withShift:false});
+  rows.push(...outsideRows([0,100,200,300,400,500,600].map(s=>[s]),{withShift:false}).slice(2).map(row=>({...row,observed_at:new Date(Date.parse(row.observed_at)+3600000).toISOString()})));
+  const [trip]=buildTrips(rows,outsideOptions);
+  assert.equal(trip.id,'trip-1');
+  assert.equal(trip.completed,false);
+});
+test('outside leg arriving at a warehouse is only completed after confirmed dwell',()=>{
+  const rows=[point(1,'2026-01-01T08:00:00Z',50.993,16.9647,10),
+    point(2,'2026-01-01T08:01:00Z',50.9989,16.9647,10),
+    ...[0,100,200,300,400,500,600].map((s,i)=>point(3+i,Date.UTC(2026,0,1,8,2)+s*1000,50.9989,16.9647,0))];
+  const [moving]=buildTrips(rows.slice(0,2),outsideOptions);
+  assert.equal(moving.startWarehouse,null);
+  assert.ok(moving.endWarehouse);
+  assert.equal(moving.completed,false);
+  const [completed]=buildTrips(rows,outsideOptions);
+  assert.equal(completed.completed,true);
+  assert.equal(completed.endedAt,rows[2].observed_at);
+});
