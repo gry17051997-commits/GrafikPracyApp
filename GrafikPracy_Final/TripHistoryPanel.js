@@ -1,7 +1,8 @@
 import {validTripStops} from './validTripStops.js';
+import {tripGoogleMapsUrl} from './tripGoogleMapsUrl.js';
 import TripStops from './TripStops';
 import React, {useEffect, useRef, useState} from 'react';
-import {Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {WebView} from 'react-native-webview';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
@@ -14,6 +15,27 @@ const fmtDuration = seconds => {
   const s = Math.max(0, Number(seconds) || 0);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? h + ' godz. ' + m + ' min' : m + ' min';
+};
+const isKnownDuration=value=>Number.isSafeInteger(value)&&value>=0;
+const fmtDetailDuration=value=>{
+  if(!isKnownDuration(value))return 'brak danych';
+  const h=Math.floor(value/3600),m=Math.floor(value%3600/60),sec=value%60;
+  return [h? h+' godz.':'',m||h||!sec?m+' min':'',sec?sec+' s':''].filter(Boolean).join(' ');
+};
+const detailTiming=trip=>{
+  const total=isKnownDuration(trip.durationSeconds)?trip.durationSeconds:null;
+  const driving=isKnownDuration(trip.drivingSeconds)&&
+    (total===null||trip.drivingSeconds<=total)?trip.drivingSeconds:null;
+  const difference=total!==null&&driving!==null?total-driving:null;
+  // stopSeconds from the central API is elapsed time minus recognized driving,
+  // not a verified sum of stationarity. Older payloads may omit the field.
+  const nonDriving=difference!==null&&
+    (trip.stopSeconds==null||isKnownDuration(trip.stopSeconds)&&trip.stopSeconds===difference)?difference:null;
+  const stops=trip.stopListAvailable?trip.stops:null;
+  const confirmedStopSeconds=stops&&stops.every(s=>isKnownDuration(s.durationSeconds))?
+    stops.reduce((sum,s)=>sum+s.durationSeconds,0):null;
+  return {total,driving,nonDriving,stopCount:stops?stops.length:null,
+    confirmedStopSeconds:isKnownDuration(confirmedStopSeconds)?confirmedStopSeconds:null};
 };
 const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor = '#2d7cff', warehouseGeo = {}, stops = []) => {
   const cleanPoints = (points || []).filter(p => {
@@ -91,6 +113,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [error, setError] = useState('');
   const [matchedSegments, setMatchedSegments] = useState([]);
   const [matchingStatus, setMatchingStatus] = useState('');
+  const [routeLinkError,setRouteLinkError]=useState('');
   const [driverFilter,setDriverFilter]=useState('all');
   const [periodFilter,setPeriodFilter]=useState('all');
   const [dateFilter,setDateFilter]=useState('');
@@ -99,7 +122,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const closeDetail=()=>{
     detailSequenceRef.current++;
     setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
-    setEditError('');setMatchedSegments([]);setMatchingStatus('');
+    setEditError('');setMatchedSegments([]);setMatchingStatus('');setRouteLinkError('');
   };
   const isAccessDenied=e=>e?.status===401||e?.status===403;
   // Invalidate every response started under the revoked authorization, not just the detail request.
@@ -183,7 +206,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if(!isCurrent())return;
       if(String(result?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       const detail=validateDetail(result?.trip,tripId);
-      setSelected({...detail,stops:validTripStops(detail.stops)});setDetailKey(contextKey);
+      setSelected({...detail,stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setDetailKey(contextKey);
       const segments=result?.matched===true&&Array.isArray(result?.matchedSegments)?result.matchedSegments:[];
       setMatchedSegments(segments);
       setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
@@ -231,7 +254,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if(!isCurrent())return;
       const detail=validateDetail(await apiGetGpsTrip(vehicleId,tripId,{range:historyRange}),tripId);
       if(!isCurrent())return;
-      setSelected({...detail,stops:validTripStops(detail.stops)});setSelectedPoint(null);setEditPoint(null);
+      setSelected({...detail,stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setSelectedPoint(null);setEditPoint(null);
       setMatchedSegments([]);setMatchingStatus('Pokazano oczyszczony ślad GPS');
       await refreshTrips();
     }catch(e){
@@ -242,6 +265,21 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }
   };
   const historyStats = filteredTrips.reduce((a,t)=>({km:a.km+(Number(t.distanceKm)||0),seconds:a.seconds+(Number(t.durationSeconds)||0),count:a.count+1}),{km:0,seconds:0,count:0});
+  const routeSelectionRef=useRef(selected);
+  routeSelectionRef.current=selected;
+  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
+  const routeEpoch=authorizationEpochRef.current;
+  const isCurrentRoute=()=>!!selected&&routeSelectionRef.current===selected&&
+    routeSequence===detailSequenceRef.current&&routeContext===tripContextRef.current&&
+    routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
+    contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
+  const googleRouteUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points):null;
+  const openTripInGoogleMaps=async()=>{
+    if(!googleRouteUrl||!isCurrentRoute())return;
+    try{setRouteLinkError('');await Linking.openURL(googleRouteUrl);}
+    catch{if(isCurrentRoute())setRouteLinkError('Nie udało się otworzyć Map Google.');}
+  };
+  const selectedTiming=selected?detailTiming(selected):null;
   const card = {backgroundColor:'#141922',borderRadius:18,padding:14,marginBottom:10,borderWidth:1,borderColor:'#303a4a'};
   const title = {color:'#fff',fontSize:16,fontWeight:'900',marginBottom:7};
   const sub = {color:'#aeb8c8',fontSize:12,marginTop:4};
@@ -276,14 +314,22 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
             <Text style={title}>📍 SZCZEGÓŁY PRZEJAZDU</Text>
             {selected ? <>
               <Text style={sub}>{new Date(selected.startedAt).toLocaleString('pl-PL')} do {new Date(selected.endedAt).toLocaleString('pl-PL')}</Text>
-              <Text style={sub}>Dystans: {selected.distanceKm} km · czas całkowity: {fmtDuration(selected.durationSeconds)}</Text>{routeForTrip(selected).label ? <Text style={{color:'#fbbf24',fontSize:14,fontWeight:'900',marginTop:5}}>🏭 {routeForTrip(selected).label}</Text> : <Text style={sub}>Nie rozpoznano magazynu początkowego lub końcowego. Sprawdź kalibrację stref GPS.</Text>}
+              <Text style={sub}>Dystans: {selected.distanceKm} km · czas całkowity: {fmtDetailDuration(selectedTiming.total)}</Text>{routeForTrip(selected).label ? <Text style={{color:'#fbbf24',fontSize:14,fontWeight:'900',marginTop:5}}>🏭 {routeForTrip(selected).label}</Text> : <Text style={sub}>Nie rozpoznano magazynu początkowego lub końcowego. Sprawdź kalibrację stref GPS.</Text>}
               <Text style={sub}>{matchingStatus || 'Mapa przejazdu'}</Text>
-              <Text style={sub}>Czas jazdy: {fmtDuration(selected.drivingSeconds)} · postoje: {selected.stops?.length || 0}</Text>
+              <Text style={sub}>Czas rozpoznanej jazdy: {fmtDetailDuration(selectedTiming.driving)}</Text>
+              <Text style={sub}>Wykryte postoje ≥10 min: {selectedTiming.stopCount??'brak danych'} · łączny czas: {fmtDetailDuration(selectedTiming.confirmedStopSeconds)}</Text>
+              <Text style={sub}>Czas poza rozpoznaną jazdą: {fmtDetailDuration(selectedTiming.nonDriving)}</Text>
+              <Text style={sub}>Może obejmować okresy bez wiarygodnych danych GPS; nie jest sumą wykrytych postojów.</Text>
               <Text style={sub}>Średnia podczas jazdy: {selected.averageSpeedKmh} km/h</Text>
               <Text style={sub}>Średnia z postojami: {selected.averageIncludingStopsKmh} km/h · maksymalna: {selected.maxSpeedKmh} km/h</Text>
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
                 {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
+              <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={openTripInGoogleMaps}>
+                <Text style={buttonText}>Otwórz całą trasę w Mapach Google</Text>
+              </TouchableOpacity>
+              <Text style={sub}>{googleRouteUrl?'Przybliżony przebieg przez punkty GPS. Mapy Google mogą wyznaczyć inną trasę.':'Brak wystarczających poprawnych punktów GPS.'}</Text>
+              {routeLinkError?<Text style={[sub,{color:'#f59e0b'}]}>{routeLinkError}</Text>:null}
               <TripStops stops={selected.stops}/>
 
             </> : null}

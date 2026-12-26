@@ -303,7 +303,8 @@ test('a same-origin warehouse dwell is excluded from route time but does not com
     point(501,'2026-10-17T08:02:00Z',50.9947,16.9484,10),
     point(502,'2026-10-17T08:04:00Z',50.9989,16.9647,10),
     point(503,'2026-10-17T08:05:00Z',50.9989,16.9647,0),
-    point(504,'2026-10-17T08:15:00Z',50.9989,16.9647,0)
+    point(504,'2026-10-17T08:10:00Z',50.9989,16.9647,0),
+    point(505,'2026-10-17T08:15:00Z',50.9989,16.9647,0)
   ];
   const trips=buildTrips(rows,{requireWarehouseEndpoints:true});
   assert.equal(trips.length,1);
@@ -312,6 +313,11 @@ test('a same-origin warehouse dwell is excluded from route time but does not com
   assert.equal(trips[0].completed,false);
   assert.equal(trips[0].durationSeconds,300);
   assert.equal(trips[0].drivingSeconds,300);
+  assert.deepEqual(trips[0].stops,[]);
+  const dwell=buildWarehouseStops(rows);
+  assert.equal(dwell.length,1);
+  assert.equal(dwell[0].durationSeconds,600);
+  assert.equal(dwell[0].type,'warehouse_stop');
 });
 
 test('the initial origin warehouse dwell is excluded and the route completes at a different warehouse',()=>{
@@ -365,13 +371,13 @@ function history(samples,includePoints=true){
   return buildTrips(rows.reverse(),{vehicleId:'A',includePoints})[0];
 }
 
-test('intermediate stops require more than ten minutes and recurring fixes',()=>{
-  for(const s of [599,600,601]){
+test('intermediate stops require at least ten minutes and recurring fixes',()=>{
+  for(const s of [599,599.999,600,600.001,601]){
     const samples=[[0],[100],[200],[300],[400],[500],[s]];
     const trip=history(samples);
-    assert.equal(trip.stops.length,s>600?1:0);
+    assert.equal(trip.stops.length,s>=600?1:0);
     assert.deepEqual(trip.stops,history(samples,false).stops);
-    if(s>600)assert.equal(trip.stops[0].durationSeconds,s);
+    if(s>=600)assert.equal(trip.stops[0].durationSeconds,Math.floor(s));
   }
   for(const samples of [[[0],[1200]],[[0],[60],[2100]],[[0],[360,{speed:5/3.6}],[720]],
     [[0],[350,{latitude:51.04}],[700]],[[0],[300,{speed:null}],[700]]]){
@@ -395,7 +401,7 @@ test('sparse fixes support a stop without changing track or distance',()=>{
 
 test('raw fixes never mix vehicles, drivers or shifts',()=>{
   for(const props of [{vehicle_id:'B'},{driver_key:'Q'},{shift_number:2},{shift_date:'2025-01-02'}]){
-    assert.deepEqual(history([[0],[300],[720,{accuracy:100,...props}]]).stops,[]);
+    for(const duration of [600,720])assert.deepEqual(history([[0],[300],[duration,{accuracy:100,...props}]]).stops,[]);
   }
 });
 
@@ -426,4 +432,207 @@ test('stationary speed noise below 5 km/h is tolerated but slow drift is exclude
   assert.equal(history(samples(4.99)).stops.length,1);
   assert.equal(history(samples(5)).stops.length,0);
   assert.equal(history(samples(2,0.00015)).stops.length,0);
+});
+
+
+test('lack of measured stationary evidence at 600 seconds never fabricates a stop',()=>{
+  for(const lost of [{speed:null},{accuracy:null},{accuracy:101}]){
+    const trip=history([[0],[300,lost],[600]]);
+    assert.ok(trip);
+    assert.deepEqual(trip.stops,[]);
+  }
+});
+
+test('same-shift telemetry gap counts as non-driving duration but not confirmed stationary stop',()=>{
+  const at=s=>Date.UTC(2025,0,1)+s*1000;
+  const identity={vehicle_id:'A',driver_key:'P',shift_date:'2025-01-01',shift_number:1};
+  const rows=[
+    point(901,at(0),51,17,10),
+    point(902,at(60),51.006,17,10),
+    point(903,at(70),51.006,17,0),
+    point(904,at(6970),51.006,17,0),
+    point(905,at(7030),51.012,17,10)
+  ].map(row=>({...row,...identity}));
+  const trips=buildTrips(rows,{vehicleId:'A',includePoints:true});
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].stopSeconds,6900);
+  assert.deepEqual(trips[0].stops,[]);
+});
+
+
+const outsideOptions={requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,includePoints:true,vehicleId:'A'};
+function outsideRows(dwell=[],{driverKey='P',shiftNumber=1,withShift=true}={}){
+  const at=s=>Date.UTC(2026,0,1)+s*1000;
+  const identity=withShift?{vehicle_id:'A',driver_key:driverKey,shift_date:'2026-01-01',shift_number:shiftNumber}:{vehicle_id:'A'};
+  return [{...point(1,at(0),51.1,17.1,10),...identity},
+    {...point(2,at(60),51.106,17.1,10),...identity},
+    ...dwell.map(([s,props],i)=>({...point(i+3,at(70+s),51.106,17.1,0),...identity,...props}))];
+}
+test('outside-warehouse policy exposes previously hidden movement without changing legacy opt-in',()=>{
+  const rows=outsideRows();
+  assert.equal(buildTrips(rows,{...outsideOptions,allowOutsideWarehouseTrips:false}).length,0);
+  const [trip]=buildTrips(rows,outsideOptions);
+  assert.equal(trip.id,'trip-1');
+  assert.equal(trip.startWarehouse,null);
+  assert.equal(trip.endWarehouse,null);
+  assert.ok(trip.distanceMetersExact>=500);
+  assert.equal(trip.completed,false);
+});
+test('outside route closes at first fix of at least 600 seconds of observed dwell; later motion starts a new route',()=>{
+  for(const duration of [599,599.999,600,600.001,601]){
+    const rows=outsideRows([0,100,200,300,400,500,duration].map(s=>[s]));
+    const [trip]=buildTrips(rows,outsideOptions);
+    assert.equal(trip.completed,duration>=600);
+    assert.equal(trip.id,'trip-1');
+    assert.equal(trip.endedAt,duration>=600?rows[2].observed_at:rows.at(-1).observed_at);
+  }
+  const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s]));
+  const [closed]=buildTrips(rows,outsideOptions);
+  const continued=[...rows,
+    {...rows.at(-1),id:10,observed_at:new Date(Date.parse(rows.at(-1).observed_at)+60000).toISOString()},
+    {...rows.at(-1),id:11,observed_at:new Date(Date.parse(rows.at(-1).observed_at)+120000).toISOString(),latitude:51.112,speed:10}];
+  const trips=buildTrips(continued.reverse(),outsideOptions);
+  assert.equal(trips.length,2);
+  assert.deepEqual(trips[1],closed);
+  assert.equal(trips[0].id,'trip-10');
+  assert.equal(trips[0].completed,false);
+});
+test('outside completion rejects gaps, duplicate timestamps, unknown velocity, coarse or untrusted fixes, crawling drift',()=>{
+  const full=[0,100,200,300,400,500,600].map(s=>[s]);
+  const cases=[
+    [[0],[600]],[[0],[100],[600]],[[0],[0],[600]],
+    full.map(([s])=>[s,s===300?{speed:null}:{}]),
+    full.map(([s])=>[s,s===300?{accuracy:100}:{}]),
+    full.map(([s])=>[s,s===300?{accuracy:null}:{}]),
+    full.map(([s])=>[s,s===300?{vehicle_id:'B'}:{}]),
+    full.map(([s])=>[s,{speed:2/3.6,latitude:51.106+s/600*0.0003}]),
+    full.map(([s])=>[s,s===300?{latitude:51.107}:{}])
+  ];
+  for(const dwell of cases){
+    const trips=buildTrips(outsideRows(dwell),outsideOptions);
+    assert.ok(trips.some(trip=>trip.distanceMetersExact>=500));
+    assert.ok(trips.every(trip=>!trip.completed));
+  }
+});
+test('outside route never joins a driver or shift after a partially observed stop',()=>{
+  for(const identity of [{driver_key:'M'},{shift_number:2}]){
+    const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s,s>=400?identity:{}]));
+    const trips=buildTrips(rows,outsideOptions);
+    assert.equal(trips.length,1);
+    assert.equal(trips[0].completed,false);
+    assert.equal(trips[0].driverKey,'P');
+    assert.equal(trips[0].shiftNumber,1);
+  }
+});
+test('outside policy leaves warehouse-origin, same-shift and unassigned-gap warehouse rules exactly unchanged',()=>{
+  const rows=[
+    point(100,'2026-01-01T08:00:00Z',50.9989,16.9647,10),
+    point(101,'2026-01-01T08:01:00Z',51.0049,16.9647,10),
+    point(102,'2026-01-01T09:00:00Z',51.0049,16.9647,10),
+    point(103,'2026-01-01T09:01:00Z',51.0109,16.9647,10),
+    ...[0,100,200,300,400,500,600].map((s,i)=>point(104+i,Date.UTC(2026,0,1,9,2)+1000*s,51.0109,16.9647,0))
+  ];
+  const legacy=buildTrips(rows,{...outsideOptions,allowOutsideWarehouseTrips:false});
+  assert.equal(legacy.length,1);
+  assert.ok(legacy[0].startWarehouse);
+  assert.equal(legacy[0].completed,false);
+  assert.deepEqual(buildTrips(rows,outsideOptions),legacy);
+  const shifted=rows.map(row=>({...row,driver_key:'P',shift_date:'2026-01-01',shift_number:1}));
+  assert.deepEqual(buildTrips(shifted,outsideOptions),buildTrips(shifted,{...outsideOptions,allowOutsideWarehouseTrips:false}));
+});
+test('outside policy retains 500m minimum and excludes disconnected unassigned gaps from completion',()=>{
+  const tooShort=outsideRows([0,100,200,300,400,500,600].map(s=>[s])).map(row=>({...row,latitude:row.id===1?51.1:51.101}));
+  assert.deepEqual(buildTrips(tooShort,outsideOptions),[]);
+  const rows=outsideRows([], {withShift:false});
+  rows.push(...outsideRows([0,100,200,300,400,500,600].map(s=>[s]),{withShift:false}).slice(2).map(row=>({...row,observed_at:new Date(Date.parse(row.observed_at)+3600000).toISOString()})));
+  const [trip]=buildTrips(rows,outsideOptions);
+  assert.equal(trip.id,'trip-1');
+  assert.equal(trip.completed,false);
+});
+test('outside leg arriving at a warehouse is only completed after confirmed dwell',()=>{
+  const rows=[point(1,'2026-01-01T08:00:00Z',50.993,16.9647,10),
+    point(2,'2026-01-01T08:01:00Z',50.9989,16.9647,10),
+    ...[0,100,200,300,400,500,600].map((s,i)=>point(3+i,Date.UTC(2026,0,1,8,2)+s*1000,50.9989,16.9647,0))];
+  const [moving]=buildTrips(rows.slice(0,2),outsideOptions);
+  assert.equal(moving.startWarehouse,null);
+  assert.ok(moving.endWarehouse);
+  assert.equal(moving.completed,false);
+  const [completed]=buildTrips(rows,outsideOptions);
+  assert.equal(completed.completed,true);
+  assert.equal(completed.endedAt,rows[2].observed_at);
+});
+
+test('detail selects only the requested group after identical segmentation and preserves every list summary field',()=>{
+  const rows=outsideRows();
+  const another=outsideRows([], {driverKey:'M'}).map(row=>({...row,id:row.id+100,
+    observed_at:new Date(Date.parse(row.observed_at)+120000).toISOString()}));
+  const all=[...another,...rows];
+  const listed=buildTrips(all,{...outsideOptions,includePoints:false});
+  assert.equal(listed.length,2);
+  for(const trip of listed){
+    const detail=buildTrips(all,{...outsideOptions,detailTripId:trip.id});
+    assert.equal(detail.length,1);
+    const {points,...summary}=detail[0];
+    assert.deepEqual(summary,trip);
+    assert.equal(points.length,trip.pointCount);
+  }
+  assert.deepEqual(buildTrips(all,{...outsideOptions,detailTripId:'trip-99999'}),[]);
+  let nonselectedPointReads=0;
+  Object.defineProperty(another[0],'received_at',{get(){nonselectedPointReads++;return null;}});
+  const only=buildTrips(all,{...outsideOptions,detailTripId:listed.find(t=>t.driverKey==='P').id});
+  assert.equal(only.length,1);
+  assert.equal(nonselectedPointReads,0);
+});
+
+function longTripRows(count){
+  const at=s=>new Date(Date.UTC(2026,0,1)+s*1000).toISOString();
+  // Synthetic stationary tail with unknown speed: no fabricated completion and
+  // a worst-case large stationary group to exercise the append loop.
+  return Array.from({length:count},(_,i)=>({
+    id:i+1,observed_at:at(i===0?0:59+i),latitude:i===0?51.1:51.106,longitude:17.1,
+    accuracy:5,speed:i<2?10:null,driver_key:'P',shift_date:'2026-01-01',shift_number:1
+  }));
+}
+test('detail point limit preserves metadata and never truncates coordinates silently',()=>{
+  const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s]));
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  const [small]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:listed.pointCount});
+  const {points,...smallSummary}=small;
+  assert.equal(points.length,listed.pointCount);
+  assert.deepEqual(smallSummary,listed);
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:listed.pointCount-1});
+  assert.equal(limited.points,undefined);
+  const {pointsOmitted,...limitedSummary}=limited;
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(limitedSummary,listed);
+});
+
+test('detail default includes 40000 points exactly but explicitly omits 40001 without losing full metrics',()=>{
+  const rows=longTripRows(40001);
+  const [exact]=buildTrips(rows.slice(0,40000),{...outsideOptions,detailTripId:'trip-1'});
+  assert.equal(exact.points.length,40000);
+  assert.equal(exact.pointCount,40000);
+  assert.equal(exact.pointsOmitted,undefined);
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:120000});
+  assert.equal(limited.pointCount,40001);
+  assert.equal('points' in limited,false);
+  const {pointsOmitted,...summary}=limited;
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(summary,listed);
+});
+
+test('120000-row window can summarize and select complete oversized detail without argument-spread or point-array overflow',()=>{
+  const rows=longTripRows(120000);
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  assert.equal(listed.pointCount,120000);
+  assert.ok(listed.distanceMetersExact>=500);
+  assert.equal(listed.completed,false);
+  assert.equal(listed.endedAt,rows.at(-1).observed_at);
+  assert.equal(listed.points,undefined);
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1'});
+  const {pointsOmitted,...summary}=limited;
+  assert.equal('points' in limited,false);
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(summary,listed);
 });
