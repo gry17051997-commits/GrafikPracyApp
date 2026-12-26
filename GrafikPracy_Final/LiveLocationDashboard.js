@@ -5,7 +5,7 @@ import {WebView} from 'react-native-webview';
 import TripHistoryPanel from './TripHistoryPanel';
 import {getWarehouseLocations} from './warehouseLocations';
 import useSecondTicker from './hooks/useSecondTicker';
-import {resolveHistoryVehicles,fleetFailureState} from './historyVehicleSelection.mjs';
+import {resolveHistoryVehicles,fleetFailureState,updateHistorySelection,chooseHistoryVehicle} from './historyVehicleSelection.mjs';
 
 const serverMillis=v=>{if(typeof v==='number')return v;if(typeof v==='string')return Date.parse(v)||0;if(typeof v?.toMillis==='function')return v.toMillis();return 0;};
 const distanceMeters=(a,b)=>{if(!a||!b)return Infinity;const R=6371000,p1=a.latitude*Math.PI/180,p2=b.latitude*Math.PI/180,dp=(b.latitude-a.latitude)*Math.PI/180,dl=(b.longitude-a.longitude)*Math.PI/180,x=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;return 2*R*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));};
@@ -71,13 +71,22 @@ const buildLiveMapHtml=(current,rows,liveUpdates=false,personColors={},warehouse
  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>html,body,#map{height:100%;width:100%;margin:0;background:#101722}.leaflet-control-attribution{font-size:9px}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>const personColors=${colorsJson};const map=L.map("map",{zoomControl:true,preferCanvas:true}).setView([51.0,16.8],7);const renderer=L.canvas({padding:0.5});let activeTileUrl=${JSON.stringify(tileUrl)};let tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:${JSON.stringify(tileAttribution)}}).addTo(map);let usedOsmFallback=false;tileLayer.on("tileerror",function(){if(!usedOsmFallback&&activeTileUrl.indexOf("api.maptiler.com")>=0){usedOsmFallback=true;map.removeLayer(tileLayer);activeTileUrl="https://tile.openstreetmap.org/{z}/{x}/{y}.png";tileLayer=L.tileLayer(activeTileUrl,{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);}});const layerGroup=L.layerGroup().addTo(map);let didInitialFit=false,lastVehicleId=null;function invalidateMap(){requestAnimationFrame(()=>map.invalidateSize(true));}map.whenReady(()=>{invalidateMap();setTimeout(invalidateMap,250);});window.addEventListener("resize",()=>invalidateMap());window.setMapSize=function(width,height){const el=document.getElementById("map");if(el&&width>0&&height>0){el.style.width=Math.round(width)+"px";el.style.height=Math.round(height)+"px";invalidateMap();setTimeout(invalidateMap,100);}};function updateMap(d){layerGroup.clearLayers();let bounds=[];(d.warehouses||[]).forEach(w=>{if(Array.isArray(w.boundary)&&w.boundary.length>=3){const ring=w.boundary.map(p=>[p.latitude,p.longitude]);const boundaryColor=w.name==='GLP B'?'#38bdf8':'#a78bfa';L.polygon(ring,{color:boundaryColor,weight:2,fillColor:boundaryColor,fillOpacity:.14}).addTo(layerGroup);bounds.push(...ring);}const marker=L.circleMarker([w.latitude,w.longitude],{radius:8,color:'#fff',weight:2,fillColor:'#f59e0b',fillOpacity:1}).addTo(layerGroup);marker.bindTooltip(w.name,{permanent:true,direction:'top'});marker.bindPopup('<b>'+w.name+'</b><br><a href=\"'+w.mapUrl+'\" target=\"_blank\">Otwórz w Google Maps</a>');bounds.push([w.latitude,w.longitude]);});(d.segments||[]).forEach(segment=>{const points=Array.isArray(segment)?segment:segment.points;const color=personColors[segment.driverKey]||'#2d7cff';if(points&&points.length>1)L.polyline(points,{color,weight:5,opacity:.9,renderer}).addTo(layerGroup);bounds.push(...(points||[]));});(d.vehicles||(d.current?[d.current]:[])).forEach((vehicle,index)=>{const palette=["#22c55e","#38bdf8","#f59e0b","#e879f9","#fb7185"];const marker=L.circleMarker([vehicle.lat,vehicle.lon],{radius:10,color:"#fff",weight:3,fillColor:palette[index%palette.length],fillOpacity:1}).addTo(layerGroup);marker.bindTooltip(vehicle.registration||("Pojazd "+(index+1)),{permanent:true,direction:"top",className:"vehicle-label"});marker.bindPopup("<b>"+(vehicle.registration||("Pojazd "+(index+1)))+"</b><br>Prędkość: "+Math.round(vehicle.speed*3.6)+" km/h<br>Aktualizacja: "+(vehicle.time?new Date(vehicle.time).toLocaleTimeString("pl-PL"):"brak danych"));bounds.push([vehicle.lat,vehicle.lon]);});const vehicleChanged=!!d.vehicleId&&d.vehicleId!==lastVehicleId;if(!didInitialFit||vehicleChanged){if(bounds.length>1)map.fitBounds(bounds,{padding:[20,20],maxZoom:16});else if(bounds.length===1)map.setView(bounds[0],15);didInitialFit=true;lastVehicleId=d.vehicleId||lastVehicleId;invalidateMap();}}window.updateMapData=function(json){try{updateMap(JSON.parse(json));}catch(e){}};updateMap(${initialData});</script></body></html>`;
 };
 
-export default function LiveLocationDashboard({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10,cloudUser=null}){
+export default function LiveLocationDashboard(props){
+ const user=props.cloudUser;
+ // A session/role change must remove the old tree before effects or network polls.
+ if(!user?.uid||user.disabled)return <View style={styles.card}><Text style={styles.error}>Brak dostępu do historii tras.</Text></View>;
+ return <LiveLocationDashboardSession key={JSON.stringify([user.uid,user.role,user.personKey])} {...props}/>;
+}
+
+function LiveLocationDashboardSession({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10,cloudUser=null}){
  const [location,setLocation]=useState(null),[fleet,setFleet]=useState([]),[history,setHistory]=useState([]),[matchedRoute,setMatchedRoute]=useState(null),[locationError,setLocationError]=useState(''),[locationAddress,setLocationAddress]=useState('Ustalanie adresu…'),[selectedPoint,setSelectedPoint]=useState(null);
- const [historyVehicle,setHistoryVehicle]=useState(null),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState(''),[fleetLoading,setFleetLoading]=useState(false);
+ const [historySelection,setHistorySelection]=useState({authorized:[],automaticVehicle:null,historyVehicle:null,manualVehicleId:'',revision:0}),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState(''),[fleetLoading,setFleetLoading]=useState(false);
  const reloadFleet=useRef(null),selectedVehicleRef=useRef('');
+ const {authorized,automaticVehicle,historyVehicle,revision}=historySelection;
  const historyVehicleId=historyVehicle?.vehicle_id||historyVehicle?.id||'';
+ const automaticVehicleId=automaticVehicle?.vehicle_id||automaticVehicle?.id||'';
  const liveVehicleId=location?.vehicle_id||location?.id||'';
- const fallbackPosition=!!historyVehicleId&&!!liveVehicleId&&String(historyVehicleId)!==String(liveVehicleId);
+ const fallbackPosition=!!automaticVehicleId&&!!liveVehicleId&&String(automaticVehicleId)!==String(liveVehicleId);
  const nativeMapRef=useRef(null),nativeMapLoaded=useRef(false);
  const [driverFilter,setDriverFilter]=useState('all');
  const [periodFilter,setPeriodFilter]=useState('week');
@@ -106,21 +115,22 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
  // Poll without overlapping requests; a late response from a previous user/registration is ignored.
  useEffect(()=>{
   let active=true,inFlight=false;
-  selectedVehicleRef.current='';setHistoryVehicle(null);setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);
+  selectedVehicleRef.current='';setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);
   setFleetStatus('loading');setFleetMessage('');setLocationError('');
   const load=async()=>{
    if(!active||inFlight)return;
    inFlight=true;setFleetLoading(true);
    try{
     const rows=await apiGetGps();if(!active)return;
-    const {historyVehicle:vehicle,location:position,fleet:ordered}=resolveHistoryVehicles(rows,vehicleRegistration,selectedVehicleRef.current);
+    const resolved=resolveHistoryVehicles(rows,vehicleRegistration,selectedVehicleRef.current);
+    const {historyVehicle:vehicle,location:position,fleet:ordered}=resolved;
     selectedVehicleRef.current=vehicle?.vehicle_id||vehicle?.id||'';
-    setHistoryVehicle(vehicle);setFleet(ordered);setLocation(position);
+    setHistorySelection(previous=>updateHistorySelection(previous,resolved));setFleet(ordered);setLocation(position);
     setFleetStatus(vehicle?'ready':'empty');setFleetMessage('');
     const different=vehicle&&position&&String(vehicle.vehicle_id||vehicle.id)!==String(position.vehicle_id||position.id);
     setLocationError(different?'Brak pozycji GPS wybranego pojazdu '+(vehicle.registration||vehicle.name||vehicle.id)+'. Pokazujemy ostatnią pozycję pojazdu '+(position.registration||position.name||position.id)+'.':position?(ordered.some(x=>Date.now()-serverMillis(x.updatedAt)>180000)?'Co najmniej jeden pojazd ma lokalizację starszą niż 3 minuty.':''):'Brak bieżącej pozycji wybranego pojazdu.');
    }catch(e){if(!active)return;const failure=fleetFailureState(e);
-    if(failure.clear){selectedVehicleRef.current='';setHistoryVehicle(null);setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);}
+    if(failure.clear){selectedVehicleRef.current='';setHistorySelection(previous=>updateHistorySelection(previous,{authorized:[],historyVehicle:null}));setLocation(null);setFleet([]);setHistory([]);setMatchedRoute(null);}
     setFleetStatus(failure.clear?'denied':'error');setFleetMessage(failure.message);setLocationError(failure.message);
    }finally{inFlight=false;if(active)setFleetLoading(false);}
   };
@@ -154,11 +164,11 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
  const historyRows=useMemo(()=>buildGpsEvents(history).slice(-6).reverse(),[history]);
  return <ScrollView style={{flex:1,padding:12}} contentContainerStyle={{paddingBottom:130}}>
   <View style={styles.header}><Text style={styles.title}>📍 LOKALIZACJA LIVE</Text><Text style={styles.sub}>Telefon → centralny API → aplikacja</Text></View>
-  <View style={styles.card}>{location?<Text style={styles.section}>POZYCJA POJAZDU: {location.registration||location.name||liveVehicleId}</Text>:historyVehicleId?<Text style={styles.section}>WYBRANY POJAZD: {historyVehicle.registration||historyVehicle.name||historyVehicleId}</Text>:null}<Text style={styles.big}>{location?(stale?'🟠 NIEAKTUALNA':(speed>5?'🚚 ONLINE · W RUCHU':'🅿️ ONLINE · POSTÓJ')):'🔴 BRAK SYGNAŁU'}</Text><Text style={styles.main}>{location?locationAddress:'Czekam na pierwszy punkt GPS…'}</Text>{location&&<Text style={styles.sub}>{Number(location.latitude).toFixed(5)+', '+Number(location.longitude).toFixed(5)}</Text>}{location&&<Text style={styles.sub}>Aktualizacja: {ageText(location.updatedAt)} · ±{Math.round(Number(location.accuracy||0))} m · {speed} km/h · {location.registration}</Text>}{!!locationError&&<Text style={styles.error}>⚠️ {locationError}</Text>}<TouchableOpacity style={styles.button} onPress={openMap}><Text style={styles.buttonText}>🗺️ OTWÓRZ MAPĘ</Text></TouchableOpacity></View>
+  <View style={styles.card}>{location?<Text style={styles.section}>POZYCJA POJAZDU: {location.registration||location.name||liveVehicleId}</Text>:automaticVehicleId?<Text style={styles.section}>WYBRANY POJAZD LIVE: {automaticVehicle.registration||automaticVehicle.name||automaticVehicleId}</Text>:null}<Text style={styles.big}>{location?(stale?'🟠 NIEAKTUALNA':(speed>5?'🚚 ONLINE · W RUCHU':'🅿️ ONLINE · POSTÓJ')):'🔴 BRAK SYGNAŁU'}</Text><Text style={styles.main}>{location?locationAddress:'Czekam na pierwszy punkt GPS…'}</Text>{location&&<Text style={styles.sub}>{Number(location.latitude).toFixed(5)+', '+Number(location.longitude).toFixed(5)}</Text>}{location&&<Text style={styles.sub}>Aktualizacja: {ageText(location.updatedAt)} · ±{Math.round(Number(location.accuracy||0))} m · {speed} km/h · {location.registration}</Text>}{!!locationError&&<Text style={styles.error}>⚠️ {locationError}</Text>}<TouchableOpacity style={styles.button} onPress={openMap}><Text style={styles.buttonText}>🗺️ OTWÓRZ MAPĘ</Text></TouchableOpacity></View>
   <View style={styles.card}><Text style={styles.section}>🤖 SUGESTIA RAPORTU</Text>{suggestion?<><Text style={styles.suggestion}>{suggestion.text}</Text><TouchableOpacity style={styles.button} onPress={()=>onApplySuggestion&&onApplySuggestion(suggestion)}><Text style={styles.buttonText}>📋 UŻYJ TEJ FORMUŁKI</Text></TouchableOpacity></>:<Text style={styles.sub}>{fallbackPosition?'Brak pozycji wybranego pojazdu. Sugestia raportu wstrzymana.':'Brak wystarczających danych.'}</Text>}</View>
   <View style={styles.card}><Text style={styles.section}>🏭 NAJBLIŻSZY MAGAZYN{fallbackPosition?' · '+(location.registration||location.name||liveVehicleId):''}</Text><Text style={styles.main}>{nearby?nearby.name+' · '+Math.round(nearby.distance)+' m':'Brak skonfigurowanych stref GPS.'}</Text></View>
   <View style={styles.card}><Text style={styles.section}>🗺️ LIVE MAPA FLOTY · {fleet.length} POJAZD(Y)</Text>
-   {fallbackPosition&&<Text style={styles.sub}>Ślad bieżący: {location.registration||location.name||liveVehicleId}. Historia poniżej: {historyVehicle.registration||historyVehicle.name||historyVehicleId}.</Text>}
+   {liveVehicleId&&historyVehicleId&&String(liveVehicleId)!==String(historyVehicleId)&&<Text style={styles.sub}>Ślad bieżący: {location.registration||location.name||liveVehicleId}. Historia poniżej: {historyVehicle.registration||historyVehicle.name||historyVehicleId}.</Text>}
    <Text style={styles.sub}>FILTRY TRAS NA MAPIE</Text>
    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,marginTop:7}}>
     {['all',...Array.from(new Set(history.map(point=>String(point.driver_key||point.driverKey||'UNASSIGNED'))))].map(key=><TouchableOpacity key={key} onPress={()=>setDriverFilter(key)} style={{backgroundColor:driverFilter===key?'#315b91':'#303a4a',padding:9,borderRadius:9}}><Text style={{color:'#fff'}}>{key==='all'?'Wszyscy':key==='UNASSIGNED'?'Nieprzypisany':history.find(point=>String(point.driver_key||point.driverKey||'UNASSIGNED')===key)?.driver_name||key}</Text></TouchableOpacity>)}
@@ -175,12 +185,20 @@ export default function LiveLocationDashboard({vehicleRegistration='',warehouseG
   <View style={styles.card}>
    <Text style={styles.section}>POJAZD HISTORII TRAS</Text>
    {historyVehicleId?<Text style={styles.main}>{historyVehicle.registration||historyVehicle.name||historyVehicleId}</Text>:null}
+   {!!authorized.length&&<Text style={styles.sub}>Wybierz pojazd do historii tras (nie zmienia mapy live ani nadajnika GPS).</Text>}
+   <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:7}}>
+    {authorized.map(vehicle=>{
+      const id=String(vehicle.vehicle_id??vehicle.id),selected=id===String(historyVehicleId);
+      const label=vehicle.registration||vehicle.name||id;
+      return <TouchableOpacity key={id} accessibilityRole="button" accessibilityLabel={'Historia tras: '+label} accessibilityState={{selected}} onPress={()=>setHistorySelection(previous=>chooseHistoryVehicle(previous,id))} style={{backgroundColor:selected?'#315b91':'#303a4a',maxWidth:'100%',padding:10,borderRadius:9,borderWidth:1,borderColor:selected?'#75a1ff':'#39465a'}}><Text style={{color:'#fff',fontWeight:selected?'900':'600'}}>{label}</Text></TouchableOpacity>;
+    })}
+   </View>
    {fleetStatus==='loading'?<Text style={styles.sub}>Pobieranie listy pojazdów…</Text>:null}
    {fleetStatus==='empty'?<Text style={styles.sub}>Brak dostępnych aktywnych pojazdów.</Text>:null}
    {fleetMessage?<Text style={styles.error}>{fleetMessage}</Text>:null}
    {fleetStatus!=='ready'?<TouchableOpacity style={[styles.button,fleetLoading&&{opacity:.6}]} disabled={fleetLoading} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>{fleetLoading?'POBIERANIE POJAZDÓW…':'PONÓW POBIERANIE POJAZDÓW'}</Text></TouchableOpacity>:null}
   </View>
-  {historyVehicleId ? <TripHistoryPanel vehicleId={historyVehicleId} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
+  {historyVehicleId ? <TripHistoryPanel key={JSON.stringify([String(historyVehicleId),revision])} vehicleId={historyVehicleId} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
  </ScrollView>;
 }
 const buildGpsEvents=rows=>{
