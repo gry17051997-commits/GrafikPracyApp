@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {activityClock,captureActivityEvidence} from '../tripActivityStatus.mjs';
 
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const source=read('apiClient.js');
@@ -47,7 +48,7 @@ const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
 const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const savePointEdit='),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
- const {useRef,useState,useEffect,apiGetGpsTrips,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval}=hooks;
+ const {useRef,useState,useEffect,apiGetGpsTrips,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
  return vehicleId=>{
  ${body}
@@ -58,6 +59,7 @@ async function boot(){
  const cells=[],gets=[],details=[],patches=[];
  let i=0,timer;
  const app=compile({
+  activityClock,captureActivityEvidence,
   useState(x){const k=i++;if(!(k in cells))cells[k]=x;return [cells[k],v=>cells[k]=v]},
   useRef(x){return cells[i++]??={current:x}},
   useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
@@ -242,4 +244,49 @@ test('actual fleet client and resolver clear malformed HTTP 200 envelope without
  assert.equal(await createFleet(async()=>({ok:true,json:async()=>({vehicles:null})}))(),null);
  assert.deepEqual(await createFleet(async()=>({ok:true,json:async()=>({vehicles:[]})}))(),[]);
  for(const status of [401,403,503])await assert.rejects(createFleet(async()=>({ok:false,status,json:async()=>({error:'FIXTURE'})}))(),error=>error.status===status&&fleetFailureState(error).clear===(status!==503));
+});
+
+test('activity status label expires stale cached evidence and stays neutral on malformed or legacy payload',async()=>{
+ const {captureActivityEvidence,activityStatusLabel}=await import('../tripActivityStatus.mjs');
+ const observed=Date.parse('2030-01-01T10:00:00Z');
+ const row={...trip,completed:false,endedAt:new Date(observed).toISOString(),activityStatus:'recent_open',activityAsOf:observed+1000,activityExpiresAt:observed+180000};
+ const start={wall:observed+900,mono:1000};
+ const stamped=captureActivityEvidence(row,start);
+ assert.match(activityStatusLabel(stamped,{wall:observed+1200,mono:1300}),/Aktualne dane GPS/);
+ assert.doesNotMatch(activityStatusLabel(stamped,{wall:observed+180000,mono:181000}),/Aktualne dane GPS/);
+ assert.doesNotMatch(activityStatusLabel(stamped,{wall:observed+1200,mono:181000}),/Aktualne dane GPS/);
+ assert.doesNotMatch(activityStatusLabel(stamped,{wall:observed+800,mono:1300}),/Aktualne dane GPS/);
+ for(const malformed of [{...row,activityExpiresAt:row.activityExpiresAt+1},{...row,activityAsOf:observed-1},{...row,activityAsOf:undefined},{...row,activityStatus:undefined},{...row,completed:true},{...row,endedAt:'invalid'}]){
+  assert.doesNotMatch(activityStatusLabel(captureActivityEvidence(malformed,start),{wall:observed+1200,mono:1300}),/Aktualne dane GPS/);
+ }
+ assert.doesNotMatch(activityStatusLabel(captureActivityEvidence(row,{wall:observed-600000,mono:1000}),{wall:observed-599000,mono:2000}),/Aktualne dane GPS/);
+ assert.doesNotMatch(activityStatusLabel(captureActivityEvidence({...row,_activityEvidence:start},null),{wall:observed+1200,mono:1300}),/Aktualne dane GPS/);
+ assert.match(activityStatusLabel({completed:false}),/niepotwierdzony/);
+ assert.match(activityStatusLabel({completed:true,activityStatus:'completed'}),/Zakończona/);
+ assert.doesNotMatch(activityStatusLabel({completed:false,activityStatus:'completed'}),/Zakończona/);
+});
+
+test('detail may never claim recent activity beyond independent current list evidence',async()=>{
+ const {captureActivityEvidence,activityStatusLabel}=await import('../tripActivityStatus.mjs');
+ const observed=Date.parse('2030-01-01T10:00:00Z');
+ const row={...trip,completed:false,endedAt:new Date(observed).toISOString(),activityStatus:'recent_open',activityAsOf:observed,activityExpiresAt:observed+180000};
+ const detail=captureActivityEvidence(row,{wall:observed+1000,mono:1000});
+ const now={wall:observed+1200,mono:1200};
+ const malformed={...row,activityExpiresAt:observed+180001};
+ const expired=captureActivityEvidence({...row,activityAsOf:observed+179900},{wall:observed+1000,mono:1000});
+ for(const listTrip of [null,malformed,expired,{...row,completed:true},row]){
+  assert.doesNotMatch(activityStatusLabel(detail,now,true,listTrip),/Aktualne dane GPS/);
+ }
+ assert.match(activityStatusLabel(detail,now,true,detail),/Aktualne dane GPS/);
+});
+
+test('detail completed label is neutral if refreshed current list disagrees or is unavailable',async()=>{
+ const {activityStatusLabel}=await import('../tripActivityStatus.mjs');
+ const completed={...trip,completed:true,activityStatus:'completed'};
+ const now={wall:Date.now(),mono:0};
+ assert.match(activityStatusLabel(completed,now),/Zakończona/);
+ assert.match(activityStatusLabel(completed,now,true,completed),/Zakończona/);
+ for(const listTrip of [null,{...trip,completed:false,activityStatus:'recent_open'},{...trip,completed:true},{...trip,completed:false,activityStatus:'completed'},{...completed,vehicleId:'B'}]){
+  assert.doesNotMatch(activityStatusLabel(completed,now,true,listTrip),/Zakończona/);
+ }
 });

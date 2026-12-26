@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {validTripStops} from '../validTripStops.js';
 import {tripGoogleMapsUrl} from '../tripGoogleMapsUrl.js';
+import * as tripActivityStatus from '../tripActivityStatus.mjs';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const source=readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
@@ -98,6 +99,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
       }};
     function thisRef(value){const index=cursor++;return hooks[index]??={current:value};}
     const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},
+      './tripActivityStatus.mjs':tripActivityStatus,
       './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
       './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>''},
@@ -152,6 +154,7 @@ function routePanelHarness(os,fixtures){
   const reactNative={Platform:{OS:os},Linking:{openURL:async url=>{links.push(url);return linkImplementation?.(url);}}};
   for(const name of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])reactNative[name]=name;
   const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},
+    './tripActivityStatus.mjs':tripActivityStatus,
     './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
     './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
     './apiClient':{
@@ -168,7 +171,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -297,4 +300,46 @@ test('legacy detail without stop list shows unknown count and sum; valid time fi
   assert.match(text,/Wykryte postoje ≥10 min: brak danych · łączny czas: brak danych/);
   assert.match(text,/Czas poza rozpoznaną jazdą: 30 min/);
   assert.equal(h.button(tree,routeButton).props.disabled,false);
+});
+
+test('actual list/detail JSX exposes identical historical status without altering route metrics',async()=>{
+ const h=routePanelHarness('web',[{...routeTrip('first',10),completed:false,activityStatus:'historical_unconfirmed'}]);
+ h.render();await settle();
+ const list=h.render();assert.equal(h.activityNodes(list).length,1);
+ const node=h.activityNodes(list)[0];assert.match(h.textOf(node.type(node.props)),/Koniec niepotwierdzony/);
+ const detail=await showRoute(h,10);
+ assert.equal(h.activityNodes(detail).length,2);
+ for(const status of h.activityNodes(detail))assert.match(h.textOf(status.type(status.props)),/Koniec niepotwierdzony/);
+ assert.ok(h.button(detail,routeButton));
+});
+
+test('actual detail loses recent label when refreshed list evidence is malformed or expired',async()=>{
+ const observed=Date.now()-1000;
+ const row={...routeTrip('first',10),completed:false,endedAt:new Date(observed).toISOString(),
+  activityStatus:'recent_open',activityAsOf:observed+1000,activityExpiresAt:observed+180000};
+ const fixtures=[row],h=routePanelHarness('web',fixtures);
+ h.render();await settle();
+ let tree=await showRoute(h,10);
+ const labels=tree=>h.activityNodes(tree).map(node=>h.textOf(node.type(node.props)));
+ assert.equal(labels(tree).filter(x=>x.startsWith('Aktualne dane GPS')).length,2);
+ fixtures[0]={...row,activityExpiresAt:observed+180001};
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ assert.deepEqual(labels(tree),['Koniec niepotwierdzony','Koniec niepotwierdzony']);
+ fixtures[0]={...row,activityAsOf:row.activityExpiresAt};
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ assert.deepEqual(labels(tree),['Koniec niepotwierdzony','Koniec niepotwierdzony']);
+ assert.ok(h.button(tree,routeButton));
+});
+
+test('actual detail completed status becomes neutral if refreshed list no longer confirms it',async()=>{
+ const row={...routeTrip('first',10),completed:true,activityStatus:'completed'};
+ const fixtures=[row],h=routePanelHarness('web',fixtures);
+ h.render();await settle();
+ let tree=await showRoute(h,10);
+ const labels=tree=>h.activityNodes(tree).map(node=>h.textOf(node.type(node.props)));
+ assert.deepEqual(labels(tree),['Zakończona','Zakończona']);
+ fixtures[0]={...row,completed:false,activityStatus:'historical_unconfirmed'};
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ assert.deepEqual(labels(tree),['Koniec niepotwierdzony','Status zakończenia niedostępny']);
+ assert.ok(h.button(tree,routeButton));
 });

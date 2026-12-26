@@ -8,6 +8,7 @@ const MAX_WAREHOUSE_SAMPLE_GAP_MS = 30 * 60 * 1000;
 const MIN_MOVING_SPEED_KMH = 5;
 const MIN_TRIP_DISTANCE_METERS = 500;
 const MAX_POINT_ACCURACY_METERS = 50;
+const ACTIVITY_FRESH_MS = 180000;
 const DRIVER_NAMES = {P:'Paweł',M:'Mateusz',L:'Łukasz'};
 
 const asMillis = value => {
@@ -240,7 +241,9 @@ export function buildTrips(rows,{
   requireWarehouseEndpoints=false,
   allowOutsideWarehouseTrips=false,
   detailTripId=null,
-  maxDetailPoints=40000
+  maxDetailPoints=40000,
+  activityAsOf=Date.now(),
+  recentWindow=true
 }={}) {
   const raw=orderedRows(rows);
   const valid=raw.filter(usableFix);
@@ -398,7 +401,7 @@ export function buildTrips(rows,{
     if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
     appendStationary();
   }
-  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false});
+  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false,openTail:true});
   // Select only after full, identical segmentation to preserve list/detail IDs.
   // The cap limits serialized point materialization, never truncates the route or its metrics.
   const pointLimit=Number.isSafeInteger(maxDetailPoints)&&maxDetailPoints>=0?Math.min(maxDetailPoints,40000):40000;
@@ -414,7 +417,18 @@ export function buildTrips(rows,{
       const startWarehouse=findNearestWarehouse(trip.start,warehouseGeo)?.name||null;
       const endWarehouse=findNearestWarehouse(trip.end,warehouseGeo)?.name||null;
       const completed=allowOutsideWarehouseTrips&&!startWarehouse?group.completedOutside:!!endWarehouse&&endWarehouse!==startWarehouse;
-      return {...trip,startWarehouse,endWarehouse,completed};
+      // Do not promote earlier groups or a hidden successor to a current route.
+      // Liveness requires a trustworthy actual latest observation; it is not completion.
+      const observed=asMillis(last.observed_at),accuracy=numeric(last.accuracy);
+      const lat=numeric(last.latitude),lon=numeric(last.longitude);
+      const sameVehicle=!vehicleId||String(last.vehicle_id??last.vehicleId??vehicleId)===String(vehicleId);
+      const recentOpen=!completed&&recentWindow===true&&group.openTail===true&&last===raw[raw.length-1]&&
+        last===valid[valid.length-1]&&sameVehicle&&accuracy!=null&&accuracy>0&&accuracy<=MAX_POINT_ACCURACY_METERS&&
+        lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&(lat!==0||lon!==0)&&
+        Number.isSafeInteger(activityAsOf)&&observed!=null&&activityAsOf>=observed&&activityAsOf-observed<=ACTIVITY_FRESH_MS;
+      const activityStatus=completed?'completed':recentOpen?'recent_open':'historical_unconfirmed';
+      return {...trip,startWarehouse,endWarehouse,completed,activityStatus,
+        ...(recentOpen?{activityAsOf,activityExpiresAt:observed+ACTIVITY_FRESH_MS}:{})};
     })
     .filter(trip=>trip.distanceMetersExact>=MIN_TRIP_DISTANCE_METERS)
     .filter(trip=>!requireWarehouseEndpoints||allowOutsideWarehouseTrips||!!trip.startWarehouse)

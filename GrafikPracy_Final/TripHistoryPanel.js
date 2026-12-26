@@ -1,8 +1,9 @@
+import {activityClock,captureActivityEvidence,activityStatusLabel} from './tripActivityStatus.mjs';
 import {validTripStops} from './validTripStops.js';
 import {tripGoogleMapsUrl} from './tripGoogleMapsUrl.js';
 import TripStops from './TripStops';
 import React, {useEffect, useRef, useState} from 'react';
-import {Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {AppState, Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {WebView} from 'react-native-webview';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
@@ -83,6 +84,18 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
   ].join('');
   return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=3,user-scalable=yes"><style>html,body,#map{height:100%;width:100%;min-height:100%;margin:0;padding:0;overflow:hidden;background:#182333}*{box-sizing:border-box}</style></head><body><div id="map"></div><script>'+script+'</script></body></html>';
 };
+
+function ActivityStatusText({trip,allowRecent=true,listTrip,style}){
+  const [,tick]=useState(0);
+  useEffect(()=>{
+    if(trip?.activityStatus!=='recent_open')return;
+    const update=()=>tick(value=>value+1);
+    const timer=setInterval(update,1000);
+    const subscription=AppState?.addEventListener?.('change',state=>{if(state==='active')update();});
+    return ()=>{clearInterval(timer);subscription?.remove?.();};
+  },[trip]);
+  return <Text style={style}>{activityStatusLabel(trip,activityClock(),allowRecent,listTrip)}</Text>;
+}
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={}}) {
   const [tripRows, setTrips] = useState([]);
@@ -166,12 +179,13 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if(manual)setRefreshing(true);
       const operation=(async()=>{
         try{
+          const activityStarted=activityClock();
           const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
           if(!isCurrent())return;
           if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
           if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
-          setTrips(rows);setLoadedKey(contextKey);setHistoryError('');
+          setTrips(rows.map(row=>captureActivityEvidence(row,activityStarted)));setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
           if(isAccessDenied(e)){invalidateAccess();return;}
@@ -202,11 +216,12 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     try{
       if(String(trip?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       setLoading(true);setError('');setMatchingStatus('Dopasowywanie śladu do dróg…');
+      const activityStarted=activityClock();
       const result=await apiGetGpsTrip(vehicleId,tripId,{matched:true,range:historyRange});
       if(!isCurrent())return;
       if(String(result?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       const detail=validateDetail(result?.trip,tripId);
-      setSelected({...detail,stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setDetailKey(contextKey);
+      setSelected({...captureActivityEvidence(detail,activityStarted),stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setDetailKey(contextKey);
       const segments=result?.matched===true&&Array.isArray(result?.matchedSegments)?result.matchedSegments:[];
       setMatchedSegments(segments);
       setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
@@ -252,9 +267,10 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       setEditError('');
       await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
       if(!isCurrent())return;
+      const activityStarted=activityClock();
       const detail=validateDetail(await apiGetGpsTrip(vehicleId,tripId,{range:historyRange}),tripId);
       if(!isCurrent())return;
-      setSelected({...detail,stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setSelectedPoint(null);setEditPoint(null);
+      setSelected({...captureActivityEvidence(detail,activityStarted),stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setSelectedPoint(null);setEditPoint(null);
       setMatchedSegments([]);setMatchingStatus('Pokazano oczyszczony ślad GPS');
       await refreshTrips();
     }catch(e){
@@ -305,6 +321,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     {filteredTrips.length ? filteredTrips.map(trip => <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
       <Text style={{color:'#aeb8c8',fontSize:13}}>{new Date(trip.startedAt).toLocaleDateString('pl-PL',{day:'numeric',month:'long',year:'numeric'})}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{Number(trip.distanceKm).toFixed(1)} km · {fmtDuration(trip.durationSeconds)}</Text>
+      <ActivityStatusText trip={trip} allowRecent={!historyError&&historyRange==='recent'} style={sub}/>
       <Text style={sub}>{new Date(trip.startedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} do {new Date(trip.endedAt).toLocaleTimeString('pl-PL',{hour:'2-digit',minute:'2-digit'})} · {trip.averageSpeedKmh} km/h śr. ›</Text>{routeForTrip(trip).label ? <Text style={{color:'#fbbf24',fontSize:13,fontWeight:'800',marginTop:5}}>🏭 {routeForTrip(trip).label}</Text> : null}
     </TouchableOpacity>) : hasHistory&&!historyError ? <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text> : null}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={closeDetail}>
@@ -315,6 +332,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
             {selected ? <>
               <Text style={sub}>{new Date(selected.startedAt).toLocaleString('pl-PL')} do {new Date(selected.endedAt).toLocaleString('pl-PL')}</Text>
               <Text style={sub}>Dystans: {selected.distanceKm} km · czas całkowity: {fmtDetailDuration(selectedTiming.total)}</Text>{routeForTrip(selected).label ? <Text style={{color:'#fbbf24',fontSize:14,fontWeight:'900',marginTop:5}}>🏭 {routeForTrip(selected).label}</Text> : <Text style={sub}>Nie rozpoznano magazynu początkowego lub końcowego. Sprawdź kalibrację stref GPS.</Text>}
+              <ActivityStatusText trip={selected} allowRecent={!historyError&&historyRange==='recent'} listTrip={trips.find(trip=>trip.id===selected.id)||null} style={sub}/>
               <Text style={sub}>{matchingStatus || 'Mapa przejazdu'}</Text>
               <Text style={sub}>Czas rozpoznanej jazdy: {fmtDetailDuration(selectedTiming.driving)}</Text>
               <Text style={sub}>Wykryte postoje ≥10 min: {selectedTiming.stopCount??'brak danych'} · łączny czas: {fmtDetailDuration(selectedTiming.confirmedStopSeconds)}</Text>
