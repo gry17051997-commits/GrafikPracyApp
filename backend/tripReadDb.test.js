@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {createTripReadDb,TripReadUnavailable} from './tripReadDb.js';
 
 function fakePool({failAt,failError,connectError}={}){
@@ -7,9 +8,9 @@ function fakePool({failAt,failError,connectError}={}){
   class Pool {
     constructor(options){this.options=options;events.push(['options',options]);}
     on(name,listener){assert.equal(name,'error');assert.equal(typeof listener,'function');}
-    async connect(){
-      if(connectError)throw connectError;
-      const client={
+    connect(callback){
+      if(connectError)return callback(connectError);
+      const client=Object.assign(new EventEmitter(),{
         async query(config){
           events.push(['query',config]);
           assert.ok(config.query_timeout>0&&config.query_timeout<=6500);
@@ -17,9 +18,9 @@ function fakePool({failAt,failError,connectError}={}){
           return {rows:[{ok:true}]};
         },
         release(destroy){events.push(['release',destroy]);}
-      };
+      });
       clients.push(client);
-      return client;
+      callback(null,client);
     }
     async end(){events.push(['end']);}
   }
@@ -51,6 +52,7 @@ test('acquisition rejection is retryable without releasing a nonexistent client'
 for(const [name,error] of [
   ['server cancellation',Object.assign(new Error('canceling statement due to statement timeout'),{code:'57014'})],
   ['driver read timeout',new Error('Query read timeout')],
+  ['server termination before socket error',Object.assign(new Error('terminating connection'),{code:'57P01'})],
   ['unexpected database failure',new Error('database connection lost')]
 ]){
   test(name+' destroys the checked-out connection, without commit or idle reuse',async()=>{
@@ -74,6 +76,54 @@ test('exhausted request budget cannot submit another data statement',async()=>{
   await assert.rejects(db.read(query=>query('SELECT 1')),TripReadUnavailable);
   assert.ok(!events.some(x=>x[0]==='query'&&x[1].text==='SELECT 1'));
   assert.deepEqual(events.at(-1),['release',true]);
+});
+
+test('socket error at checkout, during an active query, or between queries is handled and destroys lease',async()=>{
+  for(const phase of ['checkout','active','idle']){
+    const events=[];
+    let currentClient;
+    const error=new Error('socket disconnected');
+    class Pool {
+      on(){}
+      connect(callback){
+        const client=Object.assign(new EventEmitter(),{
+          query(config){
+            events.push(config.text);
+            if(phase==='active'&&config.text==='SELECT 1'){
+              // Mirrors pg Client._handleErrorEvent: reject active query and
+              // emit the error on the connection before promise continuation.
+              return new Promise((_resolve,reject)=>process.nextTick(()=>{
+                reject(error);
+                client.emit('error',error);
+              }));
+            }
+            return Promise.resolve({rows:[{ok:1}]});
+          },
+          release(destroy){
+            assert.equal(this.listenerCount('error'),1,'lease listener must survive through release');
+            events.push(['release',destroy]);
+          }
+        });
+        currentClient=client;
+        callback(null,client);
+        if(phase==='checkout')client.emit('error',error);
+        this.client=client;
+      }
+    }
+    const db=createTripReadDb(Pool,{});
+    await assert.rejects(db.read(async query=>{
+      await query('SELECT 1');
+      if(phase==='idle'){
+        // Trigger the checked-out client's error outside any active query.
+        // The captured client is provided by the test Pool below.
+        currentClient.emit('error',error);
+        await query('SELECT 2');
+      }
+    }),TripReadUnavailable);
+    assert.deepEqual(events.at(-1),['release',true]);
+    assert.ok(!events.includes('COMMIT'));
+    assert.equal(currentClient.listenerCount('error'),0);
+  }
 });
 
 test('isolated PostgreSQL enforces statement_timeout and replaces the failed connection',{skip:!process.env.GPS_TEST_DATABASE_URL},async()=>{
@@ -115,4 +165,23 @@ test('isolated PostgreSQL bounds wait for saturated dedicated pool and recovers'
     await Promise.all(pending);
     assert.equal((await db.read(query=>query('SELECT 1 AS ok'))).rows[0].ok,1);
   }finally{unblock();await Promise.allSettled(pending);await db.close();}
+});
+
+test('isolated PostgreSQL terminating only its own checked-out test backend does not crash the process',{skip:!process.env.GPS_TEST_DATABASE_URL},async()=>{
+  const {Pool,Client}=await import('pg');
+  const db=createTripReadDb(Pool,{connectionString:process.env.GPS_TEST_DATABASE_URL},{budgetMs:3500,acquireMs:700,statementMs:500});
+  const killer=new Client({connectionString:process.env.GPS_TEST_DATABASE_URL});
+  try{
+    await killer.connect();
+    await assert.rejects(db.read(async query=>{
+      const result=await query('SELECT pg_backend_pid() AS pid');
+      const pid=result.rows[0].pid;
+      const killed=await killer.query('SELECT pg_terminate_backend($1,2000) AS ok',[pid]);
+      assert.equal(killed.rows[0].ok,true);
+      // The error may arrive while awaiting the killer or while the next
+      // statement runs. In either case no aborted client can return success.
+      await query('SELECT 1');
+    }),TripReadUnavailable);
+    assert.equal((await db.read(query=>query('SELECT 1 AS ok'))).rows[0].ok,1);
+  }finally{await killer.end();await db.close();}
 });

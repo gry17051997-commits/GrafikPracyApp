@@ -14,11 +14,25 @@ export function createTripReadDb(Pool,connectionOptions,{
   const read=async(work)=>{
     const deadline=performance.now()+budgetMs;
     const remaining=()=>Math.floor(deadline-performance.now());
-    let client;
-    try{client=await pool.connect();}
-    catch(error){throw new TripReadUnavailable(error);}
+    let lease;
+    try{
+      // pg-pool removes its idle 'error' listener on checkout. Install the
+      // lease listener synchronously in the checkout callback, before the next
+      // event-loop/microtask turn can deliver a socket error.
+      lease=await new Promise((resolve,reject)=>{
+        pool.connect((error,client)=>{
+          if(error)return reject(error);
+          let connectionError=null;
+          const onClientError=error=>{connectionError=error;};
+          client.on('error',onClientError);
+          resolve({client,onClientError,getConnectionError:()=>connectionError});
+        });
+      });
+    }catch(error){throw new TripReadUnavailable(error);}
+    const {client,onClientError,getConnectionError}=lease;
     let reusable=false;
     const execute=(text,values=[],limit=remaining())=>{
+      if(getConnectionError())throw new TripReadUnavailable(getConnectionError());
       const timeout=Math.min(limit,remaining());
       if(timeout<=0)throw new TripReadUnavailable();
       return client.query({text,values,query_timeout:timeout});
@@ -36,18 +50,23 @@ export function createTripReadDb(Pool,connectionOptions,{
       };
       const result=await work(query);
       await execute('COMMIT');
+      if(getConnectionError())throw new TripReadUnavailable(getConnectionError());
       reusable=true;
       return result;
     }catch(error){
       if(error instanceof TripReadUnavailable)throw error;
-      if(error?.code==='57014'||error?.message==='Query read timeout')throw new TripReadUnavailable(error);
+      if(getConnectionError())throw new TripReadUnavailable(getConnectionError());
+      const code=String(error?.code||'');
+      if(code==='57014'||code.startsWith('08')||['57P01','57P02','57P03','ECONNRESET','EPIPE','ETIMEDOUT'].includes(code)||
+         error?.message==='Query read timeout'||error?.message==='Connection terminated unexpectedly')throw new TripReadUnavailable(error);
       throw error;
     }finally{
       // pg destroys the connection on release(true), including an active query.
       // Never return a possibly busy/aborted transaction to the idle pool.
       // The server-side statement_timeout also bounds work if the peer is slow
       // to notice a disconnected client.
-      client.release(!reusable);
+      try{client.release(!reusable||!!getConnectionError());}
+      finally{client.removeListener('error',onClientError);}
     }
   };
   return {read,close:()=>pool.end()};
