@@ -3,10 +3,16 @@
 > Kanoniczne źródło prawdy dla zakresu, statusów zadań i dowodów obu aplikacji. Aktualizuj ten plik po każdym rzeczywistym etapie prac. Nie traktuj go jako raportu z samej analizy.
 
 
-## Aktualny etap | 26.12.2026 23:32 CET
+## Aktualny etap | 27.12.2026 00:31 CET
+
+- GP 1.59/62 oficjalne 00:28:29 CET, tag `43cf81c6e69c1d4830da79f8bcfd7c86d2e0246a`, APK SHA256 `8fa60ad48dc01b4c0ab74e3dd5a5e6dc352397c8fb193f3c90a95ba9d5c1f4f5`. [Dowody](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8106378754). Selector #202 wydany, CI 5/5, podpis i emulator PASS; fizyczny test oczekuje. 3GF 1.4.18 oficjalne.
+- Jedyny aktywny etap P1 HISTORY-ACTIVITY-STATUS: centralne API + GP lista/detail. [QA](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8106415638). Additive activityStatus: completed/recent_open/historical_unconfirmed; recent_open tylko rzeczywisty final open tail i najnowszy autoryzowany obserwowany fix <=180s względem server asOf; future/missing/legacy/stale i ukryty successor <500m neutralne. Klient wygasza status również cached detail, nie nazywać recent_open dowodem jazdy. Bez zmian completed, ID, dystansu, postojów, segmentacji, przypisań, uprawnień, danych. Testy list/detail, granice czasu, gap/driver/shift, hidden successor, cache expiry, scope i kompatybilność. Draft, niezależne QA, CI, backup przed deploy API i oficjalny GP.
+- Następnie osobny etap 3GF UI zgodny z additive API, potem heartbeat: diagnostyka 15min stationary screen-off callback/durable queue/ACK/HTTP, bez sztucznych punktów lub timestampów; #157 tylko po dowodzie. Przyczyna rzeczywistej luki nieustalona. Bez nowego procentu bez pełnego audytu.
+
+## Historyczny etap | 26.12.2026 23:32 CET
 
 - GP 1.58/61 oficjalnie wydany 22:59:21 CET, tag `9f522c2952cf1fb74ea7ae7d130ab27246beb79f`, APK SHA256 `12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0`. [Dowody niezależne](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8104322773): push 6/6, podpis i upgrade emulator PASS, API/WWW zweryfikowane. 3GF 1.4.18 oficjalne. Test fizyczny GP po publikacji oczekuje. Nie powtarzać wydania.
-- Jedyny aktywny etap: P1 GP-HISTORY-VEHICLE-SELECT [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103473179). Wspólny Android/WWW selector autoryzowanych pojazdów także bez gps_current; zachowanie wyboru przy poll, kontrola membership, reset historii/błędu/szczegółów i odrzucanie stale requests przy zmianie lub cofnięciu dostępu. Bez zmiany preferencji, GPS, API lub danych. Testy minimum 2 pojazdy, brak current, poll, change/revocation/stale, WWW 320/375, niezależne QA i świeże CI, oficjalne APK przed testem fizycznym. Status: zaplanowany do implementacji, nie ukończony.
+- Poprzedni etap: P1 GP-HISTORY-VEHICLE-SELECT [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103473179). Wspólny Android/WWW selector autoryzowanych pojazdów także bez gps_current; zachowanie wyboru przy poll, kontrola membership, reset historii/błędu/szczegółów i odrzucanie stale requests przy zmianie lub cofnięciu dostępu. Bez zmiany preferencji, GPS, API lub danych. Testy minimum 2 pojazdy, brak current, poll, change/revocation/stale, WWW 320/375, niezależne QA i świeże CI, oficjalne APK przed testem fizycznym. Status: zaplanowany do implementacji, nie ukończony.
 - Następny osobny etap: stale/heartbeat [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103413982). Bez zmiany wag i procentu bez pełnego audytu.
 
 ## Grafik Pracy 1.57/60 | 25.12.2026
