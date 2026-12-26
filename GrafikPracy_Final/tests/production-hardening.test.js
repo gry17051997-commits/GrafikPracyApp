@@ -1108,7 +1108,7 @@ test('GPS trip detail uses bounded shared history and a capped single route resp
   const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
   const route = server.slice(start,end);
   assert.ok(route.includes('tripId.match'));
-  assert.ok(route.includes('readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]})'));
+  assert.ok(route.includes('readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query)'));
   assert.ok(route.includes('detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS'));
   assert.ok(route.includes("error:'GPS_TRIP_DETAIL_TOO_LARGE'"));
   assert.ok(server.includes('const MAX_TRIP_DETAIL_POINTS=40000'));

@@ -1,4 +1,5 @@
 import {readWarehouseGeo} from './warehouseGeoRead.js';
+import {createTripReadDb,TripReadUnavailable} from './tripReadDb.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {createAdmissionLimits} from './apiAdmission.js';
@@ -29,6 +30,10 @@ const pool=new Pool({
   connectionString:process.env.DATABASE_URL,
   ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false
 });
+const tripReadDb=createTripReadDb(Pool,{
+  connectionString:process.env.DATABASE_URL,
+  ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false
+});
 const PORT=Number(process.env.PORT||8787);
 const SESSION_DAYS=30;
 const STORE_COLLECTIONS=new Set(['chatMessages','proposals','schedules','settings','warehouseZones','whatsappReports','audit']);
@@ -54,7 +59,7 @@ const validPerson=v=>v===''||isStaffProfile(v);
 const publicUser=r=>({uid:r.id,email:r.email,displayName:r.display_name,personKey:r.person_key||'',role:r.role,disabled:!!r.disabled});
 
 async function q(text,params=[]){return pool.query(text,params);}
-async function getWarehouseGeo(options){return readWarehouseGeo(q,options);}
+async function getWarehouseGeo(options,query=q){return readWarehouseGeo(query,options);}
 async function authenticateSession(req,res,next){
   try{
     const raw=String(req.headers.authorization||'');
@@ -72,9 +77,9 @@ function auth(req,res,next){
 }
 function admin(req,res,next){if(req.user.role!=='admin')return res.status(403).json({error:'ADMIN_REQUIRED'});next();}
 
-async function canReadGpsVehicle(user,vehicleId){
+async function canReadGpsVehicle(user,vehicleId,query=q){
   if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key,unlinkedApproved:user.unlinked_access_approved});
-  const assignment=await q('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
+  const assignment=await query('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
   return canReadVehicleTelemetry({role:user.role,userId:user.id,assignedUserId:assignment.rows[0]?user.id:null});
 }
 function createUserRateLimiter({windowMs,max}) {
@@ -511,11 +516,11 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
 // Both endpoints use the same bounded history window and deterministic order.
 // Detail resolves the anchor and rows in one PostgreSQL statement/snapshot.
 const MAX_TRIP_DETAIL_POINTS=40000;
-const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null}={})=>{
+const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null},query)=>{
   const windowQuery=tripAnchorId===null
     ? 'SELECT $2::boolean AS older'
     : "SELECT observed_at < NOW()-INTERVAL '30 days' AS older FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'";
-  return q(`WITH history_window AS (${windowQuery})
+  return query(`WITH history_window AS (${windowQuery})
     SELECT h.* FROM history_window w CROSS JOIN LATERAL (
       SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at
       FROM gps_history WHERE vehicle_id=$1
@@ -534,20 +539,30 @@ const withTripHistorySlot=handler=>async(req,res)=>{
     return res.status(429).json({error:'RATE_LIMITED',retryAfter:2});
   }
   activeTripReads++;
-  try{return await handler(req,res);}finally{activeTripReads--;}
+  try{return await handler(req,res);}
+  catch(error){
+    if(!(error instanceof TripReadUnavailable))throw error;
+    res.set('Retry-After','2');
+    return res.status(503).json({error:'GPS_TRIP_READ_UNAVAILABLE',retryAfter:2});
+  }finally{activeTripReads--;}
 };
 app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-  const vehicle=vehicleResult.rows[0];
-  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const older=req.query.range==='older';
-  const r=await readTripHistoryRows(vehicle.id,{older});
+  const data=await tripReadDb.read(async(query)=>{
+    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+    const vehicle=vehicleResult.rows[0];
+    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
+    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
+    const older=req.query.range==='older';
+    const r=await readTripHistoryRows(vehicle.id,{older},query);
+    const warehouseGeo=await getWarehouseGeo({strict:true},query);
+    return {vehicle,r,warehouseGeo};
+  });
+  if(data.error)return res.status(data.status).json({error:data.error});
+  const {vehicle,r,warehouseGeo}=data;
   const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
-  const warehouseGeo=await getWarehouseGeo({strict:true});
   const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true});
   const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
@@ -568,17 +583,22 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlo
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-  const vehicle=vehicleResult.rows[0];
-  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const tripId=String(req.params.tripId||'');
-  const match=tripId.match(/^trip-(\d+)$/);
-  if(!match)return res.status(400).json({error:'INVALID_TRIP_ID'});
-  const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]});
-  if(!r.rows.length)return res.status(404).json({error:'TRIP_NOT_FOUND'});
+  const data=await tripReadDb.read(async(query)=>{
+    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+    const vehicle=vehicleResult.rows[0];
+    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
+    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
+    const match=tripId.match(/^trip-(\d+)$/);
+    if(!match)return {status:400,error:'INVALID_TRIP_ID'};
+    const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query);
+    if(!r.rows.length)return {status:404,error:'TRIP_NOT_FOUND'};
+    const warehouseGeo=await getWarehouseGeo({strict:true},query);
+    return {vehicle,r,warehouseGeo};
+  });
+  if(data.error)return res.status(data.status).json({error:data.error});
+  const {vehicle,r,warehouseGeo}=data;
   const {buildTrips}=await import('./tripHistory.js');
-  const warehouseGeo=await getWarehouseGeo({strict:true});
   const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true})[0];
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
   if(trip.pointsOmitted)return res.status(413).json({error:'GPS_TRIP_DETAIL_TOO_LARGE',pointCount:trip.pointCount,maxPoints:MAX_TRIP_DETAIL_POINTS});

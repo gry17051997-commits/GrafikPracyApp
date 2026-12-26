@@ -45,7 +45,7 @@ test('GPS trip detail uses the shared bounded snapshot and materializes only the
   const end=server.indexOf("app.get('/api/gps/:vehicleId/history'",start);
   const route=server.slice(start,end);
   assert.ok(route.includes('tripId.match'));
-  assert.match(route,/readTripHistoryRows\(vehicle.id,\{tripAnchorId:match\[1\]\}\)/);
+  assert.match(route,/readTripHistoryRows\(vehicle.id,\{tripAnchorId:match\[1\]\},query\)/);
   assert.match(route,/detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS/);
   assert.match(route,/trip.pointsOmitted.*status\(413\)/);
   assert.match(server,/const MAX_TRIP_DETAIL_POINTS=40000/);

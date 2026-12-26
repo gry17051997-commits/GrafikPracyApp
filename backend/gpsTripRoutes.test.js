@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { TripReadUnavailable } from './tripReadDb.js';
 
 const listPath='/api/gps/:vehicleId/trips',detailPath=listPath+'/:tripId';
 const day=86400000,now=Date.UTC(2026,11,26,20);
@@ -48,8 +49,9 @@ async function harness(){
     assert.equal(rateMiddleware,gpsReadLimit);
     routes.set(path,handler);
   }};
-  const canReadGpsVehicle=async()=>state.permitted;
-  const getWarehouseGeo=async()=>({});
+  const tripReadDb={read:async work=>work(q)};
+  const canReadGpsVehicle=async(_user,_vehicle,query)=>{assert.equal(query,q);return state.permitted;};
+  const getWarehouseGeo=async(options,query)=>{assert.equal(options.strict,true);assert.equal(query,q);return {};};
   const matchGpsPoints=async()=>{state.matchingCalls++;return {matchedSegments:[],matched:false};};
   eval(server.slice(listStart,listEnd)+server.slice(detailStart,detailEnd));
   const result=async(path,params,query={})=>{
@@ -130,6 +132,13 @@ test('shared trip admission rejects a third in-flight read and releases slots on
   state.beforeHistory=async()=>{throw new Error('test DB failure');};
   await assert.rejects(result(listPath,{vehicleId:'v'}),/test DB failure/);
   await assert.rejects(result(detailPath,{vehicleId:'v',tripId:'trip-1'}),/test DB failure/);
+  state.beforeHistory=async()=>{throw new TripReadUnavailable();};
+  for(const [path,params] of [[listPath,{vehicleId:'v'}],[detailPath,{vehicleId:'v',tripId:'trip-1'}]]){
+    const timedOut=await result(path,params);
+    assert.equal(timedOut.statusCode,503);
+    assert.equal(timedOut.body.error,'GPS_TRIP_READ_UNAVAILABLE');
+    assert.equal(timedOut.headers['Retry-After'],'2');
+  }
   state.beforeHistory=async()=>{};
   assert.equal((await result(listPath,{vehicleId:'v'})).statusCode,200);
 });
