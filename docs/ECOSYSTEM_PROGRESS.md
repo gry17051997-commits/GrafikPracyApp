@@ -2,6 +2,13 @@
 
 > Kanoniczne źródło prawdy dla zakresu, statusów zadań i dowodów obu aplikacji. Aktualizuj ten plik po każdym rzeczywistym etapie prac. Nie traktuj go jako raportu z samej analizy.
 
+
+## Aktualny etap | 26.12.2026 23:32 CET
+
+- GP 1.58/61 oficjalnie wydany 22:59:21 CET, tag `9f522c2952cf1fb74ea7ae7d130ab27246beb79f`, APK SHA256 `12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0`. [Dowody niezależne](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8104322773): push 6/6, podpis i upgrade emulator PASS, API/WWW zweryfikowane. 3GF 1.4.18 oficjalne. Test fizyczny GP po publikacji oczekuje. Nie powtarzać wydania.
+- Jedyny aktywny etap: P1 GP-HISTORY-VEHICLE-SELECT [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103473179). Wspólny Android/WWW selector autoryzowanych pojazdów także bez gps_current; zachowanie wyboru przy poll, kontrola membership, reset historii/błędu/szczegółów i odrzucanie stale requests przy zmianie lub cofnięciu dostępu. Bez zmiany preferencji, GPS, API lub danych. Testy minimum 2 pojazdy, brak current, poll, change/revocation/stale, WWW 320/375, niezależne QA i świeże CI, oficjalne APK przed testem fizycznym. Status: zaplanowany do implementacji, nie ukończony.
+- Następny osobny etap: stale/heartbeat [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103413982). Bez zmiany wag i procentu bez pełnego audytu.
+
 ## Grafik Pracy 1.57/60 | 25.12.2026
 
 - [Oficjalne wydanie](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.57) opublikowano o 07:52 CET. Tag wskazuje merge `7b257ca7a9c9a41951a19cf9826a6280c16d7fc9` z PR #199. [Oficjalny APK](https://github.com/gry17051997-commits/GrafikPracyApp/releases/download/v1.57/app-release.apk) pobrano i zweryfikowano. Rozmiar 59 572 199 B, ZIP bez błędów, SHA-256 `88d0cf0fb0d4aca1b68000badee55ac619d7f1ac0801b227b4cefa1ec9ee2ffc` zgodny z metadanymi GitHub.
