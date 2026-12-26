@@ -16,5 +16,9 @@ test('list and detail handlers require successful warehouse configuration read',
  const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
  const list=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips',"),server.indexOf('const clearGpsTripHistory='));
  const detail=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId',"),server.indexOf("app.get('/api/gps/:vehicleId/history',"));
- for(const source of [list,detail])assert.match(source,/getWarehouseGeo\(\{strict:true\}\)/);
+ for(const source of [list,detail]){
+  assert.match(source,/tripReadDb\.read\(async\(query\)=>/);
+  assert.match(source,/getWarehouseGeo\(\{strict:true\},query\)/);
+ }
+ assert.match(server,/getWarehouseGeo\(options,query=q\)\{return readWarehouseGeo\(query,options\);\}/);
 });
