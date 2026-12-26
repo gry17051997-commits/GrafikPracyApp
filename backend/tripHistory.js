@@ -111,12 +111,17 @@ function pointView(row) {
 }
 
 function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehouseStopSeconds=0) {
-  const points=rows.map(pointView);
-  const first=points[0],last=points[points.length-1];
-  const startMs=asMillis(first.observedAt),endMs=asMillis(last.observedAt);
+  // Lists and oversized details need exactly the same metrics without retaining
+  // a second array of every formatted point. Keep only the endpoints and previous fix.
+  const points=includePoints?[]:null;
+  let first=null,last=null;
   let distance=0,drivingMs=0,maxSpeed=0,speedSum=0,speedCount=0;
   let previous=null;
-  for(const point of points){
+  for(const row of rows){
+    const point=pointView(row);
+    if(!first)first=point;
+    last=point;
+    if(points)points.push(point);
     if(point.speedKmh!=null){
       maxSpeed=Math.max(maxSpeed,point.speedKmh);
       if(point.speedKmh>MIN_MOVING_SPEED_KMH){speedSum+=point.speedKmh;speedCount++;}
@@ -135,6 +140,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
     }
     previous=point;
   }
+  const startMs=asMillis(first.observedAt),endMs=asMillis(last.observedAt);
   const elapsedSeconds=Math.max(0,Math.round((endMs-startMs)/1000)-Math.max(0,Number(excludedWarehouseStopSeconds)||0));
   const drivingSeconds=Math.min(elapsedSeconds,Math.round(drivingMs/1000));
   const distanceKm=distance/1000;
@@ -154,7 +160,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
     endedAt:last.observedAt,
     start:{latitude:first.latitude,longitude:first.longitude},
     end:{latitude:last.latitude,longitude:last.longitude},
-    pointCount:points.length,
+    pointCount:rows.length,
     distanceKm:Number(distanceKm.toFixed(2)),
     distanceMetersExact:distance,
     durationSeconds:elapsedSeconds,
@@ -165,7 +171,7 @@ function summarizeTrip(rows,vehicleId,includePoints,driverKey='',excludedWarehou
     maxSpeedKmh:Number(maxSpeed.toFixed(1)),
     stops:[]
   };
-  if(includePoints)trip.points=points;
+  if(points)trip.points=points;
   return trip;
 }
 
@@ -232,7 +238,9 @@ export function buildTrips(rows,{
   warehouseStopSplitMs=WAREHOUSE_STOP_SPLIT_MS,
   warehouseGeo={},
   requireWarehouseEndpoints=false,
-  allowOutsideWarehouseTrips=false
+  allowOutsideWarehouseTrips=false,
+  detailTripId=null,
+  maxDetailPoints=40000
 }={}) {
   const raw=orderedRows(rows);
   const valid=raw.filter(usableFix);
@@ -242,6 +250,11 @@ export function buildTrips(rows,{
   let current=[],stationary=[],previous=null,splitAfterWarehouseStop=false;
   let stationaryWarehouseStopHandled=false,excludeCurrentStationaryStop=false,currentExcludedStopSeconds=0;
   let outsideCandidate=null,splitAfterOutsideStop=false,outsideDepartureAnchor=null;
+  // The SQL window can contain 120k rows. A spread call may exceed V8's
+  // maximum arguments before a large legitimate segment can be summarized.
+  const appendStationary=(count=stationary.length)=>{
+    for(let i=0;i<count;i++)current.push(stationary[i]);
+  };
   const flush=(completedOutside=false)=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside});current=[];currentExcludedStopSeconds=0;};
   const stationaryDuration=()=>stationary.length<2?0:
     asMillis(stationary[stationary.length-1].observed_at)-asMillis(stationary[0].observed_at);
@@ -294,7 +307,7 @@ export function buildTrips(rows,{
       ||String(previous.shift_number||'')!==String(row.shift_number||'')){
       if(stationary.length&&!splitAfterWarehouseStop){
         if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
-        current.push(...stationary);
+        appendStationary();
       }
       flush();stationary=[];splitAfterWarehouseStop=false;stationaryWarehouseStopHandled=false;excludeCurrentStationaryStop=false;
       resetOutside();
@@ -305,7 +318,7 @@ export function buildTrips(rows,{
     if(gap>gapMs&&!sameShift&&(!requireWarehouseEndpoints||outsideOrigin()||splitAfterOutsideStop)){
       if(stationary.length&&!splitAfterWarehouseStop){
         if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
-        if(stationaryDuration()<stationarySplitMs||excludeCurrentStationaryStop)current.push(...stationary);
+        if(stationaryDuration()<stationarySplitMs||excludeCurrentStationaryStop)appendStationary();
       }
       flush();stationary=[];splitAfterWarehouseStop=false;stationaryWarehouseStopHandled=false;excludeCurrentStationaryStop=false;
       resetOutside();
@@ -318,7 +331,7 @@ export function buildTrips(rows,{
       if(stationary.length){
         if(!splitAfterWarehouseStop){
           if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
-          current.push(...stationary);
+          appendStationary();
         }else if(splitAfterOutsideStop){
           // Do not connect a new movement to an old, unobserved location after a gap.
           current=outsideDepartureAnchor&&rowTime-asMillis(outsideDepartureAnchor.observed_at)<=MAX_SEGMENT_GAP_MS?[outsideDepartureAnchor]:[];
@@ -344,7 +357,7 @@ export function buildTrips(rows,{
         // even if its destination happens to be a warehouse. Never split a warehouse-origin leg here.
         if(observeOutsideStop(row)){
           const firstStopIndex=stationary.indexOf(outsideCandidate.first);
-          current.push(...stationary.slice(0,firstStopIndex+1));
+          appendStationary(firstStopIndex+1);
           flush(true);
           stationary=[row];
           splitAfterWarehouseStop=true;
@@ -383,14 +396,20 @@ export function buildTrips(rows,{
   }
   if(stationary.length&&!splitAfterWarehouseStop){
     if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
-    current.push(...stationary);
+    appendStationary();
   }
   if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false});
+  // Select only after full, identical segmentation to preserve list/detail IDs.
+  // The cap limits serialized point materialization, never truncates the route or its metrics.
+  const pointLimit=Number.isSafeInteger(maxDetailPoints)&&maxDetailPoints>=0?Math.min(maxDetailPoints,40000):40000;
   return groups
     .filter(group=>group.rows.length>=2)
+    .filter(group=>detailTripId==null||`trip-${String(group.rows[0].id)}`===detailTripId)
     .map(group=>{
       const first=group.rows[0],last=group.rows[group.rows.length-1];
-      const trip=summarizeTrip(group.rows,vehicleId,includePoints,String(first.driver_key||first.driverKey||'').toUpperCase(),group.excludedStopSeconds);
+      const pointsOmitted=detailTripId!=null&&includePoints&&group.rows.length>pointLimit;
+      const trip=summarizeTrip(group.rows,vehicleId,includePoints&&!pointsOmitted,String(first.driver_key||first.driverKey||'').toUpperCase(),group.excludedStopSeconds);
+      if(pointsOmitted)trip.pointsOmitted=true;
       trip.stops=detectTripStops(raw,index.get(first),index.get(last),warehouseGeo,vehicleId);
       const startWarehouse=findNearestWarehouse(trip.start,warehouseGeo)?.name||null;
       const endWarehouse=findNearestWarehouse(trip.end,warehouseGeo)?.name||null;

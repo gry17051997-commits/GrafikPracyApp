@@ -508,14 +508,35 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
   res.json({ok:true,point:result.rows[0]});
 });
 
-// Both trip endpoints reconstruct from the same bounded, deterministically ordered
-// vehicle history. Starting detail from a different window can change trip IDs.
-const readTripHistoryRows=(vehicleId,older)=>{
-  const timeClause=older?"observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'":"observed_at >= NOW()-INTERVAL '30 days'";
-  return q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC,id DESC LIMIT 120000`,[vehicleId]);
+// Both endpoints use the same bounded history window and deterministic order.
+// Detail resolves the anchor and rows in one PostgreSQL statement/snapshot.
+const MAX_TRIP_DETAIL_POINTS=40000;
+const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null}={})=>{
+  const windowQuery=tripAnchorId===null
+    ? 'SELECT $2::boolean AS older'
+    : "SELECT observed_at < NOW()-INTERVAL '30 days' AS older FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'";
+  return q(`WITH history_window AS (${windowQuery})
+    SELECT h.* FROM history_window w CROSS JOIN LATERAL (
+      SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at
+      FROM gps_history WHERE vehicle_id=$1
+      AND observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END
+      AND observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days' ELSE 'infinity'::timestamptz END
+      ORDER BY observed_at DESC,id DESC LIMIT 120000
+    ) h`,[vehicleId,tripAnchorId===null?older:tripAnchorId]);
 };
-
-app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
+// Bound work per server instance, including map matching. Rejections are retryable,
+// and errors release a slot without depending on client disconnect timing.
+const MAX_ACTIVE_TRIP_READS=2;
+let activeTripReads=0;
+const withTripHistorySlot=handler=>async(req,res)=>{
+  if(activeTripReads>=MAX_ACTIVE_TRIP_READS){
+    res.set('Retry-After','2');
+    return res.status(429).json({error:'RATE_LIMITED',retryAfter:2});
+  }
+  activeTripReads++;
+  try{return await handler(req,res);}finally{activeTripReads--;}
+};
+app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
@@ -524,13 +545,13 @@ app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
   if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
   if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const older=req.query.range==='older';
-  const r=await readTripHistoryRows(vehicle.id,older);
+  const r=await readTripHistoryRows(vehicle.id,{older});
   const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
   const warehouseGeo=await getWarehouseGeo({strict:true});
   const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true});
   const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
-});
+}));
 const clearGpsTripHistory=async(req,res)=>{
   const vehicleId=String(req.params.vehicleId||'');
   const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
@@ -543,7 +564,7 @@ const clearGpsTripHistory=async(req,res)=>{
 app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
 app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
 
-app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
+app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
@@ -554,19 +575,19 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
   const tripId=String(req.params.tripId||'');
   const match=tripId.match(/^trip-(\d+)$/);
   if(!match)return res.status(400).json({error:'INVALID_TRIP_ID'});
-  const anchorResult=await q("SELECT observed_at,(observed_at < NOW()-INTERVAL '30 days') AS older FROM gps_history WHERE id=$1 AND vehicle_id=$2 AND observed_at>=NOW()-INTERVAL '400 days'",[match[1],vehicle.id]);
-  if(!anchorResult.rows[0])return res.status(404).json({error:'TRIP_NOT_FOUND'});
-  const r=await readTripHistoryRows(vehicle.id,anchorResult.rows[0].older===true);
+  const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]});
+  if(!r.rows.length)return res.status(404).json({error:'TRIP_NOT_FOUND'});
   const {buildTrips}=await import('./tripHistory.js');
   const warehouseGeo=await getWarehouseGeo({strict:true});
-  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true}).find(x=>x.id===tripId);
+  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true})[0];
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
+  if(trip.pointsOmitted)return res.status(413).json({error:'GPS_TRIP_DETAIL_TOO_LARGE',pointCount:trip.pointCount,maxPoints:MAX_TRIP_DETAIL_POINTS});
   if(req.query.matched==='1'){
     const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId});
     return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
   }
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
-});
+}));
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000",[req.params.vehicleId]);

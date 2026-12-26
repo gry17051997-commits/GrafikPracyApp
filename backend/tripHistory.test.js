@@ -561,3 +561,78 @@ test('outside leg arriving at a warehouse is only completed after confirmed dwel
   assert.equal(completed.completed,true);
   assert.equal(completed.endedAt,rows[2].observed_at);
 });
+
+test('detail selects only the requested group after identical segmentation and preserves every list summary field',()=>{
+  const rows=outsideRows();
+  const another=outsideRows([], {driverKey:'M'}).map(row=>({...row,id:row.id+100,
+    observed_at:new Date(Date.parse(row.observed_at)+120000).toISOString()}));
+  const all=[...another,...rows];
+  const listed=buildTrips(all,{...outsideOptions,includePoints:false});
+  assert.equal(listed.length,2);
+  for(const trip of listed){
+    const detail=buildTrips(all,{...outsideOptions,detailTripId:trip.id});
+    assert.equal(detail.length,1);
+    const {points,...summary}=detail[0];
+    assert.deepEqual(summary,trip);
+    assert.equal(points.length,trip.pointCount);
+  }
+  assert.deepEqual(buildTrips(all,{...outsideOptions,detailTripId:'trip-99999'}),[]);
+  let nonselectedPointReads=0;
+  Object.defineProperty(another[0],'received_at',{get(){nonselectedPointReads++;return null;}});
+  const only=buildTrips(all,{...outsideOptions,detailTripId:listed.find(t=>t.driverKey==='P').id});
+  assert.equal(only.length,1);
+  assert.equal(nonselectedPointReads,0);
+});
+
+function longTripRows(count){
+  const at=s=>new Date(Date.UTC(2026,0,1)+s*1000).toISOString();
+  // Synthetic stationary tail with unknown speed: no fabricated completion and
+  // a worst-case large stationary group to exercise the append loop.
+  return Array.from({length:count},(_,i)=>({
+    id:i+1,observed_at:at(i===0?0:59+i),latitude:i===0?51.1:51.106,longitude:17.1,
+    accuracy:5,speed:i<2?10:null,driver_key:'P',shift_date:'2026-01-01',shift_number:1
+  }));
+}
+test('detail point limit preserves metadata and never truncates coordinates silently',()=>{
+  const rows=outsideRows([0,100,200,300,400,500,600].map(s=>[s]));
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  const [small]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:listed.pointCount});
+  const {points,...smallSummary}=small;
+  assert.equal(points.length,listed.pointCount);
+  assert.deepEqual(smallSummary,listed);
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:listed.pointCount-1});
+  assert.equal(limited.points,undefined);
+  const {pointsOmitted,...limitedSummary}=limited;
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(limitedSummary,listed);
+});
+
+test('detail default includes 40000 points exactly but explicitly omits 40001 without losing full metrics',()=>{
+  const rows=longTripRows(40001);
+  const [exact]=buildTrips(rows.slice(0,40000),{...outsideOptions,detailTripId:'trip-1'});
+  assert.equal(exact.points.length,40000);
+  assert.equal(exact.pointCount,40000);
+  assert.equal(exact.pointsOmitted,undefined);
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1',maxDetailPoints:120000});
+  assert.equal(limited.pointCount,40001);
+  assert.equal('points' in limited,false);
+  const {pointsOmitted,...summary}=limited;
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(summary,listed);
+});
+
+test('120000-row window can summarize and select complete oversized detail without argument-spread or point-array overflow',()=>{
+  const rows=longTripRows(120000);
+  const [listed]=buildTrips(rows,{...outsideOptions,includePoints:false});
+  assert.equal(listed.pointCount,120000);
+  assert.ok(listed.distanceMetersExact>=500);
+  assert.equal(listed.completed,false);
+  assert.equal(listed.endedAt,rows.at(-1).observed_at);
+  assert.equal(listed.points,undefined);
+  const [limited]=buildTrips(rows,{...outsideOptions,detailTripId:'trip-1'});
+  const {pointsOmitted,...summary}=limited;
+  assert.equal('points' in limited,false);
+  assert.equal(pointsOmitted,true);
+  assert.deepEqual(summary,listed);
+});

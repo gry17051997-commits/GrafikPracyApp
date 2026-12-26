@@ -1101,24 +1101,29 @@ test('central API validates the document collection allowlist on deletion', asyn
   assert.match(server.slice(start,end), /assertCollectionName\(req\.params\.collection\)/);
 });
 
-test('GPS trip detail queries only a bounded time window around its first point', async () => {
+test('GPS trip detail uses bounded shared history and a capped single route response', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
   const start = server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
   const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
   const route = server.slice(start,end);
-  assert.ok(route.includes('tripId.match(/^trip-(\\d+)$/)'));
-  assert.ok(route.includes("INTERVAL '18 hours'"));
-  assert.ok(route.includes("LIMIT 40000"));
-  assert.ok(!route.includes("LIMIT 300000"));
-  assert.ok(route.includes("observed_at>=NOW()-INTERVAL \\'400 days\\'"));
+  assert.ok(route.includes('tripId.match'));
+  assert.ok(route.includes('readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]})'));
+  assert.ok(route.includes('detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS'));
+  assert.ok(route.includes("error:'GPS_TRIP_DETAIL_TOO_LARGE'"));
+  assert.ok(server.includes('const MAX_TRIP_DETAIL_POINTS=40000'));
+  assert.ok(route.includes('auth,gpsReadLimit,withTripHistorySlot'));
+  assert.ok(!route.includes('LIMIT 300000'));
 });
 
 test('GPS trip history and archive queries use bounded retention windows and practical point limits', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  assert.ok(server.includes("observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'"));
-  assert.ok(server.includes('ORDER BY observed_at DESC LIMIT 120000'));
+  assert.ok(server.includes("FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'"));
+  assert.ok(server.includes("observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END"));
+  assert.ok(server.includes("observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days'"));
+  assert.ok(server.includes('ORDER BY observed_at DESC,id DESC LIMIT 120000'));
+  assert.ok(server.includes('const MAX_ACTIVE_TRIP_READS=2'));
   assert.ok(server.includes("observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000"));
 });
 
