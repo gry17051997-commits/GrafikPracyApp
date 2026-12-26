@@ -1348,3 +1348,28 @@ test('local mini map tile calculation renders only viewport coverage at fixed zo
   const changed=visibleWebMapTiles(0.1,0,320,150);
   assert.notDeepEqual(center.map(t=>t.url),changed.map(t=>t.url));
 });
+
+test('GP 1.59 PR202 runs every E3 gate against the pinned official 1.58/61 and maps exact release approval', async () => {
+  const fs = await import('node:fs/promises');
+  const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
+  const pr = await read('../../.github/workflows/pr-validation.yml');
+  const release = await read('../../.github/workflows/build-apk.yml');
+  const app = JSON.parse(await read('../app.json')).expo;
+  assert.equal(app.version,'1.59');
+  assert.equal(app.android.versionCode,62);
+  assert.equal(app.android.package,'pl.grafikpracy.app');
+  assert.match(await read('../RELEASE_NOTES_v1.59.md'),/1\.58\/61/);
+  const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 201/.test(line));
+  assert.equal(conditions.length,8);
+  for (const line of conditions) assert.match(line,/github\.event\.pull_request\.number == 202/);
+  assert.match(conditions[0],/ubuntu-24\.04/);
+  assert.match(pr,/202\) tag=v1\.58; checksum=12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0 ;;/);
+  assert.match(pr,/202\) OLD_VERSION=1\.58; OLD_CODE=61; NEW_VERSION=1\.59; NEW_CODE=62 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.match(release,/1\.59\) RELEASE_PR=202 ;;/);
+  assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
+  assert.match(release,/\.body == \$expected/);
+  assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
+  assert.match(release,/gh release create "v\$VERSION"/);
+});

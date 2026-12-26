@@ -223,3 +223,23 @@ test('read deadline also bounds a stalled JSON body and preserves normal GET suc
  const normal=createRealApi(async()=>({ok:true,json:async()=>({vehicles:[]})}));
  assert.deepEqual(await normal('/gps/vehicles',{timeoutMs:100}),{vehicles:[]});
 });
+
+test('actual fleet client and resolver clear malformed HTTP 200 envelope without changing transport status',async()=>{
+ const {resolveHistoryVehicles,fleetFailureState}=await import('../historyVehicleSelection.mjs');
+ const fleetCode=source.slice(source.indexOf('export async function apiGetGps()'),source.indexOf('export async function apiGetMatchedHistory(')).replace(/^export /gm,'');
+ const createFleet=fetch=>new Function('api',fleetCode+';return apiGetGps;')(createRealApi(fetch));
+ for(const response of [
+  {ok:true,json:async()=>null},
+  {ok:true,json:async()=>({vehicles:null})},
+  {ok:true,json:async()=>({vehicles:{}})},
+  {ok:true,json:async()=>({})},
+  {ok:true,json:async()=>{throw new SyntaxError('invalid JSON')}}
+ ])await assert.rejects(async()=>{
+  const rows=await createFleet(async()=>response)();
+  return resolveHistoryVehicles(rows,'');
+ },error=>error.message==='FLEET_INVALID_RESPONSE'&&fleetFailureState(error).clear);
+ assert.deepEqual(await createFleet(async()=>({ok:true,json:async()=>({vehicles:{}})}))(),{});
+ assert.equal(await createFleet(async()=>({ok:true,json:async()=>({vehicles:null})}))(),null);
+ assert.deepEqual(await createFleet(async()=>({ok:true,json:async()=>({vehicles:[]})}))(),[]);
+ for(const status of [401,403,503])await assert.rejects(createFleet(async()=>({ok:false,status,json:async()=>({error:'FIXTURE'})}))(),error=>error.status===status&&fleetFailureState(error).clear===(status!==503));
+});

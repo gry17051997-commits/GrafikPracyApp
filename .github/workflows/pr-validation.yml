@@ -33,7 +33,7 @@ jobs:
   validate:
     name: Validate Web + Android + Stage 3
     # E3 browser version supports the stable 24.04 image, not ubuntu-latest (26.04).
-    runs-on: ${{ (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201) && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202) && 'ubuntu-24.04' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:16
@@ -113,7 +113,7 @@ jobs:
         id: e3_web
         # Run Android even if web fails; both outcomes are required below.
         continue-on-error: true
-        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
         run: |
@@ -140,7 +140,7 @@ jobs:
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
       - name: Download and verify official baseline APK
-        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -150,13 +150,14 @@ jobs:
             188) tag=v1.55; checksum=56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4 ;;
             199) tag=v1.56; checksum=d9eb32358993793fb497205d5d9d61cb8f4b368c93b9a5738b485c5276fc15e1 ;;
             201) tag=v1.57; checksum=88d0cf0fb0d4aca1b68000badee55ac619d7f1ac0801b227b4cefa1ec9ee2ffc ;;
+            202) tag=v1.58; checksum=12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0 ;;
             *) exit 1 ;;
           esac
           gh release download "$tag" --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
           echo "$checksum  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
 
       - name: Verify official upgrade APK metadata and signing certificate set
-        if: github.event.pull_request.number == 199 || github.event.pull_request.number == 201
+        if: github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
@@ -164,6 +165,7 @@ jobs:
           case "$PR_NUMBER" in
             199) OLD_VERSION=1.56; OLD_CODE=59; NEW_VERSION=1.57; NEW_CODE=60 ;;
             201) OLD_VERSION=1.57; OLD_CODE=60; NEW_VERSION=1.58; NEW_CODE=61 ;;
+            202) OLD_VERSION=1.58; OLD_CODE=61; NEW_VERSION=1.59; NEW_CODE=62 ;;
             *) exit 1 ;;
           esac
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
@@ -230,7 +232,7 @@ jobs:
           grep -F "versionCode='$NEW_CODE' versionName='$NEW_VERSION'" "$RUNNER_TEMP/NEW-badging.txt"
           echo "Verified same signing certificate(s), package and versions $OLD_VERSION/$OLD_CODE -> $NEW_VERSION/$NEW_CODE"
       - name: Enable KVM for E3 Android emulator
-        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202
         run: |
           set -euo pipefail
           id
@@ -257,7 +259,7 @@ jobs:
           fi
       - name: E3 Android emulator UI and persistence smoke
         id: e3_android
-        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
@@ -271,7 +273,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
       - name: Upload E3 UI evidence
-        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201)
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: e3-ui-evidence
@@ -279,7 +281,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Require both E3 smoke test outcomes
-        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201)
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202)
         env:
           WEB_RESULT: ${{ steps.e3_web.outcome }}
           ANDROID_RESULT: ${{ steps.e3_android.outcome }}
