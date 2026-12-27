@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {validTripStops} from '../validTripStops.js';
 import {tripGoogleMapsUrl} from '../tripGoogleMapsUrl.js';
 import * as tripActivityStatus from '../tripActivityStatus.mjs';
+import * as tripTimingEvidence from '../tripTimingEvidence.mjs';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const source=readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
@@ -99,7 +100,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
       }};
     function thisRef(value){const index=cursor++;return hooks[index]??={current:value};}
     const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},
-      './tripActivityStatus.mjs':tripActivityStatus,
+      './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
       './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
       './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>''},
@@ -154,7 +155,7 @@ function routePanelHarness(os,fixtures){
   const reactNative={Platform:{OS:os},Linking:{openURL:async url=>{links.push(url);return linkImplementation?.(url);}}};
   for(const name of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])reactNative[name]=name;
   const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},
-    './tripActivityStatus.mjs':tripActivityStatus,
+    './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
     './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
     './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
     './apiClient':{
@@ -247,32 +248,39 @@ test('many-point closed loop keeps a distinct detour even when samples repeat it
   assert.ok(q.get('waypoints').split('|').some(w=>w!=='10.000000,20.000000'));
 });
 
-// Actual detail view distinguishes measured stops from the unknown/non-driving remainder.
+// Legacy payloads do not fabricate evidence from duration or sampled average.
 const timingTrip=(props={})=>({...routeTrip('timing',12),endedAt:'2026-01-01T12:13:00Z',...props});
 const exactStop=(id,offset,seconds)=>({...first,id,durationSeconds:seconds,
   startedAt:new Date(Date.parse(first.startedAt)+offset*1000).toISOString(),
   endedAt:new Date(Date.parse(first.startedAt)+(offset+seconds)*1000).toISOString()});
-for(const os of ['web','android'])test(os+' timing status: 0 confirmed stops is not 115 minutes of proven parking',async()=>{
+for(const os of ['web','android'])test(os+' timing status: explicit legacy duration but no fabricated evidence',async()=>{
   const h=routePanelHarness(os,[timingTrip({durationSeconds:7980,drivingSeconds:1080,stopSeconds:6900,stops:[]})]);
   h.render();await settle();
   const tree=await showRoute(h,12),text=h.textOf(tree);
-  assert.match(text,/czas całkowity: 2 godz\. 13 min/);
-  assert.match(text,/Czas rozpoznanej jazdy: 18 min/);
-  assert.match(text,/Wykryte postoje ≥10 min: 0 · łączny czas: 0 min/);
-  assert.match(text,/Czas poza rozpoznaną jazdą: 1 godz\. 55 min/);
-  assert.match(text,/Może obejmować okresy bez wiarygodnych danych GPS; nie jest sumą wykrytych postojów/);
+  assert.match(text,/Okres pierwszego–ostatniego pomiaru: 2 godz\. 13 min/);
+  assert.match(text,/Czas uwzględniony w trasie \(dotychczasowe reguły\): 2 godz\. 13 min/);
+  assert.match(text,/Czas rozpoznanej jazdy: brak danych/);
+  assert.match(text,/Potwierdzony czas postoju \(≥10 min\): brak danych/);
+  assert.match(text,/Czas nierozpoznany: brak danych/);
+  assert.match(text,/Znaczniki postojów ≥10 min: 0 · szacowane wg API: 0/);
+  assert.doesNotMatch(text,/czas całkowity:|Czas poza rozpoznaną jazdą:|Średnia z postojami:/);
   assert.equal(h.button(tree,routeButton).props.disabled,false);
   assert.equal(h.links.length,0);
 });
-test('timing status sums only valid stops including exact 600, not whole non-driving time',async()=>{
-  const stops=[exactStop('exact-600',60,600),exactStop('601',900,601),
+test('timing evidence separates verified stationary from estimated markers and exact gaps',async()=>{
+  const stops=[{...exactStop('exact-600',60,600),estimated:false},{...exactStop('601',900,601),estimated:true},
     {...exactStop('invalid-accuracy',1700,900),accuracy:101},
     exactStop('short',2700,599),{...exactStop('bad-duration',3300,900),durationSeconds:'900'}];
-  const h=routePanelHarness('android',[timingTrip({durationSeconds:3600,drivingSeconds:1200,stopSeconds:2400,stops})]);
+  const timingEvidence={version:1,wallMs:7980000,recognizedDrivingMs:1200000,recognizedDrivingDistanceMeters:10000,
+    verifiedStationaryMs:600000,longSampleGapMs:3600000,unclassifiedMs:2580000};
+  const h=routePanelHarness('android',[timingTrip({durationSeconds:3600,drivingSeconds:1200,stopSeconds:2400,stops,timingEvidence})]);
   h.render();await settle();const tree=await showRoute(h,12),text=h.textOf(tree);
   assert.match(text,/Czas rozpoznanej jazdy: 20 min/);
-  assert.match(text,/Wykryte postoje ≥10 min: 2 · łączny czas: 20 min 1 s/);
-  assert.match(text,/Czas poza rozpoznaną jazdą: 40 min/);
+  assert.match(text,/Potwierdzony czas postoju \(≥10 min\): 10 min/);
+  assert.match(text,/Znaczniki postojów ≥10 min: 2 · szacowane wg API: 1/);
+  assert.match(text,/Odstępy ponad 2 min między pomiarami: 1 godz\. 0 min/);
+  assert.match(text,/Czas nierozpoznany: 43 min/);
+  assert.match(text,/Szacowana średnia rozpoznanej jazdy: 30\.0 km\/h/);
   assert.equal(h.links.length,0);
 });
 for(const [name,durations] of [
@@ -287,18 +295,17 @@ for(const [name,durations] of [
 ])test('timing status does not invent a remainder: '+name,async()=>{
   const h=routePanelHarness('android',[timingTrip({...durations,stops:[]})]);
   h.render();await settle();const text=h.textOf(await showRoute(h,12));
-  assert.match(text,/Czas poza rozpoznaną jazdą: brak danych/);
-  assert.match(text,/Wykryte postoje ≥10 min: 0 · łączny czas: 0 min/);
-  if(name==='missing driving'||name==='string driving'||name==='driving exceeds total')
-    assert.match(text,/Czas rozpoznanej jazdy: brak danych/);
+  assert.match(text,/Czas nierozpoznany: brak danych/);
+  assert.match(text,/Znaczniki postojów ≥10 min: 0 · szacowane wg API: 0/);
+  assert.match(text,/Czas rozpoznanej jazdy: brak danych/);
   if(name==='missing total'||name==='negative total'||name==='non-integer total')
-    assert.match(text,/czas całkowity: brak danych/);
+    assert.match(text,/Czas uwzględniony w trasie \(dotychczasowe reguły\): brak danych/);
 });
-test('legacy detail without stop list shows unknown count and sum; valid time fields permit remainder',async()=>{
+test('legacy detail without stop list shows unknown count and evidence',async()=>{
   const h=routePanelHarness('web',[timingTrip({durationSeconds:3600,drivingSeconds:1800,stopSeconds:undefined,stops:undefined})]);
   h.render();await settle();const tree=await showRoute(h,12),text=h.textOf(tree);
-  assert.match(text,/Wykryte postoje ≥10 min: brak danych · łączny czas: brak danych/);
-  assert.match(text,/Czas poza rozpoznaną jazdą: 30 min/);
+  assert.match(text,/Znaczniki postojów ≥10 min: brak danych · szacowane wg API: brak danych/);
+  assert.match(text,/Czas nierozpoznany: brak danych/);
   assert.equal(h.button(tree,routeButton).props.disabled,false);
 });
 
@@ -342,4 +349,23 @@ test('actual detail completed status becomes neutral if refreshed list no longer
  await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
  assert.deepEqual(labels(tree),['Koniec niepotwierdzony','Status zakończenia niedostępny']);
  assert.ok(h.button(tree,routeButton));
+});
+
+test('actual detail keeps legacy distance precision and invalid timing thresholds neutral',async()=>{
+ const row={...timingTrip({distanceKm:5.08}),timingEvidence:{version:1,wallMs:7980000,recognizedDrivingMs:0,recognizedDrivingDistanceMeters:0,verifiedStationaryMs:1,longSampleGapMs:1,unclassifiedMs:7979998}};
+ const h=routePanelHarness('web',[row]);h.render();await settle();
+ const tree=await showRoute(h,5.08),text=h.textOf(tree);
+ assert.match(text,/Dystans trasy: 5\.08 km/);
+ assert.match(text,/Potwierdzony czas postoju \(≥10 min\): brak danych/);
+ assert.match(text,/Odstępy ponad 2 min między pomiarami: brak danych/);
+ assert.match(text,/Czas nierozpoznany: brak danych/);
+ assert.equal(h.button(tree,routeButton).props.disabled,false);
+});
+
+test('actual detail displays recognized short distance in metres instead of rounded zero',async()=>{
+ const row={...timingTrip({distanceKm:5.08}),timingEvidence:{version:1,wallMs:7980000,recognizedDrivingMs:1000,recognizedDrivingDistanceMeters:12,verifiedStationaryMs:0,longSampleGapMs:0,unclassifiedMs:7979000}};
+ const h=routePanelHarness('web',[row]);h.render();await settle();
+ const tree=await showRoute(h,5.08),text=h.textOf(tree);
+ assert.match(text,/Dystans trasy: 5\.08 km/);assert.match(text,/Dystans rozpoznanej jazdy: 12 m/);
+ assert.match(text,/Szacowana średnia rozpoznanej jazdy: 43\.2 km\/h/);
 });

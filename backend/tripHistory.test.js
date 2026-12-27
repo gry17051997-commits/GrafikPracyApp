@@ -420,8 +420,16 @@ test('entire foreign coarse clusters are excluded and break valid stops',()=>{
   assert.ok(clean);
   for(const foreign of [{driver_key:'Q'},{shift_date:'2025-01-02'},{shift_number:2},{vehicle_id:'B'}]){
     const trip=route([10,370,730].map((s,i)=>row(2+i,s,foreign)));
-    assert.deepEqual(trip,clean);
-    assert.deepEqual(route([row(2,10),row(3,110),row(4,370,foreign),row(5,650),row(6,730)]),clean);
+    const legacy=({timingEvidence,...fields})=>fields;
+    // The original route/stops remain identical. Additional evidence must not
+    // bridge discarded/foreign observations or treat their time as confirmed.
+    assert.deepEqual(legacy(trip),legacy(clean));
+    assert.equal(trip.timingEvidence.verifiedStationaryMs,0);
+    assert.equal(trip.timingEvidence.longSampleGapMs,0);
+    assert.equal(trip.timingEvidence.unclassifiedMs,895000);
+    const mixed=route([row(2,10),row(3,110),row(4,370,foreign),row(5,650),row(6,730)]);
+    assert.deepEqual(legacy(mixed),legacy(clean));
+    assert.equal(mixed.timingEvidence.verifiedStationaryMs,0);
   }
   assert.equal(route([10,370,730].map((s,i)=>row(2+i,s,{driver_key:'p',shift_number:'1'}))).stops.length,1);
 });
@@ -703,4 +711,65 @@ test('activity completion requires independently verified destination dwell, pre
  const rows=make([0,100,200,300,400,500,600]);
  const future=buildTrips(rows,{...options,activityAsOf:t+120000+599000})[0];
  assert.equal(future.completed,true);assert.equal(future.activityStatus,'historical_unconfirmed');
+});
+
+test('timing evidence partitions exact wall into strict measured movement, verified dwell, long intervals and uncertainty',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z');
+ const id={vehicle_id:'A',driver_key:'P',shift_date:'2030-01-01',shift_number:1};
+ const row=(i,s,lon,speed,extra={})=>({...point(i,t+s*1000,10,lon,speed),...id,...extra});
+ const rows=[row(1,0,20,10),row(2,60,20.006,10),row(3,120,20.012,10),
+  ...[0,100,200,300,400,500,600].map((s,i)=>row(i+4,180+s,20.012,0)),
+  row(11,900,20.012,0),row(12,906,20.013,null),row(13,1000,20.014,10)];
+ // Legacy generic policy keeps the route in one group, including the final long gap.
+ const options={vehicleId:'A',activityAsOf:t+10000000};
+ const [trip]=buildTrips(rows,options),e=trip.timingEvidence;
+ assert.equal(e.version,1);assert.equal(e.wallMs,1000000);
+ assert.equal(e.recognizedDrivingMs,120000);assert.equal(e.verifiedStationaryMs,720000);
+ assert.equal(e.longSampleGapMs,0);assert.equal(e.unclassifiedMs,160000);
+ assert.ok(e.recognizedDrivingDistanceMeters>1000);
+ assert.deepEqual(buildTrips(rows,{...options,includePoints:true,detailTripId:trip.id})[0].timingEvidence,e);
+});
+
+test('timing evidence never treats a long interval or malformed/uncertain adjacent sample as movement or stop',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z'),identity={vehicle_id:'A',driver_key:'P',shift_date:'2030-01-01',shift_number:1};
+ const row=(i,s,lon,speed,extra={})=>({...point(i,t+s*1000,10,lon,speed),...identity,...extra});
+ const base=[row(1,0,20,10),row(2,60,20.006,10)];
+ const rows=[...base,row(3,180,20.012,10),row(4,301,20.018,10),row(5,361,20.024,10,{accuracy:null}),row(6,421,20.03,10)];
+ const [trip]=buildTrips(rows,{vehicleId:'A',activityAsOf:t+100000000});
+ const e=trip.timingEvidence;
+ assert.equal(e.wallMs,421000);assert.equal(e.recognizedDrivingMs,180000);
+ assert.equal(e.longSampleGapMs,121000);assert.equal(e.verifiedStationaryMs,0);assert.equal(e.unclassifiedMs,120000);
+ const huge=[...base,row(3,26*3600+60,20.006,0)];
+ const [long]=buildTrips(huge,{vehicleId:'A',activityAsOf:t+100000000});
+ assert.equal(long.timingEvidence.longSampleGapMs,26*3600000);
+ assert.equal(long.timingEvidence.verifiedStationaryMs,0);
+ assert.equal(buildTrips([...base,{...row(3,120,20.007,10),observed_at:'unknown'}],{vehicleId:'A',activityAsOf:t+100000000})[0].timingEvidence,null);
+});
+
+test('strict timing evidence has exact inclusive gap/dwell boundaries and rejects uncertain movement',async()=>{
+ const {prepareTripTimingEvidence}=await import('./tripTimingEvidence.js');
+ const t=Date.parse('2030-01-01T10:00:00Z'),identity={vehicle_id:'A',driver_key:'P',shift_date:'2030-01-01',shift_number:1};
+ const row=(i,s,lon,speed,extra={})=>({...point(i,t+s*1000,10,lon,speed),...identity,...extra});
+ const classify=rows=>prepareTripTimingEvidence(rows,new Map(rows.map((r,i)=>[r,i])),true,'A',t+100000000,distanceMeters)(rows[0],rows.at(-1));
+ for(const seconds of [119,120,121]){
+  const e=classify([row(1,0,20,10),row(2,seconds,20.006,10)]);
+  assert.equal(e.recognizedDrivingMs,seconds<=120?seconds*1000:0);
+  assert.equal(e.longSampleGapMs,seconds>120?seconds*1000:0);
+ }
+ for(const seconds of [599,600,601]){
+  const e=classify([0,100,200,300,400,500,seconds].map((s,i)=>row(i+1,s,20,0)));
+  assert.equal(e.verifiedStationaryMs,seconds>=600?seconds*1000:0);
+ }
+ for(const patch of [{accuracy:null},{accuracy:51},{speed:null},{speed:0},{speed:5/3.6},{vehicle_id:'B'},{driver_key:'M'},{shift_number:2},{longitude:20.000001},{longitude:20.04},{id:1},{accuracy:true}]){
+  const e=classify([row(1,0,20,10),row(2,60,20.006,10,patch)]);
+  assert.equal(e.recognizedDrivingMs,0,JSON.stringify(patch));assert.equal(e.unclassifiedMs,60000);
+ }
+ const drift=[0,100,200,300,400,500,600].map((s,i)=>row(i+1,s,20+i*.00005,2/3.6));
+ assert.equal(classify(drift).verifiedStationaryMs,0);
+ const long=classify([row(1,0,20,0),row(2,49*3600+39*60,20,0)]);
+ // use a later asOf to allow the entire 49h39 interval.
+ assert.equal(long,null);
+ const farRows=[row(1,0,20,0),row(2,49*3600+39*60,20,0)];
+ const far=prepareTripTimingEvidence(farRows,new Map(farRows.map((r,i)=>[r,i])),true,'A',t+200000000,distanceMeters)(farRows[0],farRows[1]);
+ assert.equal(far.wallMs,178740000);assert.equal(far.longSampleGapMs,178740000);assert.equal(far.verifiedStationaryMs,0);
 });
