@@ -481,8 +481,9 @@ test('outside-warehouse policy exposes previously hidden movement without changi
 test('outside route closes at first fix of at least 600 seconds of observed dwell; later motion starts a new route',()=>{
   for(const duration of [599,599.999,600,600.001,601]){
     const rows=outsideRows([0,100,200,300,400,500,duration].map(s=>[s]));
-    const [trip]=buildTrips(rows,outsideOptions);
+    const [trip]=buildTrips(rows,{...outsideOptions,activityAsOf:Date.parse(rows.at(-1).observed_at)});
     assert.equal(trip.completed,duration>=600);
+    assert.equal(trip.activityStatus,duration>=600?'completed':'recent_open');
     assert.equal(trip.id,'trip-1');
     assert.equal(trip.endedAt,duration>=600?rows[2].observed_at:rows.at(-1).observed_at);
   }
@@ -635,4 +636,71 @@ test('120000-row window can summarize and select complete oversized detail witho
   assert.equal('points' in limited,false);
   assert.equal(pointsOmitted,true);
   assert.deepEqual(summary,listed);
+});
+
+test('activity freshness is distinct from route completion and list/detail agree',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z');
+ const rows=[point(1,t,10,20),point(2,t+60000,10,20.006)];
+ const options={vehicleId:'A',allowOutsideWarehouseTrips:true,requireWarehouseEndpoints:true};
+ for(const [age,status] of [[-1,'historical_unconfirmed'],[179000,'recent_open'],[180000,'recent_open'],[180001,'historical_unconfirmed'],[181000,'historical_unconfirmed']]){
+  const activityAsOf=t+60000+age;
+  const [trip]=buildTrips(rows,{...options,activityAsOf});
+  assert.equal(trip.completed,false);assert.equal(trip.activityStatus,status);
+  const [detail]=buildTrips(rows,{...options,activityAsOf,detailTripId:trip.id,includePoints:true});
+  assert.equal(detail.activityStatus,status);assert.equal(detail.id,trip.id);assert.equal(detail.distanceMetersExact,trip.distanceMetersExact);
+  if(status==='recent_open'){assert.equal(trip.activityAsOf,activityAsOf);assert.equal(trip.activityExpiresAt,t+240000);}
+ }
+});
+
+test('only actual final trustworthy open tail can be recent; hidden successor and old group never promote',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z');
+ const a=[point(1,t,10,20),point(2,t+60000,10,20.006)].map(row=>({...row,driver_key:'P',vehicle_id:'A',shift_date:'2030-01-01',shift_number:1}));
+ const b=[point(3,t+120000,10,20.006),point(4,t+180000,10,20.012)].map(row=>({...row,driver_key:'M',vehicle_id:'A',shift_date:'2030-01-01',shift_number:2}));
+ const opts={vehicleId:'A',allowOutsideWarehouseTrips:true,requireWarehouseEndpoints:true,activityAsOf:t+181000};
+ assert.deepEqual(buildTrips([...a,...b],opts).map(x=>[x.id,x.activityStatus]),[['trip-3','recent_open'],['trip-1','historical_unconfirmed']]);
+ assert.equal(buildTrips([...a,b[0]],opts)[0].activityStatus,'historical_unconfirmed');
+ assert.equal(buildTrips(a,{...opts,recentWindow:false})[0].activityStatus,'historical_unconfirmed');
+ assert.equal(buildTrips(a,{...opts,activityAsOf:NaN})[0].activityStatus,'historical_unconfirmed');
+ for(const patch of [{accuracy:null},{accuracy:51},{accuracy:0},{vehicle_id:'B'}]){
+  const later={...a[1],id:5,observed_at:new Date(t+120000).toISOString(),longitude:20.007,...patch};
+  const [trip]=buildTrips([...a,later],opts);
+  assert.ok(trip);assert.equal(trip.activityStatus,'historical_unconfirmed');
+ }
+});
+
+test('activity completion requires independently verified destination dwell, preserving legacy completion',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z');
+ const identity={vehicle_id:'A',driver_key:'P',shift_date:'2030-01-01',shift_number:1};
+ const geo={SP3:{latitude:10,longitude:20,radius:100},DC1:{latitude:10,longitude:20.01,radius:100}};
+ const make=(samples,patches={})=>[
+  {...point(1,t,10,20),...identity},
+  {...point(2,t+60000,10,20.006),...identity},
+  ...samples.map((s,i)=>({...point(i+3,t+120000+s*1000,10,20.01,0),...identity,...patches[i]}))
+ ];
+ const options={vehicleId:'A',warehouseGeo:geo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,activityAsOf:t+100000000};
+ for(const [samples,patches,status] of [
+  [[0],{},'historical_unconfirmed'],[[0,26*3600],{},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,599],{},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{},'completed'],
+  [[0,100,200,300,400,500,601],{},'completed'],
+  [[0,100,200,300,400,500,600],{3:{accuracy:null}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{speed:null}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{latitude:NaN}},'historical_unconfirmed'],
+  [[0,100,200,250,300,400,500,600],{3:{latitude:NaN}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{accuracy:true}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{id:3}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{vehicle_id:'B'}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{driver_key:'M'}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{shift_number:2}},'historical_unconfirmed'],
+  [[0,0,100,200,300,400,500,600],{},'historical_unconfirmed']
+ ]){
+  const rows=make(samples,patches);
+  const trip=buildTrips(rows,options).find(x=>x.id==='trip-1');
+  assert.ok(trip);assert.equal(trip.completed,true);assert.equal(trip.activityStatus,status,JSON.stringify({samples,patches}));
+  const [detail]=buildTrips(rows,{...options,includePoints:true,detailTripId:trip.id});
+  assert.equal(detail.activityStatus,status);assert.equal(detail.completed,true);
+ }
+ const rows=make([0,100,200,300,400,500,600]);
+ const future=buildTrips(rows,{...options,activityAsOf:t+120000+599000})[0];
+ assert.equal(future.completed,true);assert.equal(future.activityStatus,'historical_unconfirmed');
 });

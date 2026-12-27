@@ -8,6 +8,7 @@ const MAX_WAREHOUSE_SAMPLE_GAP_MS = 30 * 60 * 1000;
 const MIN_MOVING_SPEED_KMH = 5;
 const MIN_TRIP_DISTANCE_METERS = 500;
 const MAX_POINT_ACCURACY_METERS = 50;
+const ACTIVITY_FRESH_MS = 180000;
 const DRIVER_NAMES = {P:'Paweł',M:'Mateusz',L:'Łukasz'};
 
 const asMillis = value => {
@@ -240,7 +241,9 @@ export function buildTrips(rows,{
   requireWarehouseEndpoints=false,
   allowOutsideWarehouseTrips=false,
   detailTripId=null,
-  maxDetailPoints=40000
+  maxDetailPoints=40000,
+  activityAsOf=Date.now(),
+  recentWindow=true
 }={}) {
   const raw=orderedRows(rows);
   const valid=raw.filter(usableFix);
@@ -273,6 +276,51 @@ export function buildTrips(rows,{
     return speed!=null&&speed<MIN_MOVING_SPEED_KMH&&accuracy!=null&&accuracy>0&&accuracy<=MAX_POINT_ACCURACY_METERS&&
       lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&(lat!==0||lon!==0)&&
       (!vehicleId||String(row.vehicle_id??row.vehicleId??vehicleId)===String(vehicleId));
+  };
+  // The legacy warehouse completion boolean is intentionally unchanged. A
+  // completed activity label needs positive destination dwell evidence anchored
+  // to the final fix of this leg, including raw samples excluded by the flush.
+  // Never re-anchor on a later stop across a gap, invalid fix or identity change.
+  // Segmentation deliberately discards structurally invalid input. For proof,
+  // keep such observations as barriers rather than bridging over them.
+  let evidenceRows=raw,evidenceIndex=index,evidenceChronologyValid=true;
+  if(Array.isArray(rows)&&raw.length!==rows.length){
+    evidenceChronologyValid=rows.every(row=>row&&row.observed_at!=null&&asMillis(row.observed_at)!=null);
+    if(evidenceChronologyValid){
+      evidenceRows=rows.slice().sort((a,b)=>asMillis(a.observed_at)-asMillis(b.observed_at)||Number(a.id)-Number(b.id));
+      evidenceIndex=new Map(evidenceRows.map((row,i)=>[row,i]));
+    }
+  }
+  const verifiedArrivalDwell=(last,destinationWarehouse)=>{
+    if(!Number.isSafeInteger(activityAsOf)||!evidenceChronologyValid)return false;
+    const sameIdentity=row=>
+      String(row.driver_key||row.driverKey||'').toUpperCase()===String(last.driver_key||last.driverKey||'').toUpperCase()&&
+      String(row.shift_date||'')===String(last.shift_date||'')&&
+      String(row.shift_number||'')===String(last.shift_number||'')&&
+      String(row.vehicle_id??row.vehicleId??vehicleId)===String(last.vehicle_id??last.vehicleId??vehicleId);
+    const trustworthy=row=>{
+      const at=asMillis(row.observed_at);
+      const realNumber=value=>(typeof value==='number'||typeof value==='string'&&value.trim()!=='')&&numeric(value)!=null;
+      return row.id!=null&&String(row.id)!==''&&row.observed_at!=null&&at!=null&&at<=activityAsOf&&sameIdentity(row)&&
+        [row.speed,row.accuracy,row.latitude,row.longitude].every(realNumber)&&isObservedStationary(row)&&
+        (row.vehicle_id==null||row.vehicleId==null||String(row.vehicle_id)===String(row.vehicleId))&&
+        (!destinationWarehouse||findNearestWarehouse(row,warehouseGeo)?.name===destinationWarehouse);
+    };
+    if(!trustworthy(last))return false;
+    const start=evidenceIndex.get(last),startTime=asMillis(last.observed_at);
+    const observedIds=new Set([String(last.id)]);
+    let previous=last,previousTime=startTime,distinct=1,noisy=speedKmh(last.speed)>1,maxOffset=0;
+    for(let i=start+1;i<evidenceRows.length;i++){
+      const row=evidenceRows[i];if(!trustworthy(row)||observedIds.has(String(row.id)))return false;
+      observedIds.add(String(row.id));
+      const at=asMillis(row.observed_at),gap=at-previousTime;
+      const offset=distanceMeters(last,row);maxOffset=Math.max(maxOffset,offset);
+      noisy=noisy||speedKmh(row.speed)>1;
+      if(gap<=0||gap>MAX_SEGMENT_GAP_MS||offset>45||distanceMeters(previous,row)>45||(noisy&&maxOffset>10))return false;
+      distinct++;previous=row;previousTime=at;
+      if(distinct>=3&&at-startTime>=MIN_TRIP_STOP_MS)return true;
+    }
+    return false;
   };
   const resetOutside=()=>{outsideCandidate=null;splitAfterOutsideStop=false;outsideDepartureAnchor=null;};
   // Completing a route is stronger evidence than displaying an estimated stop marker.
@@ -398,7 +446,7 @@ export function buildTrips(rows,{
     if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
     appendStationary();
   }
-  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false});
+  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false,openTail:true});
   // Select only after full, identical segmentation to preserve list/detail IDs.
   // The cap limits serialized point materialization, never truncates the route or its metrics.
   const pointLimit=Number.isSafeInteger(maxDetailPoints)&&maxDetailPoints>=0?Math.min(maxDetailPoints,40000):40000;
@@ -414,7 +462,20 @@ export function buildTrips(rows,{
       const startWarehouse=findNearestWarehouse(trip.start,warehouseGeo)?.name||null;
       const endWarehouse=findNearestWarehouse(trip.end,warehouseGeo)?.name||null;
       const completed=allowOutsideWarehouseTrips&&!startWarehouse?group.completedOutside:!!endWarehouse&&endWarehouse!==startWarehouse;
-      return {...trip,startWarehouse,endWarehouse,completed};
+      // Do not promote earlier groups or a hidden successor to a current route.
+      // Liveness requires a trustworthy actual latest observation; it is not completion.
+      const observed=asMillis(last.observed_at),accuracy=numeric(last.accuracy);
+      const lat=numeric(last.latitude),lon=numeric(last.longitude);
+      const sameVehicle=!vehicleId||String(last.vehicle_id??last.vehicleId??vehicleId)===String(vehicleId);
+      const recentOpen=!completed&&recentWindow===true&&group.openTail===true&&last===raw[raw.length-1]&&
+        last===valid[valid.length-1]&&sameVehicle&&accuracy!=null&&accuracy>0&&accuracy<=MAX_POINT_ACCURACY_METERS&&
+        lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&(lat!==0||lon!==0)&&
+        Number.isSafeInteger(activityAsOf)&&observed!=null&&activityAsOf>=observed&&activityAsOf-observed<=ACTIVITY_FRESH_MS;
+      const outsideCompleted=allowOutsideWarehouseTrips&&!startWarehouse;
+      const verifiedCompleted=completed&&verifiedArrivalDwell(last,outsideCompleted?null:endWarehouse);
+      const activityStatus=verifiedCompleted?'completed':recentOpen?'recent_open':'historical_unconfirmed';
+      return {...trip,startWarehouse,endWarehouse,completed,activityStatus,
+        ...(recentOpen?{activityAsOf,activityExpiresAt:observed+ACTIVITY_FRESH_MS}:{})};
     })
     .filter(trip=>trip.distanceMetersExact>=MIN_TRIP_DISTANCE_METERS)
     .filter(trip=>!requireWarehouseEndpoints||allowOutsideWarehouseTrips||!!trip.startWarehouse)
