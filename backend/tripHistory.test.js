@@ -667,3 +667,40 @@ test('only actual final trustworthy open tail can be recent; hidden successor an
   assert.ok(trip);assert.equal(trip.activityStatus,'historical_unconfirmed');
  }
 });
+
+test('activity completion requires independently verified destination dwell, preserving legacy completion',()=>{
+ const t=Date.parse('2030-01-01T10:00:00Z');
+ const identity={vehicle_id:'A',driver_key:'P',shift_date:'2030-01-01',shift_number:1};
+ const geo={SP3:{latitude:10,longitude:20,radius:100},DC1:{latitude:10,longitude:20.01,radius:100}};
+ const make=(samples,patches={})=>[
+  {...point(1,t,10,20),...identity},
+  {...point(2,t+60000,10,20.006),...identity},
+  ...samples.map((s,i)=>({...point(i+3,t+120000+s*1000,10,20.01,0),...identity,...patches[i]}))
+ ];
+ const options={vehicleId:'A',warehouseGeo:geo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,activityAsOf:t+100000000};
+ for(const [samples,patches,status] of [
+  [[0],{},'historical_unconfirmed'],[[0,26*3600],{},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,599],{},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{},'completed'],
+  [[0,100,200,300,400,500,601],{},'completed'],
+  [[0,100,200,300,400,500,600],{3:{accuracy:null}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{speed:null}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{latitude:NaN}},'historical_unconfirmed'],
+  [[0,100,200,250,300,400,500,600],{3:{latitude:NaN}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{accuracy:true}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{id:3}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{vehicle_id:'B'}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{driver_key:'M'}},'historical_unconfirmed'],
+  [[0,100,200,300,400,500,600],{3:{shift_number:2}},'historical_unconfirmed'],
+  [[0,0,100,200,300,400,500,600],{},'historical_unconfirmed']
+ ]){
+  const rows=make(samples,patches);
+  const trip=buildTrips(rows,options).find(x=>x.id==='trip-1');
+  assert.ok(trip);assert.equal(trip.completed,true);assert.equal(trip.activityStatus,status,JSON.stringify({samples,patches}));
+  const [detail]=buildTrips(rows,{...options,includePoints:true,detailTripId:trip.id});
+  assert.equal(detail.activityStatus,status);assert.equal(detail.completed,true);
+ }
+ const rows=make([0,100,200,300,400,500,600]);
+ const future=buildTrips(rows,{...options,activityAsOf:t+120000+599000})[0];
+ assert.equal(future.completed,true);assert.equal(future.activityStatus,'historical_unconfirmed');
+});

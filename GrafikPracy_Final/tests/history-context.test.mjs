@@ -290,3 +290,14 @@ test('detail completed label is neutral if refreshed current list disagrees or i
   assert.doesNotMatch(activityStatusLabel(completed,now,true,listTrip),/Zakończona/);
  }
 });
+
+test('legacy completed boolean with explicit unconfirmed activity stays neutral on list and detail',async()=>{
+ const {activityStatusLabel}=await import('../tripActivityStatus.mjs');
+ const row={...trip,completed:true,activityStatus:'historical_unconfirmed'};
+ assert.equal(activityStatusLabel(row),'Koniec niepotwierdzony');
+ assert.equal(activityStatusLabel(row,undefined,true,row),'Koniec niepotwierdzony');
+ assert.doesNotMatch(activityStatusLabel({...row,activityStatus:'recent_open'}),/Aktualne dane GPS|Zakończona/);
+ const confirmed={...row,activityStatus:'completed'};
+ assert.doesNotMatch(activityStatusLabel(confirmed,undefined,true,row),/Zakończona/);
+ assert.equal(activityStatusLabel(confirmed,undefined,true,confirmed),'Zakończona');
+});
