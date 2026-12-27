@@ -1,4 +1,5 @@
 import {findNearestWarehouse} from '../GrafikPracy_Final/warehouseLocations.js';
+import {prepareTripTimingEvidence} from './tripTimingEvidence.js';
 
 const TRIP_GAP_MS = 45 * 60 * 1000;
 const WAREHOUSE_STOP_SPLIT_MS = 10 * 60 * 1000;
@@ -291,6 +292,7 @@ export function buildTrips(rows,{
       evidenceIndex=new Map(evidenceRows.map((row,i)=>[row,i]));
     }
   }
+  const timingEvidenceFor=prepareTripTimingEvidence(evidenceRows,evidenceIndex,evidenceChronologyValid,vehicleId,activityAsOf,distanceMeters);
   const verifiedArrivalDwell=(last,destinationWarehouse)=>{
     if(!Number.isSafeInteger(activityAsOf)||!evidenceChronologyValid)return false;
     const sameIdentity=row=>
@@ -474,7 +476,7 @@ export function buildTrips(rows,{
       const outsideCompleted=allowOutsideWarehouseTrips&&!startWarehouse;
       const verifiedCompleted=completed&&verifiedArrivalDwell(last,outsideCompleted?null:endWarehouse);
       const activityStatus=verifiedCompleted?'completed':recentOpen?'recent_open':'historical_unconfirmed';
-      return {...trip,startWarehouse,endWarehouse,completed,activityStatus,
+      return {...trip,startWarehouse,endWarehouse,completed,activityStatus,timingEvidence:timingEvidenceFor(first,last),
         ...(recentOpen?{activityAsOf,activityExpiresAt:observed+ACTIVITY_FRESH_MS}:{})};
     })
     .filter(trip=>trip.distanceMetersExact>=MIN_TRIP_DISTANCE_METERS)

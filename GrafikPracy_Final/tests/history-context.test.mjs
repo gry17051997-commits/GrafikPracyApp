@@ -301,3 +301,49 @@ test('legacy completed boolean with explicit unconfirmed activity stays neutral 
  assert.doesNotMatch(activityStatusLabel(confirmed,undefined,true,row),/Zakończona/);
  assert.equal(activityStatusLabel(confirmed,undefined,true,confirmed),'Zakończona');
 });
+
+test('timing evidence validation rejects inconsistent partitions and never derives average from legacy values',async()=>{
+ const {readTripTiming,formatTripPeriod,aggregateTripTiming}=await import('../tripTimingEvidence.mjs');
+ const row={...trip,startedAt:'2030-01-01T08:00:00Z',endedAt:'2030-01-02T17:46:00Z',durationSeconds:26220,distanceKm:11,averageSpeedKmh:999,
+ timingEvidence:{version:1,wallMs:121560000,recognizedDrivingMs:1800000,recognizedDrivingDistanceMeters:10000,verifiedStationaryMs:600000,longSampleGapMs:100000000,unclassifiedMs:19160000}};
+ const timing=readTripTiming(row);assert.ok(timing.evidence);assert.equal(timing.averageKmh,20);assert.equal(timing.wallMs,121560000);
+ assert.ok(formatTripPeriod(row).includes('2030'));assert.match(formatTripPeriod(row),/01\.01\.2030.*02\.01\.2030/);
+ for(const patch of [{version:2},{wallMs:121560001},{unclassifiedMs:0},{recognizedDrivingDistanceMeters:-1},{recognizedDrivingDistanceMeters:1e9},{recognizedDrivingMs:0}]){
+  const invalid=readTripTiming({...row,timingEvidence:{...row.timingEvidence,...patch}});
+  assert.equal(invalid.evidence,null);assert.equal(invalid.averageKmh,null);
+ }
+ assert.equal(readTripTiming({...row,timingEvidence:undefined}).averageKmh,null);
+ const aggregate=aggregateTripTiming([row,{...row,timingEvidence:null}]);
+ assert.equal(aggregate.timingCount,1);assert.equal(aggregate.count,2);assert.equal(aggregate.recognizedDrivingMs,1800000);
+});
+
+test('impossible positive timing category thresholds invalidate the entire evidence partition',async()=>{
+ const {readTripTiming}=await import('../tripTimingEvidence.mjs');
+ const row={...trip,startedAt:'2030-01-01T10:00:00Z',endedAt:'2030-01-01T10:20:00Z',
+  timingEvidence:{version:1,wallMs:1200000,recognizedDrivingMs:0,recognizedDrivingDistanceMeters:0,verifiedStationaryMs:600000,longSampleGapMs:120001,unclassifiedMs:479999}};
+ assert.ok(readTripTiming(row).evidence);
+ for(const patch of [{verifiedStationaryMs:1},{verifiedStationaryMs:599999},{longSampleGapMs:1},{longSampleGapMs:120000}]){
+  const ev={...row.timingEvidence,...patch};
+  ev.unclassifiedMs=ev.wallMs-ev.recognizedDrivingMs-ev.verifiedStationaryMs-ev.longSampleGapMs;
+  assert.equal(readTripTiming({...row,timingEvidence:ev}).evidence,null);
+ }
+});
+
+test('timing endpoints require genuine ISO dates and preserve legitimate UTC offsets',async()=>{
+ const {readTripTiming,formatTripPeriod}=await import('../tripTimingEvidence.mjs');
+ for(const startedAt of ['2030-02-30T10:00:00Z','1/2/2030','2030-01-01T24:00:00Z','2030-01-01', '2030-01-01T10:00:00']){
+  const row={...trip,startedAt,endedAt:'2030-03-01T10:00:00Z'};
+  assert.equal(readTripTiming(row).wallMs,null);
+  assert.match(formatTripPeriod(row),/brak danych/);
+ }
+ assert.equal(readTripTiming({...trip,startedAt:'2030-01-01T10:00:00+01:00',endedAt:'2030-01-01T09:00:00.500Z'}).wallMs,500);
+});
+
+test('recognized distance formatter never rounds a positive strict short movement to zero',async()=>{
+ const {formatRecognizedDistance}=await import('../tripTimingEvidence.mjs');
+ assert.equal(formatRecognizedDistance(0),'0 m');
+ assert.equal(formatRecognizedDistance(12),'12 m');
+ assert.equal(formatRecognizedDistance(49.9),'50 m');
+ assert.equal(formatRecognizedDistance(1971.1),'1.97 km');
+ assert.equal(formatRecognizedDistance(null),'brak danych');
+});
