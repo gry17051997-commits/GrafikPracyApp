@@ -33,6 +33,7 @@ import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLoc
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
+import KamagPanel,{KamagUnavailable} from './KamagPanel';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
@@ -78,6 +79,15 @@ const COLOR_PALETTE = [
 const WAREHOUSES = ['PNT B','PNT C','UNICO','SP3','DC2','DC1','DC3','ECE','PNT A','GLP B','GLP C'];
 const DAYS = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
 const RATES = {10: 300, 12: 360};
+// The central API is authoritative. Never expose private conflict details in the
+// shared main schedule: only a neutral unavailability / validation message.
+const mainCollisionMessage = code => code==='KAMAG_COLLISION'
+  ? 'Nie zapisano zmiany: pracownik jest niedostępny w tym przedziale. Sprawdź grafik przed ponowną edycją.'
+  : code==='KAMAG_MAIN_UNAVAILABLE'||code==='KAMAG_BINDING_REQUIRED'
+    ? 'Nie zapisano zmiany: serwer nie może potwierdzić dostępności pracownika. Odśwież grafik.'
+    : code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'
+      ? 'Nie zapisano zmiany: serwer wymaga aktualnego, wspólnego zapisu grafiku i rozliczenia. Odśwież dane.' : '';
+
 const DEFAULT_TIMES = {
   10: {s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
   12: {s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
@@ -252,6 +262,7 @@ function AppContent() {
   const cloudSettingsDirtyTrackingStartedRef = useRef(false);
   const settingsHydratedRef = useRef(false);
   const cloudSettingsRevisionRef = useRef(0);
+  const remoteSettingsRevisionRef = useRef(null);
   const cloudSettingsSaveTimerRef = useRef(null);
   const cloudSettingsRetryAttemptRef = useRef(0);
   weeksRef.current = weeks;
@@ -294,6 +305,8 @@ function AppContent() {
   const [locationDeviceToken,setLocationDeviceTokenState] = useState('');
   const locationConfigLoaded = useRef(false);
   const [cloudUpdated,setCloudUpdated] = useState(false);
+  const [scheduleConfirmation,setScheduleConfirmation] = useState('');
+  const [settingsConfirmation,setSettingsConfirmation] = useState('');
   const [sharePerson,setSharePerson] = useState('all');
   const [shareFormat,setShareFormat] = useState('table');
   const [conditionModal,setConditionModal] = useState(false);
@@ -307,6 +320,10 @@ function AppContent() {
   const [conditionShift,setConditionShift] = useState(1);
   const [conditionValue,setConditionValue] = useState('');
   const [offModal,setOffModal] = useState(null);
+  const [offSaveBusy,setOffSaveBusy] = useState(false);
+  const offSaveLockRef=useRef(false);
+  const currentCloudUidRef=useRef(null);
+  currentCloudUidRef.current=cloudUser?.uid||null;
   const [offMode,setOffMode] = useState('plain');
   const [offReplacement,setOffReplacement] = useState('');
   const [recoveryCorrection,setRecoveryCorrection] = useState(null);
@@ -321,6 +338,8 @@ function AppContent() {
   const [guestMode,setGuestMode] = useState(false);
 
   const readOnly = guestMode || (CENTRAL_API_ENABLED && !!cloudUser && cloudRole !== 'admin');
+  const canViewKamag = CENTRAL_API_ENABLED && cloudReady && !guestMode && !!cloudUser?.uid && !cloudUser?.disabled && ['admin','employee'].includes(cloudUser.role) && ['admin','employee'].includes(cloudRole);
+  useEffect(()=>{if(!canViewKamag&&tab==='moje')setTab('grafik');},[canViewKamag,tab]);
 
   const wkKey = iso(weekStart);
   const DEFAULT_BUSINESS_CONDITIONS = [
@@ -754,10 +773,8 @@ function AppContent() {
     );
     return unsub;
   },[cloudUser,guestMode,cloudRole,ready]);
-  useEffect(() => {
-    if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
-    const unsub = onSnapshot(doc(db,'settings','main'), snap => {
-      if (snap.metadata.hasPendingWrites || cloudSettingsDirtyRef.current) return;
+  const applySharedSettings = snap => {
+      remoteSettingsRevisionRef.current=snap.exists()?(Number.isSafeInteger(Number(snap.revision))&&Number(snap.revision)>0?Number(snap.revision):null):0;
       if (!snap.exists()) {
         settingsHydratedRef.current = true;
         setCloudSettingsReady(true);
@@ -781,6 +798,13 @@ function AppContent() {
       settingsHydratedRef.current = true;
       setCloudSettingsReady(true);
       setCloudSettingsSnapshotTick(value => value + 1);
+  };
+  useEffect(() => {
+    if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
+    remoteSettingsRevisionRef.current=null;
+    const unsub = onSnapshot(doc(db,'settings','main'), snap => {
+      if(snap.metadata.hasPendingWrites||cloudSettingsDirtyRef.current)return;
+      applySharedSettings(snap);
     }, err => setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany')));
     return unsub;
   },[cloudUser,guestMode]);
@@ -846,6 +870,7 @@ function AppContent() {
       return;
     }
     cloudSettingsDirtyRef.current = true;
+    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation('Ustawienia lokalne – oczekują potwierdzenia serwera.');
     cloudSettingsRevisionRef.current += 1;
   },[ready,cloudSettingsReady,cloudSettingsSnapshotTick,hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
 
@@ -865,15 +890,37 @@ function AppContent() {
         updatedBy:cloudUser.uid
       };
       try {
-        await setDoc(doc(db,'settings','main'),settings,{merge:true});
+        const expectedRevision=remoteSettingsRevisionRef.current;
+        if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('REVISION_CONFLICT');
+        const saved=await setDoc(doc(db,'settings','main'),settings,{merge:true,expectedRevision});
+        if(!Number.isSafeInteger(Number(saved?.revision))||Number(saved.revision)<=0)throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
+        remoteSettingsRevisionRef.current=Number(saved.revision);
         cloudSettingsRetryAttemptRef.current = 0;
         if (revision === cloudSettingsRevisionRef.current) {
           cloudSettingsDirtyRef.current = false;
+          setSettingsConfirmation('');
         } else {
           setCloudSettingsRetryTick(value => value + 1);
         }
       } catch (error) {
+        const code=error?.code||error?.message;
+        if(code==='REVISION_CONFLICT'||code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'||code==='SETTINGS_SAVE_RESPONSE_INCOMPLETE'){
+          cloudSettingsDirtyRef.current=false;
+          cloudSettingsRetryAttemptRef.current=0;
+          remoteSettingsRevisionRef.current=null;
+          setSettingsConfirmation('Nie potwierdzono zapisu ustawień. Serwer mógł zapisać nowsze dane; lokalny zapis nie będzie sam ponawiany.');
+          try{const fresh=await getDoc(doc(db,'settings','main'));if(revision===cloudSettingsRevisionRef.current&&currentCloudUidRef.current===cloudUser.uid)applySharedSettings(fresh);}catch{}
+          return;
+        }
+        const neutral=mainCollisionMessage(code);
+        if(neutral){
+          cloudSettingsDirtyRef.current=false;
+          cloudSettingsRetryAttemptRef.current=0;
+          setSettingsConfirmation(neutral);
+          return;
+        }
         console.error('Nie udało się zapisać wspólnych ustawień grafiku:', error);
+        setSettingsConfirmation('Nie potwierdzono zapisu wspólnych ustawień na serwerze.');
         setCloudError('Nie udało się zapisać wspólnych ustawień. Kod: ' + (error?.code || 'unknown'));
         const delay = Math.min(30000,1000 * (2 ** Math.min(cloudSettingsRetryAttemptRef.current,5)));
         cloudSettingsRetryAttemptRef.current += 1;
@@ -939,6 +986,7 @@ function AppContent() {
     cloudDirtyRef.current =
       Object.values(localDirtyShiftKeysRef.current).some(keys => keys.length > 0)
       || Object.keys(localDirtyWeekConfigRef.current).length > 0;
+    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser&&cloudDirtyRef.current)setScheduleConfirmation('Zmiany lokalne – oczekują potwierdzenia serwera.');
   },[ready,weeks,weekConfigs]);
 
   useEffect(() => {
@@ -959,7 +1007,10 @@ function AppContent() {
       const configDirtyAtSave = localDirtyWeekConfigRef.current[weekKeyAtSave] === true;
       try {
         if (dirtyAtSave.size === 0 && !configDirtyAtSave) {
-          cloudDirtyRef.current=false;
+          // Another week may still contain dirty edits. Preserve the explicit
+          // unconfirmed indicator instead of claiming a save for this week.
+          cloudDirtyRef.current=Object.values(localDirtyShiftKeysRef.current).some(keys=>keys.length>0)||Object.keys(localDirtyWeekConfigRef.current).length>0;
+          if(!cloudDirtyRef.current)setScheduleConfirmation('');
           return;
         }
 
@@ -1003,9 +1054,19 @@ function AppContent() {
           Object.values(localDirtyShiftKeysRef.current).some(keys => keys.length > 0)
           || Object.keys(localDirtyWeekConfigRef.current).length > 0;
         cloudSaveRetryAttemptRef.current = 0;
+        setScheduleConfirmation(cloudDirtyRef.current?'Zmiany lokalne – oczekują potwierdzenia serwera.':'');
         setCloudError('');
       } catch(e) {
         const code=e?.code||e?.message||'unknown';
+        const neutral=mainCollisionMessage(code);
+        if(neutral){
+          // Keep the draft and the failed status, but never silently retry a
+          // collision as if it were a transient connectivity error.
+          cloudDirtyRef.current=false;
+          cloudSaveRetryAttemptRef.current=0;
+          setScheduleConfirmation(neutral+' Lokalna wersja nie jest zatwierdzonym grafikiem.');
+          return;
+        }
         if(code==='SCHEDULE_FIELD_CONFLICT'){
           try{
             const refreshed=await getDoc(scheduleRef);
@@ -1023,9 +1084,11 @@ function AppContent() {
           // the other device's newer value. Keep local dirty values for review.
           cloudDirtyRef.current=false;
           cloudSaveRetryAttemptRef.current=0;
+          setScheduleConfirmation('Lokalna wersja nie jest zatwierdzonym grafikiem.');
           setCloudError('Konflikt synchronizacji. Serwer ma nowszą zmianę w tym samym polu. Lokalna edycja pozostała na urządzeniu i nie została nadpisana. Zmień ją ponownie po sprawdzeniu grafiku.');
           return;
         }
+        setScheduleConfirmation('Nie potwierdzono zapisu grafiku na serwerze. Lokalna wersja nie jest zatwierdzona.');
         setCloudError('Nie udało się zapisać zmiany grafiku online. Kod: ' + code);
         const delay = Math.min(30000,1000 * (2 ** Math.min(cloudSaveRetryAttemptRef.current,5)));
         cloudSaveRetryAttemptRef.current += 1;
@@ -1569,6 +1632,8 @@ function AppContent() {
       setCloudUser(null);
       setCloudRole('employee');
       setCloudReady(true);
+      setScheduleConfirmation('');
+      setSettingsConfirmation('');
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
   };
 
@@ -1623,7 +1688,7 @@ function AppContent() {
       warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
     }}));
     setWeekTimesDraft(next);
-    Alert.alert('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
+    Alert.alert(CENTRAL_API_ENABLED?'Zmiana lokalna':'Zapisano',CENTRAL_API_ENABLED?'Godziny zmieniono lokalnie. Grafik wymaga potwierdzenia serwera.':'Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
   };
 
   // Zmiana magazynu tygodnia nie ingeruje w obsadę ani blokady zmian.
@@ -1871,19 +1936,24 @@ function AppContent() {
 
   const regenerate = () => {
     if (readOnly) return;
-    Alert.alert('Wygenerować grafik?', 'Generator uwzględni blokady, dni wolne oraz ustawione warunki.', [
-      {text:'Anuluj',style:'cancel'},
-      {text:'Generuj',onPress:()=>{
-        const generated=generateAdvancedWeek();
-        if(!generated) return;
-        const errors=validateGeneratedWeek(generated,currentWeek);
-        if(errors.length){
-          Alert.alert('Nieprawidłowy grafik',errors.join('\n'));
-          return;
-        }
-        setWeek(generated);
-      }}
-    ]);
+    const applyGenerated=()=>{
+      const generated=generateAdvancedWeek();
+      if(!generated) return;
+      const errors=validateGeneratedWeek(generated,currentWeek);
+      if(errors.length){
+        Alert.alert('Nieprawidłowy grafik',errors.join('\n'));
+        return;
+      }
+      setWeek(generated);
+    };
+    const prompt='Generator uwzględni blokady, dni wolne oraz ustawione warunki. Zapis wymaga potwierdzenia serwera.';
+    // react-native-web Alert.alert is a no-op; preserve explicit confirmation
+    // rather than bypassing the generator's collision validation path on WWW.
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+      if(window.confirm('Wygenerować grafik? '+prompt))applyGenerated();
+      return;
+    }
+    Alert.alert('Wygenerować grafik?',prompt,[{text:'Anuluj',style:'cancel'},{text:'Generuj',onPress:applyGenerated}]);
   };
 
   const updateShift = (dayIndex,shiftIndex,patch) => {
@@ -1986,8 +2056,8 @@ function AppContent() {
     appendRecoveryLedger(person,applied,'manual-correction',{metaReason:reasonText});
   };
 
-  const saveOff = () => {
-    if(!offModal) return;
+  const saveOff = async () => {
+    if(!offModal||readOnly||offSaveLockRef.current) return;
     const {dayIndex,shiftIndex}=offModal;
     const previousShift=currentWeek[dayIndex]?.shifts?.[shiftIndex] || null;
     const previousRecoveryPerson = previousShift?.off === true && previousShift?.offMode === 'recover'
@@ -1998,6 +2068,53 @@ function AppContent() {
     const recoveryPerson = offMode === 'recover'
       ? (previousRecoveryPerson || previousShift?.person || null)
       : null;
+    if(CENTRAL_API_ENABLED&&db&&cloudUser){
+      // The central writer computes recovery deltas and checks KAMAG collision
+      // in the same transaction. Do not enqueue an optimistic schedule or
+      // mutate the ledger before the atomic response has been confirmed.
+      const weekKey=wkKey,ownerUid=cloudUser.uid;
+      const slotKey=`shift_${weekDateKey(weekKey,dayIndex)}_${shiftIndex+1}`;
+      const prior=remoteShiftMapByWeekRef.current[weekKey]?.[slotKey];
+      if(!prior||cloudDirtyRef.current||cloudSettingsDirtyRef.current||
+        Object.values(localDirtyShiftKeysRef.current).some(keys=>keys.length>0)||Object.keys(localDirtyWeekConfigRef.current).length){
+        setScheduleConfirmation('Nie zapisano wolnego. Najpierw potwierdź lub popraw wcześniejsze zmiany grafiku i ustawień na serwerze.');
+        setOffModal(null);
+        return;
+      }
+      const serverPreviousRecovery=prior.off===true&&prior.offMode==='recover'?(prior.offOriginalPerson||prior.recoverPerson||null):null;
+      const serverRecovery=offMode==='recover'?(serverPreviousRecovery||prior.person||null):null;
+      const offFields={person:offReplacement||null,off:true,offMode,replacement:offReplacement||null,
+        offOriginalPerson:serverRecovery,recoverPerson:serverRecovery,manual:true};
+      offSaveLockRef.current=true;setOffSaveBusy(true);
+      setScheduleConfirmation('Wolne oczekuje potwierdzenia serwera.');
+      try{
+        const saved=await apiPatchSchedule(weekKey,{slots:{[slotKey]:{...prior,...offFields}},expectedSlots:{[slotKey]:prior},createIfMissing:false,recoveryChange:true});
+        if(currentCloudUidRef.current!==ownerUid)return;
+        const serverData=saved?.data,serverShifts=serverData?.shifts,committed=serverShifts?.[slotKey];
+        if(!committed||!Object.entries(offFields).every(([key,value])=>committed[key]===value)||
+          !saved.recoveryBalances||typeof saved.recoveryBalances!=='object'||Array.isArray(saved.recoveryBalances)||!Array.isArray(saved.recoveryLedger)||
+          !Number.isSafeInteger(saved.settingsRevision)||saved.settingsRevision<0){
+          throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
+        }
+        remoteShiftMapByWeekRef.current[weekKey]=serverShifts;
+        if(Object.prototype.hasOwnProperty.call(serverData,'config'))remoteWeekConfigByWeekRef.current[weekKey]=serverData.config??null;
+        cloudApplying.current=true;
+        setWeeks(prev=>({...prev,[weekKey]:shiftMapToWeek(serverShifts,emptyWeek(serverData?.config?.warehouse||currentWeekWarehouse),weekKey)}));
+        cloudSettingsApplyingRef.current=true;
+        remoteSettingsRevisionRef.current=saved.settingsRevision;
+        setRecoveryBalances(normalizeRecoveryBalances(saved.recoveryBalances,PERSON_KEYS));
+        setRecoveryLedger(normalizeRecoveryLedger(saved.recoveryLedger,PERSON_KEYS));
+        setScheduleConfirmation('');setCloudError('');setOffModal(null);
+      }catch(e){
+        if(currentCloudUidRef.current===ownerUid){
+          setScheduleConfirmation(mainCollisionMessage(e?.code||e?.message)||'Nie potwierdzono zapisu wolnego i rozliczenia na serwerze. Odśwież grafik przed ponowną próbą.');
+          // Preserve no optimistic mutation on failure; close the dialog so the
+          // neutral warning remains visible on both Android and WWW.
+          setOffModal(null);
+        }
+      }finally{offSaveLockRef.current=false;setOffSaveBusy(false);}
+      return;
+    }
     setWeek(w=>{
       const sh=w[dayIndex].shifts[shiftIndex];
       sh.person=offReplacement || null;
@@ -2021,7 +2138,7 @@ function AppContent() {
       appendRecoveryLedger(recoveryPerson,1,'off-recover',{dayIndex,shiftIndex});
     }
     if(offReplacement){
-      Alert.alert('Zastępstwo zapisane', `${PEOPLE[offReplacement].name} zastępuje na tej zmianie.`);
+      Alert.alert(CENTRAL_API_ENABLED?'Zastępstwo lokalne':'Zastępstwo zapisane',CENTRAL_API_ENABLED?'Zastępstwo wymaga potwierdzenia serwera.':`${PEOPLE[offReplacement].name} zastępuje na tej zmianie.`);
     }
     setOffModal(null);
   };
@@ -2128,7 +2245,7 @@ function AppContent() {
         setWeeks(prev=>({...prev,[proposalWeekKey]:next}));
         setProposals(p=>p.map(item=>item.id===proposal.id?{...item,status:'approved'}:item));
       }
-    } catch(e){setCloudError('Nie udało się zatwierdzić zamiany. Kod: ' + (e?.code || 'unknown'));}
+    } catch(e){setCloudError(mainCollisionMessage(e?.code||e?.message)||'Nie udało się potwierdzić zamiany na serwerze. Kod: ' + (e?.code || 'unknown'));}
   };
 
   const rejectProposal = async id => {
@@ -2755,6 +2872,7 @@ function AppContent() {
         <TouchableOpacity style={S.weekBtn} onPress={()=>moveWeek(1)}><Text style={S.btnText}>Następny ›</Text></TouchableOpacity>
       </View>
 
+      {canViewKamag && cloudRole==='admin' && <KamagUnavailable key={`${cloudUser.uid}:${wkKey}`} ownerUid={cloudUser.uid} weekId={wkKey} people={PEOPLE}/>}
       <TouchableOpacity style={S.swapBtn} onPress={()=>setTab('ustawienia')}>
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
@@ -3177,7 +3295,7 @@ const settings = (
         <TouchableOpacity style={[S.option,offMode==='recover'&&S.optionActive]} onPress={()=>setOffMode('recover')}><Text style={S.optionText}>Wolne — generator ma uzupełnić inną zmianą</Text></TouchableOpacity>
         <Text style={S.section}>Zastępstwo</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,offReplacement===k&&{backgroundColor:personColor(k)}]} onPress={()=>setOffReplacement(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
-        <TouchableOpacity style={S.generateFull} onPress={saveOff}><Text style={S.btnText}>ZAPISZ WOLNE</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.generateFull,offSaveBusy&&{opacity:0.45}]} disabled={offSaveBusy} onPress={saveOff}><Text style={S.btnText}>{offSaveBusy?'POTWIERDZANIE…':'ZAPISZ WOLNE'}</Text></TouchableOpacity>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setOffModal(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
       </View></View>
     </Modal>
@@ -3824,14 +3942,16 @@ const settings = (
       <View style={S.scrim}>
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
-          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
+          {cloudUpdated && !scheduleConfirmation && !settingsConfirmation && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Odczytano aktualizację grafiku z serwera</Text></View></View>}
+          {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!scheduleConfirmation && <View style={S.cloudBanner}><Text testID="main-schedule-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{scheduleConfirmation}</Text></View>}
+          {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!settingsConfirmation && <View style={S.cloudBanner}><Text testID="main-settings-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{settingsConfirmation}</Text></View>}
           {!!localStorageError && <View style={S.cloudBanner}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && <View style={S.cloudStatus}>
             <Text style={S.cloudStatusText}>☁️ {cloudRole==='admin'?'Administrator':cloudRole==='locator'?'Lokalizator':'Pracownik'} · {cloudUser.email}</Text>
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>
@@ -3871,7 +3991,7 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewKamag ? [['moje','💼','MOJE']] : []),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
@@ -3901,6 +4021,7 @@ const settings = (
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
                 ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
+                ...(canViewKamag ? [['moje','💼','MOJE']] : []),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}

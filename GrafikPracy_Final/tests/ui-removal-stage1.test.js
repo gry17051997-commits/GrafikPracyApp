@@ -67,7 +67,7 @@ test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', ()
     const source = section.match(/\{\s*(\[\s*\['teraz'[\s\S]+?\])\.map\(\(\[key,icon,label\]\)/);
     assert.ok(source, platform + ': brakuje listy zakładek');
     for (const role of ['admin', 'employee', 'guest', 'locator']) {
-      const tabs = vm.runInNewContext(source[1], {cloudRole: role}, {timeout: 1000});
+      const tabs = vm.runInNewContext(source[1], {cloudRole: role, canViewKamag:['admin','employee'].includes(role)}, {timeout: 1000});
       const actual = Array.from(tabs, ([key, , label]) => [key, label]);
       const restricted = role === 'locator';
       assert.deepEqual(actual, [
@@ -75,6 +75,7 @@ test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', ()
         ...(restricted ? [] : [['grafik', 'Grafik']]),
         ['auto', autoLabel],
         ...(restricted ? [] : [['summary', 'Mój tydzień']]),
+        ...(['admin','employee'].includes(role) ? [['moje','MOJE']] : []),
         ['ustawienia', settingsLabel],
       ], platform + ': błędne zakładki dla roli ' + role);
     }
@@ -122,7 +123,7 @@ test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () 
 
 test('E3: komunikaty widoku głównego i filtry rozliczeń', () => {
   const main = runtime.slice(runtime.lastIndexOf('  if (!ready) {'), runtime.indexOf('<View style={S.webNav}>'));
-  for (const label of ['Ładowanie danych…', 'Grafik został zaktualizowany', 'W tym tygodniu nie ma przypisanych', '{localStorageError}', '{cloudError}']) {
+  for (const label of ['Ładowanie danych…', 'Odczytano aktualizację grafiku z serwera', 'W tym tygodniu nie ma przypisanych', '{localStorageError}', '{cloudError}']) {
     const line = main.split('\n').find(row => row.includes(label));
     assert.ok(line?.includes('accessibilityLiveRegion="polite"'), label);
     if (label.startsWith('{')) assert.match(line, /accessibilityRole="alert"/);
