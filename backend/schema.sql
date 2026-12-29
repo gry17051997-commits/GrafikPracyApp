@@ -121,3 +121,36 @@ CREATE TABLE IF NOT EXISTS threegf_admin_pin_security (
   updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- EK-017 private storage. No generic documents collection or public export.
+CREATE TABLE IF NOT EXISTS kamag_rates (
+  owner_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
+  shift_grosz INTEGER NOT NULL CHECK (shift_grosz BETWEEN 0 AND 10000000),
+  overtime_hour_grosz INTEGER NOT NULL CHECK (overtime_hour_grosz BETWEEN 0 AND 10000000),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS kamag_shifts (
+  owner_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  id UUID NOT NULL,
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  shift_grosz INTEGER NOT NULL CHECK (shift_grosz BETWEEN 0 AND 10000000),
+  overtime_hour_grosz INTEGER NOT NULL CHECK (overtime_hour_grosz BETWEEN 0 AND 10000000),
+  overtime_minutes INTEGER NOT NULL DEFAULT 0 CHECK (overtime_minutes BETWEEN 0 AND 1440),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  cancelled_at TIMESTAMPTZ,
+  PRIMARY KEY(owner_id,id),
+  CHECK (ends_at > starts_at AND ends_at <= starts_at + INTERVAL '24 hours'),
+  CHECK (overtime_minutes * INTERVAL '1 minute' <= ends_at - starts_at)
+);
+CREATE INDEX IF NOT EXISTS kamag_shifts_owner_time_idx ON kamag_shifts(owner_id,starts_at,ends_at) WHERE cancelled_at IS NULL;
+CREATE TABLE IF NOT EXISTS kamag_corrections (
+  owner_id UUID NOT NULL,
+  shift_id UUID NOT NULL,
+  id UUID NOT NULL,
+  delta_grosz INTEGER NOT NULL CHECK (delta_grosz BETWEEN -10000000 AND 10000000),
+  reason TEXT NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(owner_id,id),
+  FOREIGN KEY(owner_id,shift_id) REFERENCES kamag_shifts(owner_id,id) ON DELETE RESTRICT
+);
