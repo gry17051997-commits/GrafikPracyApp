@@ -36,3 +36,17 @@ export function contrastText(hex) {
   const luminance=(0.299*r+0.587*g+0.114*b)/255;
   return luminance>0.62?'#11151c':'#ffffff';
 }
+
+// A ready export must represent the committed central week, not a local draft.
+// Sort JSON object keys since server JSONB does not preserve insertion order.
+function canonicalScheduleJson(value) {
+  return JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])) : item);
+}
+export function canExportConfirmedSchedule({centralAdmin,ownerUid,baselineOwnerUid,localSlots,remoteSlots,localConfig,remoteConfig,pending}) {
+  if (!centralAdmin) return true;
+  if (pending || !ownerUid || ownerUid!==baselineOwnerUid || !localSlots || !remoteSlots) return false;
+  if (!Object.keys(localSlots).length) return false;
+  return canonicalScheduleJson(localSlots)===canonicalScheduleJson(remoteSlots)
+    && canonicalScheduleJson(localConfig??null)===canonicalScheduleJson(remoteConfig??null);
+}

@@ -39,6 +39,7 @@ import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap,
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
+import {canExportConfirmedSchedule} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -230,6 +231,9 @@ function AppContent() {
   const [templateDraft,setTemplateDraft] = useState({table:'classic',list:'simple',cards:'calendar',summary:'classic'});
   const [summaryTemplate,setSummaryTemplate] = useState('classic');
   const [exportModal,setExportModal] = useState(false);
+  const [scheduleExportWarning,setScheduleExportWarning] = useState('');
+  const scheduleExportOwnerRef = useRef(null);
+  const scheduleExportGuardRef = useRef(null);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
   const [weeklySummaryDateDraft,setWeeklySummaryDateDraft] = useState(() => {
@@ -668,6 +672,9 @@ function AppContent() {
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode) || !ready || !scheduleHydratedRef.current) return;
 
+    const ownerUid=cloudUser?.uid||null;
+    let active=true;
+    scheduleExportOwnerRef.current=null;
     const unsub = onSnapshot(
       collection(db,'schedules'),
       {includeMetadataChanges:true},
@@ -712,6 +719,7 @@ function AppContent() {
           }
         }
 
+        if(!active||currentCloudUidRef.current!==ownerUid)return;
         const remoteWeeks = {};
         const remoteConfigs = {};
         remoteShiftMapByWeekRef.current = {};
@@ -755,6 +763,7 @@ function AppContent() {
           }
         });
 
+        scheduleExportOwnerRef.current=ownerUid;
         if (Object.keys(remoteWeeks).length) setWeeks(prev => ({...prev,...remoteWeeks}));
         if (Object.keys(remoteConfigs).length) setWeekConfigs(prev => {
           const next = {...prev};
@@ -769,9 +778,9 @@ function AppContent() {
         }
         setTimeout(() => setCloudUpdated(false), 2500);
       },
-      err => setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'))
+      err => {if(active){scheduleExportOwnerRef.current=null;setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
     );
-    return unsub;
+    return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
   },[cloudUser,guestMode,cloudRole,ready]);
   const applySharedSettings = snap => {
       remoteSettingsRevisionRef.current=snap.exists()?(Number.isSafeInteger(Number(snap.revision))&&Number(snap.revision)>0?Number(snap.revision):null):0;
@@ -1634,6 +1643,8 @@ function AppContent() {
       setCloudReady(true);
       setScheduleConfirmation('');
       setSettingsConfirmation('');
+      setScheduleExportWarning('');
+      setExportModal(false);
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
   };
 
@@ -2525,19 +2536,44 @@ function AppContent() {
     }
   };
 
+  const centralAdminExport = CENTRAL_API_ENABLED && !!cloudUser && cloudRole==='admin' && !guestMode;
+  const exportWarningMessage = 'Nie można udostępnić ani zapisać grafiku bez potwierdzenia serwera. Odśwież grafik lub popraw niezatwierdzone zmiany.';
+  const checkScheduleExport = () => canExportConfirmedSchedule({
+    centralAdmin:centralAdminExport,ownerUid:cloudUser?.uid,baselineOwnerUid:scheduleExportOwnerRef.current,
+    localSlots:weekToShiftMap(currentWeek,wkKey),remoteSlots:remoteShiftMapByWeekRef.current[wkKey],
+    localConfig:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,
+    pending:!ready||!cloudSettingsReady||!!scheduleConfirmation||!!settingsConfirmation||offSaveLockRef.current||
+      cloudSettingsDirtyRef.current||!!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
+  });
+  scheduleExportGuardRef.current={ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
+  const requireConfirmedScheduleExport = () => {
+    const latest=scheduleExportGuardRef.current;
+    if ((!centralAdminExport||latest?.ownerUid===cloudUser.uid&&latest.weekKey===wkKey) && latest?.check()) {
+      setScheduleExportWarning('');return true;
+    }
+    setScheduleExportWarning(exportWarningMessage);
+    if(Platform.OS!=='web')Alert.alert('Grafik niepotwierdzony',exportWarningMessage);
+    return false;
+  };
+  const openReadyScheduleExport = () => {if(requireConfirmedScheduleExport())setExportModal(true);};
+
   const saveScheduleJpg = async () => {
-    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`); }
+    if(!requireConfirmedScheduleExport())return;
+    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać grafiku JPG.');}
   };
   const saveWeeklySummaryJpg = async () => {
-    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`); }
+    if(!requireConfirmedScheduleExport())return;
+    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać podsumowania tygodnia JPG.');}
   };
 
   const exportJpg = async (saveToDevice=false) => {
+    if(!requireConfirmedScheduleExport())return;
     try {
       if (!exportRef.current) return;
       const uri = await captureRef(exportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
+      if(!requireConfirmedScheduleExport())return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.jpg`;
       if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName);
       else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
@@ -2547,6 +2583,7 @@ function AppContent() {
   const escapeHtml = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');
 
   const exportPdf = async (saveToDevice=false) => {
+    if(!requireConfirmedScheduleExport())return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
@@ -2573,6 +2610,7 @@ function AppContent() {
       }
       const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4 landscape;margin:18px}body{font-family:Arial,sans-serif;color:#111;margin:0}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 14px;color:#555;font-size:12px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #555;padding:8px;text-align:center;font-size:11px;vertical-align:middle}th{background:#222;color:#fff}td:first-child{width:14%;text-align:left}td{height:55px}span{color:#666}</style></head><body><h1>GRAFIK PRACY</h1><p>${fullDate(weekStart)} – ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h · ${escapeHtml(personLabel)}</p>${body}</body></html>`;
       const {uri}=await Print.printToFileAsync({html,width:842,height:595});
+      if(!requireConfirmedScheduleExport())return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.pdf`;
       if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName);
       else await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
@@ -2952,7 +2990,7 @@ function AppContent() {
       })}
       </View>
       <View style={[S.row,{marginTop:4}]}>
-        <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={openReadyScheduleExport}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveWeeklySummaryJpg}><Text style={S.btnText}>📊 PODSUMOWANIE JPG</Text></TouchableOpacity>
       </View>
@@ -3428,6 +3466,7 @@ const settings = (
   );
 
   const exportTextList = async () => {
+    if(!requireConfirmedScheduleExport())return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
@@ -3454,6 +3493,7 @@ const settings = (
     }
   };
   const shareWeeklySummary = async () => {
+    if(!requireConfirmedScheduleExport())return;
     const summary = getWeeklySummaryLines();
     if(!summary.length){
       Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
@@ -3461,6 +3501,7 @@ const settings = (
     }
     Alert.alert('Podsumowanie tygodnia','Wybierz formę udostępnienia:',[
       {text:'TEKST DO SKOPIOWANIA',onPress:async()=>{
+        if(!requireConfirmedScheduleExport())return;
         try {
           await Share.share({title:'Podsumowanie tygodnia',message:summary.map(item=>item.label).join('\n')});
         } catch(error) {
@@ -3468,12 +3509,14 @@ const settings = (
         }
       }},
       {text:'OBRAZ JPG',onPress:async()=>{
+        if(!requireConfirmedScheduleExport())return;
         try {
           if (!summaryExportRef.current) {
             Alert.alert('Błąd','Nie udało się przygotować obrazu podsumowania.');
             return;
           }
           const uri = await captureRef(summaryExportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
+          if(!requireConfirmedScheduleExport())return;
           await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
         } catch(error) {
           console.log(error);
@@ -3501,6 +3544,7 @@ const settings = (
       if (weeklySummaryAutoShareStartedRef.current) return;
       weeklySummaryAutoShareStartedRef.current = true;
       try {
+        if(!requireConfirmedScheduleExport())return;
         const summary = getWeeklySummaryLines();
         if (!summary.length) {
           Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
@@ -3513,6 +3557,7 @@ const settings = (
           result: 'tmpfile',
           width: Math.min(Dimensions.get('window').width * 3, 1440)
         });
+        if(!requireConfirmedScheduleExport())return;
         const summaryFileName = `Podsumowanie_tygodnia_${shortDate(weekStart)}-${shortDate(addDays(weekStart,6))}_${Date.now()}.jpg`;
         const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true});
         if (reportGroupLink.trim()) {
@@ -3620,6 +3665,10 @@ const settings = (
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
+        {!checkScheduleExport()? <>
+          <Text style={S.modalTitle}>Grafik niepotwierdzony</Text>
+          <Text testID="schedule-export-blocked" accessibilityRole="alert" style={S.helpLine}>{exportWarningMessage}</Text>
+        </>:<>
         <Text style={S.modalTitle}>Udostępnij gotowy grafik</Text>
         <Text style={S.helpLine}>Cały grafik jest domyślną opcją. Możesz też udostępnić tylko jedną osobę.</Text>
         <Text style={S.section}>Zakres</Text>
@@ -3637,6 +3686,7 @@ const settings = (
         <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
         <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
+        </>}
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
       </ScrollView></View></View>
     </Modal>
@@ -3943,6 +3993,7 @@ const settings = (
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
           {cloudUpdated && !scheduleConfirmation && !settingsConfirmation && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Odczytano aktualizację grafiku z serwera</Text></View></View>}
+          {centralAdminExport && !!scheduleExportWarning && <View style={S.cloudBanner}><Text testID="schedule-export-warning" accessibilityRole="alert" style={S.cloudBannerText}>{scheduleExportWarning}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!scheduleConfirmation && <View style={S.cloudBanner}><Text testID="main-schedule-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{scheduleConfirmation}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!settingsConfirmation && <View style={S.cloudBanner}><Text testID="main-settings-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{settingsConfirmation}</Text></View>}
           {!!localStorageError && <View style={S.cloudBanner}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}

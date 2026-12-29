@@ -100,7 +100,8 @@ const validInterval = (a,b) => verifiedIso(a)&&verifiedIso(b)&&Number.isSafeInte
 const validShift = s => s&&uuidPattern.test(s.id)&&validInterval(s.startsAt,s.endsAt)&&Number.isSafeInteger(s.revision)&&s.revision>=1&&validRate(s.shiftGrosz)&&validRate(s.overtimeHourGrosz)
   && ((s.actualStartsAt==null&&s.actualEndsAt==null)||(validInterval(s.actualStartsAt,s.actualEndsAt)))
   && Number.isSafeInteger(s.overtimeMinutes)&&s.overtimeMinutes>=0&&s.overtimeMinutes<=(s.actualStartsAt?duration(s.actualStartsAt,s.actualEndsAt):0)
-  && (s.cancelledAt==null||verifiedIso(s.cancelledAt))&&Array.isArray(s.corrections)&&s.corrections.every(c=>c&&uuidPattern.test(c.id)&&validRate(Math.abs(c.deltaGrosz))&&typeof c.reason==='string'&&c.reason.trim().length>0&&verifiedIso(c.createdAt));
+  && (s.cancelledAt==null||verifiedIso(s.cancelledAt))&&Array.isArray(s.corrections)&&s.corrections.every(c=>c&&typeof c.id==='string'&&uuidPattern.test(c.id)&&Number.isSafeInteger(c.deltaGrosz)&&validRate(Math.abs(c.deltaGrosz))&&typeof c.reason==='string'&&c.reason.trim().length>0&&verifiedIso(c.createdAt))
+  && new Set(s.corrections.map(c=>c.id.toLowerCase())).size===s.corrections.length;
 export function validateKamag(data){
   if(!data||typeof data!=='object'||!Object.prototype.hasOwnProperty.call(data,'personKey')||(data.personKey!==null&&typeof data.personKey!=='string')||
     (data.rates!==null&&(!validRate(data.rates?.shiftGrosz)||!validRate(data.rates?.overtimeHourGrosz)))||!Array.isArray(data.shifts)||!data.shifts.every(validShift)||new Set(data.shifts.map(s=>s.id)).size!==data.shifts.length)throw new Error('KAMAG_INVALID_RESPONSE');

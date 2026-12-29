@@ -51,3 +51,19 @@ test('admin balance adjustment refuses stale or revisionless snapshot, no automa
 test('admin balance absent-row CAS zero and false 200 success rejected',async()=>{
   const {adjust}=makeRecoveryService({exists:false},body=>{assert.equal(body.expectedRevision,0);return {ok:true,revision:1,data:{recoveryBalances:{P:0,M:0,L:0}}};});await assert.rejects(adjust('P',1),/Nie potwierdzono korekty/);
 });
+
+
+test('correction response rejects coerced, nonfinite and out-of-range amounts and invalid or repeated UUIDs',()=>{
+  const correction=shift.corrections[0];
+  const response=corrections=>({...data,shifts:[{...shift,corrections}]});
+  for(const deltaGrosz of ['1000','-1000',NaN,Infinity,-Infinity,10000001,-10000001,0.5,null]){
+    assert.throws(()=>validateKamag(response([{...correction,deltaGrosz}])),/KAMAG_INVALID_RESPONSE/);
+  }
+  for(const id of ['not-a-uuid',null,[correction.id]]){
+    assert.throws(()=>validateKamag(response([{...correction,id}])),/KAMAG_INVALID_RESPONSE/);
+  }
+  assert.throws(()=>validateKamag(response([correction,{...correction,deltaGrosz:0}])),/KAMAG_INVALID_RESPONSE/);
+  assert.throws(()=>validateKamag(response([correction,{...correction,id:correction.id.toUpperCase()}])),/KAMAG_INVALID_RESPONSE/);
+  const accepted=validateKamag(response([correction,{...correction,id:'abcdefab-1234-1234-1234-123456789abd',deltaGrosz:0},{...correction,id:'abcdefab-1234-1234-1234-123456789abe',deltaGrosz:500}]));
+  assert.equal(summarizeKamag(accepted,'2026-12-27','week').kamag.settledGrosz,42000);
+});
