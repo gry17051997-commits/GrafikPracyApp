@@ -96,7 +96,21 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await api('emp','/kamag/binding','PUT',{personKey:'P'}),403);
     check(await api('admin','/kamag/binding','PUT',{personKey:'M'}),409,'KAMAG_BINDING_CONFLICT');
     check(await api('admin','/kamag/binding','PUT',{personKey:'E_missing'}),400);
+    // With no binding or active shift, the old recovery-only settings flow stays compatible.
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:2}}}),200);
+    check(await api('admin','/store/settings/main?merge=false','PUT',{payload:{hours:10}}),200);
+    // Employee-only KAMAG protects recovery even before an admin binding or atomic entry.
+    const tempId=randomUUID();
+    check(await api('other','/kamag/rates','PUT',{shiftGrosz:42000,overtimeHourGrosz:2500}),200);
+    check(await save('other',tempId,planned('2027-01-03T08:00:00Z','2027-01-03T10:00:00Z')),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:1}}}),409,'RECOVERY_STALE');
+    check(await deletePlan('other',tempId,1),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:2}}}),200);
+    check(await api('admin','/store/settings/main?merge=false','PUT',{payload:{hours:10}}),200);
     check(await api('admin','/kamag/binding','PUT',{personKey:'P'}),200);
+    const state=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1}}}),409,'RECOVERY_STALE');
+    assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,state.data);
     const emp=check(await api('emp','/kamag'),200);assert.equal(emp.personKey,'M');assert.equal(emp.rates,null);
     check(await save('emp',randomUUID(),planned(iso(day,'08:00'),iso(day,'10:00'))),409,'KAMAG_RATES_REQUIRED');
     check(await api('emp','/kamag/rates','PUT',{shiftGrosz:41000,overtimeHourGrosz:2000}),200);
@@ -141,6 +155,12 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
     check(await api('admin','/schedules/'+w+'/patch','PATCH',{slots:conflict.shifts,expectedSlots:{},createIfMissing:true,config:conflict.config}),409,'KAMAG_COLLISION');
     assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
+    // Before the first atomic entry, a rejected legacy schedule PATCH must
+    // not be followed by a phantom recovery balance write.
+    const beforeDebt=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1}}}),409,'RECOVERY_STALE');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1},recoveryLedger:[{id:'legacy-off',person:'P',delta:1,reason:'off-recover'}]},expectedRevision:Number(beforeDebt.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,beforeDebt.data);
     check(await putStore('schedules',w,conflict),409,'KAMAG_COLLISION');
     check(await api('admin','/store/schedules','POST',{payload:conflict}),409,'KAMAG_MAIN_UNAVAILABLE');
     const non=schedule(w,{[slotKey(d,1)]:slot('M','09:00','13:00'),[slotKey(d,2)]:slot('P','16:00','20:00')});
@@ -227,6 +247,31 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await api('admin','/store/settings/'+absent,'PUT',{payload:{value:2},expectedRevision:0}),409,'REVISION_CONFLICT');
     const final=check(await api('admin','/store/settings/main'),200).data;
     assert.equal(final.recoveryBalances.P,1);assert.equal(final.recoveryLedger.length,1);assert.equal(final.warehouse,'FIXTURE NEW');
+    // Concrete old AdminUserService shape: a stale balance-only merge leaves
+    // the atomic ledger untouched, so checking ledger entries alone is unsafe.
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:0}}}),409,'RECOVERY_STALE');
+    const beforeNoop=check(await api('admin','/store/settings/main'),200);
+    assert.deepEqual(beforeNoop.data,final);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{...final.recoveryBalances},recoveryLedger:[...final.recoveryLedger]}}),200);
+    const fresh=check(await api('admin','/store/settings/main'),200);
+    assert.deepEqual(fresh.data,final);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:2}},expectedRevision:Number(beforeNoop.revision)}),409,'REVISION_CONFLICT');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:2}},expectedRevision:Number(fresh.revision)}),200);
+    const newState=check(await api('admin','/store/settings/main'),200).data;
+    assert.equal(newState.recoveryBalances.P,2);
+    assert.deepEqual(newState.recoveryLedger,final.recoveryLedger);
+    const cas=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[{id:'forged-off',person:'P',delta:1,reason:'off-recover',atomicOff:true},...newState.recoveryLedger]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    for(const changed of [{weekId:'2027-01-01'},{dayIndex:3},{shiftIndex:1},{createdAt:'2026-01-01T00:00:00.000Z'},{atomicOff:false,reason:'manual-correction'}]){
+      const forged={...newState.recoveryLedger[0],...changed};
+      check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[forged]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    }
+    check(await api('admin','/store/settings/main','DELETE'),409,'RECOVERY_STALE');
+    check(await api('admin','/store/settings/main','PUT',{payload:{warehouse:'FIXTURE NEWER'}}),200);
+    const afterUnrelated=check(await api('admin','/store/settings/main'),200).data;
+    assert.deepEqual(afterUnrelated.recoveryBalances,newState.recoveryBalances);
+    assert.deepEqual(afterUnrelated.recoveryLedger,newState.recoveryLedger);
   });
   await t.test('canonical delete permanently suppresses legacy reimport; user mapping protected',async()=>{
     const w='2027-03-08',body=schedule(w,{[slotKey(w)]:slot('P','08:00','18:00')});

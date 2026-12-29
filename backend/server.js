@@ -853,7 +853,7 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
         if(!validation.valid)return storeFailure(400,validation.reason,{warehouse:validation.warehouse,warehouses:validation.warehouses});
       }
       if(hasExpectedRevision && Number(currentRevision)!==expectedRevision)return storeFailure(409,'REVISION_CONFLICT',{revision:currentRevision});
-      if(collection==='settings'&&docId==='main')protectAtomicRecovery(existing,effective,hasExpectedRevision);
+      if(collection==='settings'&&docId==='main')await protectAtomicRecovery(query,existing,effective,hasExpectedRevision);
       let r;
       if(hasExpectedRevision&&expectedRevision===0&&!existing){
         r=await query('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO NOTHING RETURNING *',[collection,docId,payload,req.user.id]);
@@ -898,6 +898,7 @@ app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
     const result=await storeMutation(collection,docId,async(query,client)=>{
       const existing=await query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
       if(existing.rows[0]&&!canStoreWrite(collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return storeFailure(403,'STORE_WRITE_FORBIDDEN');
+      if(collection==='settings'&&docId==='main')await protectAtomicRecovery(query,existing.rows[0]?.payload,null,false);
       if(client)await recordScheduleDeletion(client,collection,docId);
       await query('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
       return {status:200,data:{ok:true}};

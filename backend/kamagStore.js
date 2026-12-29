@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {KamagError,UUID,kamagOwner,validRate,kamagPay,parseShift,rowIntervals,
   overlaps,isRosterPerson,mainPlan,publicMainPlan,validWeek,localWeekBounds} from './kamagPolicy.js';
 
@@ -152,16 +153,42 @@ export async function applyAtomicRecovery(c,{previous,next,weekId,slotKey,actorI
   const row=(await c.query("INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES('settings','main',$1,$2) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=documents.payload || EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING revision",[patch,actorId])).rows[0];
   return {recoveryBalances:balances,recoveryLedger:bounded,settingsRevision:Number(row.revision)};
 }
-// Old full settings saves may race the new atomic operation. Never permit a
-// stale revision-less overwrite to erase server-generated OFF ledger entries.
-// The ordinary legacy two-call OFF flow has no correlation id, so it remains
-// a separate compatibility limitation rather than being falsely called atomic.
-export function protectAtomicRecovery(existing,effective,hasExpectedRevision){
-  if(hasExpectedRevision||!Array.isArray(existing?.recoveryLedger))return;
-  const protectedEntries=existing.recoveryLedger.filter(x=>x?.atomicOff===true);
-  if(!protectedEntries.length)return;
-  const newEntries=effective?.recoveryLedger;
-  if(!Array.isArray(newEntries)||protectedEntries.some(entry=>!newEntries.some(x=>x?.id===entry.id&&x.atomicOff===true&&x.person===entry.person&&x.delta===entry.delta&&x.reason===entry.reason)))fail('RECOVERY_STALE');
+// A legacy settings save can race OFF or even publish debt after a rejected
+// ordinary schedule PATCH. Lock is already held: protect recovery mutations as
+// soon as KAMAG is active, or while any server-generated atomic entry remains.
+// Unchanged recovery fields and unrelated settings remain compatible.
+export async function protectAtomicRecovery(query,existing,effective,hasExpectedRevision){
+  const balanceChanged=!isDeepStrictEqual(existing?.recoveryBalances,effective?.recoveryBalances);
+  const ledgerChanged=!isDeepStrictEqual(existing?.recoveryLedger,effective?.recoveryLedger);
+  if(!balanceChanged&&!ledgerChanged)return;
+  const oldLedger=Array.isArray(existing?.recoveryLedger)?existing.recoveryLedger:[];
+  let active=oldLedger.some(x=>x?.atomicOff===true);
+  if(!active){
+    const r=await query(`SELECT EXISTS(SELECT 1 FROM kamag_bindings b JOIN users u ON u.id=b.owner_id WHERE u.disabled=false)
+      OR EXISTS(SELECT 1 FROM kamag_shifts WHERE cancelled_at IS NULL) AS active`);
+    active=r.rows[0]?.active===true;
+  }
+  if(!active)return;
+  if(!hasExpectedRevision)fail('RECOVERY_STALE');
+  if(!ledgerChanged)return; // legitimate explicit balance-only manual correction with current CAS
+  const next=effective?.recoveryLedger;
+  if(!Array.isArray(next)||next.length>500)fail('RECOVERY_ATOMIC_REQUIRED');
+  const previousById=new Map(oldLedger.filter(x=>x&&x.id).map(x=>[x.id,x]));
+  const seen=new Set();
+  for(const entry of next){
+    if(!entry?.id||seen.has(entry.id))fail('RECOVERY_ATOMIC_REQUIRED');
+    seen.add(entry.id);
+    const previous=previousById.get(entry.id);
+    if((previous?.atomicOff===true||entry.atomicOff===true||['off-recover','off-recover-reverted'].includes(entry.reason))&&
+      !isDeepStrictEqual(previous,entry))fail('RECOVERY_ATOMIC_REQUIRED');
+  }
+  // Existing atomic entries cannot be edited or silently removed, except
+  // ordinary ledger aging when newly appended items push them beyond 500.
+  const appended=next.filter(x=>x?.id&&!previousById.has(x.id)).length;
+  for(let i=0;i<oldLedger.length;i++){
+    const entry=oldLedger[i];
+    if(entry?.atomicOff===true&&i+appended<500&&!next.some(x=>isDeepStrictEqual(x,entry)))fail('RECOVERY_ATOMIC_REQUIRED');
+  }
 }
 function saneBody(body,fields){
   if(!body||typeof body!=='object'||Array.isArray(body)||fields.some(k=>!Object.prototype.hasOwnProperty.call(body,k)))fail('INVALID_KAMAG_INPUT',400);
