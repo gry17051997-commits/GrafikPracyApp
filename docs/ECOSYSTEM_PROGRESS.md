@@ -1,3 +1,7 @@
+# CHECKPOINT 2026-12-30 12:00 CET
+
+3GF1.4.20/61 official per Majlo release503796948 asset971137978 exact9468d2643576009475b3aa47f83f9d87eeaa01b0, APK57826523 B SHA256 26c9501b39893090169a44c98992a98208b42f052784110f0b6b968bcb975acf. Physical screen-off pending. Next sole release GP1.66 #221 exact d45d1b021b30388965bb165b64a6ab7c2823171e, independent QA required (Majlo author), metadata/E3 pending. #220 next separate reservation during official GP build. No production grant. Audit75.435% historical unchanged.
+
 # CHECKPOINT 2026-12-30 11:00 CET
 
 3GF1.4.20/61 remains sole active release, #163/#164 CI3/3 each per Majlo, independent63/63+45/45, Codex integration turn started by Majlo, exclusive START/combined SHA pending. No duplicate dispatch. GPS CITO first publication. During official 3GF build reserve GP #219 on separate branch: visible KAMAG/availability layers in JPG/PDF/text/preview, selected person/week, privacy and GP1.65 confirmation guards retained; overnight Sunday continuation ABOVE Monday with dates/times, parity views/export. #220 subsequent or nonconflicting preparation: revocable individual read-only grant to one existing account for owner's schedule including KAMAG, no admin/personKey impersonation, rates/finances/edit, no hardcoded identity; authenticated server enforcement, explicit scoped grant after release, fresh verified backup before DB changes. Preserve #181 employee removal and catalog10.7 single trip removal priority after GPS and urgent owner corrections. N/N+1 publication order unchanged. Audit75.435% unchanged.
