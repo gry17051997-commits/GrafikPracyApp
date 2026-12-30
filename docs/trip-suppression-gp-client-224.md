@@ -54,10 +54,13 @@ and final rebase/independent QA are mandatory.
   no permanent-deletion language. Admin-only visibility. In-flight/stale
   callbacks keyed to current actor/vehicle/range/action/intent; duplicate taps
   blocked. Uncertain/conflict close asks parent for refresh; limit close
-  opens active management for restore. onMutationStart is a synchronous hook
-  invoked BEFORE any explicit submit/retry; false, exception or Promise stops
-  the POST. On integration it must invalidate all old export/list/detail proof
-  and reject a stale scope. No automatic POST.
+  opens active management for restore. onMutationStart is **mandatory** and must be callable, synchronously
+  returning literal true after invalidation BEFORE every explicit submit/retry.
+  Missing/nonfunction, undefined, any non-true value, exception or Promise
+  stops the POST. A veto before ambiguous retry retains the same uncertain
+  intent/key; no new preparation/retry until explicit valid guard. On integration
+  it must invalidate all old export/list/detail proof and reject stale scope.
+  No automatic POST.
 
 ## Later integration after #229 exclusive scope is released
 1. Keep regular employee/locator history reads working. Mount hide/restore
@@ -125,7 +128,9 @@ to edit the reserved #229 branch.
   increment exportRevisionRef.current and authorizationEpochRef.current (or a
   dedicated request epoch uniformly checked by all loaders), increment
   detailSequenceRef.current, clear stale matched/map/edit authority, mark export
-  pending. Never splice/filter tripRows optimistically. The modal remains
+  pending, then synchronously **return true** (not undefined/Promise). Missing
+  or any other result is fail-closed in the dialog before a POST; repeat this
+  for every same-key retry. Never splice/filter tripRows optimistically. The modal remains
   independently mounted if detail is closed. No old list/detail response may
   reauthorize a stale export or overwrite the new rows; suspend or queue polls
   while mutation/uncertain/reconciliation is pending, preserving the existing
@@ -178,7 +183,10 @@ to edit the reserved #229 branch.
    to active management; no second hide. Restore active ledger CAS revision1,
    authoritative new list; if old route absent due range, UI does not claim visible.
 6. Ambiguous network/timeout: exact same key/body or restore CAS only via
-   explicit retry; export stays revoked until verified read. Confirmed ack but
+   explicit retry with the mandatory callable synchronous true guard; exercise
+   missing/nonfunction/undefined/false/throw/Promise on initial and retry; no
+   POST and uncertain same intent preserved after retry veto. Export stays
+   revoked until verified read. Confirmed ack but
    failed list read: no local deletion, honest confirmed-but-stale state,
    read-only refresh, never repeat mutation. Relevant changed route review/
    mixed context visible and flagged, never removed locally.
@@ -207,6 +215,10 @@ including explicit limit/restore direction, conflict read-only reconciliation
 false/async stops POST, failed parent apply permits read-only reconcile again,
 and actual dialog/parent export authorization seam invalidates synchronously
 before pending POST without optimistic list removal (not mounted panel proof).
+Independent P1 guard follow-up: actual RED2 on old exact bf5ad (24/26)
+→ GREEN26/26, including missing hook and every invalid acknowledgement on both
+initial and uncertain retry; no POST/new key, same intent preserved, explicit
+true can then reconcile. Scope dialog/test/docs only.
 Standalone command from GrafikPracy_Final:
 `node --test tests/trip-suppression-client.test.mjs`.
 This isolated PR does **not** make new tests part of existing package script.

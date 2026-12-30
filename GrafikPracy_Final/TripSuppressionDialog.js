@@ -30,7 +30,8 @@ const statusText=state=>{
   if(state.phase==='ready')return '';
   if(state.phase==='loading')return 'Sprawdzam aktualną historię i uprawnienia administratora…';
   if(state.phase==='submitting')return 'Czekam na potwierdzenie centralnego serwera…';
-  if(state.phase==='uncertain')return 'Nie wiadomo jeszcze, czy centralny serwer wykonał operację. Nie usuwaj trasy ręcznie. Sprawdź wynik, ponawiając dokładnie to samo żądanie.';
+  if(state.phase==='uncertain')return 'Nie wiadomo jeszcze, czy centralny serwer wykonał operację. Nie usuwaj trasy ręcznie. Sprawdź wynik, ponawiając dokładnie to samo żądanie.'+(state.code==='ROUTE_MUTATION_GUARD_REQUIRED'?' Nie ponowiono żądania, ponieważ aktualny widok nie potwierdził bezpieczeństwa.':'');
+  if(state.phase==='refresh_required'&&state.code==='ROUTE_MUTATION_GUARD_REQUIRED')return 'Nie można potwierdzić aktualności historii i eksportu. Nie wysłano operacji. Odśwież historię.';
   if(['refresh_required','limit_reached','reconcile_required'].includes(state.phase))return tripSuppressionErrorText(state.code);
   if(state.phase==='reconciled')return 'Odczytano aktualny stan historii i ukrytych tras. Nie wysłano ponownego żądania. Sprawdź stan przed rozpoczęciem nowej operacji.';
   if(state.phase==='confirmed_refresh_required')return 'Serwer potwierdził operację, ale nie udało się odświeżyć widoku. Wczytaj historię ponownie, bez ponawiania operacji.';
@@ -97,12 +98,20 @@ export default function TripSuppressionDialog({
     show({key:command.key,phase:'submitting',intent:command.intent});
     try{
       if(kind==='submit'||kind==='retry'){
-        // Parent integration must synchronously invalidate any pending export
-        // proof and list/detail authorization before a mutation can start.
-        const invalidated=callbacks.current.onMutationStart?.({actorId:user.uid,vehicleId,range,tripId:command.intent.tripId,
-          mode:command.intent.kind,suppressionRevision:command.intent.suppressionRevision,action:kind});
-        if(invalidated&&typeof invalidated.then==='function'){Promise.resolve(invalidated).catch(()=>{});throw Object.assign(new Error('ROUTE_CLIENT_UNAVAILABLE'),{code:'ROUTE_CLIENT_UNAVAILABLE'});}
-        if(invalidated===false)throw Object.assign(new Error('ROUTE_CLIENT_UNAVAILABLE'),{code:'ROUTE_CLIENT_UNAVAILABLE'});
+        // Mandatory parent authorization: explicitly invalidate any pending
+        // export/list/detail proof before every POST (including same-key retry).
+        // Missing/async/implicit/incomplete acknowledgement is not consent.
+        const veto=()=>Object.assign(new Error('ROUTE_MUTATION_GUARD_REQUIRED'),{code:'ROUTE_MUTATION_GUARD_REQUIRED'});
+        const invalidate=callbacks.current.onMutationStart;
+        if(typeof invalidate!=='function')throw veto();
+        let invalidated;
+        try{invalidated=invalidate({actorId:user.uid,vehicleId,range,tripId:command.intent.tripId,
+          mode:command.intent.kind,suppressionRevision:command.intent.suppressionRevision,action:kind});}
+        catch{throw veto();}
+        if(invalidated!==true){
+          try{if(invalidated&&typeof invalidated.then==='function')Promise.resolve(invalidated).catch(()=>{});}catch{}
+          throw veto();
+        }
         if(!current(command.id,command.key))return;
       }
       const result=kind==='submit'?await command.client.submit(command.intent,{confirmed:true}):
@@ -122,7 +131,13 @@ export default function TripSuppressionDialog({
       if(!['confirmed','confirmed_refresh_required','refresh_required','uncertain','limit_reached','reconcile_required','reconciled'].includes(phase))phase='uncertain';
       show({key:command.key,phase,visibility,code:result.code||(phase==='reconcile_required'?'ROUTE_IDEMPOTENCY_CONFLICT':undefined),intent:command.intent});
     }catch(error){
-      if(current(command.id,command.key))show({key:command.key,phase:kind==='reconcile'?'reconcile_required':'refresh_required',code:error?.code||error?.message,intent:command.intent});
+      if(current(command.id,command.key)){
+        const code=error?.code||error?.message;
+        // A veto before an ambiguous retry must preserve the original intent:
+        // never turn unknown outcome into a new-key preparation flow.
+        const phase=kind==='reconcile'?'reconcile_required':kind==='retry'&&code==='ROUTE_MUTATION_GUARD_REQUIRED'?'uncertain':'refresh_required';
+        show({key:command.key,phase,code,intent:command.intent});
+      }
     }finally{if(busy.current===marker)busy.current=null;}
   }
   function refresh(){

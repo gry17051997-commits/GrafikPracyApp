@@ -209,7 +209,7 @@ function dialogHarness(f,initial={}){
     './kamagViewModel.mjs':{createId:()=>key},'./tripSuppressionClient.mjs':{openTripSuppressionClient,tripSuppressionErrorText}};
   const out={};new Function('exports','require',compiled)(out,id=>modules[id]);
   let props={visible:true,user,vehicleId:vehicle,range:'recent',tripId,mode:'hide',
-    onSnapshot:s=>snapshots.push(s),onClose:s=>closes.push(s),onRefreshRequested:s=>refreshes.push(s),onMutationStart:s=>starts.push(s),
+    onSnapshot:s=>snapshots.push(s),onClose:s=>closes.push(s),onRefreshRequested:s=>refreshes.push(s),onMutationStart:s=>{starts.push(s);return true;},
     openClient:async()=>{opens++;return read(f);},...initial};
   const render=()=>{cursor=0;const tree=out.default(props);const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
@@ -285,8 +285,8 @@ test('actual dialog conflict offers reconciliation only, mutation-start is synch
   tree=h.render();assert.match(h.textOf(tree),/nie wysłano ponownego żądania/i);
   await selected.props.onPress();assert.equal(posts(f).length,1);
 });
-test('actual dialog parent invalidation hook failure, false or async response stops POST instead of proceeding with stale export authorization',async()=>{
-  for(const onMutationStart of [()=>{throw Error('invalidation failed');},()=>false,async()=>true]){
+test('actual dialog requires callable synchronous literal-true invalidation; absent, nonfunction, undefined, false, throw or Promise never POST',async()=>{
+  for(const onMutationStart of [undefined,null,true,'not-a-function',()=>undefined,()=>1,()=>{throw Error('invalidation failed');},()=>false,async()=>true]){
     const f=fixture(),h=dialogHarness(f,{onMutationStart});
     h.render();await settle();await h.button(h.render(),'Ukryj trasę').props.onPress();assert.equal(posts(f).length,0);
     assert.equal(h.button(h.render(),'Odśwież i sprawdź ponownie')!==undefined,true);
@@ -305,7 +305,7 @@ test('actual dialog integration seam invalidates existing export authorization s
   const oldEpoch=epoch,oldEvidence=evidence,authorizeOldPicker=()=>epoch===oldEpoch&&evidence===oldEvidence;
   const h=dialogHarness(f,{onMutationStart:scope=>{
     assert.equal(scope.actorId,actor);assert.equal(scope.vehicleId,vehicle);assert.equal(scope.range,'recent');assert.equal(scope.suppressionRevision,revision);
-    evidence=null;epoch++;
+    evidence=null;epoch++;return true;
   },onSnapshot:snapshot=>{applied=snapshot;}});
   h.render();await settle();assert.equal(authorizeOldPicker(),true);
   f.setPostHook(()=>{assert.equal(authorizeOldPicker(),false);return new Promise(resolve=>{release=resolve;});});
@@ -315,4 +315,21 @@ test('actual dialog integration seam invalidates existing export authorization s
   await pending;assert.equal(applied.suppressionRevision,nextRevision);assert.equal(applied.trips.length,0);assert.equal(authorizeOldPicker(),false);
   // This is the dialog/parent callback seam, not a mounted TripHistoryPanel
   // test. Parent must restore export authorization only via its own fresh read.
+});
+
+test('actual dialog ambiguous retry requires explicit synchronous true hook again; veto retains same uncertain intent and sends no new POST/key',async()=>{
+  for(const missing of [undefined,null,true,()=>undefined,()=>false,async()=>true,()=>{throw Error('invalidation failed');}]){
+    const f=fixture(),h=dialogHarness(f);h.render();await settle();
+    f.setPostHook(()=>{throw Error('network uncertain');});
+    await h.button(h.render(),'Ukryj trasę').props.onPress();assert.equal(posts(f).length,1);assert.equal(f.idCount,1);
+    h.setProps({onMutationStart:missing});h.render();
+    await h.button(h.render(),'Sprawdź wynik – ponów to samo żądanie').props.onPress();
+    assert.equal(posts(f).length,1);assert.equal(f.idCount,1);
+    assert.ok(h.button(h.render(),'Sprawdź wynik – ponów to samo żądanie'));
+    assert.equal(h.button(h.render(),'Odśwież i sprawdź ponownie'),undefined);
+    h.setProps({onMutationStart:()=>true});h.render();
+    f.setPostHook(()=>{f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionRevision:nextRevision});return {...hideAck,replayed:true};});
+    await h.button(h.render(),'Sprawdź wynik – ponów to samo żądanie').props.onPress();
+    assert.equal(posts(f).length,2);assert.equal(f.idCount,1);assert.deepEqual(posts(f)[0].options.body,posts(f)[1].options.body);
+  }
 });
