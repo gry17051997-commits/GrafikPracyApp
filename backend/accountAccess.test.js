@@ -12,6 +12,7 @@ function harness(user){
   const ctx={isApprovedAccount,requireApprovedAccount,
     app:{post:(route,...handlers)=>routes.set(route,handlers)},
     hashToken:()=> 'synthetic', verifyPassword:()=>true,
+    pool:{connect:async()=>({query:async sql=>{queries.push(sql);return {rows:[user]};},release(){}})},
     q:async sql=>{queries.push(sql);return {rows:[user]};}};
   runInNewContext(slice('async function authenticateSession(', 'function admin(')+
     slice("app.post('/api/auth/login'", "app.get('/api/me'"),ctx);
@@ -36,7 +37,10 @@ test('legacy employee cannot open a new session but can revoke the current one',
   const {req,res,routes,queries}=harness({id:'old',role:'employee',person_key:''});
   await routes.get('/api/auth/login')[0](req,res);
   assert.equal(res.code,401);
-  assert.equal(queries.length,1);
+  assert.equal(queries.length,3);
+  assert.equal(queries[0],'BEGIN');
+  assert.match(queries[1],/FOR UPDATE/);
+  assert.equal(queries[2],'ROLLBACK');
   const [authenticate,logout]=routes.get('/api/auth/logout');
   let done;
   await authenticate(req,res,()=>{done=logout(req,res);});

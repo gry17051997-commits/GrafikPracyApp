@@ -1,3 +1,4 @@
+import {permanentRemoveAccount} from './employeeRemoval.js';
 import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
 import {KamagError} from './kamagPolicy.js';
 import {lockKamagSchedule,scheduleTransaction,validateKamagAgainstMain,validateKamagProfileTransition,recordScheduleDeletion,mainAffecting,mountKamagRoutes,validRecoverySlot,readRecoveryState,applyAtomicRecovery,protectAtomicRecovery} from './kamagStore.js';
@@ -109,6 +110,7 @@ function createUserRateLimiter({windowMs,max}) {
 }
 const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
+const accountRemovalLimit = createUserRateLimiter({windowMs:60_000,max:20});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
 const publicScheduleReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 
@@ -167,12 +169,18 @@ app.post('/api/auth/register',async(req,res)=>{
 app.post('/api/auth/login',async(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase();
   const password=String(req.body?.password||'');
-  const r=await q('SELECT * FROM users WHERE lower(email)=lower($1) LIMIT 1',[email]);
-  const u=r.rows[0];
-  if(!isApprovedAccount(u)||!verifyPassword(password,u.password_hash))return res.status(401).json({error:'INVALID_CREDENTIALS'});
-  const token=randomToken();
-  await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),u.id,SESSION_DAYS]);
-  res.json({token,user:publicUser(u)});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const r=await client.query('SELECT * FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE',[email]);
+    const u=r.rows[0];
+    if(!isApprovedAccount(u)||!verifyPassword(password,u.password_hash)){await client.query('ROLLBACK');return res.status(401).json({error:'INVALID_CREDENTIALS'});}
+    const token=randomToken();
+    await client.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),u.id,SESSION_DAYS]);
+    await client.query('COMMIT');
+    res.json({token,user:publicUser(u)});
+  }catch(error){try{await client.query('ROLLBACK');}catch{};throw error;}
+  finally{client.release();}
 });
 
 app.post('/api/auth/logout',authenticateSession,async(req,res)=>{
@@ -267,7 +275,7 @@ async function createManagedUser({body,adminId}){
     if(exists.rows[0]){await client.query('ROLLBACK');return {status:409,error:'USER_ALREADY_EXISTS'};}
     const newUid=id();
     await validateKamagProfileTransition(client,{uid:newUid,nextPerson:personKey,nextRole:role});
-    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[newUid,email,hashPassword(password),displayName,personKey,role]);
+    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role,deletion_eligible) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[newUid,email,hashPassword(password),displayName,personKey,role,role==='locator'&&personKey==='']);
     await client.query('COMMIT');
     return {user:publicUser(user.rows[0])};
   }catch(error){
@@ -290,6 +298,8 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
     await lockKamagSchedule(client);
+    const actor=await client.query("SELECT 1 FROM users WHERE id=$1 AND role='admin' AND NOT disabled",[actorId]);
+    if(!actor.rows[0]){await client.query('ROLLBACK');return {status:403,error:'ADMIN_REQUIRED'};}
     const current=await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[uid]);
     if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
     const u=current.rows[0],b=body||{};
@@ -297,12 +307,13 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
     const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
     const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
     const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
-    if(uid===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
+    if(String(uid).toLowerCase()===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
     if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
     if(nextRole==='employee'&&!isStaffProfile(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
     if(nextRole!=='employee'&&nextPerson!==''){await client.query('ROLLBACK');return {status:400,error:'PERSON_NOT_ALLOWED'};}
     if(!canChangeUserRole(u.role,nextRole)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
     const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
+    if(String(uid).toLowerCase()===actorId&&nextDisabled){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DELETE_SELF'};}
     if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
       const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
       if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
@@ -324,12 +335,14 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
   }finally{client.release();}
 }
 async function disableUserWithAdminGuard({uid,actorId}){
-  if(uid===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
+  if(String(uid).toLowerCase()===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
     await lockKamagSchedule(client);
+    const actor=await client.query("SELECT 1 FROM users WHERE id=$1 AND role='admin' AND NOT disabled",[actorId]);
+    if(!actor.rows[0]){await client.query('ROLLBACK');return {status:403,error:'ADMIN_REQUIRED'};}
     const current=await client.query('SELECT role,disabled FROM users WHERE id=$1 FOR UPDATE',[uid]);
     if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
     const target=current.rows[0];
@@ -352,6 +365,13 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
     if(result.error)return res.status(result.status).json({error:result.error});
     res.json({user:result.user});
   }catch(error){console.error('User update failed',error);res.status(500).json({error:'USER_UPDATE_FAILED'});}
+});
+app.post('/api/users/:uid/permanent-delete',auth,admin,accountRemovalLimit,async(req,res)=>{
+  try{
+    const result=await permanentRemoveAccount({pool,uid:req.params.uid,actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),confirmation:req.body?.confirmation});
+    if(result.error)return res.status(result.status).json({error:result.error,...(result.categories?{categories:result.categories}:{})});
+    res.json({ok:true});
+  }catch(error){console.error('User permanent removal unavailable',error.code||'unexpected');res.status(503).json({error:'USER_DELETE_UNAVAILABLE'});}
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
   try{
@@ -927,6 +947,7 @@ async function bootstrap(){
   if(process.env.DATABASE_URL){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
     for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await q(statement);
+    await q(await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8'));
     // One-way compatibility migration: import legacy schedule rows only when
     // the canonical documents.schedules record does not already exist.
     await scheduleTransaction(pool,async client=>{

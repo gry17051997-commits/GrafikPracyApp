@@ -19,7 +19,15 @@ function validateInput(form,requirePassword=true){
 export async function createUserWithoutFunctions(form){const data=validateInput(form,true);await assertAdmin();const r=await api('/users',{method:'POST',body:data});return {ok:true,uid:r.user.uid,email:r.user.email};}
 export async function updateUserProfileWithoutFunctions(uid,form){if(!uid)throw new Error('Brak identyfikatora użytkownika.');const data=validateInput(form,false),adminUid=await assertAdmin();if(uid===adminUid)throw new Error('Nie możesz edytować własnego profilu administratora w tym miejscu.');await api('/users/'+encodeURIComponent(uid),{method:'PATCH',body:data});return {ok:true,uid};}
 export async function disableUserWithoutFunctions(uid){if(!uid)throw new Error('Brak identyfikatora użytkownika.');const adminUid=await assertAdmin();if(uid===adminUid)throw new Error('Administrator nie może wyłączyć własnego konta.');await api('/users/'+encodeURIComponent(uid),{method:'PATCH',body:{disabled:true}});return {ok:true,uid,disabled:true};}
-export async function deleteUserAccountWithoutFunctions(uid){return disableUserWithoutFunctions(uid);}
+export async function deleteUserAccountWithoutFunctions(uid,confirmation){
+  if(!uid)throw new Error('Brak identyfikatora użytkownika.');
+  if(confirmation!=='USUŃ')throw new Error('Wpisz USUŃ, aby potwierdzić trwałe usunięcie.');
+  const adminUid=await assertAdmin();
+  if(uid===adminUid)throw new Error('Administrator nie może usunąć własnego konta.');
+  const response=await api('/users/'+encodeURIComponent(uid)+'/permanent-delete',{method:'POST',body:{confirmation:uid}});
+  if(response?.ok!==true)throw new Error('Serwer nie potwierdził usunięcia konta.');
+  return {ok:true,uid};
+}
 export async function enableUserWithoutFunctions(uid){if(!uid)throw new Error('Brak identyfikatora użytkownika.');await assertAdmin();await api('/users/'+encodeURIComponent(uid),{method:'PATCH',body:{disabled:false}});return {ok:true,uid,disabled:false};}
 export async function setUserRoleAdmin(uid,role){const adminUid=await assertAdmin();if(!uid)throw new Error('Brak identyfikatora użytkownika.');if(!['admin','employee','locator'].includes(role))throw new Error('Nieprawidłowa rola użytkownika.');if(uid===adminUid&&role!=='admin')throw new Error('Nie możesz odebrać sobie roli administratora.');await api('/users/'+encodeURIComponent(uid),{method:'PATCH',body:{role}});return {ok:true,uid,role};}
 export async function setUserDisabledAdmin(uid,disabled){return disabled?disableUserWithoutFunctions(uid):enableUserWithoutFunctions(uid);}
