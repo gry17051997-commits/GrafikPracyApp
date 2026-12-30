@@ -1,3 +1,9 @@
+# CHECKPOINT 2026-12-30 04:03 CET
+
+GP1.63/66 OFFICIAL #210/#212 closed; merge/tag cf56554dbf881e624184251a51d0fad7accc41b5, push6/6 PASS, APK SHA256 42ada61f1051628eb90f94a465954c821fb101ee44f995a8b9356f31ed872cee (59657759 B), QA #136 comment8208079872. Physical test pending. Neon free 10/10; preserve backups.
+
+SOLE ACTIVE RELEASE STAGE #211 SP3 driver attribution. Codex requested implementation, exclusive START before edits; no direct dispatch tool available. #213 urgent parallel requirements/read-only design only, no code overlap or production account creation. Owner latest technical independent employee-view profile Majlo, not P, excluded from generator/GPS assignment; reconcile with original scoped read-only issue before implementation, no broader privileges. #213 release after #211. Preserve full backlog.
+
 # CHECKPOINT 2026-12-30 02:36 CET
 
 GP v1.62/65 official, #209 merge 4cc06752ec675f753b92b673cafd7f6191b246a1, run52650787418 SUCCESS, independent downloaded APK SHA256 48b3acdd14565e0978bae791170626920c8e90f96e1fab41cbd8938b28ea11be. Physical authenticated test pending. EK-017 initial release closed; corrective scope open.
