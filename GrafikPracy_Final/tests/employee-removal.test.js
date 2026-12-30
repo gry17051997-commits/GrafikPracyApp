@@ -32,7 +32,7 @@ test('actual administration panel archive and permanent dialog actions and denia
  const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:[require('@babel/plugin-transform-react-jsx'),require('@babel/plugin-transform-modules-commonjs')]}).code;
  let cursor=0;const cells=[],effects=[],calls=[],Fragment=Symbol('Fragment');
  const react={Fragment,useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>cells[i]=typeof v==='function'?v(cells[i]):v]},useRef(value){const i=cursor++;return cells[i]??={current:value}},useEffect(fn){if(!cells[cursor++]){effects.push(fn);cells[cursor-1]=true;}},createElement(type,props,...children){return {type,props:props||{},children}}};
- const native={Alert:{alert(){}},...Object.fromEntries(['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'].map(x=>[x,x]))};
+ const native={useWindowDimensions:()=>({width:360,fontScale:1}),Alert:{alert(){}},...Object.fromEntries(['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'].map(x=>[x,x]))};
  let users=[{uid:'admin',role:'admin',displayName:'Admin',disabled:false},{uid:'legacy',role:'employee',displayName:'Pracownik',disabled:false}];
  const modules={react,'react-native':native,'./OwnerRead':{useOwnerGrants:()=>()=>null},'./AdminFleetPanel':'Fleet','./apiClient':{api:async()=>({users:users.slice()})},'./AdminUserService':{
   disableUserWithoutFunctions:async id=>{calls.push(['archive',id]);users=users.map(u=>u.uid===id?{...u,disabled:true}:u);},
