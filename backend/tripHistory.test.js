@@ -282,7 +282,7 @@ test('central API returns warehouse stop events and uses the same warehouse-awar
   assert.match(server,/const warehouseGeo=await getWarehouseGeo\(\)/);
   assert.match(server,/warehouseStops=buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
   assert.match(server,/requireWarehouseEndpoints:true/);
-  assert.match(server,/warehouseStops\}\)/);
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\),warehouseStops,suppressionReviewRequired:projection\.reviewRequired,suppressionRevision:projection\.revision,/);
 });
 
 

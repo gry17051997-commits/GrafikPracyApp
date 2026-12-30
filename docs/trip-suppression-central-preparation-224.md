@@ -18,8 +18,8 @@ decision.
   Existing explicit admin and session authorization, bounded writer limiter,
   SERIALIZABLE transaction, session/user shared row locks and vehicle update
   lock (NO KEY UPDATE, compatible with ordinary foreign-key key-share). Re-derive trusted preview before one ledger insert. Confirm actor,
-  session, same vehicle/trip/range, whole source/geo/generator, exact group
-  membership/summary, active ledger and current/previous 150s time bucket.
+  session, same vehicle/trip/range, whole source/geo/generator (even unrelated arrivals currently stale preview), exact group
+  membership/summary, active ledger plus monotonic all-audit COUNT/SUM(revision) generation (including restored records), and current/previous 150s time bucket.
   A stale or expired proof requires refresh. The key is the ledger UUID;
   same actor/request returns row result even after timeout/restore, differing
   request conflicts. Partial unique active vehicle+anchor guards duplicates;
@@ -53,7 +53,10 @@ membership). Existing clients can ignore extra fields. No raw history/current
 endpoint edits. Due to conservative proof cap, superseding release work must
 improve targeted boundary retrieval before claiming suppression stays effective
 for indefinitely growing history; unverified projection resurfaces with
-review flag, not silent hiding. At most 16 active records per vehicle at
+review flag, not silent hiding. This is a P1 scale/durability HOLD: group-targeted
+proof is required before release. List/detail revision includes monotonic
+all-ledger generation even when active ledger returns to empty, preventing ABA
+and stale distinct-key re-suppression. Audit is never deleted by these routes. At most 16 active records per vehicle at
 this stage; never claim all-history clear.
 
 Existing legacy admin raw bulk clear is restored **byte-exact** from GP1.68

@@ -9,20 +9,28 @@ const fail=(error,status=409)=>({status,body:{error}});
 const limit=16;
 const activeLedger=async(query,vehicleId)=>(await query(`SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND restored_at IS NULL
   ORDER BY id LIMIT ${limit+1}`,[vehicleId])).rows;
+// The application never deletes audit rows; every insert and each restore
+// advances this per-vehicle generation, including when active state returns empty.
+const ledgerGeneration=async(query,vehicleId)=>{
+  const row=(await query('SELECT COUNT(*)::text AS count,COALESCE(SUM(revision),0)::text AS generation FROM gps_trip_suppressions WHERE vehicle_id=$1',[vehicleId])).rows[0];
+  if(!row||typeof row.count!=='string'||typeof row.generation!=='string'||!/^[0-9]+$/.test(row.count)||!/^[0-9]+$/.test(row.generation)||BigInt(row.generation)<BigInt(row.count))throw Error('ROUTE_LEDGER_GENERATION_UNVERIFIED');
+  return [row.count,row.generation];
+};
 const previewBucketMs=150*1000;
 const previewBucket=result=>Math.floor(Date.parse(result.body.snapshotAt)/previewBucketMs);
-const selectionRevision=(result,context,ledger,bucket=previewBucket(result))=>hash([2,context.actorId,context.tokenHash,bucket,result.body.proofRevision,ledger.map(row=>[row.id,String(row.revision)])]);
+const selectionRevision=(result,context,ledger,generation,bucket=previewBucket(result))=>hash([3,context.actorId,context.tokenHash,bucket,result.body.proofRevision,generation,ledger.map(row=>[row.id,String(row.revision)])]);
 export async function makeSuppressionPreview(query,context){
   const source=await readSuppressionPreviewSnapshot({query,...context});
   if(source.error)return fail(source.error,source.status);
   const result=deriveSuppressionPreview(source,context);
   if(result.status!==200)return result;
   const ledger=await activeLedger(query,context.vehicleId);
+  const generation=await ledgerGeneration(query,context.vehicleId);
   if(ledger.length>=limit)return fail('ROUTE_SUPPRESSION_LIMIT');
   if(ledger.some(row=>String(row.trip_anchor_id)===context.tripId.slice(5)))return fail('ROUTE_ALREADY_SUPPRESSED');
-  return {...result,internal:{...result.internal,previousProofRevision:selectionRevision(result,context,ledger,previewBucket(result)-1)},
+  return {...result,internal:{...result.internal,previousProofRevision:selectionRevision(result,context,ledger,generation,previewBucket(result)-1)},
     body:{...result.body,eligibility:'CONFIRMABLE',mutationEnabled:true,
-    proofRevision:selectionRevision(result,context,ledger),expiresAt:new Date((previewBucket(result)+2)*previewBucketMs).toISOString()}};
+    proofRevision:selectionRevision(result,context,ledger,generation),expiresAt:new Date((previewBucket(result)+2)*previewBucketMs).toISOString()}};
 }
 export function validSuppressionWrite(input){
   return validSuppressionPreviewRequest(input)&&typeof input?.idempotencyKey==='string'&&uuid.test(input.idempotencyKey)&&typeof input?.proofRevision==='string'&&hex.test(input.proofRevision)&&input.confirmation==='SUPPRESS_ONE_ROUTE';
@@ -91,9 +99,10 @@ export async function withSuppressionWrite(pool,work){
 }
 export async function fetchProjection(query,vehicleId,range,generatorRevision){
   const ledger=await activeLedger(query,vehicleId);
-  if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([[],[],false])};
+  const generation=await ledgerGeneration(query,vehicleId);
+  if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([generation,[],[],false])};
   const management=ledger.map(row=>({id:row.id,tripId:'trip-'+row.trip_anchor_id,revision:String(row.revision),startedAt:row.started_at,endedAt:row.ended_at}));
-  const revision=projection=>hash([ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
+  const revision=projection=>hash([generation,ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
   const uncertain={hidden:new Set(),reviewRequired:true,management};
   if(ledger.length>limit)return {...uncertain,revision:revision(uncertain)};
   const source=await readSuppressionSource({query,vehicleId});

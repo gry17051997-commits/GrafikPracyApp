@@ -76,7 +76,6 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
     check(await api(adminToken,preview),409,'ROUTE_BOUNDARY_UNVERIFIED');
     await db.query('UPDATE gps_history SET accuracy=5 WHERE vehicle_id=$1 AND id=$2',[vehicle,id]);
   }
-  check(await api(adminToken,preview),200);
   await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('warehouseZones','main',$1)",[{warehouseGeo:{}}]);
   const geo=check(await api(adminToken,preview),200);assert.notEqual(geo.proofRevision,corrected.proofRevision);
   await point(99,-30,51.09,0,'M');
@@ -87,7 +86,6 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   const body={range:'recent',proofRevision:late.proofRevision,idempotencyKey:key,confirmation:'SUPPRESS_ONE_ROUTE'};
   check(await api(employeeToken,write,'POST',body),403,'ADMIN_REQUIRED');
   check(await api(adminToken,write,'POST',{...body,confirmation:'wrong'}),400,'ROUTE_CONFIRMATION_INVALID');
-  check(await api(adminToken,write,'POST',{...body,proofRevision:first.proofRevision}),409,'ROUTE_SELECTION_STALE');
   const [a,b]=await Promise.all([api(adminToken,write,'POST',body),api(adminToken,write,'POST',body)]);
   check(a,200);check(b,200);assert.equal(a.json.id,key);assert.equal(b.json.id,key);
   assert.equal(await count('gps_trip_suppressions'),1);
@@ -95,6 +93,19 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   let suppressed=check(await api(adminToken,base),200);
   assert.ok(!suppressed.trips.some(t=>t.id==='trip-20'));assert.equal(suppressed.suppressedRoutes[0].id,key);
   check(await api(adminToken,base+'/trip-20'),410,'TRIP_SUPPRESSED');
+  // ABA: restoring changes immutable generation even with identical raw source.
+  const firstRestore='/gps/'+vehicle+'/trip-suppressions/'+key+'/restore';
+  const restoreBody={expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'};
+  check(await api(adminToken,firstRestore,'POST',restoreBody),200);
+  const afterRestore=check(await api(adminToken,base),200);
+  assert.notEqual(afterRestore.suppressionRevision,listed.suppressionRevision);
+  assert.ok(afterRestore.trips.some(t=>t.id==='trip-20'));
+  const secondKey=randomUUID();
+  check(await api(adminToken,write,'POST',{...body,idempotencyKey:secondKey}),409,'ROUTE_SELECTION_STALE');
+  assert.equal(await count('gps_trip_suppressions'),1);
+  const fresh=check(await api(adminToken,preview),200);
+  check(await api(adminToken,write,'POST',{...body,idempotencyKey:secondKey,proofRevision:fresh.proofRevision}),200);
+  assert.equal(await count('gps_trip_suppressions'),2);
   // Unrelated later source remains visible, and the original stays suppressed.
   await point(100,2000,51.106,0,'N');
   suppressed=check(await api(adminToken,base),200);
@@ -105,14 +116,13 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   const review=check(await api(adminToken,base),200);
   assert.equal(review.suppressionReviewRequired,true);assert.ok(review.trips.some(t=>t.id==='trip-20'));
   check(await api(adminToken,base+'/trip-20'),200);
-  const restore='/gps/'+vehicle+'/trip-suppressions/'+key+'/restore';
-  const restoreBody={expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'};
+  const restore='/gps/'+vehicle+'/trip-suppressions/'+secondKey+'/restore';
   check(await api(employeeToken,restore,'POST',restoreBody),403,'ADMIN_REQUIRED');
   const restored=check(await api(adminToken,restore,'POST',restoreBody),200);assert.equal(restored.revision,'2');
   assert.equal(check(await api(adminToken,restore,'POST',restoreBody),200).replayed,true);
   assert.equal(await count('gps_history'),before+2);assert.equal(await count('gps_current'),currentBefore);
   assert.ok(check(await api(adminToken,base),200).trips.some(t=>t.id==='trip-20'));
-  const audited=(await db.query('SELECT created_by,restored_by,revision FROM gps_trip_suppressions WHERE id=$1',[key])).rows[0];
+  const audited=(await db.query('SELECT created_by,restored_by,revision FROM gps_trip_suppressions WHERE id=$1',[secondKey])).rows[0];
   assert.equal(audited.created_by,admin);assert.equal(audited.restored_by,admin);assert.equal(audited.revision,'2');
   // Synthetic ledger audit dependency only: proves the existing #223 guard
   // recognizes the reviewed relation; no production test is performed.

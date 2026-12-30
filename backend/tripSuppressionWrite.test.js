@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deriveSuppressionPreview} from './tripSuppressionPreview.js';
-import {makeSuppressionPreview,suppressOne,restoreOne,projectSuppression,withSuppressionWrite} from './tripSuppressionWrite.js';
+import {makeSuppressionPreview,suppressOne,restoreOne,projectSuppression,fetchProjection,withSuppressionWrite} from './tripSuppressionWrite.js';
 
 const v='00000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000002',other='00000000-0000-4000-8000-000000000003';
 const token='a'.repeat(64),generator='b'.repeat(64);
@@ -30,6 +30,7 @@ function fixture(){
     if(sql.includes('pg_class'))return {rows:[{asOf:snapshotClock,recentFrom,olderFrom,rawReadUnfiltered:true,repeatableReadOnly:true}]};
     if(sql.includes('FROM gps_history'))return {rows:source};
     if(sql.includes('warehouseZones'))return {rows:[]};
+    if(sql.startsWith('SELECT COUNT(*)::text'))return {rows:[{count:String(ledger.length),generation:String(ledger.reduce((sum,row)=>sum+Number(row.revision),0))}]};
     if(sql.startsWith('SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND restored_at'))return {rows:ledger.filter(x=>x.restored_at==null)};
     if(sql.startsWith('SELECT * FROM gps_trip_suppressions WHERE id=$1'))return {rows:ledger.filter(x=>x.id===params[0])};
     if(sql.startsWith('SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND id=$2'))return {rows:ledger.filter(x=>x.vehicle_id===params[0]&&x.id===params[1])};
@@ -61,6 +62,21 @@ test('single suppress is exact, audited and idempotent; restoration CAS and safe
   const r=await restoreOne(f.query,restore);assert.equal(r.body.restored,true);assert.equal(r.body.revision,'2');
   assert.equal(f.ledger[0].restored_by,actor);assert.equal((await restoreOne(f.query,restore)).body.replayed,true);
   assert.equal((await suppressOne(f.query,c)).body.restored,true);
+});
+test('create→restore never makes an old distinct-key preview or projection generation current again',async()=>{
+  const f=fixture(),p=await preview(f),c=command(p);
+  const before=await fetchProjection(f.query,v,'recent',generator);
+  assert.equal((await suppressOne(f.query,c)).status,200);
+  const hidden=await fetchProjection(f.query,v,'recent',generator);
+  assert.ok(hidden.hidden.has('trip-20'));
+  assert.equal((await restoreOne(f.query,{...context,id:idempotencyKey,expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'})).status,200);
+  const restored=await fetchProjection(f.query,v,'recent',generator);
+  assert.equal(restored.hidden.size,0);
+  const stale=await suppressOne(f.query,{...c,idempotencyKey:other});
+  assert.equal(stale.status,409,JSON.stringify(stale));assert.equal(stale.body.error,'ROUTE_SELECTION_STALE');
+  assert.notEqual(before.revision,restored.revision);assert.notEqual(hidden.revision,restored.revision);
+  assert.equal(f.ledger.length,1);
+  const fresh=command(await preview(f));assert.equal((await suppressOne(f.query,{...fresh,idempotencyKey:other})).status,200);
 });
 test('stale selection, invalid confirmation and revoked session never write',async()=>{
   const f=fixture(),c=command(await preview(f));

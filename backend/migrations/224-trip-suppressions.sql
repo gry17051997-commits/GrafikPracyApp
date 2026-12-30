@@ -24,4 +24,5 @@ CREATE TABLE IF NOT EXISTS gps_trip_suppressions (
     (restored_by IS NOT NULL AND restored_at IS NOT NULL AND restored_at>=created_at))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS gps_trip_suppressions_active_anchor ON gps_trip_suppressions(vehicle_id,trip_anchor_id) WHERE restored_at IS NULL;
+CREATE INDEX IF NOT EXISTS gps_trip_suppressions_vehicle_audit ON gps_trip_suppressions(vehicle_id);
 COMMIT;
