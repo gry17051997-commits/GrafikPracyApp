@@ -1,6 +1,6 @@
 // Internal only. No HTTP route or bootstrap imports this module.
 import {getSuppressionGeneratorRevision,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
-import {makeSuppressionPreview,withSuppressionWrite,deriveReservedHideIntent,deriveReservedRestoreIntent,executeReservedHide,executeReservedRestore} from './tripSuppressionWrite.js';
+import {previewReservedRoute,withSuppressionWrite,deriveReservedHideIntent,deriveReservedRestoreIntent,executeReservedHide,executeReservedRestore} from './tripSuppressionWrite.js';
 import {reserveRouteCommand,executeRouteCommand} from './tripSuppressionCommand.js';
 const fail=(error,status=400)=>({status,body:{error}});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -16,7 +16,7 @@ const context=async(scope,selection)=>({...scope,...selection,generatorRevision:
 export async function previewVerifiedRoute(pool,scope,request){
  if(!validScope(scope)||!exact(request,['tripId','range'])||!validSuppressionPreviewRequest({...request,vehicleId:scope.vehicleId}))return fail('ROUTE_COMMAND_CONTEXT_INVALID');
  const c=await context(scope,request);
- const result=await withSuppressionWrite(pool,q=>makeSuppressionPreview(q,{...c,writer:true}));
+ const result=await withSuppressionWrite(pool,q=>previewReservedRoute(q,c));
  return {status:result.status,body:result.body};
 }
 export async function reserveVerifiedRoute(pool,scope,request){

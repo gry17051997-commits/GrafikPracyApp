@@ -4,7 +4,7 @@ import {deriveSuppressionPreview} from './tripSuppressionPreview.js';
 import {makeSuppressionPreview,suppressOne,restoreOne,projectSuppression,fetchProjection,withSuppressionWrite} from './tripSuppressionWrite.js';
 
 import * as reserved from './tripSuppressionWrite.js';
-const {deriveReservedHideIntent,executeReservedHide,deriveReservedRestoreIntent,executeReservedRestore}=reserved;
+const {deriveReservedHideIntent,executeReservedHide,deriveReservedRestoreIntent,executeReservedRestore,previewReservedRoute}=reserved;
 const v='00000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000002',other='00000000-0000-4000-8000-000000000003';
 const token='a'.repeat(64),generator='b'.repeat(64);
 const t=Date.parse('2026-01-01T10:00:00Z'),at=s=>new Date(t+s*1000).toISOString();
@@ -24,13 +24,13 @@ const snapshot=(patch={})=>({vehicleId:v,asOf,recentFrom,olderFrom,rawRows:raw()
 const idempotencyKey='00000000-0000-4000-8000-000000000022';
 const context={...request,actorId:actor,tokenHash:token,generatorRevision:generator,readVisibleRows:async query=>(await query('SELECT visible fixture rows')).rows};
 function fixture(){
-  let source=raw(),ledger=[],validActor=true,snapshotClock=asOf;const calls=[];
+  let source=raw(),ledger=[],validActor=true,snapshotClock=asOf,expireOnVisible=false;const calls=[];
   const query=async(sql,params)=>{
     calls.push(sql);
     if(sql.includes('JOIN sessions'))return {rows:validActor?[{id:actor}]:[]};
     if(sql.includes('FROM vehicles'))return {rows:[{id:v}]};
     if(sql.includes('pg_class'))return {rows:[{asOf:snapshotClock,recentFrom,olderFrom,rawReadUnfiltered:true,repeatableReadOnly:true}]};
-    if(sql==='SELECT visible fixture rows')return {rows:source};
+    if(sql==='SELECT visible fixture rows'){if(expireOnVisible)validActor=false;return {rows:source};}
     if(sql.includes('WITH endpoints AS')){
       const sorted=source.slice().sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at)||Number(a.id)-Number(b.id));
       const left=sorted.findIndex(row=>row.id===params[1]),right=sorted.findIndex(row=>row.id===params[2]);
@@ -54,7 +54,7 @@ function fixture(){
     }
     throw Error('unexpected SQL '+sql);
   };
-  return {query,calls,ledger,get raw(){return source;},set raw(x){source=x;},revoke(){validActor=false;},advanceClock(ms){snapshotClock=new Date(Date.parse(asOf)+ms).toISOString();}};
+  return {query,calls,ledger,get raw(){return source;},set raw(x){source=x;},revoke(){validActor=false;},expireDuringRead(){expireOnVisible=true;},advanceClock(ms){snapshotClock=new Date(Date.parse(asOf)+ms).toISOString();}};
 }
 async function preview(f){
   const out=await makeSuppressionPreview(f.query,context);assert.equal(out.status,200,JSON.stringify(out));assert.equal(out.body.mutationEnabled,true);return out.body;
@@ -222,4 +222,11 @@ test('relevant source correction refuses reserved hide and strict restore binds 
  assert.equal((await executeReservedRestore(f.query,context,{...restore.intent,tripId:'trip-21'})).status,409);
  assert.equal((await executeReservedRestore(f.query,context,restore.intent)).status,200);
  assert.equal((await executeReservedRestore(f.query,context,restore.intent)).status,409);
+});
+
+test('preview rechecks current actor after source proof and before returning private selection',async()=>{
+ const f=fixture();f.expireDuringRead();
+ const result=await previewReservedRoute(f.query,context);
+ assert.equal(result.status,403);assert.deepEqual(result.body,{error:'ADMIN_REQUIRED'});
+ assert.equal(f.ledger.length,0);
 });

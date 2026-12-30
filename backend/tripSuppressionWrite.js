@@ -190,3 +190,13 @@ export async function executeReservedRestore(query,scope,intent){
  WHERE vehicle_id=$1 AND id=$2 AND revision=1 AND restored_at IS NULL RETURNING *`,[scope.vehicleId,intent.suppressionId,scope.actorId])).rows[0];
  return restored?response(restored):fail('ROUTE_REVISION_CONFLICT');
 }
+
+export async function previewReservedRoute(query,context){
+ const result=await makeSuppressionPreview(query,{...context,writer:true});
+ const denied=await lockActorAndVehicle(query,context);if(denied)return denied;
+ // The vehicle lock itself may wait; use wall-clock session expiry again
+ // immediately before emitting any proof or route summary.
+ const actor=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
+  AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR SHARE OF u,s`,[context.actorId,context.tokenHash])).rows[0];
+ return actor?{status:result.status,body:result.body}:fail('ADMIN_REQUIRED',403);
+}

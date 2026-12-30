@@ -16,7 +16,8 @@ test('real isolated PG command proof and actual route ledger atomic integration'
   local.searchParams.set('options','-c search_path='+schema);
   const db=new pg.Pool({connectionString:local.toString(),ssl:false});
 
-  const otherDb=new pg.Pool({connectionString:local.toString(),ssl:false});
+  const secondUrl=new URL(local);const appName=schema+'_second';secondUrl.searchParams.set('application_name',appName);
+ const otherDb=new pg.Pool({connectionString:secondUrl.toString(),ssl:false});
   t.after(async()=>{await otherDb.end();await db.end();await pool.query('DROP SCHEMA '+schema+' CASCADE');await pool.end();});
   for(const path of ['./schema.sql','./migrations/224-trip-suppressions.sql','./migrations/224-trip-suppression-commands.sql'])
    await db.query(await readFile(new URL(path,import.meta.url),'utf8'));
@@ -40,6 +41,27 @@ test('real isolated PG command proof and actual route ledger atomic integration'
   const scope=(id,tokenHash=hash(adminToken))=>({commandId:id,actorId:admin,vehicleId:vehicle,tokenHash});
   const count=async(table)=>(await db.query('SELECT COUNT(*)::int AS n FROM '+table)).rows[0].n;
   const before=await count('gps_history'),id=randomUUID(),s1=scope(id),s2=scope(id,token2);
+  async function expiryDuringPreview(lockSql,params=[]){
+   const locker=await db.connect();let pending;
+   try{
+    await locker.query('BEGIN');await locker.query(lockSql,params);
+    const expToken=hash(randomUUID());
+    const expires=(await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+INTERVAL '1 second') RETURNING expires_at",[expToken,admin])).rows[0].expires_at;
+    pending=previewVerifiedRoute(otherDb,scope(randomUUID(),expToken),{tripId:'trip-20',range:'recent'});
+    let waiting=false;
+    for(let i=0;i<35;i++){
+     if((await pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock') AS waiting",[appName])).rows[0].waiting){waiting=true;break;}
+     await new Promise(r=>setTimeout(r,15));
+    }
+    assert.equal(waiting,true,'actual second preview connection must wait on fixture lock');
+    while(!(await pool.query('SELECT clock_timestamp()>=$1::timestamptz AS expired',[expires])).rows[0].expired)await new Promise(r=>setTimeout(r,15));
+    await locker.query('COMMIT');
+    const denied=await pending;assert.equal(denied.status,403,JSON.stringify(denied));assert.deepEqual(denied.body,{error:'ADMIN_REQUIRED'});
+   }finally{try{await locker.query('ROLLBACK');}catch{}locker.release();if(pending)await pending.catch(()=>{});}
+  }
+  await expiryDuringPreview('LOCK TABLE gps_history IN ACCESS EXCLUSIVE MODE');
+  await expiryDuringPreview('SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE',[vehicle]);
+
   const p=await previewVerifiedRoute(db,s1,{tripId:'trip-20',range:'recent'});assert.equal(p.status,200,JSON.stringify(p));
   const req={kind:'hide',tripId:'trip-20',range:'recent',proofRevision:p.body.proofRevision};
   assert.equal((await reserveVerifiedRoute(otherDb,{...s2,confirmation:'RESERVE_ONE_ROUTE_COMMAND'},req)).status,409);
