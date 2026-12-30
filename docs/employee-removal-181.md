@@ -4,9 +4,9 @@ The existing `DELETE /api/users/:uid` remains a compatibility archive
 operation (sets disabled and clears owner-read grants). `PATCH disabled:true`
 also remains available. The UI archives accounts without altering their person
 key, assignments, schedules, settlements or route history. Archived accounts
-are hidden by default and can be restored. Existing sessions cannot authenticate
-while disabled; legacy reactivation semantics remain unchanged and removed
-owner-read grants are not restored automatically.
+are hidden by default and can be restored. Existing sessions cannot authenticate while disabled. Deactivation is not
+session revocation: restoring the account can re-enable an existing unexpired
+token, as in the previous API. Removed owner-read grants are not restored automatically.
 
 ## Independent identity and dependency inventory
 
@@ -22,7 +22,7 @@ owner-read grants are not restored automatically.
 | kamag_bindings/rates/shifts/corrections | owner_id, direct and indirect FK, retained cancelled changes | Block |
 | employee_availability | owner_id and person_key, cancelled intervals too | Block |
 | owner_read_grants | owner_id/reader_id FK | Block existing grants; archive follows established revocation |
-| other/new schema | unreviewed relationship | Block; exact current-schema table and inbound FK-column inventory checked at execution |
+| other/new schema | unreviewed relationship | Block; exact current-schema table/column/type/nullability, FK source/target/action/flags, and reviewed trigger signature/body inventory checked at execution; unknown rules, RLS or inheritance block |
 
 A legacy user with blank current person key **does not** prove absence of past
 person-key linkage, historical trips, financial history, prior sessions, etc.
@@ -41,7 +41,7 @@ be promoted to eligible merely by editing their profile.
 is separate from archive. The UI exposes it on archived non-admin accounts
 only, and requires typing `USUŃ`. The backend independently revalidates the
 active admin and session inside a transaction, shares existing admin/schedule
-serialization, locks the target and checks current database dependencies.
+serialization, locks the target and checks current database dependencies. Known tables are locked against concurrent DDL (ordinary unrelated DML remains permitted except existing document/schedule write serialization); a lock or catalog check failure blocks permanent removal. Optional migration #189's approved boolean flag is recognized exactly; additions elsewhere block permanently deleting accounts until reviewed.
 A successful removal deletes exactly the one user row and adds a minimal
 audit record; it never implements manual cascades. Existing old API clients
 retain archive behavior and cannot accidentally initiate permanent removal.
@@ -60,7 +60,7 @@ route segmentation, settlement calculations or GPS capture.
 
 Test fixture only: isolated PostgreSQL schema, actual HTTP, simultaneous
 permanent requests, legacy migration/reapply, auth/self protections, sessions,
-assignment provenance, nested document references and unknown FK/schema
+assignment provenance, nested document references and unknown FK/schema/column/trigger or changed trigger function
 fail-closed; app runtime panel archive and permanent confirmation/error flow.
 A fresh backup and independent review of migration/trigger behavior are
 mandatory before production deployment. No production accounts were modified.

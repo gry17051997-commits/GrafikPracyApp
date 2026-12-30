@@ -1,18 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {lockKamagSchedule} from './kamagStore.js';
 
-const knownTables=[
-  'users','vehicles','phones','assignments','gps_current','gps_history','schedules','sessions',
-  'documents','threegf_admin_pin_security','kamag_bindings','kamag_schedule_tombstones',
-  'kamag_rates','kamag_shifts','kamag_corrections','employee_availability','owner_read_grants'
-];
-const knownReferences=[
-  'assignments:user_id','schedules:updated_by','sessions:user_id','documents:updated_by',
-  'threegf_admin_pin_security:updated_by','kamag_bindings:owner_id','kamag_rates:owner_id',
-  'kamag_shifts:owner_id','employee_availability:owner_id','owner_read_grants:owner_id',
-  'owner_read_grants:reader_id'
-];
-const sameSet=(actual,expected)=>actual.length===expected.length&&actual.every(x=>expected.includes(x))&&new Set(actual).size===actual.length;
+import {verifiedRemovalSchema} from './employeeRemovalSchema.js';
+
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // A narrow positive proof, NOT a blanket absence assumption. Account holders
@@ -47,17 +37,9 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
     if(target.role==='admin')return await fail(409,'ADMIN_ACCOUNT_PROTECTED');
     const categories=accountRemovalCategories(target);
     if(categories.length)return await fail(409,'USER_DELETE_BLOCKED',categories);
-    // Unknown schema or reference shape is a blocker; never let a newly-added
-    // CASCADE or SET NULL reference perform unreviewed side effects.
-    const tables=(await client.query(`SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace
-      AND relkind IN ('r','p','f')`)).rows.map(x=>x.relname);
-    const references=(await client.query(`SELECT n.nspname AS namespace,c.relname,a.attname, cardinality(k.conkey) AS arity
-      FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-      JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=ANY(k.conkey)
-      WHERE k.contype='f' AND k.confrelid='users'::regclass`)).rows;
-    const here=(await client.query('SELECT current_schema() AS name')).rows[0].name;
-    if(!sameSet(tables,knownTables)||references.some(r=>r.namespace!==here||Number(r.arity)!==1)||
-       !sameSet(references.map(r=>r.relname+':'+r.attname),knownReferences))
+    // No target or dependency mutation occurs before the independently
+    // maintained inventory confirms all reviewed columns/FKs/triggers.
+    if(!await verifiedRemovalSchema(client))
       return await fail(409,'USER_DELETE_BLOCKED',['SCHEMA_NOT_VERIFIED']);
     // Non-FK documents can contain a UID as a key or value; serialize their
     // writes while checking. Existing target accounts with uncertain history

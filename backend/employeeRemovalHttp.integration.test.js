@@ -90,6 +90,9 @@ test('employee removal over real HTTP and isolated PostgreSQL', {skip:!safeDb,ti
     assert.equal((await db.query("SELECT updated_by FROM schedules WHERE week_id='legacy'")).rows[0].updated_by,legacy);
     assert.equal((await db.query('SELECT user_id FROM sessions WHERE user_id=$1',[legacy])).rowCount,1);
     check(await api('legacy-token','/me'),401);
+    check(await api(actorToken,'/users/'+legacy,'PATCH',{disabled:false}),200);
+    check(await api('legacy-token','/me'),200); // existing unexpired session resumes on restore
+    check(await archive(legacy),200);
   });
   await t.test('non-FK nested references and unknown schema fail closed',async()=>{
     const user=await create('nested');
@@ -104,6 +107,60 @@ test('employee removal over real HTTP and isolated PostgreSQL', {skip:!safeDb,ti
     assert.ok(blocked.categories.includes('SCHEMA_NOT_VERIFIED'));
     assert.equal(await count(candidate.uid),1);
     await db.query('DROP TABLE future_reference');
+  });
+  await t.test('unknown non-FK column in a known table blocks deletion without touching either record',async()=>{
+    const user=await create('column-ref');check(await archive(user.uid),200);
+    await db.query('ALTER TABLE documents ADD COLUMN future_owner uuid');
+    await db.query("INSERT INTO documents(collection_name,doc_id,payload,future_owner) VALUES('audit','future-owner','{}',$1)",[user.uid]);
+    try{
+      const blocked=check(await permanent(user.uid),409,'USER_DELETE_BLOCKED');
+      assert.ok(blocked.categories.includes('SCHEMA_NOT_VERIFIED'));
+      assert.equal(await count(user.uid),1);
+      const another=await create('archive-during-drift');
+      check(await archive(another.uid),200);
+      assert.equal((await db.query('SELECT disabled FROM users WHERE id=$1',[another.uid])).rows[0].disabled,true);
+      assert.equal((await db.query("SELECT future_owner FROM documents WHERE doc_id='future-owner'")).rows[0].future_owner,user.uid);
+    }finally{
+      await db.query("DELETE FROM documents WHERE doc_id='future-owner'");
+      await db.query('ALTER TABLE documents DROP COLUMN future_owner');
+    }
+  });
+  await t.test('unreviewed user deletion trigger cannot execute',async()=>{
+    const user=await create('trigger-ref');check(await archive(user.uid),200);
+    await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('audit','trigger-sentinel','{}')");
+    await db.query("CREATE FUNCTION fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM documents WHERE doc_id='trigger-sentinel'; RETURN OLD; END; $$");
+    await db.query('CREATE TRIGGER fixture_delete BEFORE DELETE ON users FOR EACH ROW EXECUTE FUNCTION fixture_trigger()');
+    try{
+      const blocked=check(await permanent(user.uid),409,'USER_DELETE_BLOCKED');
+      assert.ok(blocked.categories.includes('SCHEMA_NOT_VERIFIED'));assert.equal(await count(user.uid),1);
+      assert.equal((await db.query("SELECT count(*)::int AS n FROM documents WHERE doc_id='trigger-sentinel'")).rows[0].n,1);
+    }finally{
+      await db.query('DROP TRIGGER fixture_delete ON users');await db.query('DROP FUNCTION fixture_trigger()');
+    }
+  });
+  await t.test('changed inbound foreign key action fails closed',async()=>{
+    const user=await create('fk-action');check(await archive(user.uid),200);
+    await db.query('ALTER TABLE assignments DROP CONSTRAINT assignments_user_id_fkey');
+    await db.query('ALTER TABLE assignments ADD CONSTRAINT assignments_user_id_fkey FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE');
+    try{
+      const blocked=check(await permanent(user.uid),409,'USER_DELETE_BLOCKED');
+      assert.ok(blocked.categories.includes('SCHEMA_NOT_VERIFIED'));assert.equal(await count(user.uid),1);
+    }finally{
+      await db.query('ALTER TABLE assignments DROP CONSTRAINT assignments_user_id_fkey');
+      await db.query('ALTER TABLE assignments ADD CONSTRAINT assignments_user_id_fkey FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL');
+    }
+  });
+  await t.test('reviewed optional #189 column is accepted, altered reviewed trigger function is rejected',async()=>{
+    await db.query('ALTER TABLE users ADD COLUMN unlinked_access_approved boolean NOT NULL DEFAULT false');
+    const known=await create('known-189');check(await archive(known.uid),200);
+    check(await permanent(known.uid),200);assert.equal(await count(known.uid),0);
+    const changed=await create('changed-trigger-body');check(await archive(changed.uid),200);
+    await db.query("CREATE OR REPLACE FUNCTION mark_account_used() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$");
+    try{
+      const blocked=check(await permanent(changed.uid),409,'USER_DELETE_BLOCKED');
+      assert.ok(blocked.categories.includes('SCHEMA_NOT_VERIFIED'));assert.equal(await count(changed.uid),1);
+    }finally{await db.query(migration);}
+    check(await permanent(changed.uid),200);assert.equal(await count(changed.uid),0);
   });
   await t.test('successful login then logout does not restore eligibility; database marker survives API rollback',async()=>{
     const user=await create('logged');
