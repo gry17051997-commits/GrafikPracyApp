@@ -1,3 +1,7 @@
+# STAŁA POLITYKA POTOKU WYDAŃ | 2026-12-30 09:12 CET
+
+Decyzja właściciela Sentinel_5d21cafaad6c8191bf118c384ae06a4e nadrzędna wobec starszego zakazu równoległej implementacji: podczas kompilacji APK etapu N inny wykonawca może implementować uzgodniony N+1 na osobnej jawnie zarezerwowanej gałęzi/draft PR, bez kolizji. Dozwolone kod/testy izolowane/draft; zakaz merge/deploy/publish N+1 przed potwierdzonym oficjalnym N, zakaz produkcyjnych zmian DB i konkurencyjnego release. Przy awarii N priorytet naprawy i retry nieudanej fazy; zatrzymać tylko kolidujący zakres N+1, następnie wznowić. Po oficjalnym N aktualizacja bazy N+1/rebase, niezależne QA exact SHA, CI, backup i wszystkie bramki. Po poprawce #218 i uruchomieniu kompilacji GP rozpocząć zatwierdzony GPS bezkolizyjnie. START/KONIEC, role, zero dodatkowych kosztów, brak duplikacji. Fizyczne testy po oficjalnym APK. Nie znosi blokady #214 ani wymagań backupu.
+
 # CHECKPOINT 2026-12-30 09:01 CET
 
 GP1.64/67 official per independent Majlo report: release503582675 asset970193846, merge 9a28319713380de003df91a05298ecfce4eebb56, APK59664771 B SHA256 cfe19632f83b670b92ff2572495308891644b64f53d749574a0c304eb08245e4; push5/5 independently confirmed by GPT. Owner physical general PASS, export P1 open. 3GF1.4.19/60 remains official. Full nine-category audit completed by Majlo 08:54: 75.435%, +1.690pp from73.745%, 105 IDs, no draft credit. GP/3GF scores in established order: 85/N-D,69/72,78/83,77/75,69/76,72/55,55/68,73/50,82/88. Full report held by Majlo; GPT has not independently recomputed weights.
