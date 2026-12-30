@@ -1,0 +1,184 @@
+import {createHash} from 'node:crypto';
+
+// Internal storage protocol only. No HTTP entry point or route executor is
+// mounted until the trusted, token-independent source proof is integrated.
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const hex=/^[0-9a-f]{64}$/;
+const trip=/^trip-[1-9][0-9]{0,18}$/;
+const exact=(value,keys)=>!!value&&typeof value==='object'&&!Array.isArray(value)&&
+  Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const isUuid=value=>typeof value==='string'&&uuid.test(value);
+const isHash=value=>typeof value==='string'&&hex.test(value);
+const validTrip=value=>typeof value==='string'&&trip.test(value)&&BigInt(value.slice(5))<=9223372036854775807n;
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const failure=(error,status=409)=>({status,body:{error}});
+export function canonicalCommand(scope,intent){
+  if(!isUuid(scope?.commandId)||!isUuid(scope?.actorId)||!isUuid(scope?.vehicleId))return null;
+  let normalized;
+  if(intent?.kind==='hide'&&exact(intent,['kind','tripId','range','selectionRevision'])&&
+    validTrip(intent.tripId)&&['recent','older'].includes(intent.range)&&isHash(intent.selectionRevision)){
+    normalized={kind:'hide',tripId:intent.tripId,range:intent.range,selectionRevision:intent.selectionRevision};
+  }else if(intent?.kind==='restore'&&exact(intent,['kind','suppressionId','expectedRevision'])&&
+    isUuid(intent.suppressionId)&&intent.suppressionId!==scope.commandId&&intent.expectedRevision==='1'){
+    normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1'};
+  }else return null;
+  return {intent:normalized,digest:digest([1,scope.commandId,scope.actorId,scope.vehicleId,normalized])};
+}
+export function parseCommandGate(row){
+  const decimal=value=>typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(value);
+  if(!row||!decimal(row.count)||!decimal(row.generation)||!['0','1'].includes(row.pending)||
+    BigInt(row.pending)>BigInt(row.count)||BigInt(row.generation)!==2n*BigInt(row.count)-BigInt(row.pending))
+    throw Error('ROUTE_COMMAND_GATE_UNVERIFIED');
+  return {pending:row.pending==='1',revision:row.generation};
+}
+const deterministicRejects=new Set(['ROUTE_SELECTION_STALE','ROUTE_SUPPRESSION_NOT_FOUND','ROUTE_REVISION_CONFLICT','ROUTE_ALREADY_SUPPRESSED','ROUTE_SUPPRESSION_LIMIT']);
+export function terminalCommandOutcome(row,result){
+  const body=result?.body,intent=row?.intent;
+  if(result?.status===200&&exact(body,['ok','id','vehicleId','tripId','revision','restored'])&&
+    body.ok===true&&body.vehicleId===row.vehicle_id&&validTrip(body.tripId)){
+    if(intent?.kind==='hide'&&body.id===row.id&&body.tripId===intent.tripId&&body.revision==='1'&&body.restored===false||
+      intent?.kind==='restore'&&body.id===intent.suppressionId&&body.revision==='2'&&body.restored===true)
+      return {state:'committed',outcome:{ok:true,id:body.id,vehicleId:body.vehicleId,tripId:body.tripId,revision:body.revision,restored:body.restored}};
+  }
+  if([404,409].includes(result?.status)&&exact(body,['error'])&&deterministicRejects.has(body.error))
+    return {state:'rejected',outcome:{error:body.error}};
+  return null;
+}
+
+const validScope=(scope,command=true)=>isUuid(scope?.actorId)&&isUuid(scope?.vehicleId)&&isHash(scope?.tokenHash)&&(!command||isUuid(scope?.commandId));
+// Same actor/session -> vehicle row lock order as vetted #228; the session
+// token hash is only used as query parameter, never stored in the ledger.
+async function lockScope(query,scope){
+ const actor=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
+   AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR SHARE OF u,s`,[scope.actorId,scope.tokenHash])).rows[0];
+ if(!actor)return failure('ADMIN_REQUIRED',403);
+ const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
+ return vehicle?null:failure('VEHICLE_NOT_FOUND',404);
+}
+async function transaction(pool,work){
+ for(let attempt=0;attempt<3;attempt++){
+  const client=await pool.connect();let destroy=true;
+  try{
+   await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+   await client.query("SET LOCAL lock_timeout='1500ms'");
+   await client.query("SET LOCAL statement_timeout='5000ms'");
+   const result=await work((sql,params)=>client.query(sql,params));
+   await client.query('COMMIT');destroy=false;return result;
+  }catch(error){
+   try{await client.query('ROLLBACK');destroy=false;}catch{}
+   if(['40001','40P01','23505'].includes(error?.code)&&attempt<2)continue;
+   if(['40001','40P01','23505','55P03'].includes(error?.code))return failure('ROUTE_COMMAND_WRITE_CONFLICT');
+   throw error;
+  }finally{client.release(destroy);}
+ }
+ return failure('ROUTE_COMMAND_WRITE_CONFLICT');
+}
+export async function readCommandGate(query,vehicleId){
+ if(!isUuid(vehicleId))throw Error('ROUTE_COMMAND_GATE_UNVERIFIED');
+ const row=(await query(`SELECT COUNT(*)::text AS count,(COUNT(*)+COUNT(*) FILTER (WHERE state<>'pending'))::text AS generation,
+   (COUNT(*) FILTER (WHERE state='pending'))::text AS pending FROM gps_trip_suppression_commands WHERE vehicle_id=$1`,[vehicleId])).rows[0];
+ return parseCommandGate(row);
+}
+const readCommand=async(query,id)=>(await query('SELECT * FROM gps_trip_suppression_commands WHERE id=$1 FOR UPDATE',[id])).rows[0];
+const pendingCommand=async(query,vehicleId)=>(await query("SELECT * FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[vehicleId])).rows[0];
+const own=(row,scope)=>row?.actor_id===scope.actorId&&row.vehicle_id===scope.vehicleId;
+function checkedRow(row){
+ const canonical=canonicalCommand({commandId:row?.id,actorId:row?.actor_id,vehicleId:row?.vehicle_id},row?.intent);
+ if(!canonical||canonical.digest!==row.command_digest||!['pending','committed','rejected','cancelled'].includes(row.state))throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+ if(row.state==='pending'){
+  if(row.outcome!==null||row.terminal_at!==null)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+ }else{
+  if(row.terminal_at===null)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+  const valid=row.state==='cancelled'?exact(row.outcome,['error'])&&row.outcome.error==='ROUTE_COMMAND_CANCELLED':
+    terminalCommandOutcome(row,{status:row.state==='committed'?200:409,body:row.outcome})?.state===row.state;
+  if(!valid)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+ }
+ return canonical.intent;
+}
+function summary(row){
+ const intent=checkedRow(row);
+ return {id:row.id,state:row.state,kind:intent.kind,vehicleId:row.vehicle_id,
+   ...(intent.kind==='hide'?{tripId:intent.tripId,range:intent.range}:{suppressionId:intent.suppressionId,expectedRevision:intent.expectedRevision}),
+   ...(row.state==='pending'?{}:{outcome:row.outcome})};
+}
+const response=row=>({status:200,body:{command:summary(row)}});
+export async function findOwnPendingRouteCommand(pool,scope){
+ if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const row=await pendingCommand(query,scope.vehicleId);
+  return {status:200,body:{pending:!!row,command:own(row,scope)?summary(row):null}};
+ });
+}
+export async function getOwnRouteCommand(pool,scope){
+ if(!validScope(scope))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const row=await readCommand(query,scope.commandId);
+  return own(row,scope)?response(row):failure('ROUTE_COMMAND_NOT_FOUND',404);
+ });
+}
+// The verifier is an internal server collaborator. It must return the exact
+// canonical trusted intent derived from source proof, never a request echo.
+// This seam is deliberately not exposed via HTTP before that integration.
+export async function reserveRouteCommand(pool,scope,intent,verify){
+ const canonical=canonicalCommand(scope,intent);
+ if(!validScope(scope)||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||!canonical||typeof verify!=='function')
+  return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const prior=await readCommand(query,scope.commandId);
+  if(prior)return own(prior,scope)&&prior.command_digest===canonical.digest?response(prior):failure('ROUTE_COMMAND_CONFLICT');
+  if(await pendingCommand(query,scope.vehicleId))return failure('ROUTE_COMMAND_PENDING');
+  await query('SAVEPOINT route_command_verify');
+  const confirmed=canonicalCommand(scope,await verify(query,scope,canonical.intent));
+  // Verification cannot accidentally make durable writes in the reservation.
+  await query('ROLLBACK TO SAVEPOINT route_command_verify');
+  await query('RELEASE SAVEPOINT route_command_verify');
+  if(!confirmed||confirmed.digest!==canonical.digest)return failure('ROUTE_COMMAND_PROOF_UNVERIFIED');
+  const expired=await lockScope(query,scope);if(expired)return expired;
+  const row=(await query(`INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest)
+    VALUES($1,$2,$3,$4::jsonb,$5) RETURNING *`,[scope.commandId,scope.actorId,scope.vehicleId,JSON.stringify(confirmed.intent),confirmed.digest])).rows[0];
+  return response(row);
+ });
+}
+async function terminalize(query,row,state,outcome){
+ const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp()
+  WHERE id=$1 AND state='pending' RETURNING *`,[row.id,state,JSON.stringify(outcome)])).rows[0];
+ if(!changed)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+ return response(changed);
+}
+export async function cancelRouteCommand(pool,scope){
+ if(!validScope(scope)||scope.confirmation!=='CANCEL_ONE_ROUTE_COMMAND')return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const row=await readCommand(query,scope.commandId);
+  if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
+  checkedRow(row);
+  if(row.state!=='pending')return response(row);
+  const expired=await lockScope(query,scope);if(expired)return expired;
+  return terminalize(query,row,'cancelled',{error:'ROUTE_COMMAND_CANCELLED'});
+ });
+}
+// The route executor must use the supplied transaction query only. Uncertain,
+// malformed or transient results roll back every effect; known rejection
+// rolls back effects to the savepoint before writing an immutable tombstone.
+export async function executeRouteCommand(pool,scope,execute){
+ if(!validScope(scope)||scope.confirmation!=='EXECUTE_ONE_ROUTE_COMMAND'||typeof execute!=='function')
+  return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const row=await readCommand(query,scope.commandId);
+  if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
+  const intent=checkedRow(row);
+  if(row.state!=='pending')return response(row);
+  await query('SAVEPOINT route_command_effect');
+  const terminal=terminalCommandOutcome(row,await execute(query,intent,scope));
+  if(!terminal)throw Error('ROUTE_COMMAND_OUTCOME_UNVERIFIED');
+  if(terminal.state==='rejected')await query('ROLLBACK TO SAVEPOINT route_command_effect');
+  await query('RELEASE SAVEPOINT route_command_effect');
+  // A session which expires while source proof is read cannot commit.
+  const expired=await lockScope(query,scope);if(expired)throw Error('ROUTE_COMMAND_AUTH_CHANGED');
+  return terminalize(query,row,terminal.state,terminal.outcome);
+ });
+}
