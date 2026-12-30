@@ -111,17 +111,21 @@ export function deriveSuppressionPreview(snapshot,{vehicleId,tripId,range,genera
   if(!rows)return unavailable('ROUTE_SOURCE_UNVERIFIED');
   const options={vehicleId,includePoints:true,detailTripId:tripId,maxDetailPoints:40000,warehouseGeo:snapshot.warehouseGeo,
     requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,activityAsOf:asOf};
-  const full=buildTrips(rows,options)[0];
+  let fullProof;
+  const full=buildTrips(rows,{...options,onSuppressionProof:proof=>{fullProof=proof;}})[0];
   if(!full)return unavailable('TRIP_NOT_FOUND',404);
+  // Both anchors must be witnessed by the actual segmenter, not inferred
+  // from mere raw row positions. Only the staged identity-reset origin and
+  // verified arrival dwell qualify; missing/unusable evidence fails closed.
+  if(!fullProof?.left||!fullProof?.right)return unavailable('ROUTE_BOUNDARY_UNVERIFIED');
   if(full.activityStatus!=='completed'||full.completed!==true)return unavailable('ROUTE_NOT_CONFIRMED_COMPLETE');
   if(!Array.isArray(full.points)||full.pointsOmitted)return unavailable('ROUTE_MEMBERSHIP_UNAVAILABLE');
-  const first=rows.findIndex(row=>row.id===full.points[0]?.id),last=rows.findIndex(row=>row.id===full.points.at(-1)?.id);
-  // Neither edge of the retained source can establish a stable group
-  // boundary. A completed group still needs both available neighbors.
-  if(first<=0||last<=first||last>=rows.length-1)return unavailable('ROUTE_BOUNDARY_UNVERIFIED');
   const lower=ms(range==='older'?snapshot.olderFrom:snapshot.recentFrom),upper=ms(snapshot.recentFrom);
   const windowRows=rows.filter(row=>ms(row.observed_at)>=lower&&(range!=='older'||ms(row.observed_at)<upper));
-  const visible=buildTrips(windowRows,{...options,recentWindow:range==='recent'})[0];
+  let visibleProof;
+  const visible=buildTrips(windowRows,{...options,recentWindow:range==='recent',onSuppressionProof:proof=>{visibleProof=proof;}})[0];
+  if(!visibleProof?.left||!visibleProof?.right||JSON.stringify(visibleProof)!==JSON.stringify(fullProof))
+    return unavailable('ROUTE_BOUNDARY_UNVERIFIED');
   if(!visible||!Array.isArray(visible.points)||visible.pointsOmitted||visible.points.length!==full.points.length||
     visible.points.some((p,i)=>p.id!==full.points[i].id||p.observedAt!==full.points[i].observedAt)||
     JSON.stringify(withoutPoints(visible))!==JSON.stringify(withoutPoints(full)))
@@ -129,7 +133,7 @@ export function deriveSuppressionPreview(snapshot,{vehicleId,tripId,range,genera
   const verified=buildRouteSnapshot(full,{vehicleId,range,boundedGroupVerified:true});
   if(!verified.ok)return unavailable(verified.error);
   const proofRevision=digest([1,vehicleId,tripId,range,sourceDigest(rows),snapshot.geoRevision,generatorRevision,
-    verified.snapshot.membershipFingerprint,verified.snapshot.selectionFingerprint]);
+    verified.snapshot.membershipFingerprint,verified.snapshot.selectionFingerprint,fullProof]);
   // This is not a selection authorization, suppression token or persistence
   // decision. No public raw membership, coordinate, or internal source row
   // hash is returned. A future mutation must bind actual user confirmation,

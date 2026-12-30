@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {createTripReadDb} from './tripReadDb.js';
+import {buildTrips} from './tripHistory.js';
 import {readSuppressionPreviewSnapshot,deriveSuppressionPreview,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
 
 const v='00000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000002',other='00000000-0000-4000-8000-000000000003';
@@ -106,4 +107,37 @@ test('dedicated read pool supports explicit repeatable-read only for preview; or
   await db.read(q=>q('SELECT 2'));
   assert.equal(commands[0],'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   assert.ok(commands.includes('BEGIN READ ONLY'));
+});
+
+test('actual segmenter predecessor must be valid; arbitrary raw neighbor never establishes left boundary',()=>{
+  const changes=[{latitude:NaN},{accuracy:99999},{accuracy:null},{accuracy:true},{speed:null}];
+  for(const patch of changes){
+    const rows=raw();rows[0]={...rows[0],...patch};
+    denied(snapshot({rawRows:rows}),request,'ROUTE_BOUNDARY_UNVERIFIED');
+  }
+  // An older valid point is not enough if the immediate raw observation
+  // between it and the identity reset is unusable.
+  const barrier=[...raw(),{...point(11,-30,51.09,0,'M'),accuracy:99999}];
+  denied(snapshot({rawRows:barrier}),request,'ROUTE_BOUNDARY_UNVERIFIED');
+});
+test('actual arrival dwell witness and full/window boundaries must remain present, not merely raw following row',()=>{
+  for(const patch of [{latitude:NaN},{accuracy:99999}]){
+    const rows=raw();const index=rows.findIndex(p=>p.id==='23');rows[index]={...rows[index],...patch};
+    denied(snapshot({rawRows:rows}),request,'ROUTE_BOUNDARY_UNVERIFIED');
+  }
+  // Full and recent window still have the same route membership and summary,
+  // but the recent window starts after the valid predecessor/reset witness.
+  denied(snapshot({recentFrom:at(-30),olderFrom:at(-1000)}),request,'ROUTE_BOUNDARY_UNVERIFIED');
+  denied(snapshot({recentFrom:at(300),olderFrom:at(-1000)}),{...request,range:'older'},'ROUTE_BOUNDARY_UNVERIFIED');
+});
+test('actual segmenter internal witnesses identify reset predecessor and end of verified arrival, without changing public DTO',()=>{
+  const options={vehicleId:v,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true,includePoints:true,detailTripId:'trip-20',activityAsOf:Date.parse(asOf)};
+  const baseline=buildTrips(raw(),options),witnesses=[];
+  const withProof=buildTrips(raw(),{...options,onSuppressionProof:proof=>witnesses.push(proof)});
+  assert.deepEqual(withProof,baseline);
+  assert.deepEqual(witnesses,[{tripId:'trip-20',left:{id:'10',observedAt:at(-60)},right:{id:'28',observedAt:at(670)}}]);
+  const invalid=raw();invalid[0]={...invalid[0],latitude:NaN};
+  const invalidWitnesses=[];
+  buildTrips(invalid,{...options,onSuppressionProof:proof=>invalidWitnesses.push(proof)});
+  assert.equal(invalidWitnesses[0]?.left??null,null);
 });

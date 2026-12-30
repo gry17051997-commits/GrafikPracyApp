@@ -244,7 +244,8 @@ export function buildTrips(rows,{
   detailTripId=null,
   maxDetailPoints=40000,
   activityAsOf=Date.now(),
-  recentWindow=true
+  recentWindow=true,
+  onSuppressionProof=null
 }={}) {
   const raw=orderedRows(rows);
   const valid=raw.filter(usableFix);
@@ -254,12 +255,16 @@ export function buildTrips(rows,{
   let current=[],stationary=[],previous=null,splitAfterWarehouseStop=false;
   let stationaryWarehouseStopHandled=false,excludeCurrentStationaryStop=false,currentExcludedStopSeconds=0;
   let outsideCandidate=null,splitAfterOutsideStop=false,outsideDepartureAnchor=null;
+  const collectSuppressionProof=typeof onSuppressionProof==='function';
+  // Only an actual, fully-reset identity transition is a supported left
+  // boundary in this staging proof. Other origins stay unverified.
+  let leftBoundary=null;
   // The SQL window can contain 120k rows. A spread call may exceed V8's
   // maximum arguments before a large legitimate segment can be summarized.
   const appendStationary=(count=stationary.length)=>{
     for(let i=0;i<count;i++)current.push(stationary[i]);
   };
-  const flush=(completedOutside=false)=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside});current=[];currentExcludedStopSeconds=0;};
+  const flush=(completedOutside=false)=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside,leftBoundary});current=[];currentExcludedStopSeconds=0;leftBoundary=null;};
   const stationaryDuration=()=>stationary.length<2?0:
     asMillis(stationary[stationary.length-1].observed_at)-asMillis(stationary[0].observed_at);
   const isWarehouseStop=()=>stationary.length>=2
@@ -294,7 +299,7 @@ export function buildTrips(rows,{
   }
   const timingEvidenceFor=prepareTripTimingEvidence(evidenceRows,evidenceIndex,evidenceChronologyValid,vehicleId,activityAsOf,distanceMeters);
   const verifiedArrivalDwell=(last,destinationWarehouse)=>{
-    if(!Number.isSafeInteger(activityAsOf)||!evidenceChronologyValid)return false;
+    if(!Number.isSafeInteger(activityAsOf)||!evidenceChronologyValid)return null;
     const sameIdentity=row=>
       String(row.driver_key||row.driverKey||'').toUpperCase()===String(last.driver_key||last.driverKey||'').toUpperCase()&&
       String(row.shift_date||'')===String(last.shift_date||'')&&
@@ -308,21 +313,21 @@ export function buildTrips(rows,{
         (row.vehicle_id==null||row.vehicleId==null||String(row.vehicle_id)===String(row.vehicleId))&&
         (!destinationWarehouse||findNearestWarehouse(row,warehouseGeo)?.name===destinationWarehouse);
     };
-    if(!trustworthy(last))return false;
+    if(!trustworthy(last))return null;
     const start=evidenceIndex.get(last),startTime=asMillis(last.observed_at);
     const observedIds=new Set([String(last.id)]);
     let previous=last,previousTime=startTime,distinct=1,noisy=speedKmh(last.speed)>1,maxOffset=0;
     for(let i=start+1;i<evidenceRows.length;i++){
-      const row=evidenceRows[i];if(!trustworthy(row)||observedIds.has(String(row.id)))return false;
+      const row=evidenceRows[i];if(!trustworthy(row)||observedIds.has(String(row.id)))return null;
       observedIds.add(String(row.id));
       const at=asMillis(row.observed_at),gap=at-previousTime;
       const offset=distanceMeters(last,row);maxOffset=Math.max(maxOffset,offset);
       noisy=noisy||speedKmh(row.speed)>1;
-      if(gap<=0||gap>MAX_SEGMENT_GAP_MS||offset>45||distanceMeters(previous,row)>45||(noisy&&maxOffset>10))return false;
+      if(gap<=0||gap>MAX_SEGMENT_GAP_MS||offset>45||distanceMeters(previous,row)>45||(noisy&&maxOffset>10))return null;
       distinct++;previous=row;previousTime=at;
-      if(distinct>=3&&at-startTime>=MIN_TRIP_STOP_MS)return true;
+      if(distinct>=3&&at-startTime>=MIN_TRIP_STOP_MS)return row;
     }
-    return false;
+    return null;
   };
   const resetOutside=()=>{outsideCandidate=null;splitAfterOutsideStop=false;outsideDepartureAnchor=null;};
   // Completing a route is stronger evidence than displaying an estimated stop marker.
@@ -361,6 +366,7 @@ export function buildTrips(rows,{
       }
       flush();stationary=[];splitAfterWarehouseStop=false;stationaryWarehouseStopHandled=false;excludeCurrentStationaryStop=false;
       resetOutside();
+      if(collectSuppressionProof)leftBoundary={kind:'identity_reset',prior:previous,first:row};
       current=[row];previous=row;continue;
     }
     const previousTime=asMillis(previous.observed_at),rowTime=asMillis(row.observed_at);
@@ -448,7 +454,7 @@ export function buildTrips(rows,{
     if(excludeCurrentStationaryStop)currentExcludedStopSeconds+=Math.round(stationaryDuration()/1000);
     appendStationary();
   }
-  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false,openTail:true});
+  if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside:false,openTail:true,leftBoundary});
   // Select only after full, identical segmentation to preserve list/detail IDs.
   // The cap limits serialized point materialization, never truncates the route or its metrics.
   const pointLimit=Number.isSafeInteger(maxDetailPoints)&&maxDetailPoints>=0?Math.min(maxDetailPoints,40000):40000;
@@ -474,8 +480,31 @@ export function buildTrips(rows,{
         lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&(lat!==0||lon!==0)&&
         Number.isSafeInteger(activityAsOf)&&observed!=null&&activityAsOf>=observed&&activityAsOf-observed<=ACTIVITY_FRESH_MS;
       const outsideCompleted=allowOutsideWarehouseTrips&&!startWarehouse;
-      const verifiedCompleted=completed&&verifiedArrivalDwell(last,outsideCompleted?null:endWarehouse);
+      const arrivalWitness=completed?verifiedArrivalDwell(last,outsideCompleted?null:endWarehouse):null;
+      const verifiedCompleted=arrivalWitness!=null;
       const activityStatus=verifiedCompleted?'completed':recentOpen?'recent_open':'historical_unconfirmed';
+      if(collectSuppressionProof){
+        const validBoundaryFix=row=>{
+          if(!row||!evidenceChronologyValid||!Number.isSafeInteger(activityAsOf))return false;
+          const time=asMillis(row.observed_at),accuracy=numeric(row.accuracy);
+          const lat=numeric(row.latitude),lon=numeric(row.longitude);
+          const realNumber=value=>(typeof value==='number'||typeof value==='string'&&value.trim()!=='')&&numeric(value)!=null;
+          return [row.speed,row.accuracy,row.latitude,row.longitude].every(realNumber)&&time!=null&&time<=activityAsOf&&accuracy!=null&&accuracy>0&&accuracy<=MAX_POINT_ACCURACY_METERS&&
+            lat!=null&&lon!=null&&Math.abs(lat)<=90&&Math.abs(lon)<=180&&(lat!==0||lon!==0)&&
+            speedKmh(row.speed)!=null&&row.id!=null&&String(row.id)!==''&&
+            (!vehicleId||String(row.vehicle_id??row.vehicleId??vehicleId)===String(vehicleId))&&
+            (row.vehicle_id==null||row.vehicleId==null||String(row.vehicle_id)===String(row.vehicleId));
+        };
+        const position=evidenceIndex.get(first),left=group.leftBoundary;
+        // An arbitrary raw neighbor, or a skipped invalid/coarse observation
+        // between a valid predecessor and this group, is not a trusted reset.
+        const leftVerified=left?.kind==='identity_reset'&&left.first===first&&position>0&&
+          evidenceRows[position-1]===left.prior&&validBoundaryFix(left.prior)&&validBoundaryFix(first)&&
+          String(left.prior.id)!==String(first.id)&&asMillis(left.prior.observed_at)<asMillis(first.observed_at);
+        const pointIdTime=row=>({id:String(row.id),observedAt:new Date(row.observed_at).toISOString()});
+        onSuppressionProof({tripId:trip.id,left:leftVerified?pointIdTime(left.prior):null,
+          right:arrivalWitness?pointIdTime(arrivalWitness):null});
+      }
       return {...trip,startWarehouse,endWarehouse,completed,activityStatus,timingEvidence:timingEvidenceFor(first,last),
         ...(recentOpen?{activityAsOf,activityExpiresAt:observed+ACTIVITY_FRESH_MS}:{})};
     })

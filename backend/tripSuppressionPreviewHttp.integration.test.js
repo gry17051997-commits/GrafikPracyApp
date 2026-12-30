@@ -71,6 +71,13 @@ test('staged suppression HTTP preview and disabled raw clear preserve actual iso
   // produce distinct server proof revisions even if exact membership remains.
   check(await api(adminToken,'/gps/'+vehicle+'/points/10','PATCH',{latitude:51.091,longitude:17.1,accuracy:5,speedKmh:0}),200);
   const corrected=check(await api(adminToken,preview),200);assert.notEqual(corrected.proofRevision,first.proofRevision);
+  // Synthetic unusable predecessor/arrival observations never establish a boundary.
+  for(const id of [10,23]){
+    await db.query('UPDATE gps_history SET accuracy=99999 WHERE vehicle_id=$1 AND id=$2',[vehicle,id]);
+    check(await api(adminToken,preview),409,'ROUTE_BOUNDARY_UNVERIFIED');
+    await db.query('UPDATE gps_history SET accuracy=5 WHERE vehicle_id=$1 AND id=$2',[vehicle,id]);
+  }
+  check(await api(adminToken,preview),200);
   await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('warehouseZones','main',$1)",[{warehouseGeo:{}}]);
   const geo=check(await api(adminToken,preview),200);assert.notEqual(geo.proofRevision,corrected.proofRevision);
   await point(99,-30,51.09,0,'M');

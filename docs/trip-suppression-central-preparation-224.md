@@ -49,8 +49,13 @@ actual isolated PostgreSQL/HTTP tests are completed.
   actual code bytes of segmenter, timing, warehouse, #225 policy and preview.
 - Segmentation is evaluated first against full retained input, then the
   actual current requested legacy window. Require verified completed group,
-  no omitted membership, both retained source neighbors, exact full/window
-  membership and full metadata agreement. Use reviewed #225 policy to
+  no omitted membership, actual segmenter witnesses in **both** full and window
+  groups: currently only a trusted explicit driver/shift identity reset with
+  immediate valid raw predecessor and first member, plus actual first
+  verified arrival-dwell witness. A skipped coarse/invalid raw predecessor or
+  missing/clipped witness fails closed; other origin mechanisms are deliberately
+  unverified until provenance is implemented. Exact full/window witness,
+  membership and metadata agreement required. Use reviewed #225 policy to
   derive coordinate-free identity/selection fingerprints only after that
   comparison. Wrong vehicle/trip/range, uncertain/active status, clipped
   boundary, malformed source, unavailable configuration, or cap fails closed.
@@ -102,8 +107,12 @@ advisory; the above specific decisions were checked against actual source.
 
 ## Evidence
 
-Author TDD: 7 read-proof/actual segmenter/SQL mock/RR tests (RED 6 failures +
-additional isolation setting failure before fix, GREEN 7/7), 2 actual
+Author TDD: initial 7 read-proof/actual segmenter/SQL mock/RR tests (RED 6 failures +
+additional isolation setting failure before fix, GREEN 7/7); independent P1
+reported arbitrary invalid raw predecessor; synthetic RED 3 added failures,
+GREEN 10/10 after internal segmenter boundary witnesses. Existing segmenter
+regression 50/50 and reviewed #225 policy regression 11/11 passed,
+ 2 actual
 extracted route/ledger-inventory tests (RED 2 missing guarded route/migration,
 GREEN 2/2); exact existing read pool synthetic tests 9 PASS (3 PG skipped),
 existing list/detail synthetic tests 3 PASS (1 PG skipped), using exact
