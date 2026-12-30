@@ -11,7 +11,9 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  const schema='route_inventory_'+randomUUID().replaceAll('-','');
  await root.query('CREATE SCHEMA '+schema);const u=new URL(safeDb);u.searchParams.set('sslmode','disable');u.searchParams.set('options','-c search_path='+schema);
  const db=new pg.Pool({connectionString:u.toString(),ssl:false});
- t.after(async()=>{await db.end();await root.query('DROP SCHEMA '+schema+' CASCADE');await root.end();});
+ const secondUrl=new URL(u),applicationName=schema+'_remover';secondUrl.searchParams.set('application_name',applicationName);
+ const otherDb=new pg.Pool({connectionString:secondUrl.toString(),ssl:false});
+ t.after(async()=>{await otherDb.end();await db.end();await root.query('DROP SCHEMA '+schema+' CASCADE');await root.end();});
  const apply=async p=>db.query(await readFile(new URL(p,import.meta.url),'utf8'));
  await apply('./schema.sql');await apply('./migrations/181-employee-removal.sql');
  async function check(mode,alter){
@@ -19,8 +21,12 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
   finally{await c.query('ROLLBACK');c.release();}
  }
  assert.equal(await check(),true);
+ // Historical baseline omission is not silently changed in the internal mode correction.
+ assert.equal(await check(undefined,'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE'),true);
  for(let i=0;i<2;i++){await apply('./migrations/224-trip-suppressions.sql');await apply('./migrations/224-trip-suppression-commands.sql');}
  assert.equal(await check(),false);assert.equal(await check('command-v1'),true);
+ const defaults=(await db.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum WHERE c.relnamespace=current_schema()::regnamespace AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible')) ORDER BY c.relname,a.attname`)).rows;
+ console.log('Reviewed synthetic PG route defaults',JSON.stringify(defaults));assert.equal(defaults.length,5);
  const catalog=(await db.query(`SELECT t.tgname,t.tgtype,p.proname,p.prosrc FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
  WHERE c.relnamespace=current_schema()::regnamespace AND c.relname='gps_trip_suppression_commands' AND NOT t.tgisinternal ORDER BY t.tgname`)).rows.map(x=>[x.tgname,Number(x.tgtype),x.proname,hash(x.prosrc.trim())]);
  assert.deepEqual(catalog,[['gps_trip_suppression_commands_immutable',27,'prevent_route_command_mutation','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51'],['gps_trip_suppression_commands_no_truncate',34,'prevent_route_command_mutation','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51']]);
@@ -29,6 +35,10 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  assert.equal(fk.length,5);assert.ok(fk.every(x=>x.confdeltype==='r'));console.log('Reviewed synthetic PG route FKs',JSON.stringify(fk));
  for(const ddl of [
   'ALTER TABLE gps_trip_suppression_commands ADD COLUMN unexpected TEXT',
+  'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE',
+  'ALTER TABLE gps_trip_suppressions ALTER COLUMN revision SET DEFAULT 99',
+  "ALTER TABLE gps_trip_suppression_commands ALTER COLUMN state SET DEFAULT 'committed'",
+  "ALTER TABLE gps_trip_suppression_commands ALTER COLUMN intent SET DEFAULT '{}'::jsonb",
   'ALTER TABLE gps_trip_suppression_commands DISABLE TRIGGER gps_trip_suppression_commands_immutable',
   'ALTER TABLE gps_trip_suppression_commands ENABLE ROW LEVEL SECURITY',
   'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_actor_id_fkey; ALTER TABLE gps_trip_suppression_commands ADD FOREIGN KEY(actor_id) REFERENCES users(id) ON DELETE CASCADE',
@@ -53,6 +63,22 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  for(const id of [creator,restorer,commandActor,jsonRef]){
   const blocked=await remove(id,'command-v1');assert.equal(blocked.status,409,JSON.stringify(blocked));assert.ok(blocked.categories.includes('DOCUMENTS_AUDIT_LEDGER'));assert.equal(await exists(id),1);
  }
+ const expiryTarget=await locator();
+ const locker=await db.connect();let pending;
+ try{
+  await locker.query('BEGIN');await locker.query('LOCK TABLE gps_trip_suppression_commands IN ROW EXCLUSIVE MODE');
+  const expiring=hash(randomUUID()),expires=(await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+INTERVAL '1 second') RETURNING expires_at",[expiring,actor])).rows[0].expires_at;
+  pending=permanentRemoveAccount({pool:otherDb,uid:expiryTarget,actorId:actor,tokenHash:expiring,confirmation:expiryTarget,inventoryMode:'command-v1'});
+  let waiting=false;
+  for(let i=0;i<35;i++){
+   if((await root.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE '%gps_trip_suppression_commands IN SHARE MODE%') AS waiting",[applicationName])).rows[0].waiting){waiting=true;break;}
+   await new Promise(r=>setTimeout(r,15));
+  }
+  assert.equal(waiting,true,'actual second connection waits on route dependency SHARE lock');
+  while(!(await root.query('SELECT clock_timestamp()>=$1::timestamptz AS expired',[expires])).rows[0].expired)await new Promise(r=>setTimeout(r,15));
+  await locker.query('COMMIT');
+  const denied=await pending;assert.deepEqual(denied,{status:403,error:'ADMIN_REQUIRED'});assert.equal(await exists(expiryTarget),1);
+ }finally{try{await locker.query('ROLLBACK');}catch{}locker.release();if(pending)await pending.catch(()=>{});}
  assert.deepEqual(await remove(unused,'command-v1'),{ok:true});assert.equal(await exists(unused),0);
  assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppressions')).rows[0].n,1);
  assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands')).rows[0].n,2);

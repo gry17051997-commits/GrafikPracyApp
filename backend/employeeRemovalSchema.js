@@ -55,6 +55,17 @@ const routeTriggers={
 };
 const sameSet=(actual,expected)=>actual.length===expected.length&&actual.every(x=>expected.includes(x))&&new Set(actual).size===actual.length;
 
+// Explicit command mode also proves provenance and every default on the new
+// route tables. Absent defaults are checked by exact set equality.
+const routeDefaults=['users:deletion_eligible:false','gps_trip_suppressions:created_at:now()','gps_trip_suppressions:revision:1',
+ "gps_trip_suppression_commands:state:'pending'::text",'gps_trip_suppression_commands:created_at:clock_timestamp()'];
+export async function verifiedRouteDefaults(client){
+ const {rows}=await client.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression
+ FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum
+ WHERE c.relnamespace=current_schema()::regnamespace
+ AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible'))`);
+ return Array.isArray(rows)&&sameSet(rows.map(r=>r.relname+':'+r.attname+':'+r.expression),routeDefaults);
+}
 export async function verifiedRemovalSchema(client,mode='baseline'){
  if(!['baseline','command-v1'].includes(mode))return false;
  const routeMode=mode==='command-v1';
@@ -86,6 +97,7 @@ export async function verifiedRemovalSchema(client,mode='baseline'){
    if(table==='users'&&shape.includes('unlinked_access_approved:b!'))expected.push('unlinked_access_approved:b!');
    if(!sameSet(shape,expected))return false;
  }
+ if(routeMode&&!await verifiedRouteDefaults(client))return false;
  const {rows:foreignKeys}=await client.query(`SELECT f.relname AS source,t.relname AS target,
    f.relnamespace=current_schema()::regnamespace AND t.relnamespace=current_schema()::regnamespace AS local,
    ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS x(attnum,ord)

@@ -30,7 +30,7 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
     // Acquire the actor and target rows after the global admin/schedule locks.
     // Revalidate the actual session, not only the earlier middleware snapshot.
     const actor=(await client.query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id
-      WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR UPDATE OF u`,[actorId,tokenHash])).rows[0];
+      WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR UPDATE OF u${inventoryMode==='command-v1'?' FOR SHARE OF s':''}`,[actorId,tokenHash])).rows[0];
     if(!actor)return await fail(403,'ADMIN_REQUIRED');
     const target=(await client.query('SELECT id,email,display_name,role,person_key,disabled,deletion_eligible FROM users WHERE id=$1 FOR UPDATE',[uid])).rows[0];
     if(!target)return await fail(404,'USER_NOT_FOUND');
@@ -65,6 +65,13 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
       EXISTS (SELECT 1 FROM gps_history WHERE driver_key=$1::text) AS "TRIPS"`,[uid,target.email])).rows[0];
     for(const [category,present] of Object.entries(deps))if(present!==false)categories.push(category);
     if(categories.length)return await fail(409,'USER_DELETE_BLOCKED',categories);
+    if(routeMode){
+      // All dependency/table waits are complete. The user and session rows are
+      // already locked in the original actor order; recheck wall-clock expiry.
+      const current=(await client.query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id
+        WHERE u.id=$1 AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR UPDATE OF u FOR SHARE OF s`,[actorId,tokenHash])).rows[0];
+      if(!current)return await fail(403,'ADMIN_REQUIRED');
+    }
     // Do not cascade manually; the dependency proof and locked row make this
     // a one-row operation. Foreign key inserts must first lock the target row.
     const removed=await client.query('DELETE FROM users WHERE id=$1 AND disabled AND deletion_eligible RETURNING id',[uid]);
