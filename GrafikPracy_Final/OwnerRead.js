@@ -19,38 +19,51 @@ async function session(user,live){
   return request;
 }
 
-export function useOwnerGrants(user,users){
+// Every eligible row reserves the same space before, during and after a
+// grant check. Polling may invalidate authorization, not the layout above a
+// scrolled settings section. Never display an old grant or enable its action.
+const grantSlot={...button,height:68,justifyContent:'center'};
+export function useOwnerGrants(user,users,rosterCheck={generation:0,verified:true},rosterCheckRef=null){
   const [state,set]=useState(null);
   const [retry,reload]=useState(0);
   const busy=useRef(false);
+  const currentRef=useRef(null);
+  const {generation,verified}=rosterCheck;
+  const rosterCurrent=()=>!rosterCheckRef||rosterCheckRef.current===rosterCheck;
   useEffect(()=>{
     let live=true;
     set(null);
+    if(!verified)return ()=>{live=false;};
     session(user,()=>live).then(async request=>{
       const {uids}=await request(path+'/grants');
-      if(live)set({user,users,request,uids});
-    }).catch(()=>{if(live)set({user,users,error:true});});
+      if(!Array.isArray(uids)||uids.some(uid=>typeof uid!=='string'))throw Error('INVALID_GRANTS_RESPONSE');
+      if(live)set({user,users,generation,retry,request,uids});
+    }).catch(()=>{if(live)set({user,users,generation,retry,error:true});});
     return ()=>{live=false;};
-  },[user,users,retry]);
-  const current=state?.user===user&&state.users===users?state:null;
+  },[user,users,generation,verified,retry]);
+  const current=verified&&rosterCurrent()&&state?.user===user&&state.users===users&&state.generation===generation&&state.retry===retry?state:null;
+  currentRef.current=current;
   async function change(uid,granted){
-    if(!current?.request||busy.current)return;
+    if(!current?.request||!rosterCurrent()||currentRef.current!==current||busy.current)return;
     busy.current=true;
     set({...current,pending:true});
     try{
       await current.request(path+'/grants/'+encodeURIComponent(uid),granted?'DELETE':'PUT');
       reload(n=>n+1);
     }catch{
-      set(prev=>prev?.request===current.request?{user,users,error:true}:prev);
+      set(prev=>prev?.request===current.request?{user,users,generation,retry,error:true}:prev);
     }finally{busy.current=false;}
   }
   return target=>{
-    if(target.disabled||target.role!=='employee'||!current)return null;
-    const granted=current.uids?.includes(target.uid);
-    return <TouchableOpacity style={button} accessibilityRole="button" disabled={current.pending}
-      onPress={()=>current.error?reload(n=>n+1):change(target.uid,granted)}>
-      <Text style={label}>{current.error?'Sprawdź dostęp ponownie (wymagane powiązanie KAMAG)':current.pending?'Sprawdzam…':
-        (granted?'Cofnij podgląd':'Przyznaj podgląd')+' · grafik właściciela i KAMAG'}</Text>
+    if(target.disabled||target.role!=='employee')return null;
+    const granted=current?.uids?.includes(target.uid);
+    const disabled=!current||current.pending||busy.current;
+    const message=!verified?'Nie potwierdzono listy kont':!current?'Sprawdzam dostęp…':
+      current.error?'Sprawdź dostęp ponownie (wymagane powiązanie KAMAG)':current.pending?'Sprawdzam…':
+      (granted?'Cofnij podgląd':'Przyznaj podgląd')+' · grafik właściciela i KAMAG';
+    return <TouchableOpacity style={grantSlot} accessibilityRole="button" accessibilityLabel={message} disabled={disabled}
+      onPress={()=>{if(!current||!rosterCurrent()||currentRef.current!==current||disabled)return;return current.error?reload(n=>n+1):change(target.uid,granted);}}>
+      <Text style={label} numberOfLines={2}>{message}</Text>
     </TouchableOpacity>;
   };
 }
