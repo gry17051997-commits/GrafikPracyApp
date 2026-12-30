@@ -198,7 +198,7 @@ function LiveLocationDashboardSession({vehicleRegistration='',warehouseGeo={},re
    {fleetMessage?<Text style={styles.error}>{fleetMessage}</Text>:null}
    {fleetStatus!=='ready'?<TouchableOpacity style={[styles.button,fleetLoading&&{opacity:.6}]} disabled={fleetLoading} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>{fleetLoading?'POBIERANIE POJAZDÓW…':'PONÓW POBIERANIE POJAZDÓW'}</Text></TouchableOpacity>:null}
   </View>
-  {historyVehicleId ? <TripHistoryPanel key={JSON.stringify([String(historyVehicleId),revision])} vehicleId={historyVehicleId} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
+  {historyVehicleId ? <TripHistoryPanel key={JSON.stringify([String(historyVehicleId),revision])} vehicleId={historyVehicleId} cloudUser={cloudUser} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
  </ScrollView>;
 }
 const buildGpsEvents=rows=>{

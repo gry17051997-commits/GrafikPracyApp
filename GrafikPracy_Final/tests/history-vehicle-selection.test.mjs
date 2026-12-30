@@ -104,3 +104,12 @@ test('selector exposes pressed state on web and native selected state',async()=>
  const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
  assert.match(dashboard,/accessibilityState=\{\{selected\}\} aria-pressed=\{Platform\.OS==='web'\?selected:undefined\}/);
 });
+
+test('live dashboard forwards the current authorized actor to the sole mounted history panel',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+ assert.match(dashboard,/if\(!user\?\.uid\|\|user\.disabled\)return/);
+ assert.match(dashboard,/LiveLocationDashboardSession key=\{JSON\.stringify\(\[user\.uid,user\.role,user\.personKey\]\)\}/);
+ assert.equal((dashboard.match(/<TripHistoryPanel\b/g)||[]).length,1);
+ assert.match(dashboard,/<TripHistoryPanel key=\{JSON\.stringify\(\[String\(historyVehicleId\),revision\]\)\} vehicleId=\{historyVehicleId\} cloudUser=\{cloudUser\}/);
+});

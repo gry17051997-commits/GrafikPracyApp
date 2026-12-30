@@ -39,15 +39,23 @@ test('3GF vehicle list is scoped to active locator assignments', async()=>{
 test('GPS trip list returns verified vehicle identity expected by 3GF', async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips,warehouseStops\}\)/);
-  assert.match(server,/app\.get\('\/api\/gps\/:vehicleId\/trips'[\s\S]*?Cache-Control/);
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\),warehouseStops,suppressionReviewRequired:projection\.reviewRequired,suppressionRevision:projection\.revision,/);
+  assert.match(server,/app\.get\('\/api\/gps\/:vehicleId\/trips',auth,gpsReadLimit,withTripHistorySlot/);
+  const list=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips',"),server.indexOf('const clearGpsTripHistory='));
+  assert.match(list,/Cache-Control/);
+  assert.ok(list.indexOf('canReadGpsVehicle(req.user,vehicle.id,query)')>=0&&list.indexOf('canReadGpsVehicle(req.user,vehicle.id,query)')<list.indexOf('fetchProjection(query,vehicle.id'));
+  assert.match(list,/GPS_VEHICLE_FORBIDDEN/);
 });
 
 test('GPS trip details return vehicle identity for response isolation', async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip\}\)/);
-  assert.match(server,/return res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,matchedSegments:/);
+  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,suppressionRevision:projection\.revision\}\)/);
+  assert.match(server,/return res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,suppressionRevision:projection\.revision,matchedSegments:/);
+  const detail=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId',"),server.indexOf("app.get('/api/gps/:vehicleId/history',"));
+  assert.match(detail,/app\.get\('\/api\/gps\/:vehicleId\/trips\/:tripId',auth,gpsReadLimit,withTripHistorySlot/);
+  assert.ok(detail.indexOf('canReadGpsVehicle(req.user,vehicle.id,query)')>=0&&detail.indexOf('canReadGpsVehicle(req.user,vehicle.id,query)')<detail.indexOf('fetchProjection(query,vehicle.id'));
+  assert.match(detail,/GPS_VEHICLE_FORBIDDEN/);
 });
 
 test('legacy employee sessions without a verified staff link cannot read fleet GPS',()=>{

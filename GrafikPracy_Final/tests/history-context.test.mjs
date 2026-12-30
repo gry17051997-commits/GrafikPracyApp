@@ -10,7 +10,7 @@ const listStart=source.indexOf('export async function apiGetGpsTrips(');
 const detailStart=source.indexOf('export async function apiGetGpsTrip(');
 const next=source.indexOf('\n',detailStart);
 const client=source.slice(begin<0?listStart:begin,next).replace(/^export /gm,'');
-const createClient=api=>new Function('api',client+'; return {apiGetGpsTrips,apiGetGpsTrip};')(api);
+const createClient=(api,token=async()=>null)=>new Function('api','token',client+'; return {apiGetGpsTrips,apiGetGpsTrip};')(api,token);
 const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1'}]};
 const list={vehicleId:'A',trips:[trip]};
 const detail={vehicleId:'A',trip,matched:false};
@@ -44,13 +44,38 @@ test('valid detail preserves matched and unwrapped shapes',async()=>{
  assert.deepEqual(await api.apiGetGpsTrip('A','trip-1'),trip);
 });
 
+test('projection list preserves additive current revision, old server ordinary reads, and admin health capability only',async()=>{
+ const revision='a'.repeat(64),actor={uid:'actor',role:'admin',disabled:false,personKey:'P'},calls=[];
+ const response={...list,suppressionRevision:revision,suppressionReviewRequired:false,suppressedRoutes:[{id:'00000000-0000-4000-8000-000000000001',tripId:'trip-20',revision:'1',startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T11:00:00Z'}]};
+ const api=createClient(async(path,options)=>{calls.push({path,options});if(path==='/me')return {user:actor};if(path==='/health')return {gpsTripSuppressionMutation:true};return response;},async()=> 'session');
+ const projected=await api.apiGetGpsTrips('A',{includeProjection:true,expectedUser:actor});
+ assert.equal(projected.suppressionRevision,revision);assert.equal(projected.suppressionAvailable,true);assert.equal(projected.suppressedRoutes.length,1);
+ assert.ok(calls.every(call=>call.options.expectedToken==='session'));
+ const old=createClient(async path=>path==='/me'?{user:actor}:list,async()=> 'session');
+ const compatible=await old.apiGetGpsTrips('A',{includeProjection:true,expectedUser:actor});
+ assert.deepEqual(compatible.trips,[trip]);assert.equal(compatible.suppressionRevision,null);assert.equal(compatible.suppressionAvailable,false);
+ const employee={...actor,role:'employee'};
+ const ordinary=createClient(async path=>path==='/me'?{user:employee}:response,async()=> 'session');
+ const employeeView=await ordinary.apiGetGpsTrips('A',{includeProjection:true,expectedUser:employee});
+ assert.deepEqual(employeeView.suppressedRoutes,[]);assert.equal(employeeView.suppressionAvailable,false);
+});
+test('projection detail passes exact revision, rejects mismatches and switched authenticated session',async()=>{
+ const revision='a'.repeat(64),actor={uid:'actor',role:'admin',disabled:false,personKey:'P'},paths=[];
+ const api=createClient(async(path)=>{paths.push(path);return path==='/me'?{user:actor}:{...detail,suppressionRevision:revision};},async()=> 'session');
+ const result=await api.apiGetGpsTrip('A','trip-1',{matched:true,includeProjection:true,suppressionRevision:revision,expectedUser:actor});
+ assert.equal(result.suppressionRevision,revision);assert.ok(paths.at(-1).includes('suppressionRevision='+revision));
+ const wrong=createClient(async path=>path==='/me'?{user:actor}:{...detail,suppressionRevision:'b'.repeat(64)},async()=> 'session');
+ await assert.rejects(wrong.apiGetGpsTrip('A','trip-1',{suppressionRevision:revision,expectedUser:actor}),/ROUTE_PROJECTION_STALE/);
+ let token='session';const swapped=createClient(async path=>{if(path==='/me')return {user:actor};token='new';return list;},async()=>token);
+ await assert.rejects(swapped.apiGetGpsTrips('A',{expectedUser:actor,includeProjection:true}),/HISTORY_SESSION_CHANGED/);
+});
 const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
 const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const savePointEdit='),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
  const {useRef,useState,useEffect,apiGetGpsTrips,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
- return vehicleId=>{
+ return (vehicleId,cloudUser=undefined)=>{
  ${body}
  return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
  };`);

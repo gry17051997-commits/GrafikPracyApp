@@ -44,7 +44,7 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
     // Non-FK documents can contain a UID as a key or value; serialize their
     // writes while checking. Existing target accounts with uncertain history
     // do not qualify for deletion even if every query below finds zero.
-    await client.query('LOCK TABLE documents,schedules IN SHARE MODE');
+    await client.query('LOCK TABLE documents,schedules,gps_trip_suppressions IN SHARE MODE');
     const deps=(await client.query(`SELECT
       EXISTS (SELECT 1 FROM assignments WHERE user_id=$1) AS "ASSIGNMENTS",
       EXISTS (SELECT 1 FROM sessions WHERE user_id=$1) AS "SESSIONS",
@@ -55,7 +55,9 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
       EXISTS (SELECT 1 FROM employee_availability WHERE owner_id=$1) AS "AVAILABILITY",
       EXISTS (SELECT 1 FROM schedules WHERE updated_by=$1 OR strpos(lower(payload::text),lower($1::text))>0) AS "SCHEDULES",
       EXISTS (SELECT 1 FROM documents WHERE updated_by=$1 OR strpos(lower(doc_id),lower($1::text))>0
-        OR strpos(lower(payload::text),lower($1::text))>0 OR strpos(lower(payload::text),lower($2::text))>0) AS "DOCUMENTS_AUDIT_LEDGER",
+        OR strpos(lower(payload::text),lower($1::text))>0 OR strpos(lower(payload::text),lower($2::text))>0)
+        OR EXISTS (SELECT 1 FROM gps_trip_suppressions WHERE created_by=$1 OR restored_by=$1
+          OR strpos(lower(evidence::text),lower($1::text))>0 OR strpos(lower(evidence::text),lower($2::text))>0) AS "DOCUMENTS_AUDIT_LEDGER",
       EXISTS (SELECT 1 FROM gps_history WHERE driver_key=$1::text) AS "TRIPS"`,[uid,target.email])).rows[0];
     for(const [category,present] of Object.entries(deps))if(present!==false)categories.push(category);
     if(categories.length)return await fail(409,'USER_DELETE_BLOCKED',categories);

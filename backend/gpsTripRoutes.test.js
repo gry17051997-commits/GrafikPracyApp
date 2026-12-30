@@ -20,7 +20,7 @@ async function harness(){
   const detailEnd=server.indexOf("app.get('/api/gps/:vehicleId/history'",detailStart);
   assert.ok(listStart>=0&&listEnd>listStart&&detailStart>listEnd&&detailEnd>detailStart);
   const routes=new Map(),historyQueries=[];
-  const state={permitted:true,rows:[],beforeHistory:async()=>{},matchingCalls:0};
+  const state={permitted:true,rows:[],beforeHistory:async()=>{},matchingCalls:0,projection:{hidden:new Set(),reviewRequired:false,management:[]}};
   const q=async(sql,params)=>{
     if(sql.includes('FROM vehicles'))return {rows:[{id:'v',name:'test',registration:'test'}]};
     assert.match(sql,/WITH history_window AS/);
@@ -41,7 +41,7 @@ async function harness(){
       older=Date.parse(anchor.observed_at)<now-30*day;
     }else assert.match(sql,/SELECT \$2::boolean AS older/);
     return {rows:state.rows.filter(row=>row.vehicle_id==='v'&&Date.parse(row.observed_at)>=now-(older?400:30)*day&&
-      (!older||Date.parse(row.observed_at)<now-30*day)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)||b.id-a.id).slice(0,120000)};
+      (!older||Date.parse(row.observed_at)<now-30*day)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)||b.id-a.id).slice(0,120000).map(row=>({...row,windowOlder:older}))};
   };
   const auth=()=>{},gpsReadLimit=()=>{};
   const app={get:(path,authMiddleware,rateMiddleware,handler)=>{
@@ -49,7 +49,9 @@ async function harness(){
     assert.equal(rateMiddleware,gpsReadLimit);
     routes.set(path,handler);
   }};
-  const tripReadDb={read:async work=>work(q)};
+  const tripReadDb={read:async(work,options)=>{assert.deepEqual(options,{repeatable:true});return work(q);}};
+  const getSuppressionGeneratorRevision=async()=> 'fixture-generator';
+  const fetchProjection=async(query,vehicleId,range,generatorRevision,visibleRows)=>{assert.equal(query,q);assert.equal(vehicleId,'v');assert.ok(['recent','older'].includes(range));assert.equal(generatorRevision,'fixture-generator');assert.ok(Array.isArray(visibleRows)&&visibleRows.every(row=>row.windowOlder===(range==='older')));return state.projection;};
   const canReadGpsVehicle=async(_user,_vehicle,query)=>{assert.equal(query,q);return state.permitted;};
   const getWarehouseGeo=async(options,query)=>{assert.equal(options.strict,true);assert.equal(query,q);return {};};
   const matchGpsPoints=async()=>{state.matchingCalls++;return {matchedSegments:[],matched:false};};
@@ -141,6 +143,24 @@ test('shared trip admission rejects a third in-flight read and releases slots on
   }
   state.beforeHistory=async()=>{};
   assert.equal((await result(listPath,{vehicleId:'v'})).statusCode,200);
+});
+
+test('list and detail apply the same suppression projection before matching; unrelated and review state remain visible',async()=>{
+  const {state,result}=await harness();
+  state.rows=[...movingRows(1,3,now-day,'v','P'),...movingRows(10,3,now-2*day,'v','M')];
+  let original=await result(listPath,{vehicleId:'v'});
+  assert.equal(original.body.trips.length,2);
+  state.projection={hidden:new Set(['trip-1']),reviewRequired:false,management:[],revision:'new-revision'};
+  const visible=await result(listPath,{vehicleId:'v'});
+  assert.deepEqual(visible.body.trips.map(x=>x.id),['trip-10']);
+  assert.deepEqual(visible.body.warehouseStops,original.body.warehouseStops);
+  assert.equal((await result(detailPath,{vehicleId:'v',tripId:'trip-1'},{matched:'1'})).statusCode,410);
+  assert.equal(state.matchingCalls,0);
+  assert.equal((await result(detailPath,{vehicleId:'v',tripId:'trip-10'},{suppressionRevision:'stale-revision'})).statusCode,409);
+  assert.equal((await result(detailPath,{vehicleId:'v',tripId:'trip-10'},{suppressionRevision:'new-revision'})).statusCode,200);
+  state.projection={hidden:new Set(),reviewRequired:true,management:[]};
+  const review=await result(listPath,{vehicleId:'v'});assert.equal(review.body.suppressionReviewRequired,true);
+  assert.equal(review.body.trips.length,2);
 });
 
 // CI provisions an isolated PostgreSQL instance; skip only when no test DB is
