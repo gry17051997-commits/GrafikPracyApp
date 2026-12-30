@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {confirmTripSelection,classifySuppression} from './tripSuppressionPolicy.js';
-import {deriveSuppressionPreview,readSuppressionPreviewSnapshot,readSuppressionSource,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
+import {deriveSuppressionPreview,readSuppressionPreviewSnapshot,readSuppressionContext,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
+import {deriveTargetSuppression,buildVisibleSuppressionEvidence} from './tripSuppressionTarget.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
@@ -22,7 +23,9 @@ const selectionRevision=(result,context,ledger,generation,bucket=previewBucket(r
 export async function makeSuppressionPreview(query,context){
   const source=await readSuppressionPreviewSnapshot({query,...context});
   if(source.error)return fail(source.error,source.status);
-  const result=deriveSuppressionPreview(source,context);
+  if(typeof context.readVisibleRows!=='function')return fail('ROUTE_WINDOW_UNVERIFIED',503);
+  const visibleRows=await context.readVisibleRows(query);
+  const result=await deriveTargetSuppression(query,source,visibleRows,context);
   if(result.status!==200)return result;
   const ledger=await activeLedger(query,context.vehicleId);
   const generation=await ledgerGeneration(query,context.vehicleId);
@@ -97,7 +100,7 @@ export async function withSuppressionWrite(pool,work){
   }
   return fail('ROUTE_WRITE_CONFLICT');
 }
-export async function fetchProjection(query,vehicleId,range,generatorRevision){
+export async function fetchProjection(query,vehicleId,range,generatorRevision,visibleRows){
   const ledger=await activeLedger(query,vehicleId);
   const generation=await ledgerGeneration(query,vehicleId);
   if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([generation,[],[],false])};
@@ -105,27 +108,47 @@ export async function fetchProjection(query,vehicleId,range,generatorRevision){
   const revision=projection=>hash([generation,ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
   const uncertain={hidden:new Set(),reviewRequired:true,management};
   if(ledger.length>limit)return {...uncertain,revision:revision(uncertain)};
-  const source=await readSuppressionSource({query,vehicleId});
-  if(source.error)return {...uncertain,revision:revision(uncertain)};
-  const projection=projectSuppression(source,ledger,range,generatorRevision);
+  const source=await readSuppressionContext({query,vehicleId});
+  if(source.error||!Array.isArray(visibleRows))return {...uncertain,revision:revision(uncertain)};
+  const projection={hidden:new Set(),reviewRequired:false};
+  const candidates=ledger.filter(row=>projectionScope(source,row,range)==='CANDIDATE');
+  const visibleEvidence=candidates.length?buildVisibleSuppressionEvidence(source,visibleRows,range,candidates.map(row=>'trip-'+row.trip_anchor_id)):new Map();
+  if(!visibleEvidence)return {...uncertain,revision:revision(uncertain)};
+  for(const row of ledger){
+    const scope=projectionScope(source,row,range);
+    if(scope==='SKIP')continue;
+    if(scope==='REVIEW'){projection.reviewRequired=true;continue;}
+    const tripId='trip-'+row.trip_anchor_id;
+    const result=await deriveTargetSuppression(query,source,visibleRows,{vehicleId,tripId,range,generatorRevision},visibleEvidence);
+    if(matchesSuppression(source,row,result))projection.hidden.add(tripId);else projection.reviewRequired=true;
+  }
   return {...projection,management,revision:revision(projection)};
 }
+const millis=value=>value instanceof Date?value.getTime():Date.parse(value);
+function projectionScope(source,row,range){
+  const start=millis(row.started_at),end=millis(row.ended_at),lower=Date.parse(range==='older'?source.olderFrom:source.recentFrom),upper=Date.parse(source.recentFrom);
+  if(![start,end,lower,upper].every(Number.isFinite))return 'REVIEW';
+  if(end<lower||(range==='older'&&start>=upper))return 'SKIP';
+  return start<lower?'REVIEW':'CANDIDATE';
+}
+function matchesSuppression(source,row,result){
+  const p=result.internal;
+  return result.status===200&&row.vehicle_id===source.vehicleId&&
+      row.membership_fingerprint===p.snapshot.membershipFingerprint&&row.selection_fingerprint===p.snapshot.selectionFingerprint&&
+      row.group_source_revision===p.groupSourceRevision&&row.geofence_revision===p.geoRevision&&row.generator_revision===p.generatorRevision&&
+      classifySuppression(row.evidence,p.snapshot)==='EXACT_MATCH';
+}
+// Pure bounded fixture projection; runtime uses the actual legacy window and
+// contiguous targeted PostgreSQL source in fetchProjection above.
 export function projectSuppression(source,ledger,range,generatorRevision){
   const hidden=new Set();let reviewRequired=false;
   for(const row of ledger){
+    const scope=projectionScope(source,row,range);
+    if(scope==='SKIP')continue;
+    if(scope==='REVIEW'){reviewRequired=true;continue;}
     const tripId='trip-'+row.trip_anchor_id;
-    const start=Date.parse(row.started_at),lower=Date.parse(range==='older'?source.olderFrom:source.recentFrom),upper=Date.parse(source.recentFrom);
-    const end=Date.parse(row.ended_at);
-    if(!Number.isFinite(start)||!Number.isFinite(end)){reviewRequired=true;continue;}
-    if(end<lower||(range==='older'&&start>=upper))continue;
-    if(start<lower){reviewRequired=true;continue;}
     const result=deriveSuppressionPreview(source,{vehicleId:source.vehicleId,tripId,range,generatorRevision});
-    const p=result.internal;
-    if(result.status===200&&row.vehicle_id===source.vehicleId&&
-      row.membership_fingerprint===p.snapshot.membershipFingerprint&&row.selection_fingerprint===p.snapshot.selectionFingerprint&&
-      row.group_source_revision===p.groupSourceRevision&&row.geofence_revision===p.geoRevision&&row.generator_revision===p.generatorRevision&&
-      classifySuppression(row.evidence,p.snapshot)==='EXACT_MATCH')hidden.add(tripId);
-    else reviewRequired=true;
+    if(matchesSuppression(source,row,result))hidden.add(tripId);else reviewRequired=true;
   }
   return {hidden,reviewRequired};
 }

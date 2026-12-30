@@ -20,7 +20,7 @@ const raw=()=>[point(10,-60,51.09,0,'M'),point(20,0,51.1,10),point(21,60,51.106,
 const snapshot=(patch={})=>({vehicleId:v,asOf,recentFrom,olderFrom,rawRows:raw(),warehouseGeo:{},geoRevision:'c'.repeat(64),...patch});
 
 const idempotencyKey='00000000-0000-4000-8000-000000000022';
-const context={...request,actorId:actor,tokenHash:token,generatorRevision:generator};
+const context={...request,actorId:actor,tokenHash:token,generatorRevision:generator,readVisibleRows:async query=>(await query('SELECT visible fixture rows')).rows};
 function fixture(){
   let source=raw(),ledger=[],validActor=true,snapshotClock=asOf;const calls=[];
   const query=async(sql,params)=>{
@@ -28,6 +28,14 @@ function fixture(){
     if(sql.includes('JOIN sessions'))return {rows:validActor?[{id:actor}]:[]};
     if(sql.includes('FROM vehicles'))return {rows:[{id:v}]};
     if(sql.includes('pg_class'))return {rows:[{asOf:snapshotClock,recentFrom,olderFrom,rawReadUnfiltered:true,repeatableReadOnly:true}]};
+    if(sql==='SELECT visible fixture rows')return {rows:source};
+    if(sql.includes('WITH endpoints AS')){
+      const sorted=source.slice().sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at)||Number(a.id)-Number(b.id));
+      const left=sorted.findIndex(row=>row.id===params[1]),right=sorted.findIndex(row=>row.id===params[2]);
+      const ends=[sorted[left],sorted[right]];
+      if(ends.some(endpoint=>endpoint&&source.some(row=>Date.parse(row.observed_at)===Date.parse(endpoint.observed_at)&&row.observed_text!==endpoint.observed_text)))return {rows:[]};
+      return {rows:left>=0&&right>=left?sorted.slice(left,right+1).slice(0,params[3]):[]};
+    }
     if(sql.includes('FROM gps_history'))return {rows:source};
     if(sql.includes('warehouseZones'))return {rows:[]};
     if(sql.startsWith('SELECT COUNT(*)::text'))return {rows:[{count:String(ledger.length),generation:String(ledger.reduce((sum,row)=>sum+Number(row.revision),0))}]};
@@ -65,12 +73,12 @@ test('single suppress is exact, audited and idempotent; restoration CAS and safe
 });
 test('create→restore never makes an old distinct-key preview or projection generation current again',async()=>{
   const f=fixture(),p=await preview(f),c=command(p);
-  const before=await fetchProjection(f.query,v,'recent',generator);
+  const before=await fetchProjection(f.query,v,'recent',generator,f.raw);
   assert.equal((await suppressOne(f.query,c)).status,200);
-  const hidden=await fetchProjection(f.query,v,'recent',generator);
+  const hidden=await fetchProjection(f.query,v,'recent',generator,f.raw);
   assert.ok(hidden.hidden.has('trip-20'));
   assert.equal((await restoreOne(f.query,{...context,id:idempotencyKey,expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'})).status,200);
-  const restored=await fetchProjection(f.query,v,'recent',generator);
+  const restored=await fetchProjection(f.query,v,'recent',generator,f.raw);
   assert.equal(restored.hidden.size,0);
   const stale=await suppressOne(f.query,{...c,idempotencyKey:other});
   assert.equal(stale.status,409,JSON.stringify(stale));assert.equal(stale.body.error,'ROUTE_SELECTION_STALE');
@@ -90,6 +98,81 @@ test('preview is session-bound and automatically expires within five minutes',as
   assert.ok(Date.parse(p.expiresAt)-Date.parse(asOf)<=300000);
   assert.equal((await suppressOne(f.query,{...c,tokenHash:'d'.repeat(64)})).body.error,'ROUTE_SELECTION_STALE');
   f.advanceClock(301000);assert.equal((await suppressOne(f.query,c)).body.error,'ROUTE_SELECTION_STALE');assert.equal(f.ledger.length,0);
+});
+test('unrelated >20k retained fixes do not stale a confirmed group or resurrect it after suppression',async()=>{
+  const f=fixture(),p=await preview(f),c=command(p);
+  const unrelated=Array.from({length:20001},(_,i)=>point(1000+i,1000+i/10,51.106,0,'N'));
+  const earlier=Array.from({length:100},(_,i)=>point(22000+i,-10000+i,51.09,0,'M'));
+  f.raw=[...earlier,...f.raw,...unrelated];
+  assert.equal((await preview(f)).proofRevision,p.proofRevision);
+  const write=await suppressOne(f.query,c);assert.equal(write.status,200,JSON.stringify(write));
+  const projected=await fetchProjection(f.query,v,'recent',generator,f.raw);
+  assert.ok(projected.hidden.has('trip-20'));assert.equal(projected.reviewRequired,false);
+});
+test('two active exact groups share one ordinary-window projection; a late relevant correction resurfaces only its own group',async()=>{
+  const f=fixture(),shift=1200*1000;
+  const second=raw().map(row=>{const observed=new Date(Date.parse(row.observed_at)+shift).toISOString();return {...row,id:String(Number(row.id)+100),observed_at:observed,received_at:observed,observed_text:observed,received_text:observed,point_id:'second-'+row.id};});
+  f.raw=[...f.raw,...second];
+  assert.equal((await suppressOne(f.query,command(await preview(f)))).status,200);
+  const secondContext={...context,tripId:'trip-120'};
+  const secondProof=await makeSuppressionPreview(f.query,secondContext);assert.equal(secondProof.status,200,JSON.stringify(secondProof));
+  assert.equal((await suppressOne(f.query,{...secondContext,idempotencyKey:other,proofRevision:secondProof.body.proofRevision,confirmation:'SUPPRESS_ONE_ROUTE'})).status,200);
+  const visible=await fetchProjection(f.query,v,'recent',generator,f.raw);
+  assert.deepEqual([...visible.hidden].sort(),['trip-120','trip-20']);assert.equal(visible.reviewRequired,false);
+  f.raw=f.raw.map(row=>row.id==='110'?{...row,latitude:51.091}:row);
+  const changed=await fetchProjection(f.query,v,'recent',generator,f.raw);
+  assert.deepEqual([...changed.hidden],['trip-20']);assert.equal(changed.reviewRequired,true);
+});
+test('older supported group remains scoped to its exact actual window',async()=>{
+  const f=fixture(),delta=40*86400000;
+  f.raw=raw().map(row=>{const observed=new Date(Date.parse(row.observed_at)-delta).toISOString();return {...row,observed_at:observed,received_at:observed,observed_text:observed,received_text:observed};});
+  const older={...context,range:'older'};
+  const p=await makeSuppressionPreview(f.query,older);assert.equal(p.status,200,JSON.stringify(p));
+  assert.equal((await suppressOne(f.query,{...older,idempotencyKey,proofRevision:p.body.proofRevision,confirmation:'SUPPRESS_ONE_ROUTE'})).status,200);
+  assert.equal((await fetchProjection(f.query,v,'older',generator,f.raw)).hidden.has('trip-20'),true);
+  const recent=await fetchProjection(f.query,v,'recent',generator,[]);assert.equal(recent.hidden.size,0);assert.equal(recent.reviewRequired,false);
+});
+test('actual warehouse dwell closure and arrival are both server witnesses, not inferred right-edge clipping',async()=>{
+  const f=fixture(),w=(id,s,lat,lon,speed,driver='P')=>({...point(id,s,lat,speed,driver),longitude:lon});
+  f.raw=[w(10,-60,50.9989,16.9647,0,'M'),w(20,0,50.9989,16.9647,10),w(21,60,50.9968,16.9565,10),
+    w(22,120,50.9947,16.9484,10),...[0,100,200,300,400,500,600].map((s,i)=>w(23+i,130+s,50.9947,16.9484,0))];
+  const p=await makeSuppressionPreview(f.query,context);assert.equal(p.status,200,JSON.stringify(p));
+  assert.equal(p.internal.boundaries.closure.kind,'warehouse_dwell');assert.equal(p.internal.boundaries.closure.id,'29');
+  assert.equal(p.internal.boundaries.right.id,'29');
+  assert.equal((await makeSuppressionPreview(f.query,{...context,readVisibleRows:async()=>f.raw.slice(0,-1)})).status,409);
+});
+test('target proof confirms same exact timestamp ordering, rejects ambiguous sub-ms ordering and verifies contiguous tuple bounds',async()=>{
+  const f=fixture(),a=point(200,30,51.103,10),b=point(201,30,51.1031,10);
+  f.raw=[...f.raw,b,a];
+  const p=await preview(f);
+  f.raw=f.raw.slice().reverse();assert.equal((await preview(f)).proofRevision,p.proofRevision);
+  const sql=f.calls.find(q=>q.includes('WITH endpoints AS'));
+  assert.match(sql,/\(h\.observed_at,h\.id\)>=\(b\.left_at,b\.left_id\)/);
+  assert.match(sql,/\(h\.observed_at,h\.id\)<=\(b\.right_at,b\.right_id\)/);
+  assert.match(sql,/ORDER BY h\.observed_at,h\.id LIMIT \$4/);
+  assert.match(sql,/date_trunc\('milliseconds',l\.observed_at\)/);assert.match(sql,/date_trunc\('milliseconds',r\.observed_at\)/);
+  assert.doesNotMatch(sql,/\b(?:DELETE|UPDATE|INSERT)\b/);
+  f.raw=f.raw.map(row=>row.id==='201'?{...row,observed_text:row.observed_text.replace('.000Z','.000100Z')}:row);
+  const ambiguous=await makeSuppressionPreview(f.query,context);assert.equal(ambiguous.status,409);assert.equal(ambiguous.body.error,'ROUTE_SOURCE_UNVERIFIED');
+  // Just beyond the exact closure tuple, another raw sub-ms observation can
+  // be ordered differently by the existing millisecond segmenter. Reject.
+  const end=point(500,670,51.106,0,'P');end.observed_text=end.observed_text.replace('.000Z','.000100Z');
+  f.raw=[...raw(),end];
+  assert.equal((await makeSuppressionPreview(f.query,context)).status,409);
+});
+test('target proof fails closed on >20k raw context, clipped left/right visible boundaries, and source/window disagreement',async()=>{
+  const f=fixture();
+  const before=await preview(f);
+  const coarse=Array.from({length:20001},(_,i)=>({...point(1000+i,1+i/400,51.103,10),accuracy:99999}));
+  f.raw=[...f.raw,...coarse];
+  assert.equal((await makeSuppressionPreview(f.query,context)).body.error,'ROUTE_PROOF_SOURCE_LIMIT');
+  f.raw=raw();
+  for(const rows of [f.raw.slice(1),f.raw.slice(0,-1)]){
+    const denied=await makeSuppressionPreview(f.query,{...context,readVisibleRows:async()=>rows});assert.equal(denied.status,409);
+  }
+  const wrongWindow=f.raw.map(row=>row.id==='21'?{...row,latitude:51.107}:row);
+  assert.equal((await makeSuppressionPreview(f.query,{...context,readVisibleRows:async()=>wrongWindow})).body.error,'ROUTE_WINDOW_MISMATCH');
+  assert.equal((await preview(f)).proofRevision,before.proofRevision);
 });
 test('projection exact group survives unrelated later telemetry but changed prior, geo, or generator stays visible',async()=>{
   const f=fixture(),c=command(await preview(f));assert.equal((await suppressOne(f.query,c)).status,200);

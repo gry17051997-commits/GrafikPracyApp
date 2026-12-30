@@ -82,6 +82,15 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   const late=check(await api(adminToken,preview),200);assert.notEqual(late.proofRevision,geo.proofRevision);
   assert.equal(await count('gps_history'),before+1);
   assert.equal(await count('gps_trip_suppressions'),0);
+  // Same confirmed group with a fleet history already larger than the former
+  // whole-source cap. Telemetry is synthetic and strictly after the actual
+  // dwell closure, within the ordinary recent window. The old proof must
+  // remain current because the contiguous target context is unchanged.
+  const extra=20001;
+  await db.query(`INSERT INTO gps_history(id,vehicle_id,latitude,longitude,accuracy,speed,observed_at,received_at,driver_key,driver_name,shift_date,shift_number,point_id)
+    SELECT 1000+n,$1,51.106,17.1,5,0,$2::timestamptz+n*INTERVAL '100 milliseconds',$2::timestamptz+n*INTERVAL '100 milliseconds','N','Fixture N',$3,1,'outside-context-'||n
+    FROM generate_series(1,$4::integer) n`,[vehicle,at(3000),at(0).slice(0,10),extra]);
+  assert.equal(await count('gps_history'),before+1+extra);
   const write=base+'/trip-20/suppress',key=randomUUID();
   const body={range:'recent',proofRevision:late.proofRevision,idempotencyKey:key,confirmation:'SUPPRESS_ONE_ROUTE'};
   check(await api(employeeToken,write,'POST',body),403,'ADMIN_REQUIRED');
@@ -89,7 +98,7 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   const [a,b]=await Promise.all([api(adminToken,write,'POST',body),api(adminToken,write,'POST',body)]);
   check(a,200);check(b,200);assert.equal(a.json.id,key);assert.equal(b.json.id,key);
   assert.equal(await count('gps_trip_suppressions'),1);
-  assert.equal(await count('gps_history'),before+1);assert.equal(await count('gps_current'),currentBefore);
+  assert.equal(await count('gps_history'),before+1+extra);assert.equal(await count('gps_current'),currentBefore);
   let suppressed=check(await api(adminToken,base),200);
   assert.ok(!suppressed.trips.some(t=>t.id==='trip-20'));assert.equal(suppressed.suppressedRoutes[0].id,key);
   check(await api(adminToken,base+'/trip-20'),410,'TRIP_SUPPRESSED');
@@ -120,7 +129,7 @@ test('single-route reversible suppression HTTP and isolated PostgreSQL preserve 
   check(await api(employeeToken,restore,'POST',restoreBody),403,'ADMIN_REQUIRED');
   const restored=check(await api(adminToken,restore,'POST',restoreBody),200);assert.equal(restored.revision,'2');
   assert.equal(check(await api(adminToken,restore,'POST',restoreBody),200).replayed,true);
-  assert.equal(await count('gps_history'),before+2);assert.equal(await count('gps_current'),currentBefore);
+  assert.equal(await count('gps_history'),before+2+extra);assert.equal(await count('gps_current'),currentBefore);
   assert.ok(check(await api(adminToken,base),200).trips.some(t=>t.id==='trip-20'));
   const audited=(await db.query('SELECT created_by,restored_by,revision FROM gps_trip_suppressions WHERE id=$1',[secondKey])).rows[0];
   assert.equal(audited.created_by,admin);assert.equal(audited.restored_by,admin);assert.equal(audited.revision,'2');

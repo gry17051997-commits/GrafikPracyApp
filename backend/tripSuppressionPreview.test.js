@@ -67,29 +67,25 @@ test('explicit route, vehicle, range validation, active/uncertain or nonexistent
   const tail=raw().slice(0,4);
   denied(snapshot({rawRows:tail}),request);
 });
-test('snapshot acquisition rechecks current admin session before history and rejects source cap/unknown table proof without exposing history',async()=>{
+test('snapshot context rechecks current admin session and rejects unknown table proof; never scans retained history',async()=>{
   const calls=[];
   const base=(patch={})=>async(sql,params)=>{
     calls.push({sql,params});
     if(sql.includes('JOIN sessions'))return {rows:patch.notAdmin?[]:[{id:actor}]};
     if(sql.includes('FROM vehicles'))return {rows:patch.noVehicle?[]:[{id:v}]};
     if(sql.includes('pg_class'))return {rows:[{asOf,recentFrom,olderFrom,rawReadUnfiltered:patch.rls!==true,repeatableReadOnly:patch.notRepeatable!==true}]};
-    if(sql.includes('FROM gps_history'))return {rows:patch.rows||raw()};
     if(sql.includes('warehouseZones'))return {rows:patch.geo!==undefined?[patch.geo]:[]};
     throw Error('unexpected SQL');
   };
-  const acquire=async(patch={},limit=20)=>readSuppressionPreviewSnapshot({query:base(patch),actorId:actor,tokenHash:token,vehicleId:v,limit});
+  const acquire=async(patch={})=>readSuppressionPreviewSnapshot({query:base(patch),actorId:actor,tokenHash:token,vehicleId:v});
   assert.equal((await acquire({notAdmin:true})).error,'ADMIN_REQUIRED');
   assert.equal(calls.some(x=>x.sql.includes('FROM gps_history')),false);
   assert.equal((await acquire({noVehicle:true})).error,'VEHICLE_NOT_FOUND');
   assert.equal((await acquire({rls:true})).error,'ROUTE_SOURCE_UNVERIFIED');
   assert.equal((await acquire({notRepeatable:true})).error,'ROUTE_SOURCE_UNVERIFIED');
-  assert.equal((await acquire({},2)).error,'ROUTE_PROOF_SOURCE_LIMIT');
   const data=await acquire();
-  assert.equal(data.error,undefined);assert.equal(data.rawRows.length,raw().length);assert.equal(data.vehicleId,v);
-  assert.equal(calls.filter(x=>x.sql.includes('FROM gps_history')).at(-1).params[1],21);
-  assert.match(calls.filter(x=>x.sql.includes('FROM gps_history')).at(-1).sql,/LIMIT \$2/);
-  assert.doesNotMatch(calls.filter(x=>x.sql.includes('FROM gps_history')).at(-1).sql,/INTERVAL|DELETE|UPDATE/);
+  assert.equal(data.error,undefined);assert.equal(data.vehicleId,v);assert.equal(Object.hasOwn(data,'rawRows'),false);
+  assert.equal(calls.some(x=>x.sql.includes('FROM gps_history')),false);
   assert.equal(calls.every(x=>/^\s*SELECT\b/i.test(x.sql)),true);
   const changed=await acquire({geo:{payload:{warehouseGeo:{}},payloadText:'{"warehouseGeo": {}}',revision:'2'}});
   assert.notEqual(changed.geoRevision,data.geoRevision);
@@ -135,7 +131,7 @@ test('actual segmenter internal witnesses identify reset predecessor and end of 
   const baseline=buildTrips(raw(),options),witnesses=[];
   const withProof=buildTrips(raw(),{...options,onSuppressionProof:proof=>witnesses.push(proof)});
   assert.deepEqual(withProof,baseline);
-  assert.deepEqual(witnesses,[{tripId:'trip-20',left:{id:'10',observedAt:at(-60)},right:{id:'28',observedAt:at(670)}}]);
+  assert.deepEqual(witnesses,[{tripId:'trip-20',left:{id:'10',observedAt:at(-60)},right:{id:'28',observedAt:at(670)},closure:{kind:'outside_dwell',id:'28',observedAt:at(670)}}]);
   const invalid=raw();invalid[0]={...invalid[0],latitude:NaN};
   const invalidWitnesses=[];
   buildTrips(invalid,{...options,onSuppressionProof:proof=>invalidWitnesses.push(proof)});

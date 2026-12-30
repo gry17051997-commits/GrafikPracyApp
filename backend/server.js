@@ -1,5 +1,5 @@
 import {makeSuppressionPreview,suppressOne,restoreOne,withSuppressionWrite,fetchProjection} from './tripSuppressionWrite.js';
-import {validSuppressionPreviewRequest,readSuppressionPreviewSnapshot,deriveSuppressionPreview,getSuppressionGeneratorRevision} from './tripSuppressionPreview.js';
+import {validSuppressionPreviewRequest,getSuppressionGeneratorRevision} from './tripSuppressionPreview.js';
 import {permanentRemoveAccount} from './employeeRemoval.js';
 import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
 import {KamagError} from './kamagPolicy.js';
@@ -595,7 +595,7 @@ app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(
     const older=req.query.range==='older';
     const r=await readTripHistoryRows(vehicle.id,{older},query);
     const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    const projection=await fetchProjection(query,vehicle.id,older?'older':'recent',await getSuppressionGeneratorRevision());
+    const projection=await fetchProjection(query,vehicle.id,older?'older':'recent',await getSuppressionGeneratorRevision(),r.rows);
     return {vehicle,r,warehouseGeo,projection};
   },{repeatable:true});
   if(data.error)return res.status(data.status).json({error:data.error});
@@ -632,7 +632,7 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlo
     const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query);
     if(!r.rows.length)return {status:404,error:'TRIP_NOT_FOUND'};
     const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    const projection=await fetchProjection(query,vehicle.id,r.rows[0].windowOlder?'older':'recent',await getSuppressionGeneratorRevision());
+    const projection=await fetchProjection(query,vehicle.id,r.rows[0].windowOlder?'older':'recent',await getSuppressionGeneratorRevision(),r.rows);
     return {vehicle,r,warehouseGeo,projection};
   },{repeatable:true});
   if(data.error)return res.status(data.status).json({error:data.error});
@@ -661,13 +661,14 @@ app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
 
 // Single-route suppression is reversible ledger state, never a GPS source deletion.
 const suppressionContext=(req)=>({actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),vehicleId:req.params.vehicleId});
+const readSuppressionVisibleRows=requested=>async query=>(await readTripHistoryRows(requested.vehicleId,{older:requested.range==='older'},query)).rows;
 app.get('/api/gps/:vehicleId/trips/:tripId/suppression-preview',auth,admin,suppressionPreviewLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, private');
   const requested={...suppressionContext(req),tripId:req.params.tripId,range:req.query.range};
   if(!validSuppressionPreviewRequest(requested))return res.status(400).json({error:'ROUTE_PREVIEW_CONTEXT_INVALID'});
   try{
     const generatorRevision=await getSuppressionGeneratorRevision();
-    const result=await tripReadDb.read(query=>makeSuppressionPreview(query,{...requested,generatorRevision}),{repeatable:true});
+    const result=await tripReadDb.read(query=>makeSuppressionPreview(query,{...requested,generatorRevision,readVisibleRows:readSuppressionVisibleRows(requested)}),{repeatable:true});
     res.status(result.status).json(result.body);
   }catch(error){
     if(error instanceof TripReadUnavailable)throw error;
@@ -680,7 +681,7 @@ app.post('/api/gps/:vehicleId/trips/:tripId/suppress',auth,admin,suppressionWrit
     range:req.body?.range,proofRevision:req.body?.proofRevision,idempotencyKey:req.body?.idempotencyKey,confirmation:req.body?.confirmation};
   try{
     const generatorRevision=await getSuppressionGeneratorRevision();
-    const result=await withSuppressionWrite(pool,query=>suppressOne(query,{...requested,generatorRevision}));
+    const result=await withSuppressionWrite(pool,query=>suppressOne(query,{...requested,generatorRevision,readVisibleRows:readSuppressionVisibleRows(requested)}));
     res.status(result.status).json(result.body);
   }catch{res.status(503).json({error:'ROUTE_SUPPRESSION_UNAVAILABLE'});}
 }));

@@ -51,7 +51,7 @@ async function harness(){
   }};
   const tripReadDb={read:async(work,options)=>{assert.deepEqual(options,{repeatable:true});return work(q);}};
   const getSuppressionGeneratorRevision=async()=> 'fixture-generator';
-  const fetchProjection=async(query,vehicleId,range)=>{assert.equal(query,q);assert.equal(vehicleId,'v');assert.ok(['recent','older'].includes(range));return state.projection;};
+  const fetchProjection=async(query,vehicleId,range,generatorRevision,visibleRows)=>{assert.equal(query,q);assert.equal(vehicleId,'v');assert.ok(['recent','older'].includes(range));assert.equal(generatorRevision,'fixture-generator');assert.ok(Array.isArray(visibleRows)&&visibleRows.every(row=>row.windowOlder===(range==='older')));return state.projection;};
   const canReadGpsVehicle=async(_user,_vehicle,query)=>{assert.equal(query,q);return state.permitted;};
   const getWarehouseGeo=async(options,query)=>{assert.equal(options.strict,true);assert.equal(query,q);return {};};
   const matchGpsPoints=async()=>{state.matchingCalls++;return {matchedSegments:[],matched:false};};

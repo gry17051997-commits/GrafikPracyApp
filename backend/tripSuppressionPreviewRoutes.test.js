@@ -11,6 +11,8 @@ test('legacy raw clear kept byte-for-byte, new individual routes are admin-autho
   assert.match(server,/app\.post\('\/api\/gps\/:vehicleId\/trips\/:tripId\/suppress',auth,admin,suppressionWriteLimit/);
   assert.match(server,/app\.post\('\/api\/gps\/:vehicleId\/trip-suppressions\/:id\/restore',auth,admin,suppressionWriteLimit/);
   assert.match(server,/withSuppressionWrite\(pool,query=>suppressOne/);
+  assert.match(server,/const readSuppressionVisibleRows=requested=>async query=>\(await readTripHistoryRows\(requested\.vehicleId,\{older:requested\.range==='older'\},query\)\)\.rows/);
+  assert.match(server,/fetchProjection\(query,vehicle\.id,older\?'older':'recent',await getSuppressionGeneratorRevision\(\),r\.rows\)/);
   assert.match(server,/withSuppressionWrite\(pool,query=>restoreOne/);
   assert.match(server,/trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\)/);
   assert.match(server,/if\(projection\.hidden\.has\(tripId\)\)return res\.status\(410\)/);

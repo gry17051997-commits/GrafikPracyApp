@@ -18,7 +18,7 @@ decision.
   Existing explicit admin and session authorization, bounded writer limiter,
   SERIALIZABLE transaction, session/user shared row locks and vehicle update
   lock (NO KEY UPDATE, compatible with ordinary foreign-key key-share). Re-derive trusted preview before one ledger insert. Confirm actor,
-  session, same vehicle/trip/range, whole source/geo/generator (even unrelated arrivals currently stale preview), exact group
+  session, same vehicle/trip/range, exact contiguous group source/geo/generator, exact group
   membership/summary, active ledger plus monotonic all-audit COUNT/SUM(revision) generation (including restored records), and current/previous 150s time bucket.
   A stale or expired proof requires refresh. The key is the ledger UUID;
   same actor/request returns row result even after timeout/restore, differing
@@ -32,17 +32,32 @@ decision.
   and #223 dependency inventory remain intact.
 
 ## Projection and limits
-Proof is intentionally conservative: entire retained source for this vehicle
-<=20,000 raw points; actual explicit identity-reset predecessor, immediately
-adjacent trusted precise first point and actual first verified arrival dwell
-witness in both full and legacy 30/400-day requested window. Other origins,
-clipping, malformed source, uncertain/active status, cap fail closed. Internal
-group revision hashes all ordered raw records (including otherwise skipped
-fixes, exact temporal text and raw coordinates/quality/driver fields) from
-actual left predecessor through actual right arrival witness. New unrelated
-outside-context data does not alter group revision; source, geofence or
-generator changes, changed membership/summary/boundaries stay visible with
-suppressionReviewRequired. No rederived mixed/contained group auto-hides.
+Targeted proof is intentionally conservative and no longer scans/proves the
+whole retained vehicle history. The ordinary current list/detail window (same
+readTripHistoryRows, 30/400-day, up to 120k raw rows) is segmented once for
+selected candidates. A server-owned callback captures actual explicit identity
+reset with immediately adjacent trusted raw predecessor and first member, actual
+verified arrival dwell witness, and actual explicit dwell closure (different
+warehouse or measured outside-origin; identity/gap/open-tail flush not enough).
+The same RR/SERIALIZABLE snapshot then queries every raw row between exact
+PostgreSQL (observed_at,id) left predecessor and the later of closure/arrival
+witness, LIMIT 20,001. No other retained raw points are read for proof. The
+bounded window is resegmented independently; require exact same witnesses, full
+metadata and all ordered membership as current ordinary list/detail. Coarse and
+invalid points in context are included in revision; missing/clipped boundaries,
+malformed source, active/uncertain status or >20k *target context* fail closed.
+Bigint IDs outside safe numeric range or distinct sub-millisecond timestamps
+with same segmenter millisecond are unverified, including boundary ambiguity
+checked by exact SQL. Equal exact timestamps use consistent safe numeric IDs.
+Internal group digest hashes exact ordered raw records from left through later
+right witness. Both source_snapshot_revision and group_source_revision now
+refer to this verified group-scoped snapshot; the old name is retained for
+schema compatibility. Unrelated earlier/later arrivals do not stale preview or
+resurface a valid suppressed group, even when vehicle retained history exceeds
+20k. Relevant raw corrections, geofence/generator changes, changed membership/
+summary or boundary stay visible with suppressionReviewRequired; changed or
+mixed resegmentation is never automatically hidden. Internal membership is
+materialized only for at most 16 active selected IDs, not every public trip.
 
 List/detail share RR source, geo and suppression reads; list removes exact
 confirmed groups *after* segmentation, so list-derived stats exclude those
@@ -50,11 +65,13 @@ groups and warehouseStops are untouched. Hidden detail returns 410; optionally
 pass list suppressionRevision to detect changed projection with 409. Admin list
 also returns active ledger management IDs/revisions for restore (no raw
 membership). Existing clients can ignore extra fields. No raw history/current
-endpoint edits. Due to conservative proof cap, superseding release work must
-improve targeted boundary retrieval before claiming suppression stays effective
-for indefinitely growing history; unverified projection resurfaces with
-review flag, not silent hiding. This is a P1 scale/durability HOLD: group-targeted
-proof is required before release. List/detail revision includes monotonic
+endpoint edits. Unverified projection resurfaces with review flag, not silent hiding; target
+scope solves the prior whole-retained 20k scale blocker for supported visible
+routes. Still conservative limits: actual ordinary legacy 120k/400-day window
+may clip a very large or out-of-retention group; unsupported left origin/closure
+or >20k target context remains review, no claim of indefinite archival visibility.
+Independent actual PostgreSQL and performance QA, client UI and reversible bulk
+legacy transition remain required before release. List/detail revision includes monotonic
 all-ledger generation even when active ledger returns to empty, preventing ABA
 and stale distinct-key re-suppression. Audit is never deleted by these routes. At most 16 active records per vehicle at
 this stage; never claim all-history clear.
@@ -70,6 +87,9 @@ route regression tests (isolated in-memory Node with exact source); local PG
 unavailable. Dedicated synthetic local PostgreSQL HTTP test extended to cover
 admin/nonadmin, stale selection, duplicate simultaneous idempotency, exact
 list/detail, late correction review, restoration/audit and unchanged raw GPS.
+New actual regression inserts 20,001 unrelated synthetic raw rows after a valid
+preview and confirms original proof remains current, list/detail stays hidden,
+ABA/restore audit and relevant correction visibility retained; no fixture deletion.
 Existing backend-check CI additionally provisions only its own postgres:16
 grafik_pracy_test fixture on localhost, matching pre-existing PR validation.
 No production DB/secrets; actual CI results and independent review required.

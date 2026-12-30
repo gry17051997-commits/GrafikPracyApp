@@ -245,7 +245,9 @@ export function buildTrips(rows,{
   maxDetailPoints=40000,
   activityAsOf=Date.now(),
   recentWindow=true,
-  onSuppressionProof=null
+  onSuppressionProof=null,
+  suppressionProofTripIds=null,
+  suppressionMembershipLimit=0
 }={}) {
   const raw=orderedRows(rows);
   const valid=raw.filter(usableFix);
@@ -264,7 +266,7 @@ export function buildTrips(rows,{
   const appendStationary=(count=stationary.length)=>{
     for(let i=0;i<count;i++)current.push(stationary[i]);
   };
-  const flush=(completedOutside=false)=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside,leftBoundary});current=[];currentExcludedStopSeconds=0;leftBoundary=null;};
+  const flush=(completedOutside=false,closure=null)=>{if(current.length)groups.push({rows:current,excludedStopSeconds:currentExcludedStopSeconds,completedOutside,leftBoundary,closure});current=[];currentExcludedStopSeconds=0;leftBoundary=null;};
   const stationaryDuration=()=>stationary.length<2?0:
     asMillis(stationary[stationary.length-1].observed_at)-asMillis(stationary[0].observed_at);
   const isWarehouseStop=()=>stationary.length>=2
@@ -414,7 +416,7 @@ export function buildTrips(rows,{
         if(observeOutsideStop(row)){
           const firstStopIndex=stationary.indexOf(outsideCandidate.first);
           appendStationary(firstStopIndex+1);
-          flush(true);
+          flush(true,collectSuppressionProof?{kind:'outside_dwell',row}:null);
           stationary=[row];
           splitAfterWarehouseStop=true;
           splitAfterOutsideStop=true;
@@ -428,7 +430,7 @@ export function buildTrips(rows,{
         if(!startWarehouse||stopWarehouse!==startWarehouse){
           // A different warehouse completes the arriving leg at the first stationary fix.
           if(current.length)current.push(stationary[0]);
-          flush();
+          flush(false,collectSuppressionProof?{kind:'warehouse_dwell',row}:null);
           splitAfterWarehouseStop=true;
         }else if(current.length<=1){
           // The first warehouse dwell is the trip origin; begin the route after the dwell.
@@ -483,7 +485,7 @@ export function buildTrips(rows,{
       const arrivalWitness=completed?verifiedArrivalDwell(last,outsideCompleted?null:endWarehouse):null;
       const verifiedCompleted=arrivalWitness!=null;
       const activityStatus=verifiedCompleted?'completed':recentOpen?'recent_open':'historical_unconfirmed';
-      if(collectSuppressionProof){
+      if(collectSuppressionProof&&(!suppressionProofTripIds||suppressionProofTripIds.has(trip.id))){
         const validBoundaryFix=row=>{
           if(!row||!evidenceChronologyValid||!Number.isSafeInteger(activityAsOf))return false;
           const time=asMillis(row.observed_at),accuracy=numeric(row.accuracy);
@@ -503,7 +505,9 @@ export function buildTrips(rows,{
           String(left.prior.id)!==String(first.id)&&asMillis(left.prior.observed_at)<asMillis(first.observed_at);
         const pointIdTime=row=>({id:String(row.id),observedAt:new Date(row.observed_at).toISOString()});
         onSuppressionProof({tripId:trip.id,left:leftVerified?pointIdTime(left.prior):null,
-          right:arrivalWitness?pointIdTime(arrivalWitness):null});
+          right:arrivalWitness?pointIdTime(arrivalWitness):null,
+          closure:group.closure&&validBoundaryFix(group.closure.row)?{kind:group.closure.kind,...pointIdTime(group.closure.row)}:null,
+          ...(suppressionMembershipLimit>0?{members:group.rows.length<=suppressionMembershipLimit?group.rows.map(pointIdTime):null}:{})});
       }
       return {...trip,startWarehouse,endWarehouse,completed,activityStatus,timingEvidence:timingEvidenceFor(first,last),
         ...(recentOpen?{activityAsOf,activityExpiresAt:observed+ACTIVITY_FRESH_MS}:{})};
