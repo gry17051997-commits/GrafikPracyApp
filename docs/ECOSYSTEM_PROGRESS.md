@@ -1,3 +1,9 @@
+# CHECKPOINT 2026-12-30 04:49 CET
+
+Owner priority override: sole active release #215 KAMAG/availability schedule layers, GP1.64/67 draft #217 candidate 118b7155e355a2347cd2897f6768562581257614. Functional base 0a792d4f8195255f401a0d7ba244ee53d0b38f74; release metadata + mandatory schedule-layers npm tests only. Independent QA and exact CI pending. #211/#214 blocked, entirely excluded; historical attribution design unresolved. No merge before backup decision and QA. Neon free 10/10; no deletion/cost.
+
+After official GP1.64, mandatory full audit of both repos, done/todo checklist and weighted nine-category completion BEFORE #213/#216 or any next implementation. Owner requests daily 15:00 audit; schedule reported by Majlo, not independently verified here. Preserve all backlog.
+
 # CHECKPOINT 2026-12-30 04:03 CET
 
 GP1.63/66 OFFICIAL #210/#212 closed; merge/tag cf56554dbf881e624184251a51d0fad7accc41b5, push6/6 PASS, APK SHA256 42ada61f1051628eb90f94a465954c821fb101ee44f995a8b9356f31ed872cee (59657759 B), QA #136 comment8208079872. Physical test pending. Neon free 10/10; preserve backups.
