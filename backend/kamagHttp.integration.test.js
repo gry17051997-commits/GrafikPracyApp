@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {createServer} from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const databaseUrl=process.env.KAMAG_TEST_DATABASE_URL||process.env.GPS_TEST_DATABASE_URL;
+// Never run destructive fixture teardown against a supplied live DB. CI's
+// PostgreSQL service and local isolated test cluster are the only allowed hosts.
+const safeDb=(()=>{
+  if(!databaseUrl)return null;
+  const u=new URL(databaseUrl);
+  return ['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&['/grafik_pracy_test','/kamag_test'].includes(u.pathname)?u:null;
+})();
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const planned=(startsAt,endsAt,expectedRevision=0)=>({startsAt,endsAt,expectedRevision,actualStartsAt:null,actualEndsAt:null,overtimeMinutes:0});
+const slot=(person,startTime,endTime)=>({person,startTime,endTime,warehouse:'FIXTURE'});
+const schedule=(week,shifts,config={hours:10})=>({weekId:week,shifts,config});
+const slotKey=(day,n=1)=>'shift_'+day+'_'+n;
+const iso=(day,time)=>day+'T'+time+':00Z';
+
+test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic writes, snapshots, retries', {skip:!safeDb,timeout:60000},async t=>{
+  const {default:pg}=await import('pg');
+  const pool=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
+  const schema='kamag_test_'+randomUUID().replaceAll('-','');
+  await pool.query('CREATE SCHEMA '+schema);
+  const local=new URL(safeDb);
+  local.searchParams.set('sslmode','disable');
+  local.searchParams.set('options','-c search_path='+schema);
+  const db=new pg.Pool({connectionString:local.toString(),ssl:false});
+  // Rehearse additive migration over the old central schema and existing rows.
+  const schemaSql=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
+  const oldSchema=schemaSql.split('-- EK-017 private storage.')[0];
+  for(const sql of oldSchema.split(';').map(x=>x.trim()).filter(Boolean))await db.query(sql);
+  const oldUser=randomUUID(),oldDoc='2027-01-03';
+  await db.query("INSERT INTO users(id,email,password_hash,display_name,role,person_key,disabled) VALUES($1,'existing@fixture.invalid','fixture','Existing','employee','',true)",[oldUser]);
+  await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('settings',$1,$2)",[oldDoc,{fixture:'keep'}]);
+  let child;
+  t.after(async()=>{
+    if(child&&!child.killed){
+      child.kill();
+      await Promise.race([new Promise(r=>child.once('exit',r)),delay(4000)]);
+    }
+    await db.end();
+    await pool.query('DROP SCHEMA '+schema+' CASCADE');
+    await pool.end();
+  });
+  const port=await new Promise((resolve,reject)=>{
+    const socket=createServer();
+    socket.on('error',reject);socket.listen(0,'127.0.0.1',()=>{const p=socket.address().port;socket.close(()=>resolve(p));});
+  });
+  let serverLog='';
+  async function start(){
+    child=spawn(process.execPath,['server.js'],{cwd:new URL('.',import.meta.url),env:{PATH:process.env.PATH,DATABASE_URL:local.toString(),PORT:String(port),TZ:'UTC'}});
+    child.stdout.on('data',v=>serverLog+=v);child.stderr.on('data',v=>serverLog+=v);
+    for(let i=0;i<100;i++){
+      if(child.exitCode!==null)throw new Error('test server exit '+serverLog);
+      try{const r=await fetch('http://127.0.0.1:'+port+'/api/health');if(r.ok)return;}catch{}
+      await delay(50);
+    }
+    throw new Error('test server did not start '+serverLog);
+  }
+  async function stop(){child.kill();await new Promise(r=>child.once('exit',r));}
+  await start();
+  assert.equal((await db.query('SELECT display_name FROM users WHERE id=$1',[oldUser])).rows[0].display_name,'Existing');
+  assert.equal((await db.query("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id=$1",[oldDoc])).rows[0].payload.fixture,'keep');
+  const ids={},tokens={};
+  for(const [name,role,key] of [['admin','admin',''],['emp','employee','M'],['other','employee','L'],['locator','locator','']]){
+    ids[name]=randomUUID();tokens[name]=randomUUID();
+    await db.query('INSERT INTO users(id,email,password_hash,display_name,role,person_key) VALUES($1,$2,$3,$4,$5,$6)',[ids[name],name+'@fixture.invalid','fixture',name,role,key]);
+    await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day')",[hash(tokens[name]),ids[name]]);
+  }
+  async function api(actor,path,method='GET',body){
+    const headers={'Content-Type':'application/json'};
+    if(actor)headers.Authorization='Bearer '+tokens[actor];
+    const res=await fetch('http://127.0.0.1:'+port+'/api'+path,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+    return {status:res.status,json:await res.json(),cache:res.headers.get('cache-control')};
+  }
+  const check=(r,status,error)=>{assert.equal(r.status,status,JSON.stringify(r.json));if(error)assert.equal(r.json.error,error);return r.json;};
+  const save=(actor,id,body)=>api(actor,'/kamag/shifts/'+id,'PUT',body);
+  const putMain=(week,body)=>api('admin','/schedules/'+week,'PUT',{payload:body});
+  const putStore=(collection,id,payload)=>api('admin','/store/'+collection+'/'+id+'?merge=false','PUT',{payload});
+  const deletePlan=(actor,id,expectedRevision)=>api(actor,'/kamag/shifts/'+id,'DELETE',{expectedRevision});
+  const week='2027-01-04', day='2027-01-04';
+
+  await t.test('authentication and explicit DB-owned mapping; rates not global',async()=>{
+    check(await api(null,'/kamag'),401);
+    check(await api('locator','/kamag'),403,'KAMAG_FORBIDDEN');
+    const before=check(await api('admin','/kamag'),200);
+    assert.deepEqual(before,{rates:null,personKey:null,mainShifts:null,mainUnavailable:true,shifts:[]});
+    check(await api('admin','/kamag/rates','PUT',{shiftGrosz:38000,overtimeHourGrosz:3000,ownerId:ids.emp}),200);
+    check(await save('admin',randomUUID(),planned(iso(day,'08:00'),iso(day,'10:00'))),409,'KAMAG_BINDING_REQUIRED');
+    check(await api('employee','/kamag/binding','PUT',{personKey:'P'}),401);
+    check(await api('emp','/kamag/binding','PUT',{personKey:'P'}),403);
+    check(await api('admin','/kamag/binding','PUT',{personKey:'M'}),409,'KAMAG_BINDING_CONFLICT');
+    check(await api('admin','/kamag/binding','PUT',{personKey:'E_missing'}),400);
+    // With no binding or active shift, the old recovery-only settings flow stays compatible.
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:2}}}),200);
+    check(await api('admin','/store/settings/main?merge=false','PUT',{payload:{hours:10}}),200);
+    // Employee-only KAMAG protects recovery even before an admin binding or atomic entry.
+    const tempId=randomUUID();
+    check(await api('other','/kamag/rates','PUT',{shiftGrosz:42000,overtimeHourGrosz:2500}),200);
+    check(await save('other',tempId,planned('2027-01-03T08:00:00Z','2027-01-03T10:00:00Z')),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:1}}}),409,'RECOVERY_STALE');
+    check(await deletePlan('other',tempId,1),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{L:2}}}),200);
+    check(await api('admin','/store/settings/main?merge=false','PUT',{payload:{hours:10}}),200);
+    check(await api('admin','/kamag/binding','PUT',{personKey:'P'}),200);
+    const state=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1}}}),409,'RECOVERY_STALE');
+    assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,state.data);
+    const emp=check(await api('emp','/kamag'),200);assert.equal(emp.personKey,'M');assert.equal(emp.rates,null);
+    check(await save('emp',randomUUID(),planned(iso(day,'08:00'),iso(day,'10:00'))),409,'KAMAG_RATES_REQUIRED');
+    check(await api('emp','/kamag/rates','PUT',{shiftGrosz:41000,overtimeHourGrosz:2000}),200);
+    assert.match((await api('admin','/kamag')).cache,/no-store/);
+  });
+  await t.test('main-first collision, exact adjacency, snapshot, idempotency, privacy',async()=>{
+    check(await putMain(week,schedule(week,{[slotKey(day)]:slot('P','08:00','18:00')})),200);
+    const r=check(await api('admin','/kamag'),200);assert.equal(r.mainShifts[0].startsAt,'2027-01-04T07:00:00.000Z');assert.equal(r.mainShifts[0].shiftGrosz,30000);
+    check(await save('admin',randomUUID(),planned(iso(day,'16:59'),iso(day,'18:00'))),409,'KAMAG_COLLISION');
+    const id=ids.plan=randomUUID(),body=planned(iso(day,'17:00'),iso(day,'20:00'));
+    let shift=check(await save('admin',id,body),200).shift;
+    assert.equal(shift.revision,1);assert.equal(shift.shiftGrosz,38000);
+    assert.equal(check(await save('admin',id,body),200).shift.revision,1);
+    check(await save('admin',id,{...body,endsAt:iso(day,'20:30')}),409,'REVISION_CONFLICT');
+    check(await api('admin','/kamag/rates','PUT',{shiftGrosz:45000,overtimeHourGrosz:5000}),200);
+    const confirmed={...body,expectedRevision:1,actualStartsAt:iso(day,'17:00'),actualEndsAt:iso(day,'21:00'),overtimeMinutes:90};
+    shift=check(await save('admin',id,confirmed),200).shift;
+    assert.equal(shift.shiftGrosz,38000);assert.equal(shift.overtimeHourGrosz,3000);assert.equal(shift.overtimeMinutes,90);
+    assert.equal(check(await save('admin',id,confirmed),200).shift.revision,2);
+    check(await save('admin',id,{...confirmed,expectedRevision:2,overtimeMinutes:60}),409,'KAMAG_SETTLED');
+    check(await deletePlan('admin',id,2),409,'KAMAG_SETTLED');
+    const correctionId=randomUUID(),path='/kamag/shifts/'+id+'/corrections/'+correctionId, corr={deltaGrosz:-1000,reason:'fixture correction'};
+    check(await api('emp',path,'PUT',corr),404,'KAMAG_NOT_FOUND');
+    const first=check(await api('admin',path,'PUT',corr),200);
+    assert.deepEqual(check(await api('admin',path,'PUT',corr),200),first);
+    check(await api('admin',path,'PUT',{...corr,deltaGrosz:-2000}),409,'REVISION_CONFLICT');
+    const mine=check(await api('admin','/kamag'),200);assert.equal(mine.shifts[0].corrections.length,1);assert.equal(mine.shifts[0].corrections[0].deltaGrosz,-1000);
+    assert.deepEqual(check(await api('emp','/kamag'),200).shifts,[]);
+    check(await api('admin','/kamag/binding','PUT',{personKey:'L'}),409,'KAMAG_BINDING_CONFLICT');
+    const neutral=check(await api('admin','/kamag/unavailability?weekId='+week),200);
+    assert.deepEqual(neutral.unavailable,[{personKey:'P',startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-04T21:00:00.000Z'}]);
+    check(await api('emp','/kamag/unavailability?weekId='+week),403);
+    check(await api('admin','/store/kamag_shifts'),400);
+    const pub=check(await api(null,'/public/schedule?weekId='+week),200);
+    assert.ok(!JSON.stringify(pub).includes('fixture correction'));assert.ok(!JSON.stringify(pub).includes(id));
+  });
+  await t.test('KAMAG-first: every effective main writer rejects collision; rollback intact',async()=>{
+    const w='2027-01-11',d=w,id=randomUUID();
+    check(await save('admin',id,planned(iso(d,'08:00'),iso(d,'10:00'))),200);
+    const conflict=schedule(w,{[slotKey(d)]:slot('P','09:00','13:00')});
+    check(await putMain(w,conflict),409,'KAMAG_COLLISION');
+    assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
+    check(await api('admin','/schedules/'+w+'/patch','PATCH',{slots:conflict.shifts,expectedSlots:{},createIfMissing:true,config:conflict.config}),409,'KAMAG_COLLISION');
+    assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
+    // Before the first atomic entry, a rejected legacy schedule PATCH must
+    // not be followed by a phantom recovery balance write.
+    const beforeDebt=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1}}}),409,'RECOVERY_STALE');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:1},recoveryLedger:[{id:'legacy-off',person:'P',delta:1,reason:'off-recover'}]},expectedRevision:Number(beforeDebt.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,beforeDebt.data);
+    check(await putStore('schedules',w,conflict),409,'KAMAG_COLLISION');
+    check(await api('admin','/store/schedules','POST',{payload:conflict}),409,'KAMAG_MAIN_UNAVAILABLE');
+    const non=schedule(w,{[slotKey(d,1)]:slot('M','09:00','13:00'),[slotKey(d,2)]:slot('P','16:00','20:00')});
+    check(await putMain(w,non),200);
+    check(await api('admin','/store/schedules/'+w,'PUT',{payload:{shifts:conflict.shifts}}),409,'KAMAG_COLLISION');
+    const old=check(await api('admin','/schedules/'+w),200).schedule;
+    assert.equal(old.payload.shifts[slotKey(d,1)].person,'M');
+    const proposal=randomUUID();
+    check(await putStore('proposals',proposal,{status:'pending',weekKey:w,fromDay:0,fromShift:1,toDay:0,toShift:2,fromExpectedPerson:'M',toExpectedPerson:'P'}),200);
+    check(await api('admin','/proposals/'+proposal+'/approve','POST',{weekId:w,fromKey:slotKey(d,1),toKey:slotKey(d,2)}),409,'KAMAG_COLLISION');
+    assert.equal(check(await api('admin','/store/proposals/'+proposal),200).data.status,'pending');
+    assert.equal(check(await api('admin','/schedules/'+w),200).schedule.payload.shifts[slotKey(d,1)].person,'M');
+  });
+  await t.test('settings fallback is transactional including deletion; legacy precedence preserved',async()=>{
+    const w='2027-01-18',d=w;
+    check(await putStore('settings','main',{hours:10}),200);
+    check(await putMain(w,schedule(w,{[slotKey(d)]:{person:'P',warehouse:'FIXTURE'}},{})),200);
+    check(await save('admin',randomUUID(),planned(iso(d,'15:00'),iso(d,'16:00'))),200);
+    check(await putStore('settings','main',{hours:12}),409,'KAMAG_COLLISION');
+    assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,10);
+    // Remove explicit conflicting plan via an independent fixture date, switch hours then test delete fallback.
+    const w2='2027-01-25',d2=w2;
+    check(await putMain(w,schedule(w,{[slotKey(d)]:slot('P','06:00','16:00')},{hours:10})),200);
+    check(await putStore('settings','main',{hours:12}),200);
+    check(await putMain(w2,schedule(w2,{[slotKey(d2,2)]:{person:'P',warehouse:'FIXTURE'}},{})),200);
+    check(await save('admin',randomUUID(),planned(iso(d2,'15:00'),iso(d2,'16:00'))),200);
+    check(await api('admin','/store/settings/main','DELETE'),409,'KAMAG_COLLISION');
+    assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,12);
+    // stale legacy week ignored when a canonical shifts map exists
+    const mixed={...schedule(w2,{[slotKey(d2,2)]:slot('P','18:00','06:00')},{hours:12}),week:[{shifts:[slot('P','16:00','18:00')]}]};
+    check(await putMain(w2,mixed),200);
+  });
+  await t.test('concurrent opposite writes exactly one commits (absent row and different dates)',async()=>{
+    for(const w of ['2027-02-01','2027-02-08','2027-02-15']){
+      const id=randomUUID();
+      const p=planned(iso(w,'08:00'),iso(w,'10:00'));
+      const main=schedule(w,{[slotKey(w)]:slot('P','09:00','13:00')});
+      const outcomes=await Promise.all([save('admin',id,p),putMain(w,main)]);
+      assert.deepEqual(outcomes.map(x=>x.status).sort(),[200,409],JSON.stringify(outcomes));
+      const loser=outcomes.find(x=>x.status===409);assert.equal(loser.json.error,'KAMAG_COLLISION');
+      const stored=(await db.query('SELECT COUNT(*)::int AS n FROM kamag_shifts WHERE owner_id=$1 AND id=$2',[ids.admin,id])).rows[0].n;
+      const canonical=!!check(await api('admin','/schedules/'+w),200).schedule;
+      assert.equal(stored+Number(canonical),1);
+    }
+  });
+  await t.test('cross-midnight and week boundary; explicit offsets and idempotent cancel',async()=>{
+    const w='2027-03-01',previous='2027-02-22',sunday='2027-02-28';
+    let id=randomUUID();
+    check(await save('admin',id,planned(iso(sunday,'23:00'),iso(w,'01:00'))),200);
+    check(await putMain(previous,schedule(previous,{[slotKey(sunday,2)]:slot('P','23:30','01:30')})),409,'KAMAG_COLLISION');
+    check(await putMain(w,schedule(w,{[slotKey(w)]:slot('P','01:00','03:00')})),409,'KAMAG_COLLISION');
+    check(await putMain(w,schedule(w,{[slotKey(w)]:slot('P','02:00','03:00')})),200);
+    check(await save('admin',randomUUID(),planned('2027-03-02T03:00','2027-03-02T04:00')),400,'INVALID_KAMAG_INPUT');
+    check(await deletePlan('admin',id,1),200);
+    check(await deletePlan('admin',id,1),200);
+    check(await save('admin',id,planned(iso(sunday,'23:00'),iso(w,'01:00'))),409,'REVISION_CONFLICT');
+  });
+  await t.test('atomic OFF recovery patch rolls back ledger and schedule together, retries once, protects stale settings',async()=>{
+    const w='2027-04-12',d=w,replacementId=randomUUID();
+    const previous={...slot('P','09:00','13:00'),manual:false};
+    const next={...previous,person:'M',off:true,offMode:'recover',replacement:'M',offOriginalPerson:'P',recoverPerson:'P',manual:true};
+    check(await putMain(w,schedule(w,{[slotKey(d)]:previous})),200);
+    check(await save('emp',replacementId,planned(iso(d,'08:00'),iso(d,'10:00'))),200);
+    const patch={slots:{[slotKey(d)]:next},expectedSlots:{[slotKey(d)]:previous},recoveryChange:true};
+    const settingsBefore=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/schedules/'+w+'/patch','PATCH',{...patch,recoveryChange:'yes'}),400,'INVALID_RECOVERY_PATCH');
+    check(await api('admin','/schedules/'+w+'/patch','PATCH',{...patch,expectedSlots:{}}),409,'SCHEDULE_FIELD_CONFLICT');
+    check(await api('admin','/schedules/'+w+'/patch','PATCH',patch),409,'KAMAG_COLLISION');
+    assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,settingsBefore.data);
+    assert.deepEqual(check(await api('admin','/schedules/'+w),200).schedule.payload.shifts[slotKey(d)],previous);
+    check(await deletePlan('emp',replacementId,1),200);
+    const [saved,changed]=await Promise.all([
+      api('admin','/schedules/'+w+'/patch','PATCH',patch),
+      api('admin','/store/settings/main','PUT',{payload:{warehouse:'FIXTURE NEW'}})
+    ]);
+    const result=check(saved,200);
+    check(changed,200);assert.equal(result.recoveryBalances.P,1);assert.equal(result.recoveryLedger.length,1);assert.equal(result.recoveryLedger[0].atomicOff,true);
+    const second=check(await api('admin','/schedules/'+w+'/patch','PATCH',patch),200);
+    assert.equal(second.recoveryBalances.P,1);assert.equal(second.recoveryLedger.length,1);
+    check(await api('admin','/store/settings/main?merge=false','PUT',{payload:settingsBefore.data}),409,'RECOVERY_STALE');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{}},expectedRevision:Number(settingsBefore.revision)}),409,'REVISION_CONFLICT');
+    check(await api('admin','/store/settings/main','PUT',{payload:{warehouse:'wrong'},expectedRevision:0}),409,'REVISION_CONFLICT');
+    const absent='fixture-cas';check(await api('admin','/store/settings/'+absent,'PUT',{payload:{value:1},expectedRevision:0}),200);
+    check(await api('admin','/store/settings/'+absent,'PUT',{payload:{value:2},expectedRevision:0}),409,'REVISION_CONFLICT');
+    const final=check(await api('admin','/store/settings/main'),200).data;
+    assert.equal(final.recoveryBalances.P,1);assert.equal(final.recoveryLedger.length,1);assert.equal(final.warehouse,'FIXTURE NEW');
+    // Concrete old AdminUserService shape: a stale balance-only merge leaves
+    // the atomic ledger untouched, so checking ledger entries alone is unsafe.
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:0}}}),409,'RECOVERY_STALE');
+    const beforeNoop=check(await api('admin','/store/settings/main'),200);
+    assert.deepEqual(beforeNoop.data,final);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{...final.recoveryBalances},recoveryLedger:[...final.recoveryLedger]}}),200);
+    const fresh=check(await api('admin','/store/settings/main'),200);
+    assert.deepEqual(fresh.data,final);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:2}},expectedRevision:Number(beforeNoop.revision)}),409,'REVISION_CONFLICT');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryBalances:{P:2}},expectedRevision:Number(fresh.revision)}),200);
+    const newState=check(await api('admin','/store/settings/main'),200).data;
+    assert.equal(newState.recoveryBalances.P,2);
+    assert.deepEqual(newState.recoveryLedger,final.recoveryLedger);
+    const cas=check(await api('admin','/store/settings/main'),200);
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[{id:'forged-off',person:'P',delta:1,reason:'off-recover',atomicOff:true},...newState.recoveryLedger]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    for(const changed of [{weekId:'2027-01-01'},{dayIndex:3},{shiftIndex:1},{createdAt:'2026-01-01T00:00:00.000Z'},{atomicOff:false,reason:'manual-correction'}]){
+      const forged={...newState.recoveryLedger[0],...changed};
+      check(await api('admin','/store/settings/main','PUT',{payload:{recoveryLedger:[forged]},expectedRevision:Number(cas.revision)}),409,'RECOVERY_ATOMIC_REQUIRED');
+    }
+    check(await api('admin','/store/settings/main','DELETE'),409,'RECOVERY_STALE');
+    check(await api('admin','/store/settings/main','PUT',{payload:{warehouse:'FIXTURE NEWER'}}),200);
+    const afterUnrelated=check(await api('admin','/store/settings/main'),200).data;
+    assert.deepEqual(afterUnrelated.recoveryBalances,newState.recoveryBalances);
+    assert.deepEqual(afterUnrelated.recoveryLedger,newState.recoveryLedger);
+  });
+  await t.test('canonical delete permanently suppresses legacy reimport; user mapping protected',async()=>{
+    const w='2027-03-08',body=schedule(w,{[slotKey(w)]:slot('P','08:00','18:00')});
+    await db.query('INSERT INTO schedules(week_id,payload) VALUES($1,$2)',[w,body]);
+    check(await putMain(w,body),200);
+    check(await api('admin','/store/schedules/'+w,'DELETE'),200);
+    check(await save('admin',randomUUID(),planned(iso(w,'08:00'),iso(w,'10:00'))),200);
+    await stop();await start();
+    assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
+    check(await api('admin','/users/'+ids.emp,'PATCH',{personKey:'P'}),409,'KAMAG_BINDING_CONFLICT');
+    const empPlan=randomUUID();check(await save('emp',empPlan,planned('2027-04-05T08:00:00Z','2027-04-05T10:00:00Z')),200);
+    check(await api('admin','/users/'+ids.emp,'PATCH',{personKey:'L'}),409,'KAMAG_BINDING_CONFLICT');
+    check(await api('admin','/users/'+ids.emp,'DELETE'),200);
+    check(await api('emp','/kamag'),401);
+  });
+});

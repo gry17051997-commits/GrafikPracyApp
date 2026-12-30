@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyWeek,generateWeek,cloneWeek,shiftTime,hexToRgb,contrastText} from '../scheduleHelpers.js';
+import fs from 'node:fs';
+import {emptyWeek,generateWeek,cloneWeek,shiftTime,hexToRgb,contrastText,canExportConfirmedSchedule} from '../scheduleHelpers.js';
 
 test('emptyWeek creates seven days with two independent empty shifts',()=>{
   const week=emptyWeek('SP3');
@@ -46,4 +47,28 @@ test('hexToRgb and contrastText preserve current color behavior',()=>{
   assert.deepEqual(hexToRgb('#000000'),{r:0,g:0,b:0});
   assert.equal(contrastText('#ffffff'),'#11151c');
   assert.equal(contrastText('#000000'),'#ffffff');
+});
+
+
+test('ready schedule export fails closed for pending, rejected, missing or different committed central week',()=>{
+  const slots={a:{person:'P',warehouse:'SP3',startTime:'06:00'},b:{person:null}};
+  const config={hours:10,times:{s1:'06:00',e1:'16:00'}};
+  const confirmed={centralAdmin:true,ownerUid:'admin',baselineOwnerUid:'admin',localSlots:slots,remoteSlots:{b:{person:null},a:{startTime:'06:00',warehouse:'SP3',person:'P'}},localConfig:config,remoteConfig:{times:{e1:'16:00',s1:'06:00'},hours:10},pending:false};
+  assert.equal(canExportConfirmedSchedule(confirmed),true);
+  for(const state of [{pending:true},{baselineOwnerUid:'other'},{remoteSlots:undefined},{remoteSlots:{a:slots.a}},{localSlots:{...slots,a:{...slots.a,person:'M'}}},{localConfig:{...config,hours:12}}]) assert.equal(canExportConfirmedSchedule({...confirmed,...state}),false);
+  assert.equal(canExportConfirmedSchedule({...confirmed,centralAdmin:false,remoteSlots:undefined,pending:true}),true);
+});
+
+
+test('all ready schedule exports, delayed summaries and modal preview use the central confirmation gate',()=>{
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  for(const name of ['saveScheduleJpg','saveWeeklySummaryJpg','exportJpg','exportPdf','exportTextList','shareWeeklySummary']){
+    const source=app.slice(app.indexOf(`const ${name} = async`));
+    assert.match(source.slice(0,200),/if\(!requireConfirmedScheduleExport\(\)\)return;/,name);
+  }
+  assert.match(app,/onPress=\{openReadyScheduleExport\}/);
+  assert.match(app,/\{!checkScheduleExport\(\)\? <>[\s\S]*?schedule-export-blocked[\s\S]*?Udostępnij gotowy grafik/);
+  assert.match(app,/weeklySummaryAutoShareStartedRef.current = true;\s*try \{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
+  assert.match(app,/text:'TEKST DO SKOPIOWANIA',onPress:async\(\)=>\{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
+  assert.match(app,/text:'OBRAZ JPG',onPress:async\(\)=>\{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
 });
