@@ -33,10 +33,11 @@ import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLoc
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
-import KamagPanel,{KamagUnavailable} from './KamagPanel';
+import KamagPanel from './KamagPanel';
+import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
 import AvailabilityPanel from './AvailabilityPanel';
 import {openKamagSession} from './apiClient';
-import {plusDays,validateKamag,warsawFields} from './kamagViewModel.mjs';
+import {plusDays} from './kamagViewModel.mjs';
 import {confirmedMainPatch,checkMainAvailability,equalMainJson} from './scheduleHelpers';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
@@ -314,7 +315,6 @@ function AppContent() {
   const [scheduleConfirmation,setScheduleConfirmation] = useState('');
   const [mainBlock,setMainBlock]=useState(''),[mainWriteBusy,setMainWriteBusy]=useState(false);
   const mainWriteLockRef=useRef(false),autoAttemptRef=useRef(new Set());
-  const [overlayPreference,setOverlayPreference]=useState({uid:null,enabled:false}),[overlayData,setOverlayData]=useState(null);
   const [settingsConfirmation,setSettingsConfirmation] = useState('');
   const [sharePerson,setSharePerson] = useState('all');
   const [shareFormat,setShareFormat] = useState('table');
@@ -354,20 +354,6 @@ function AppContent() {
   useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
-  const overlayEnabled=canViewKamag&&overlayPreference.uid===cloudUser.uid&&overlayPreference.enabled;
-  useEffect(()=>{
-    let live=true;setOverlayPreference({uid:null,enabled:false});setOverlayData(null);
-    if(canViewKamag){const uid=cloudUser.uid;AsyncStorage.getItem('kamag-overlay-v1:'+uid).then(value=>{if(live)setOverlayPreference({uid,enabled:value==='1'});}).catch(()=>{});}
-    return()=>{live=false;};
-  },[canViewKamag,cloudUser?.uid]);
-  useEffect(()=>{
-    let live=true;setOverlayData(null);
-    if(!overlayEnabled||tab!=='grafik')return ()=>{live=false;};
-    const uid=cloudUser.uid,load=async()=>{try{const session=await openKamagSession(uid);const snapshot=validateKamag(await session.read());if(live)setOverlayData({uid,week:wkKey,rows:snapshot.shifts.filter(r=>!r.cancelledAt)});}catch{if(live)setOverlayData(null);}};
-    load();const timer=setInterval(load,30000);const sub=AppState.addEventListener('change',state=>{if(state==='active'){setOverlayData(null);load();}});
-    return()=>{live=false;clearInterval(timer);sub?.remove?.();};
-  },[overlayEnabled,cloudUser?.uid,wkKey,tab]);
-  const toggleKamagOverlay=()=>{if(!canViewKamag)return;const uid=cloudUser.uid,enabled=!overlayEnabled;setOverlayPreference({uid,enabled});if(!enabled)setOverlayData(null);AsyncStorage.setItem('kamag-overlay-v1:'+uid,enabled?'1':'0').catch(()=>{});};
   const DEFAULT_BUSINESS_CONDITIONS = [
     {id:'default-sunday-l-1',type:'must',person:'L',dayIndex:6,shift:1,source:'business-default'},
     {id:'default-sunday-l-2',type:'must',person:'L',dayIndex:6,shift:2,source:'business-default'}
@@ -2595,7 +2581,7 @@ function AppContent() {
         </View>
         {currentWeek.map((d,i) => {
           const date = addDays(weekStart,i);
-          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
+          return <React.Fragment key={d.dayIndex}><View style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
             <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
               const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
@@ -2612,9 +2598,10 @@ function AppContent() {
                 <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
+                {!forExport&&<SlotMarks day={i} slot={si}/>}
               </TouchableOpacity>;
             })}
-          </View>;
+          </View>{!forExport&&<SlotMarks day={i}/>}</React.Fragment>;
         })}
       </View>
     );
@@ -2685,13 +2672,88 @@ function AppContent() {
                 </View>
                 <Text style={S.lockText}>{s.locked?'🔒':'›'}</Text>
               </View>
+              <SlotMarks day={di} slot={si}/>
             </TouchableOpacity>;
           })}
+          <SlotMarks day={di}/>
         </View>;
       })}
     </View>
   );
 
+  const scheduleGrid = (
+    <View>
+      {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
+        const dateObj = addDays(weekStart,di);
+        return (
+          <View style={[
+            S.day,isTodayDay(di)&&S.dayToday,
+            viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
+            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
+            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
+            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
+          ]} key={d.dayIndex}>
+            <View style={S.between}>
+              <View>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
+              </View>
+              <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
+            </View>
+
+            {d.shifts.map((s,si) => {
+              const p = s.person ? PEOPLE[s.person] : null;
+              return (
+                <View key={s.id} style={[
+                  S.shift,s.locked&&S.locked,
+                  viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
+                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
+                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
+                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10},viewTemplates.cards==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},viewTemplates.cards==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},viewTemplates.cards==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},viewTemplates.cards==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},viewTemplates.cards==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
+                ]}>
+                  <View style={S.between}>
+                    <View>
+                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':viewTemplates.cards==='ticket'?'#7c2d12':viewTemplates.cards==='modern'?'#312e81':'#111827'}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
+                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':viewTemplates.cards==='ticket'?'#9a3412':viewTemplates.cards==='modern'?'#6d28d9':'#374151'}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
+                    </View>
+                    <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4},
+                      viewTemplates.cards==='modern'&&{borderRadius:5,marginTop:7,padding:15},
+                      viewTemplates.cards==='compact'&&{borderRadius:5,marginTop:5,padding:7}
+                    ]}
+                    onPress={()=>!readOnly && openShiftEditor(di,si)}
+                  >
+                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))},viewTemplates.cards==='modern'&&{fontSize:18,letterSpacing:0.3},viewTemplates.cards==='compact'&&{fontSize:12}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
+                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.9},viewTemplates.cards==='compact'&&{fontSize:9}]}>{s.warehouse || warehouse}</Text>
+                  </TouchableOpacity>
+
+                  <SlotMarks day={di} slot={si}/>
+                  <View style={S.actions}>
+                    <TouchableOpacity onPress={()=>!readOnly && toggleLock(di,si)}>
+                      <Text style={S.actionText}>{s.locked?'Odblokuj':'Zablokuj'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={()=>!readOnly && openShiftEditor(di,si)}>
+                      <Text style={S.actionText}>Edytuj</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={()=>!readOnly && removeShift(di,si)}>
+                      <Text style={S.delete}>Usuń</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} onPress={()=>setSwapModal({dayIndex:di,shiftIndex:si,person:s.person})}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
+                  {!readOnly && <TouchableOpacity style={S.swapMini} onPress={()=>openOff(di,si)}><Text style={S.actionText}>🏖️ Ustaw wolne</Text></TouchableOpacity>}
+                </View>
+              );
+            })}
+            <SlotMarks day={di}/>
+          </View>
+        );
+      })}
+    </View>
+  );
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
@@ -2830,7 +2892,6 @@ function AppContent() {
         <TouchableOpacity style={S.weekBtn} onPress={()=>moveWeek(1)}><Text style={S.btnText}>Następny ›</Text></TouchableOpacity>
       </View>
 
-      {canViewKamag && <KamagUnavailable key={`${cloudUser.uid}:${wkKey}`} ownerUid={cloudUser.uid} weekId={wkKey} people={PEOPLE}/>}
       <TouchableOpacity style={S.swapBtn} onPress={()=>setTab('ustawienia')}>
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
@@ -2840,76 +2901,12 @@ function AppContent() {
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>☰ LISTA</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>▣ KARTY</Text></TouchableOpacity>
       </View>
-      {canViewKamag&&<View style={S.option}><TouchableOpacity testID="kamag-overlay-toggle" accessibilityRole="switch" accessibilityState={{checked:overlayEnabled}} onPress={toggleKamagOverlay}><Text style={S.optionText}>Pokaż zmiany KAMAG: {overlayEnabled?'TAK':'NIE'}</Text></TouchableOpacity>{overlayEnabled&&<View testID="kamag-overlay"><Text style={S.section}>KAMAG · mój grafik dodatkowy (poza grafikiem głównym)</Text>{overlayData?.uid===cloudUser.uid&&overlayData.week===wkKey?overlayData.rows.filter(r=>warsawFields(r.startsAt).date<plusDays(wkKey,7)&&warsawFields(r.endsAt).date>=wkKey).map(r=><Text key={r.id} style={S.optionText}>{r.actualStartsAt?'WYKONANA':'PLAN'} · {warsawFields(r.startsAt).date} {warsawFields(r.startsAt).time} → {warsawFields(r.endsAt).date} {warsawFields(r.endsAt).time}{r.actualStartsAt?` · faktycznie ${warsawFields(r.actualStartsAt).time}–${warsawFields(r.actualEndsAt).time}`:''}</Text>):<Text style={S.muted}>Dane KAMAG niedostępne – odświeżanie.</Text>}</View>}</View>}
-      <View ref={scheduleGraphicRef} collapsable={false}>
-      {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
-        const dateObj = addDays(weekStart,di);
-        return (
-          <View style={[
-            S.day,isTodayDay(di)&&S.dayToday,
-            viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
-            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
-            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
-            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
-          ]} key={d.dayIndex}>
-            <View style={S.between}>
-              <View>
-                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
-              </View>
-              <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
-            </View>
-
-            {d.shifts.map((s,si) => {
-              const p = s.person ? PEOPLE[s.person] : null;
-              return (
-                <View key={s.id} style={[
-                  S.shift,s.locked&&S.locked,
-                  viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
-                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
-                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
-                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10},viewTemplates.cards==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},viewTemplates.cards==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},viewTemplates.cards==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},viewTemplates.cards==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},viewTemplates.cards==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
-                ]}>
-                  <View style={S.between}>
-                    <View>
-                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':viewTemplates.cards==='ticket'?'#7c2d12':viewTemplates.cards==='modern'?'#312e81':'#111827'}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
-                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':viewTemplates.cards==='ticket'?'#9a3412':viewTemplates.cards==='modern'?'#6d28d9':'#374151'}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
-                    </View>
-                    <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={[
-                      S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4},
-                      viewTemplates.cards==='modern'&&{borderRadius:5,marginTop:7,padding:15},
-                      viewTemplates.cards==='compact'&&{borderRadius:5,marginTop:5,padding:7}
-                    ]}
-                    onPress={()=>!readOnly && openShiftEditor(di,si)}
-                  >
-                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))},viewTemplates.cards==='modern'&&{fontSize:18,letterSpacing:0.3},viewTemplates.cards==='compact'&&{fontSize:12}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
-                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.9},viewTemplates.cards==='compact'&&{fontSize:9}]}>{s.warehouse || warehouse}</Text>
-                  </TouchableOpacity>
-
-                  <View style={S.actions}>
-                    <TouchableOpacity onPress={()=>!readOnly && toggleLock(di,si)}>
-                      <Text style={S.actionText}>{s.locked?'Odblokuj':'Zablokuj'}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={()=>!readOnly && openShiftEditor(di,si)}>
-                      <Text style={S.actionText}>Edytuj</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={()=>!readOnly && removeShift(di,si)}>
-                      <Text style={S.delete}>Usuń</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} onPress={()=>setSwapModal({dayIndex:di,shiftIndex:si,person:s.person})}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
-                  {!readOnly && <TouchableOpacity style={S.swapMini} onPress={()=>openOff(di,si)}><Text style={S.actionText}>🏖️ Ustaw wolne</Text></TouchableOpacity>}
-                </View>
-              );
-            })}
-          </View>
-        );
-      })}
-      </View>
+      {canViewMine ? <ScheduleLayers
+        key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
+        scope={{uid:cloudUser.uid,admin:canViewKamag,personKey:cloudUser.personKey,week:wkKey}}
+        days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef}>
+        {scheduleGrid}
+      </ScheduleLayers> : <View ref={scheduleGraphicRef} collapsable={false}>{scheduleGrid}</View>}
       <View style={[S.row,{marginTop:4}]}>
         <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={openReadyScheduleExport}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>
