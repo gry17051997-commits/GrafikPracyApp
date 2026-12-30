@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {SafeAreaProvider, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   View,
@@ -35,6 +35,7 @@ import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiReje
 import NowDashboard from './NowDashboard';
 import KamagPanel from './KamagPanel';
 import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
+import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText} from './scheduleLayers.mjs';
 import AvailabilityPanel from './AvailabilityPanel';
 import {openKamagSession} from './apiClient';
 import {plusDays} from './kamagViewModel.mjs';
@@ -241,6 +242,10 @@ function AppContent() {
   const exportSettingsRef = useRef(null);
   const exportSessionRef = useRef(null);
   const scheduleExportGuardRef = useRef(null);
+  const [layerSnapshotText,setLayerSnapshotText]=useState(null);
+  const layerSnapshotRef=useRef(null);
+  const layerExportStateRef=useRef(null);
+  const receiveLayerSnapshot=useCallback(value=>{layerSnapshotRef.current=value;setLayerSnapshotText(value);},[]);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
   const [weeklySummaryDateDraft,setWeeklySummaryDateDraft] = useState(() => {
@@ -1545,7 +1550,7 @@ function AppContent() {
       setScheduleConfirmation('');
       setSettingsConfirmation('');
       setScheduleExportWarning('');
-      setExportModal(false);setWeeks({});setWeekConfigs({});setOverlayData(null);setOverlayPreference({uid:null,enabled:false});setMainBlock('');
+      setExportModal(false);setWeeks({});setWeekConfigs({});receiveLayerSnapshot(null);setMainBlock('');
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
   };
 
@@ -2434,13 +2439,14 @@ function AppContent() {
     }
   };
 
-  const shareFile = async (uri, mimeType, title) => {
+  const shareFile = async (uri, mimeType, title, authorize=()=>true) => {
     try {
       const available = await Sharing.isAvailableAsync();
       if (!available) {
         Alert.alert('Udostępnianie niedostępne','Na tym urządzeniu nie można otworzyć menu udostępniania.');
         return;
       }
+      if(!authorize())return;
       await Sharing.shareAsync(uri, {mimeType, dialogTitle:title});
     } catch(e) {
       Alert.alert('Błąd','Nie udało się udostępnić pliku.');
@@ -2454,9 +2460,10 @@ function AppContent() {
     return permission.directoryUri;
   };
 
-  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false}={}) => {
+  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false,authorize=()=>true}={}) => {
+    if(!authorize())return false;
     if (Platform.OS !== 'android') {
-      await shareFile(uri,mimeType,'Zapisz plik na urządzeniu');
+      await shareFile(uri,mimeType,'Zapisz plik na urządzeniu',authorize);
       return false;
     }
     try {
@@ -2468,11 +2475,13 @@ function AppContent() {
           if (!silent) Alert.alert('Zapis anulowany','Nie wybrano folderu docelowego. Wybierz folder, np. Pobrane, aby zapisać plik.');
           return false;
         }
+        if(!authorize())return false;
         try {
           const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
           const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
           const displayName = safeName + extension;
           const targetUri = await FileSystem.StorageAccessFramework.createFileAsync(directoryUri,safeName,mimeType);
+          if(!authorize())return false;
           await FileSystem.writeAsStringAsync(targetUri,base64,{encoding:FileSystem.EncodingType.Base64});
           if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
           return true;
@@ -2525,11 +2534,41 @@ function AppContent() {
     if(Platform.OS!=='web')Alert.alert('Grafik niepotwierdzony',exportWarningMessage);
     return false;
   };
-  const openReadyScheduleExport = () => {if(requireConfirmedScheduleExport())setExportModal(true);};
+  const layerScope={uid:cloudUser?.uid||null,admin:canViewKamag,personKey:cloudUser?.personKey||null,week:wkKey};
+  const layerSnapshot=useMemo(()=>layerSnapshotText?JSON.parse(layerSnapshotText):null,[layerSnapshotText]);
+  const layerReady=!canViewMine||layerExportReady(layerSnapshot,layerScope,currentWeek,currentWeekTimes);
+  const exportLayers=canViewMine&&layerReady?layerSnapshot:null;
+  // Overlay names may include people with no ordinary shifts this week. Keep
+  // the existing confirmed-settings invariant for those names as well.
+  const layerNamesConfirmed=()=>{
+    if(!centralAdminExport||!exportLayers)return true;
+    const confirmed={...DEFAULT_PEOPLE,...exportSettingsRef.current?.customPeople};
+    return exportLayers.projected.every(layer=>layer.kind!=='availability'||Object.values(layer.marks).flat().every(row=>
+      typeof confirmed[row.person]?.name==='string'&&!!confirmed[row.person].name.trim()&&confirmed[row.person].name===PEOPLE[row.person]?.name));
+  };
+  const layerStateKey=JSON.stringify([layerScopeKey(layerScope),cloudRole,guestMode,!!canViewMine,
+    layerGeometryKey(currentWeek,currentWeekTimes),weekToShiftMap(currentWeek,wkKey),currentWeekHours,currentWeekWarehouse,
+    PERSON_KEYS.map(key=>[key,PEOPLE[key]?.name]),sharePerson,shareFormat,viewMode]);
+  const layerExportState={key:layerStateKey,snapshot:canViewMine?layerSnapshotText:null,
+    needsLayers:canViewMine,ready:layerReady&&layerNamesConfirmed()};
+  layerExportStateRef.current=layerExportState;
+  const requireConfirmedLayerExport=guard=>{
+    const latest=layerExportStateRef.current;
+    if(!requireConfirmedScheduleExport())return false;
+    if(guard?.ready&&latest?.ready&&guard.key===latest.key&&guard.snapshot===latest.snapshot&&
+       (!latest.needsLayers||latest.snapshot===layerSnapshotRef.current))return true;
+    const message='Nie można zapisać grafiku, dopóki widoczne oznaczenia KAMAG i niedostępności nie zostaną potwierdzone. Poczekaj na odświeżenie.';
+    setScheduleExportWarning(message);
+    if(Platform.OS!=='web')Alert.alert('Oznaczenia niepotwierdzone',message);
+    return false;
+  };
+  const layerLines=(day,slot)=>layerBadges(exportLayers,day,slot,PEOPLE,sharePerson).map(layerBadgeText);
+  const openReadyScheduleExport = () => {if(requireConfirmedLayerExport(layerExportState))setExportModal(true);};
 
   const saveScheduleJpg = async () => {
-    if(!requireConfirmedScheduleExport())return;
-    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`); }
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
+    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedLayerExport(guard))return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`,{authorize:()=>requireConfirmedLayerExport(guard)}); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać grafiku JPG.');}
   };
   const saveWeeklySummaryJpg = async () => {
@@ -2539,40 +2578,44 @@ function AppContent() {
   };
 
   const exportJpg = async (saveToDevice=false) => {
-    if(!requireConfirmedScheduleExport())return;
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       if (!exportRef.current) return;
       const uri = await captureRef(exportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
-      if(!requireConfirmedScheduleExport())return;
+      if(!requireConfirmedLayerExport(guard))return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.jpg`;
-      if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName);
-      else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
+      if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName,{authorize:()=>requireConfirmedLayerExport(guard)});
+      else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG',()=>requireConfirmedLayerExport(guard));
     } catch(e) { console.log(e); Alert.alert('Błąd','Nie udało się przygotować grafiku JPG.'); }
   };
 
   const escapeHtml = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');
 
   const exportPdf = async (saveToDevice=false) => {
-    if(!requireConfirmedScheduleExport())return;
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
+      const layerHtml=(day,slot)=>layerLines(day,slot).map(escapeHtml).join('<br>');
+      const rowLayer=(day,slot)=>{const contents=layerHtml(day,slot);return contents?`<tr><td colspan="3" style="height:auto;text-align:left;background:#e8eef5">${contents}</td></tr>`:'';};
       const rows=currentWeek.map((d,i)=>{
         const date=addDays(weekStart,i);
         const cells=d.shifts.map((s,si)=>{
           const visible=s.person && (sharePerson==='all'||s.person===sharePerson);
           const name=visible?PEOPLE[s.person].name:'WOLNA';
           const wh=visible?(s.warehouse||d.warehouse||currentWeekWarehouse):'';
-          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span></td>`;
+          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span>${layerHtml(i,si)?'<br>'+layerHtml(i,si):''}</td>`;
         }).join('');
-        return `<tr><td><b>${DAYS[i]}</b><br><span>${shortDate(date)}</span></td>${cells}</tr>`;
+        return `${rowLayer(i,'carry')}<tr><td><b>${DAYS[i]}</b><br><span>${shortDate(date)}</span></td>${cells}</tr>${rowLayer(i,'gap')}`;
       }).join('');
       let body;
       if(shareFormat==='list'){
         body=currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
           const items=d.shifts.filter(s=>s.person && (sharePerson==='all'||s.person===sharePerson)).map(s=>`${PEOPLE[s.person].name} · ${shiftTime(currentWeekTimes,s.shift,s)} · ${s.warehouse||d.warehouse||warehouse}`);
-          return `<div style="border-bottom:1px solid #ccc;padding:7px 0"><b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}</div>`;
+          return `<div style="border-bottom:1px solid #ccc;padding:7px 0">${layerHtml(i,'carry')?layerHtml(i,'carry')+'<br>':''}<b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}${[0,1,'gap'].map(slot=>layerHtml(i,slot)).filter(Boolean).map(html=>'<br>'+html).join('')}</div>`;
         }).join('');
         body=`<div style="font-size:12px">${body}</div>`;
       } else {
@@ -2580,10 +2623,10 @@ function AppContent() {
       }
       const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4 landscape;margin:18px}body{font-family:Arial,sans-serif;color:#111;margin:0}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 14px;color:#555;font-size:12px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #555;padding:8px;text-align:center;font-size:11px;vertical-align:middle}th{background:#222;color:#fff}td:first-child{width:14%;text-align:left}td{height:55px}span{color:#666}</style></head><body><h1>GRAFIK PRACY</h1><p>${fullDate(weekStart)} – ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h · ${escapeHtml(personLabel)}</p>${body}</body></html>`;
       const {uri}=await Print.printToFileAsync({html,width:842,height:595});
-      if(!requireConfirmedScheduleExport())return;
+      if(!requireConfirmedLayerExport(guard))return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.pdf`;
-      if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName);
-      else await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
+      if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName,{authorize:()=>requireConfirmedLayerExport(guard)});
+      else await shareFile(uri,'application/pdf','Udostępnij grafik PDF',()=>requireConfirmedLayerExport(guard));
     } catch(e){console.log(e);Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
   };
 
@@ -2605,13 +2648,17 @@ function AppContent() {
             theme==='colorful'&&{backgroundColor:'#ffedd5',paddingHorizontal:12,paddingVertical:11,borderLeftWidth:5,borderLeftColor:'#ea580c',borderBottomWidth:0,borderRadius:8,marginTop:6},
             theme==='compact'&&{paddingVertical:4,paddingHorizontal:5,borderBottomColor:'#475569'}
           ]}>
+            {renderExportMarks(i,'carry',personFilter)}
             <Text style={[S.listExportDay,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:11}]}>{DAYS[i]} · {shortDate(date)}</Text>
             {items.length?items.map(s=><Text key={s.id} style={[S.listExportItem,theme==='colorful'&&{color:personColor(s.person),fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10,marginTop:1}]}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}
+            {[0,1,'gap'].map(slot=><React.Fragment key={slot}>{renderExportMarks(i,slot,personFilter)}</React.Fragment>)}
           </View>;
         })}
       </View>
     );
   };
+
+  const renderExportMarks=(day,slot,personFilter)=><SlotMarks day={day} slot={slot} snapshot={exportLayers} people={PEOPLE} personFilter={personFilter}/>;
 
   const compactTable = (forExport=false, personFilter='all') => {
     const theme=viewTemplates.table;
@@ -2645,10 +2692,10 @@ function AppContent() {
         </View>
         {currentWeek.map((d,i) => {
           const date = addDays(weekStart,i);
-          return <React.Fragment key={d.dayIndex}><View style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
+          return <React.Fragment key={d.dayIndex}>{forExport?renderExportMarks(i,'carry',personFilter):<SlotMarks day={i} slot="carry"/>}<View style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
             <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
-              const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
+              const original=d.shifts[si]; const sh=forExport&&personFilter!=='all'&&original.person!==personFilter?{...original,person:null}:original; const p=sh.person ? PEOPLE[sh.person] : null;
               return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[
                 S.tableCell,S.tableShiftCell,S.tableShift,
                 sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{},
@@ -2662,10 +2709,10 @@ function AppContent() {
                 <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
-                {!forExport&&<SlotMarks day={i} slot={si}/>}
+                {forExport?renderExportMarks(i,si,personFilter):<SlotMarks day={i} slot={si}/>}
               </TouchableOpacity>;
             })}
-          </View>{!forExport&&<SlotMarks day={i}/>}</React.Fragment>;
+          </View>{forExport?renderExportMarks(i,'gap',personFilter):<SlotMarks day={i}/>}</React.Fragment>;
         })}
       </View>
     );
@@ -2712,6 +2759,7 @@ function AppContent() {
           theme==='timeline'&&{backgroundColor:'#101827',borderColor:'#334155',borderLeftWidth:5,borderLeftColor:'#38bdf8',borderRadius:4,padding:13,marginBottom:12},
           theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14},theme==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},theme==='pastel'&&{backgroundColor:'#f5f0ff',borderColor:'#c4b5fd',borderRadius:18,padding:16},theme==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:15},theme==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},theme==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:15},theme==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
         ]}>
+          <SlotMarks day={di} slot="carry"/>
           <View style={S.between}>
             <View>
               <View style={S.dayTitleRow}><Text style={[S.dayTitle,theme==='colorful'&&{color:'#9a3412',fontSize:23,letterSpacing:0.5},theme==='compact'&&{fontSize:16},['pastel','outline','pop','mint'].includes(theme)&&{color:theme==='pop'?'#111827':theme==='mint'?'#134e4a':theme==='pastel'?'#56334c':'#111827',fontSize:theme==='industrial'?19:18,letterSpacing:theme==='outline'||theme==='industrial'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
@@ -2757,6 +2805,7 @@ function AppContent() {
             viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
             viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
           ]} key={d.dayIndex}>
+            <SlotMarks day={di} slot="carry"/>
             <View style={S.between}>
               <View>
                 <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
@@ -2967,8 +3016,8 @@ function AppContent() {
       </View>
       {canViewMine ? <ScheduleLayers
         key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
-        scope={{uid:cloudUser.uid,admin:canViewKamag,personKey:cloudUser.personKey,week:wkKey}}
-        days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef}>
+        scope={layerScope}
+        days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef} onSnapshot={receiveLayerSnapshot}>
         {scheduleGrid}
       </ScheduleLayers> : <View ref={scheduleGraphicRef} collapsable={false}>{scheduleGrid}</View>}
       <View style={[S.row,{marginTop:4}]}>
@@ -3446,12 +3495,14 @@ const settings = (
   );
 
   const exportTextList = async () => {
-    if(!requireConfirmedScheduleExport())return;
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
       const lines=['GRAFIK PRACY',`${fullDate(weekStart)} - ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h`,personLabel,''];
       currentWeek.forEach((d,i)=>{
+        lines.push(...layerLines(i,'carry'));
         lines.push(`${DAYS[i]} · ${shortDate(addDays(weekStart,i))}`);
         const shifts=sharePerson==='all'
           ? d.shifts.map((s,si)=>({s,si}))
@@ -3465,6 +3516,7 @@ const settings = (
             lines.push(`Zmiana ${si+1} (${shiftTime(currentWeekTimes,si+1,s)}): ${name}${wh?' · '+wh:''}`);
           });
         }
+        for(const slot of [0,1,'gap'])lines.push(...layerLines(i,slot));
         lines.push('');
       });
       await Share.share({title:'Grafik pracy',message:lines.join('\n')});
@@ -3658,6 +3710,7 @@ const settings = (
         </ScrollView>
         <Text style={S.section}>Forma</Text>
         <View style={S.row}><TouchableOpacity style={[S.btn,shareFormat==='table'&&S.active]} onPress={()=>setShareFormat('table')}><Text style={S.btnText}>📊 Tabela</Text></TouchableOpacity><TouchableOpacity style={[S.btn,shareFormat==='list'&&S.active]} onPress={()=>setShareFormat('list')}><Text style={S.btnText}>📋 Lista</Text></TouchableOpacity></View>
+        {!layerReady&&<Text accessibilityRole="alert" style={S.helpLine}>Oczekiwanie na potwierdzenie widocznych oznaczeń. Nie można jeszcze eksportować grafiku.</Text>}
         <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
           {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
         </ScrollView>

@@ -22,25 +22,28 @@ export async function readLayer(kind,{uid,admin,personKey,week},openAdmin,openEm
   }
   const session=await openAdmin(uid);
   if(kind==='kamag'){
-    const {shifts}=validateKamag(await session.read());
+    const {shifts,personKey:ownerKey}=validateKamag(await session.read());
     const actual=shifts.filter(r=>r.actualStartsAt).map(r=>({
       startsAt:r.actualStartsAt,endsAt:r.actualEndsAt,cancelledAt:r.cancelledAt
     }));
-    return [...windows(shifts,'KAMAG'),...windows(actual,'KAMAG · fakt')];
+    return [...windows(shifts,'KAMAG'),...windows(actual,'KAMAG · fakt')].map(row=>({...row,ownerKey}));
   }
   // Admin windows are clipped by the API at Monday midnight.
-  const [current,next]=await Promise.all([week,plusDays(week,7)].map(async key=>{
+  const [previous,current,next]=await Promise.all([plusDays(week,-7),week,plusDays(week,7)].map(async key=>{
     const rows=windows((await session.unavailability(key)).unavailable);
     const start=Date.parse(localIso(key,'00:00')),end=Date.parse(localIso(plusDays(key,7),'00:00'));
     if(rows.some(r=>r.start<start||r.end>end))throw new Error('WRONG_WEEK');
     return rows;
   }));
-  for(const row of next){
-    const prior=current.find(r=>r.person===row.person&&r.end===row.start);
+  // Rejoin neutral occupancy only across week boundaries, never invent a shift.
+  const joined=previous.map(row=>({...row}));
+  for(const row of [...current,...next]){
+    const prior=joined.find(r=>r.person===row.person&&r.end===row.start&&
+      [week,plusDays(week,7)].some(key=>row.start===Date.parse(localIso(key,'00:00'))));
     if(prior)prior.end=row.end;
-    else current.push(row);
+    else joined.push({...row});
   }
-  return current;
+  return joined;
 }
 
 // Half-open intersections. Keep time outside both shifts on its calendar day.
@@ -49,15 +52,23 @@ export function project(week,days,times,rows){
   if(!rows.length)return marks;
   const slots=[];
   const midnight=date=>Date.parse(localIso(date,'00:00'));
-  function mark(key,date,start,end){
-    for(const row of rows){
+  const weekStart=midnight(week), mondayEnd=midnight(plusDays(week,1));
+  const carryRows=rows.filter(row=>row.start<weekStart&&row.end>weekStart);
+  const ordinaryRows=rows.map(row=>carryRows.includes(row)?{...row,start:mondayEnd}:row);
+  const dayLabel=date=>date.slice(8,10)+'.'+date.slice(5,7);
+  function mark(key,date,start,end,source=ordinaryRows){
+    for(const row of source){
       const a=Math.max(start,row.start),b=Math.min(end,row.end);
       if(a>=b)continue;
       const from=warsawFields(a),to=warsawFields(b);
       const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
-      (marks[key]??=[]).push({person:row.person,time});
+      const badge={person:row.person,time};
+      if(Object.prototype.hasOwnProperty.call(row,'ownerKey'))badge.ownerKey=row.ownerKey;
+      if(key==='0:carry')badge.continuation=dayLabel(warsawFields(row.start).date)+'/'+dayLabel(week);
+      (marks[key]??=[]).push(badge);
     }
   }
+  if(carryRows.length)mark('0:carry',week,weekStart,mondayEnd,carryRows);
   days.forEach((day,i)=>{
     const date=plusDays(week,i);
     day.shifts.forEach((shift,j)=>{
@@ -80,4 +91,29 @@ export function project(week,days,times,rows){
     if(cursor<end)mark(i+':gap',date,cursor,end);
   });
   return marks;
+}
+
+// Scope and schedule geometry are part of the export contract; a view from a
+// previous identity/week or an unfinished refresh must never be exported.
+export const layerScopeKey=scope=>JSON.stringify([scope.uid??null,!!scope.admin,scope.personKey??null,scope.week]);
+export const layerGeometryKey=(days,times)=>JSON.stringify([days.map(day=>day.shifts.map(s=>[s.startTime??null,s.endTime??null])),times.s1,times.e1,times.s2,times.e2]);
+export function makeLayerSnapshot(scope,days,times,layers){
+  const kinds=scope.admin?['kamag','availability']:['availability'];
+  const selected=kinds.map(kind=>layers.find(layer=>layer.kind===kind));
+  const ready=selected.every(layer=>layer&&(layer.enabled===false||layer.enabled===true&&layer.ready===true));
+  const projected=selected.filter(layer=>layer?.enabled===true&&layer.ready===true).map(layer=>({kind:layer.kind,marks:Object.fromEntries(Object.entries(layer.marks||{}).map(([key,rows])=>[key,rows.filter(row=>scope.admin||row.person===scope.personKey).map(row=>({person:row.person,time:row.time,...(layer.kind==='kamag'?{ownerKey:row.ownerKey??null}:{}),...(row.continuation?{continuation:row.continuation}:{})}))]))}));
+  return {scope:layerScopeKey(scope),geometry:layerGeometryKey(days,times),ready,projected};
+}
+export function layerExportReady(snapshot,scope,days,times){
+  return !!snapshot&&snapshot.ready===true&&snapshot.scope===layerScopeKey(scope)&&snapshot.geometry===layerGeometryKey(days,times);
+}
+export function layerBadges(snapshot,day,slot,people,personFilter='all'){
+  if(!snapshot)return [];
+  return snapshot.projected.flatMap(layer=>(layer.marks[day+':'+slot]||[]).filter(row=>personFilter==='all'||(layer.kind==='kamag'?row.ownerKey:row.person)===personFilter).map(row=>({
+    kind:layer.kind,label:layer.kind==='kamag'?row.person:'N · '+(people[row.person]?.name||'Niedostępność'),time:row.time,
+    ...(row.continuation?{continuation:row.continuation}:{})
+  })));
+}
+export function layerBadgeText(badge){
+ return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time;
 }

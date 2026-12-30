@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText,makeLayerSnapshot} from '../scheduleLayers.mjs';
 import {emptyWeek,generateWeek,cloneWeek,shiftTime,hexToRgb,contrastText,canExportConfirmedSchedule,confirmedMainPatch,checkMainAvailability} from '../scheduleHelpers.js';
 
 test('emptyWeek creates seven days with two independent empty shifts',()=>{
@@ -64,8 +65,10 @@ test('all ready schedule exports, delayed summaries and modal preview use the ce
   const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
   for(const name of ['saveScheduleJpg','saveWeeklySummaryJpg','exportJpg','exportPdf','exportTextList','shareWeeklySummary']){
     const source=app.slice(app.indexOf(`const ${name} = async`));
-    assert.match(source.slice(0,200),/if\(!requireConfirmedScheduleExport\(\)\)return;/,name);
+    const layerAware=['saveScheduleJpg','exportJpg','exportPdf','exportTextList'].includes(name);
+    assert.match(source.slice(0,200),layerAware?/if\(!requireConfirmedLayerExport\(guard\)\)return;/:/if\(!requireConfirmedScheduleExport\(\)\)return;/,name);
   }
+  assert.match(app,/const requireConfirmedLayerExport=guard=>\{[\s\S]*?if\(!requireConfirmedScheduleExport\(\)\)return false;/);
   assert.match(app,/onPress=\{openReadyScheduleExport\}/);
   assert.match(app,/\{!checkScheduleExport\(\)\? <>[\s\S]*?schedule-export-blocked[\s\S]*?Udostępnij gotowy grafik/);
   assert.match(app,/weeklySummaryAutoShareStartedRef.current = true;\s*try \{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
@@ -118,6 +121,8 @@ function exportFixture(os,overrides={}){
     scheduleGraphicRef:ref({}),summaryExportRef:ref({}),getWeeklySummaryLines:()=>['line'],saveFileToDevice:async()=>calls.push('save'),
     weekStart:new Date(0),iso:String,fullDate:String,shortDate:String,addDays:(_,n)=>n,DAYS:['Mon'],shiftTime,
     Print:{printToFileAsync:async()=>({uri:'fixture'})},shareFile:async(_,mime)=>calls.push(mime),
+    canViewKamag:false,canViewMine:false,layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText,
+    useMemo:fn=>fn(),layerSnapshotText:null,layerSnapshotRef:ref(null),layerExportStateRef:ref(null),viewMode:'table',
     ...overrides
   };
   const handlers=new Function(...Object.keys(scope),source+';return {saveScheduleJpg,saveWeeklySummaryJpg,openReadyScheduleExport,exportJpg,exportPdf,checkScheduleExport};')(...Object.values(scope));
@@ -245,4 +250,43 @@ for(const os of ['web','android'])test(os+' save handlers recheck session and se
   await ok.saveScheduleJpg();
   await ok.saveWeeklySummaryJpg();
   assert.deepEqual(ok.calls,['save','save']);
+});
+
+for(const os of ['web','android'])test(os+' export includes confirmed visible layers and rejects stale overlay capture',async()=>{
+ const base=exportFixture(os).scope;
+ const snapshot=makeLayerSnapshot({uid:'u',admin:true,personKey:null,week:'w'},base.currentWeek,base.currentWeekTimes,[
+  {kind:'kamag',enabled:true,ready:true,marks:{'0:carry':[{person:'KAMAG',ownerKey:'A',time:'00:00–06:00',continuation:'03.01/04.01'}]}},
+  {kind:'availability',enabled:true,ready:true,marks:{'0:0':[{person:'A',time:'06:00–07:00'}]}}
+ ]);
+ const text=JSON.stringify(snapshot);let html='';
+ const f=exportFixture(os,{canViewKamag:true,canViewMine:true,layerSnapshotText:text,layerSnapshotRef:{current:text},
+  Print:{printToFileAsync:async props=>{html=props.html;return {uri:'fixture'};}}});
+ await f.exportPdf();
+ assert.ok(f.calls.includes('application/pdf'));
+ assert.match(html,/Kontynuacja zmiany 03.01\/04.01 · KAMAG · 00:00–06:00/);
+ assert.match(html,/N · Alpha · 06:00–07:00/);
+ assert.ok(html.indexOf('Kontynuacja zmiany')<html.indexOf('<b>Mon</b>'));
+ const changed=exportFixture(os,{canViewKamag:true,canViewMine:true,layerSnapshotText:text,layerSnapshotRef:{current:text},
+  captureRef:async()=>{changed.scope.layerSnapshotRef.current=null;return 'fixture';}});
+ await changed.exportJpg();assert.ok(!changed.calls.includes('image/jpeg'));
+ const missing=exportFixture(os,{canViewKamag:true,canViewMine:true});
+ await missing.saveScheduleJpg();assert.ok(!missing.calls.includes('save'));
+ // A separate weekly count export does not depend on overlays.
+ await missing.saveWeeklySummaryJpg();assert.ok(missing.calls.includes('save'));
+});
+
+test('export authorization is rechecked after platform sharing and directory prompts before revealing bytes',async()=>{
+ const s=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const source=s.slice(s.indexOf('const shareFile ='),s.indexOf('const centralAdminExport ='));
+ async function scenario(os){
+  let authorized=true;const calls=[];
+  const scope={Platform:{OS:os},Sharing:{isAvailableAsync:async()=>{authorized=false;return true;},shareAsync:async()=>calls.push('shared')},
+   FileSystem:{StorageAccessFramework:{requestDirectoryPermissionsAsync:async()=>{authorized=false;return {granted:true,directoryUri:'fixture'};},createFileAsync:async()=>{calls.push('created');return 'target';}},
+    readAsStringAsync:async()=>'synthetic',EncodingType:{Base64:'base64'},writeAsStringAsync:async()=>calls.push('written')},
+   AsyncStorage:{getItem:async()=>null,setItem:async()=>{},removeItem:async()=>{}},EXPORT_DIRECTORY_KEY:'fixture-key',Alert:{alert:()=>{}}};
+  const f=new Function(...Object.keys(scope),source+';return {shareFile,saveFileToDevice};')(...Object.values(scope));
+  await f.saveFileToDevice('fixture','image/jpeg','file',{authorize:()=>authorized});
+  assert.deepEqual(calls,[]);
+ }
+ await scenario('web');await scenario('android');
 });
