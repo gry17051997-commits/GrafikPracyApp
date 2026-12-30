@@ -67,7 +67,7 @@ test('E3: Android i WWW zachowują nawigację oraz uprawnienia roli locator', ()
     const source = section.match(/\{\s*(\[\s*\['teraz'[\s\S]+?\])\.map\(\(\[key,icon,label\]\)/);
     assert.ok(source, platform + ': brakuje listy zakładek');
     for (const role of ['admin', 'employee', 'guest', 'locator']) {
-      const tabs = vm.runInNewContext(source[1], {cloudRole: role, canViewKamag:['admin','employee'].includes(role)}, {timeout: 1000});
+      const tabs = vm.runInNewContext(source[1], {cloudRole: role, canViewMine:['admin','employee'].includes(role)}, {timeout: 1000});
       const actual = Array.from(tabs, ([key, , label]) => [key, label]);
       const restricted = role === 'locator';
       assert.deepEqual(actual, [

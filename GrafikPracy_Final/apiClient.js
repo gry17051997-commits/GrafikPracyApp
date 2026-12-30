@@ -126,7 +126,7 @@ export function updateDoc(r,data){
 }
 export async function addDoc(r,data){return api(pathFor(r),{method:'POST',body:{payload:cleanDeletes(data)}});}
 export async function deleteDoc(r){return api(pathFor(r),{method:'DELETE'});}
-export async function getDocs(qr){const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=await api(pathFor(qr)+suffix);return {docs:(d.docs||[]).map(x=>({id:x.id,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
+export async function getDocs(qr){const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=await api(pathFor(qr)+suffix);return {docs:(d.docs||[]).map(x=>({id:x.id,revision:x._revision,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
 export function onSnapshot(target,options,callback,errorCallback){
   if(typeof options==='function'){errorCallback=callback;callback=options;options={};}
   let stopped=false,last='';
@@ -147,8 +147,10 @@ export async function openKamagSession(expectedUid){
   if(!expectedToken||!expectedUid)throw new Error('KAMAG_SESSION_CHANGED');
   const request=(path,options={})=>api(path,{...options,expectedToken,headers:{'Cache-Control':'no-store',...options.headers}});
   const me=(await request('/me',{timeoutMs:15000}))?.user;
-  if(me?.uid!==expectedUid||me.disabled||!['admin','employee'].includes(me.role))throw new Error('KAMAG_SESSION_CHANGED');
+  if(me?.uid!==expectedUid||me.disabled||me.role!=='admin')throw new Error('KAMAG_SESSION_CHANGED');
   return {
+    patchMain:(weekId,body)=>request('/schedules/'+encodeURIComponent(weekId)+'/patch',{method:'PATCH',body}),
+    approve:(id,body)=>request('/proposals/'+encodeURIComponent(id)+'/approve',{method:'POST',body}),
     read:()=>request('/kamag',{timeoutMs:15000}),
     rates:body=>request('/kamag/rates',{method:'PUT',body}),
     binding:personKey=>request('/kamag/binding',{method:'PUT',body:{personKey}}),
@@ -157,4 +159,13 @@ export async function openKamagSession(expectedUid){
     correction:(shiftId,id,body)=>request('/kamag/shifts/'+encodeURIComponent(shiftId)+'/corrections/'+encodeURIComponent(id),{method:'PUT',body}),
     unavailability:weekId=>{if(me.role!=='admin')throw new Error('KAMAG_SESSION_CHANGED');return request('/kamag/unavailability?weekId='+encodeURIComponent(weekId),{timeoutMs:15000});}
   };
+}
+
+export async function openAvailabilitySession(expectedUid,expectedPersonKey){
+  const expectedToken=await token();
+  if(!expectedToken||!expectedUid||!expectedPersonKey)throw new Error('AVAILABILITY_FORBIDDEN');
+  const request=(path,options={})=>api(path,{...options,expectedToken,headers:{'Cache-Control':'no-store'}});
+  const me=(await request('/me',{timeoutMs:15000}))?.user;
+  if(me?.uid!==expectedUid||me.disabled||me.role!=='employee'||me.personKey!==expectedPersonKey)throw new Error('AVAILABILITY_FORBIDDEN');
+  return {read:(range)=>request('/availability'+(range?.from&&range?.to?'?from='+encodeURIComponent(range.from)+'&to='+encodeURIComponent(range.to):''),{timeoutMs:15000}),interval:(id,body)=>request('/availability/'+encodeURIComponent(id),{method:'PUT',body}),cancel:(id,expectedRevision)=>request('/availability/'+encodeURIComponent(id),{method:'DELETE',body:{expectedRevision}})};
 }

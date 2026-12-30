@@ -197,13 +197,16 @@ test('schedule cloud persistence sends dirty slot patches with base values to th
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   const client = await fs.readFile(new URL('../apiClient.js', import.meta.url), 'utf8');
   const backend = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  const blockStart = app.indexOf("const scheduleRef=doc(db,'schedules',weekKeyAtSave);");
-  const blockEnd = app.indexOf("    },250);", blockStart);
+  const blockStart = app.indexOf('const commitMainWeek=async');
+  const blockEnd = app.indexOf('const setWeek = updater',blockStart);
   assert.ok(blockStart >= 0 && blockEnd > blockStart);
-  const block = app.slice(blockStart, blockEnd);
-  assert.match(block, /const localMap=weekToShiftMap\(localWeek,weekKeyAtSave\)/);
-  assert.match(block, /expectedSlots/);
-  assert.match(block, /await apiPatchSchedule\(weekKeyAtSave,patchPayload\)/);
+  const block=app.slice(blockStart,blockEnd);
+  assert.match(block,/confirmedMainPatch\(prior,candidate,priorConfig/);
+  assert.match(block,/await freshMainAvailability/);
+  assert.match(block,/await session\.patchMain\(key,patch\)/);
+  assert.ok(block.indexOf('await session.patchMain')<block.indexOf('setWeeks(prev=>'));
+  assert.match(block,/SCHEDULE_SAVE_RESPONSE_INCOMPLETE/);
+  assert.match(client,/patchMain:\(weekId,body\)=>request/);
   assert.match(client, /apiPatchSchedule\(w,p\)/);
   assert.match(backend, /app\.patch\('\/api\/schedules\/:weekId\/patch'/);
   assert.match(backend, /FOR UPDATE/);
@@ -220,7 +223,7 @@ test('proposal approval updates schedule slots and proposal status in one Postgr
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   const client = await fs.readFile(new URL('../apiClient.js', import.meta.url), 'utf8');
   const backend = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  assert.match(app, /await apiApproveProposal\(proposal\.id/);
+  assert.match(app, /await session\.approve\(proposal\.id/);
   assert.match(app, /await apiRejectProposal\(id\)/);
   assert.match(client, /apiApproveProposal\(id,p\)/);
   assert.match(client, /apiRejectProposal\(id\)/);
@@ -236,7 +239,7 @@ test('atomic schedule API parses real ISO week identifiers and keeps config base
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   assert.ok(backend.includes(String.raw`match(/^(\d{4})-(\d{2})-(\d{2})$/)`));
   assert.ok(!backend.includes(String.raw`match(/^(\\d`));
-  assert.match(app, /remoteWeekConfigByWeekRef\.current\[weekKeyAtSave\]=serverData\.config\?\?null/);
+  assert.match(app, /remoteWeekConfigByWeekRef\.current\[key\]=server\.config\?\?null/);
 });
 
 test('schedule listener ignores optimistic local snapshots and hydrates flat shift maps', async () => {
@@ -276,7 +279,7 @@ test('local schedule persistence is serialized and surfaces storage failures', a
   const fs = await import('node:fs/promises');
   const source = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
   assert.match(source, /const localSaveQueueRef = useRef\(Promise\.resolve\(\)\)/);
-  assert.match(source, /localSaveQueueRef\.current = localSaveQueueRef\.current\s*\.then\(\(\) => AsyncStorage\.setItem\(KEY,JSON\.stringify\(data\)\)\)/);
+  assert.match(source, /localSaveQueueRef\.current = localSaveQueueRef\.current\s*\.then\(\(\) => AsyncStorage\.setItem\(KEY,JSON\.stringify\(persisted\)\)\)/);
   assert.match(source, /console\.error\('Nie udało się zapisać lokalnego grafiku:', error\)/);
   assert.match(source, /setLocalStorageError\('Nie udało się zapisać grafiku na tym urządzeniu\.'\)/);
   assert.match(source, /⚠️ \{localStorageError\}/);
@@ -468,13 +471,12 @@ test('atomic schedule API uses one documents store for legacy and patch routes',
 test('schedule conflict refreshes baseline without silently retrying the conflicting edit', async () => {
   const fs = await import('node:fs/promises');
   const app = await fs.readFile(new URL('../AppRuntime.js', import.meta.url), 'utf8');
-  const start = app.indexOf("if(code==='SCHEDULE_FIELD_CONFLICT')");
-  const end = app.indexOf("setCloudError('Nie udało się zapisać zmiany grafiku online.", start);
-  const block = app.slice(start, end);
-  assert.match(block, /await getDoc\(scheduleRef\)/);
-  assert.match(block, /remoteShiftMapByWeekRef\.current\[weekKeyAtSave\]=data\.shifts/);
-  assert.match(block, /cloudDirtyRef\.current=false/);
-  assert.match(block, /Do not auto-retry a conflicting slot/);
+  const start=app.indexOf('const commitMainWeek=async'),end=app.indexOf('const setWeek = updater',start),block=app.slice(start,end);
+  assert.match(block,/catch\(error\)\{if\(currentCloudUidRef.current===uid\)showMainBlock\(error\);return false;/);
+  assert.doesNotMatch(block,/setTimeout|setInterval/);
+  assert.equal((block.match(/session\.patchMain\(/g)||[]).length,1);
+  assert.ok(block.indexOf('SCHEDULE_SAVE_RESPONSE_INCOMPLETE')<block.indexOf('setWeeks(prev=>'));
+  assert.match(app,/No background retry or persisted optimistic main schedule mutations/);
 });
 
 test('central API ISO timestamps are parsed and proposal state follows server writes', async () => {

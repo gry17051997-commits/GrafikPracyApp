@@ -166,3 +166,17 @@ CREATE TABLE IF NOT EXISTS kamag_corrections (
   PRIMARY KEY(owner_id,id),
   FOREIGN KEY(owner_id,shift_id) REFERENCES kamag_shifts(owner_id,id) ON DELETE RESTRICT
 );
+
+-- #210 employees report neutral unavailability, never financial KAMAG rows.
+CREATE TABLE IF NOT EXISTS employee_availability (
+  owner_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  id UUID NOT NULL,
+  person_key TEXT NOT NULL,
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  cancelled_at TIMESTAMPTZ,
+  PRIMARY KEY(owner_id,id),
+  CHECK (ends_at > starts_at AND ends_at <= starts_at + INTERVAL '24 hours')
+);
+CREATE INDEX IF NOT EXISTS employee_availability_person_idx ON employee_availability(person_key, starts_at, ends_at) WHERE cancelled_at IS NULL;

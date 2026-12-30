@@ -8,7 +8,7 @@ export class KamagError extends Error {
 const invalid=()=>new KamagError('INVALID_KAMAG_INPUT');
 const uncertain=()=>new KamagError('KAMAG_MAIN_UNAVAILABLE',409);
 export function kamagOwner(user) {
-  if (!user || user.disabled !== false || !['admin','employee'].includes(user.role) ||
+  if (!user || user.disabled !== false || user.role!=='admin' ||
       typeof user.id !== 'string' || !UUID.test(user.id)) return null;
   return user.id;
 }
@@ -156,3 +156,5 @@ export function mainPlan({documents=[],legacySchedules=[],tombstones=[],settings
 }
 export function localWeekBounds(week){if(!validWeek(week))throw invalid();return {start:wallEpoch(week,0),end:wallEpoch(addDay(week,7),0,true)};}
 export function publicMainPlan(plan){return plan.map(({start,end,protection,...rest})=>rest);}
+
+export function availabilityBounds(from,to){if(!validDay(from)||!validDay(to)||to<from)throw new KamagError('INVALID_AVAILABILITY_INPUT',400);return {start:wallEpoch(from,0),end:wallEpoch(addDay(to,1),0,true)};}

@@ -4,7 +4,7 @@ import {kamagOwner,overlaps,kamagPay} from './kamagPolicy.js';
 const id='12345678-1234-1234-1234-123456789abc';
 test('identity from authenticated DB row, never body or personKey',()=>{
   assert.equal(kamagOwner({id,role:'admin',disabled:false,person_key:''}),id);
-  assert.equal(kamagOwner({id,role:'employee',disabled:false}),id);
+  assert.equal(kamagOwner({id,role:'employee',disabled:false}),null);
   for(const u of [null,{id,role:'locator',disabled:false},{id,role:'employee',disabled:true},{id,role:'employee'},{id:'P',role:'employee',disabled:false}]) assert.equal(kamagOwner(u),null);
 });
 test('half-open overlap symmetric, adjacent allowed, cross-midnight',()=>{

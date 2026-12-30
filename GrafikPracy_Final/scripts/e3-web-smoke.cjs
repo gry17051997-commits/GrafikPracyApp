@@ -51,6 +51,18 @@ async function setup(browser, width, admin) {
         ? { user: { uid: 'e3-admin', id: 'e3-admin', role: 'admin', email: 'e3@example.invalid' } }
         : { error: 'UNAUTHORIZED' } });
     }
+    // #210: a confirmed server fixture is now required; stored local drafts
+    // must not masquerade as an authoritative schedule.
+    if (admin && route.request().method() === 'GET') {
+      const shiftMap = Object.fromEntries(week.flatMap((day, di) => day.shifts.map((shift, si) => {
+        const date = new Date(monday); date.setDate(monday.getDate() + di);
+        return ['shift_' + date.toISOString().slice(0, 10) + '_' + (si + 1), shift];
+      })));
+      if (url.pathname === '/api/store/schedules') return route.fulfill({ status: 200, headers, json: { docs: [{id: weekKey, weekId: weekKey, shifts: shiftMap, config, _revision: 1}] } });
+      if (url.pathname === '/api/store/schedules/' + weekKey) return route.fulfill({ status: 200, headers, json: { exists: true, id: weekKey, revision: 1, data: { weekId: weekKey, shifts: shiftMap, config } } });
+      if (url.pathname === '/api/store/settings/main') return route.fulfill({ status: 200, headers, json: { exists: true, id: 'main', revision: 1, data: {...config, customPeople:{E3:{name:longName,color:'#4f8cff'}}, autoGenerateWeeks:false} } });
+      if (url.pathname === '/api/kamag/unavailability') return route.fulfill({ status: 200, headers, json: { unavailable: [] } });
+    }
     const isDoc = /\/api\/store\/[^/]+\/[^/]+$/.test(url.pathname);
     return route.fulfill({ status: 200, headers, json: isDoc ? { exists: false } : { docs: [], vehicles: [], trips: [] } });
   });
