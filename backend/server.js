@@ -1,3 +1,4 @@
+import {validSuppressionPreviewRequest,readSuppressionPreviewSnapshot,deriveSuppressionPreview,getSuppressionGeneratorRevision} from './tripSuppressionPreview.js';
 import {permanentRemoveAccount} from './employeeRemoval.js';
 import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
 import {KamagError} from './kamagPolicy.js';
@@ -109,6 +110,7 @@ function createUserRateLimiter({windowMs,max}) {
   };
 }
 const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
+const suppressionPreviewLimit = createUserRateLimiter({windowMs:60_000,max:8});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const accountRemovalLimit = createUserRateLimiter({windowMs:60_000,max:20});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
@@ -137,7 +139,7 @@ function assertCollectionName(v){
 }
 
 app.get('/api/health',async(_req,res)=>{
-  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:['POST /api/gps/:vehicleId/trips/clear','DELETE /api/gps/:vehicleId/trips'],gpsHistoryClearRevision:'v1'});}
+  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:[],gpsHistoryClearRevision:'disabled',gpsTripSuppressionMutation:false});}
   catch(e){res.status(503).json({ok:false,error:e.message});}
 });
 
@@ -600,14 +602,12 @@ app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(
   const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
 }));
-const clearGpsTripHistory=async(req,res)=>{
-  const vehicleId=String(req.params.vehicleId||'');
-  const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
-  if(!vehicle.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  const result=await q('DELETE FROM gps_history WHERE vehicle_id=$1',[vehicleId]);
-  console.info('GPS trip history cleared',{vehicleId,deletedCount:result.rowCount||0,method:req.method});
-  res.set('X-GPS-History-Clear','v1');
-  res.json({ok:true,deletedCount:result.rowCount||0,vehicleId,method:req.method});
+// Prepared fail-closed replacement boundary. Do not ship this draft until
+// the reversible scoped replacement is implemented and independently reviewed.
+const clearGpsTripHistory=async(_req,res)=>{
+  res.set('Cache-Control','no-store');
+  res.set('X-GPS-History-Clear','disabled');
+  res.status(409).json({error:'GPS_HISTORY_CLEAR_UPGRADE_REQUIRED',mutationEnabled:false});
 };
 app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
 app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
@@ -650,6 +650,24 @@ app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   }
   res.json({history:r.rows});
 });
+
+// Read-only preparation ONLY. No POST/DELETE or suppression application exists.
+app.get('/api/gps/:vehicleId/trips/:tripId/suppression-preview',auth,admin,suppressionPreviewLimit,withTripHistorySlot(async(req,res)=>{
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, private');
+  const requested={vehicleId:req.params.vehicleId,tripId:req.params.tripId,range:req.query.range};
+  if(!validSuppressionPreviewRequest(requested))return res.status(400).json({error:'ROUTE_PREVIEW_CONTEXT_INVALID',mutationEnabled:false});
+  try{
+    const generatorRevision=await getSuppressionGeneratorRevision();
+    const snapshot=await tripReadDb.read(query=>readSuppressionPreviewSnapshot({query,actorId:req.user.id,
+      tokenHash:hashToken(req.headers.authorization.slice(7).trim()),vehicleId:requested.vehicleId}),{repeatable:true});
+    if(snapshot.error)return res.status(snapshot.status).json({error:snapshot.error,mutationEnabled:false});
+    const result=deriveSuppressionPreview(snapshot,{...requested,generatorRevision});
+    res.status(result.status).json(result.body);
+  }catch(error){
+    if(error instanceof TripReadUnavailable)throw error;
+    res.status(503).json({error:'ROUTE_SUPPRESSION_PREVIEW_UNAVAILABLE',mutationEnabled:false});
+  }
+}));
 
 // Compatibility routes use the same documents.schedules records as the app store and atomic patch API.
 app.get('/api/schedules/:weekId',auth,async(req,res)=>{
@@ -948,6 +966,7 @@ async function bootstrap(){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
     for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await q(statement);
     await q(await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8'));
+    await q(await readFile(new URL('./migrations/224-trip-suppressions.sql',import.meta.url),'utf8'));
     // One-way compatibility migration: import legacy schedule rows only when
     // the canonical documents.schedules record does not already exist.
     await scheduleTransaction(pool,async client=>{
