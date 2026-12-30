@@ -94,3 +94,155 @@ test('legacy week config without times uses only recognized system hours; unknow
  assert.throws(()=>checkMainAvailability(slot,{hours:12},[{personKey:'P',startsAt:'2026-12-28T15:00:00Z',endsAt:'2026-12-28T16:00:00Z'}]),/KAMAG_COLLISION/);
  assert.throws(()=>checkMainAvailability(slot,{hours:9},[]),/AVAILABILITY_UNAVAILABLE/);
 });
+
+// Execute the production gate and JPG/PDF handlers with synthetic platform adapters.
+function exportFixture(os,overrides={}){
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  const section=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
+  const source=section('const centralAdminExport =','const saveScheduleJpg =')+
+    section('const saveScheduleJpg =','const listExport =');
+  const slots={a:{person:'A'}},config={hours:10,warehouse:'W'};
+  const calls=[],ref=current=>({current});
+  const scope={
+    canExportConfirmedSchedule,CENTRAL_API_ENABLED:true,cloudUser:{uid:'u'},cloudRole:'admin',guestMode:false,
+    ready:true,cloudSettingsReady:true,mainWriteBusy:false,mainWriteLockRef:ref(false),scheduleConfirmation:'',
+    settingsConfirmation:'pending',cloudSettingsDirtyRef:ref(true),offSaveLockRef:ref(false),
+    localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),scheduleExportOwnerRef:ref('u'),
+    exportSessionRef:ref({}),scheduleExportGuardRef:ref(null),wkKey:'w',weekConfigs:{w:config},remoteWeekConfigByWeekRef:ref({w:config}),
+    remoteShiftMapByWeekRef:ref({w:slots}),weekToShiftMap:()=>slots,currentWeek:[{shifts:Object.values(slots)}],
+    currentWeekHours:10,currentWeekWarehouse:'W',currentWeekTimes:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
+    exportSettingsRef:ref({uid:'u',hours:10,warehouse:'W',customPeople:{A:{name:'Alpha'}}}),
+    PEOPLE:{A:{name:'Alpha'}},DEFAULT_TIMES:{10:{}},DEFAULT_PEOPLE:{},PERSON_KEYS:['A'],sharePerson:'all',shareFormat:'table',
+    setScheduleExportWarning:()=>{},setExportModal:()=>calls.push('modal'),Platform:{OS:os},Alert:{alert:()=>calls.push('alert')},
+    exportRef:ref({}),captureRef:async()=>'fixture',Dimensions:{get:()=>({width:320})},
+    scheduleGraphicRef:ref({}),summaryExportRef:ref({}),getWeeklySummaryLines:()=>['line'],saveFileToDevice:async()=>calls.push('save'),
+    weekStart:new Date(0),iso:String,fullDate:String,shortDate:String,addDays:(_,n)=>n,DAYS:['Mon'],shiftTime,
+    Print:{printToFileAsync:async()=>({uri:'fixture'})},shareFile:async(_,mime)=>calls.push(mime),
+    ...overrides
+  };
+  const handlers=new Function(...Object.keys(scope),source+';return {saveScheduleJpg,saveWeeklySummaryJpg,openReadyScheduleExport,exportJpg,exportPdf,checkScheduleExport};')(...Object.values(scope));
+  return {...handlers,calls,scope};
+}
+
+for(const os of ['android','web'])test(os+' confirmed week exports despite unrelated settings, rechecks pending writes',async()=>{
+  const f=exportFixture(os);
+  f.openReadyScheduleExport();
+  await f.exportJpg();
+  await f.exportPdf();
+  assert.deepEqual(f.calls,['modal','image/jpeg','application/pdf']);
+  const changed=exportFixture(os,{Print:{printToFileAsync:async()=>{
+    changed.scope.scheduleExportGuardRef.current.weekKey='next';
+    return {uri:'fixture'};
+  }}});
+  await changed.exportPdf();
+  assert.ok(!changed.calls.includes('application/pdf'));
+  const inFlight=exportFixture(os,{captureRef:async()=>{inFlight.scope.mainWriteLockRef.current=true;return 'fixture';}});
+  await inFlight.exportJpg();
+  assert.ok(!inFlight.calls.includes('image/jpeg'));
+});
+
+test('export still blocks week mutations, wrong owner, missing baseline and changed output data',()=>{
+  for(const change of [
+    {scheduleConfirmation:'pending'},{mainWriteBusy:true},{offSaveLockRef:{current:true}},
+    {cloudSettingsReady:false},{exportSettingsRef:{current:null}},{exportSettingsRef:{current:{uid:'other'}}},
+    {scheduleExportOwnerRef:{current:'other'}},{remoteShiftMapByWeekRef:{current:{}}},
+    {localDirtyShiftKeysRef:{current:{w:['a']}}},{localDirtyWeekConfigRef:{current:{w:true}}},
+    {weekConfigs:{w:{hours:12}}},{PEOPLE:{A:{name:'Changed'}}},
+    {weekConfigs:{},remoteWeekConfigByWeekRef:{current:{}},currentWeekHours:12},
+    {weekConfigs:{},remoteWeekConfigByWeekRef:{current:{}},currentWeekWarehouse:'other'}
+  ])assert.equal(exportFixture('web',change).checkScheduleExport(),false,JSON.stringify(change));
+});
+
+function settingsFixture(){
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  const source=app.slice(app.indexOf('const recordExportSettings ='),app.indexOf('// Wspólne strefy GPS'));
+  const listeners=[],noop=()=>{},ref=current=>({current});
+  const scope={...exportFixture('web').scope,db:{},doc:noop,customPeople:{A:{name:'Alpha'}},hours:10,warehouse:'W',
+    currentCloudUidRef:ref('u'),cloudSettingsDirtyRef:ref(false),remoteSettingsRevisionRef:ref(null),
+    settingsHydratedRef:ref(false),cloudSettingsApplyingRef:ref(false),setHours:noop,setWarehouse:noop,
+    setCloudError:noop,setCloudSettingsReady:noop,setCloudSettingsSnapshotTick:noop,setCustomPeople:noop,
+    onSnapshot:(_,next,error)=>{listeners.push({next,error});return noop;},
+    setTimeout:fn=>{scope.retry=fn;},clearTimeout:noop,useEffect:fn=>{scope.cleanup=fn();}};
+  const mount=()=>new Function(...Object.keys(scope),source)(...Object.values(scope));
+  mount();
+  const send=(data,revision=1,index=listeners.length-1)=>listeners[index].next({
+    exists:()=>data!==null,data:()=>data,revision,metadata:{hasPendingWrites:false}});
+  return {scope,listeners,mount,send,check:()=>exportFixture('web',{exportSettingsRef:scope.exportSettingsRef}).checkScheduleExport()};
+}
+
+const confirmedSettings={hours:10,warehouse:'W',customPeople:{A:{name:'Alpha'}}};
+for(const data of [null,{hours:10,warehouse:'W'},{customPeople:{}}])test('no local export evidence for '+JSON.stringify(data),()=>{
+  const f=settingsFixture();
+  f.send(data);
+  assert.equal(f.check(),false);
+  f.send(confirmedSettings,2);
+  assert.equal(f.check(),true);
+});
+
+test('settings listener errors, retry, logout and late callbacks across sessions',()=>{
+  const f=settingsFixture();
+  f.send(confirmedSettings);
+  f.listeners[0].error({});
+  assert.equal(f.check(),false);
+  f.scope.retry();
+  f.send(confirmedSettings);
+  assert.equal(f.check(),true);
+  f.scope.cleanup();
+  assert.equal(f.check(),false);
+  f.scope.currentCloudUidRef.current='other';
+  f.mount();
+  f.send(confirmedSettings,3,1);
+  assert.equal(f.scope.exportSettingsRef.current,null);
+  f.scope.cleanup();
+  f.scope.currentCloudUidRef.current='u';
+  f.mount();
+  f.send(confirmedSettings,4,1);
+  assert.equal(f.check(),false);
+  f.send(confirmedSettings,5);
+  f.listeners[1].error({});
+  assert.equal(f.check(),true);
+});
+
+test('server write evidence never borrows local names or overwrites newer snapshots',async()=>{
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  const start=app.indexOf('const session=exportSessionRef.current;',app.indexOf('cloudSettingsRevisionRef.current += 1;'));
+  const source=app.slice(app.indexOf('const recordExportSettings ='),app.indexOf('const applySharedSettings ='))+
+    app.slice(start,app.indexOf('},250);',start)+7);
+  const f=settingsFixture(),noop=()=>{};
+  f.send(confirmedSettings);
+  const write=async(response,during= noop)=>{
+    const scope={...f.scope,rotation:0,autoGenerateWeeks:false,allow24h:false,times:{},personColors:{},
+      conditions:{},recoveryBalances:{},recoveryLedger:{},serverTimestamp:noop,setSettingsConfirmation:noop,
+      cloudSettingsSaveTimerRef:{},cloudSettingsRevisionRef:{current:1},cloudSettingsRetryAttemptRef:{},
+      setDoc:async()=>{during();return response;}};
+    new Function(...Object.keys(scope),source)(...Object.values(scope));
+    await f.scope.retry();
+  };
+  await write({revision:2});
+  f.send(confirmedSettings,1);
+  assert.equal(f.check(),false);
+  await write({revision:3,data:{hours:10}});
+  assert.equal(f.check(),false);
+  await write({revision:4,data:confirmedSettings});
+  assert.equal(f.check(),true);
+  await write({revision:5,data:confirmedSettings},()=>f.send({customPeople:{}},6));
+  assert.equal(f.check(),false);
+  await write({revision:7,data:confirmedSettings},()=>{f.scope.cleanup();f.mount();});
+  assert.equal(f.check(),false);
+});
+
+for(const os of ['web','android'])test(os+' save handlers recheck session and server evidence',async()=>{
+  for(const name of ['saveScheduleJpg','saveWeeklySummaryJpg','exportJpg','exportPdf']){
+    const f=exportFixture(os,{exportSettingsRef:{current:null}});
+    await f[name]();
+    assert.ok(f.calls.every(call=>call==='alert'));
+    const changed=exportFixture(os,{captureRef:async()=>{changed.scope.exportSessionRef.current={};return 'fixture';},
+      Print:{printToFileAsync:async()=>{changed.scope.exportSessionRef.current={};return {uri:'fixture'};}}});
+    await changed[name]();
+    assert.ok(changed.calls.every(call=>call==='alert'));
+  }
+  const ok=exportFixture(os);
+  await ok.saveScheduleJpg();
+  await ok.saveWeeklySummaryJpg();
+  assert.deepEqual(ok.calls,['save','save']);
+});
