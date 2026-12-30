@@ -290,3 +290,68 @@ test('export authorization is rechecked after platform sharing and directory pro
  }
  await scenario('web');await scenario('android');
 });
+
+// Exercise the actual platform adapters as well as the schedule guard. A fresh
+// login may restore byte-identical layers, names, selection and week.
+async function sessionExport(role,method,stage,transition){
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  const scope=exportFixture('android').scope;
+  const admin=role==='admin',guest=role==='guest';
+  const uid=guest?null:'u';
+  const delivered=[],visited=[];
+  const snapshot=JSON.stringify(makeLayerSnapshot({uid,admin,personKey:'A',week:'w'},
+    scope.currentWeek,scope.currentWeekTimes,[
+      {kind:'kamag',enabled:false},
+      {kind:'availability',enabled:true,ready:true,marks:{'0:0':[{person:'A',time:'06:00–07:00'}]}}
+    ]));
+  function checkpoint(name){
+    visited.push(name);
+    if(stage!==name||transition==='stable')return;
+    const owner=transition==='logout'?null:transition==='other'?'other':uid;
+    scope.exportSessionRef.current=owner?{uid:owner}:null;
+    scope.scheduleExportGuardRef.current={...scope.scheduleExportGuardRef.current,ownerUid:owner};
+    scope.layerExportStateRef.current={...scope.layerExportStateRef.current};
+  }
+  delete scope.shareFile;
+  delete scope.saveFileToDevice;
+  Object.assign(scope,{
+    cloudUser:guest?null:{uid,personKey:'A'},guestMode:guest,cloudRole:role,
+    canViewKamag:admin,canViewMine:!guest,layerSnapshotText:snapshot,layerSnapshotRef:{current:snapshot},
+    exportSessionRef:{current:guest?null:{uid}},EXPORT_DIRECTORY_KEY:'fixture',
+    captureRef:async()=>{checkpoint('capture');return 'image';},
+    Print:{printToFileAsync:async()=>{checkpoint('print');return {uri:'pdf'};}},
+    Sharing:{isAvailableAsync:async()=>{checkpoint('share');return true;},shareAsync:async()=>delivered.push('share')},
+    AsyncStorage:{getItem:async()=>null,setItem:async()=>visited.push('remember'),removeItem:async()=>{}},
+    FileSystem:{EncodingType:{Base64:0},readAsStringAsync:async()=>'bytes',
+      StorageAccessFramework:{
+        requestDirectoryPermissionsAsync:async()=>{checkpoint('picker');return {granted:true,directoryUri:'dir'};},
+        createFileAsync:async()=>{checkpoint('create');return 'target';}
+      },writeAsStringAsync:async()=>delivered.push('write')}
+  });
+  let summaryAction;
+  scope.Alert={alert:(_title,_message,actions)=>{
+    if(actions)summaryAction=actions.find(action=>action.text==='OBRAZ JPG').onPress;
+  }};
+  const summaryStart=app.indexOf('const shareWeeklySummary =');
+  const source=app.slice(app.indexOf('const shareFile ='),app.indexOf('const listExport ='))+
+    app.slice(summaryStart,app.indexOf('  useEffect(',summaryStart));
+  const handlers=new Function(...Object.keys(scope),source+';return {saveScheduleJpg,saveWeeklySummaryJpg,exportJpg,exportPdf,shareWeeklySummary};')(...Object.values(scope));
+  await handlers[method](stage==='picker'||stage==='create');
+  if(method==='shareWeeklySummary')await summaryAction();
+  assert.ok(visited.includes(stage),method+' did not reach '+stage);
+  assert.equal(delivered.length,transition==='stable'?1:0,[method,stage,transition].join(' '));
+  if(stage==='picker'&&transition!=='stable')assert.ok(!visited.includes('remember')&&!visited.includes('create'));
+}
+
+for(const role of ['admin','employee','guest']){
+  for(const transition of role==='guest'?['stable']:['stable','logout','same','other']){
+    test(role+' export session through capture, print, picker and share: '+transition,async()=>{
+      await sessionExport(role,'shareWeeklySummary','share',transition);
+      for(const method of ['saveScheduleJpg','saveWeeklySummaryJpg','exportJpg','exportPdf']){
+        const stages=[method==='exportPdf'?'print':'capture','picker','create'];
+        if(method.startsWith('export'))stages.push('share');
+        for(const stage of stages)await sessionExport(role,method,stage,transition);
+      }
+    });
+  }
+}

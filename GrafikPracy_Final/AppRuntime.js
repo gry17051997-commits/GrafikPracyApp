@@ -2453,9 +2453,9 @@ function AppContent() {
     }
   };
 
-  const requestExportDirectory = async () => {
+  const requestExportDirectory = async authorize => {
     const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-    if (!permission.granted || !permission.directoryUri) return null;
+    if (!authorize() || !permission.granted || !permission.directoryUri) return null;
     await AsyncStorage.setItem(EXPORT_DIRECTORY_KEY,permission.directoryUri);
     return permission.directoryUri;
   };
@@ -2470,12 +2470,13 @@ function AppContent() {
       let directoryUri = await AsyncStorage.getItem(EXPORT_DIRECTORY_KEY);
       const base64 = await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
       for (let attempt=0; attempt<2; attempt++) {
-        if (!directoryUri) directoryUri = await requestExportDirectory();
+        if(!authorize())return false;
+        if (!directoryUri) directoryUri = await requestExportDirectory(authorize);
+        if(!authorize())return false;
         if (!directoryUri) {
           if (!silent) Alert.alert('Zapis anulowany','Nie wybrano folderu docelowego. Wybierz folder, np. Pobrane, aby zapisać plik.');
           return false;
         }
-        if(!authorize())return false;
         try {
           const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
           const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
@@ -2486,6 +2487,7 @@ function AppContent() {
           if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
           return true;
         } catch (writeError) {
+          if(!authorize())return false;
           await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
           directoryUri = null;
           if (attempt === 1) throw writeError;
@@ -2524,10 +2526,16 @@ function AppContent() {
       !!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
   });
   const exportSession=exportSessionRef.current;
-  scheduleExportGuardRef.current={centralAdminExport,ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
+  const authenticatedExport=!!cloudUser?.uid&&!guestMode;
+  scheduleExportGuardRef.current={centralAdminExport,guestMode,role:cloudRole,ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
   const requireConfirmedScheduleExport = () => {
     const latest=scheduleExportGuardRef.current;
-    if ((!centralAdminExport||exportSession&&exportSession===exportSessionRef.current&&latest?.centralAdminExport&&latest.ownerUid===cloudUser.uid&&latest.weekKey===wkKey) && latest?.check()) {
+    // A login can restore the same UID, week and layer snapshot. Only the
+    // session instance distinguishes a pending export from the previous login.
+    const sameSession=!authenticatedExport||
+      (exportSession&&exportSession===exportSessionRef.current&&latest?.ownerUid===cloudUser.uid&&
+       latest.role===cloudRole&&latest.weekKey===wkKey);
+    if (sameSession&&latest?.guestMode===guestMode&&(!centralAdminExport||latest.centralAdminExport)&&latest.check()) {
       setScheduleExportWarning('');return true;
     }
     setScheduleExportWarning(exportWarningMessage);
@@ -2573,7 +2581,7 @@ function AppContent() {
   };
   const saveWeeklySummaryJpg = async () => {
     if(!requireConfirmedScheduleExport())return;
-    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`); }
+    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`,{authorize:requireConfirmedScheduleExport}); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać podsumowania tygodnia JPG.');}
   };
 
@@ -3549,7 +3557,7 @@ const settings = (
           }
           const uri = await captureRef(summaryExportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
           if(!requireConfirmedScheduleExport())return;
-          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
         } catch(error) {
           console.log(error);
           Alert.alert('Błąd','Nie udało się przygotować podsumowania JPG.');
@@ -3591,7 +3599,8 @@ const settings = (
         });
         if(!requireConfirmedScheduleExport())return;
         const summaryFileName = `Podsumowanie_tygodnia_${shortDate(weekStart)}-${shortDate(addDays(weekStart,6))}_${Date.now()}.jpg`;
-        const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true});
+        const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true,authorize:requireConfirmedScheduleExport});
+        if(!requireConfirmedScheduleExport())return;
         if (reportGroupLink.trim()) {
           try {
             await Linking.openURL(reportGroupLink.trim());
@@ -3600,11 +3609,11 @@ const settings = (
               : 'Otworzyłem docelową grupę WhatsApp, ale zapis JPG się nie powiódł. Wróć do aplikacji i spróbuj zapisać obraz ponownie.');
           } catch(openError) {
             console.log('Nie udało się otworzyć docelowej grupy WhatsApp:',openError);
-            await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+            await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
             Alert.alert('WhatsApp','Nie udało się otworzyć zapisanej grupy. Obraz jest gotowy do udostępnienia.');
           }
         } else {
-          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
           Alert.alert('Grupa WhatsApp','Nie ustawiono linku do docelowej grupy. Wklej link w ustawieniach, aby kolejne powiadomienie otwierało grupę bezpośrednio.');
         }
       } catch (error) {
