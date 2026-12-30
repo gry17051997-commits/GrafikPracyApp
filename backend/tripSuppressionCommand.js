@@ -18,9 +18,9 @@ export function canonicalCommand(scope,intent){
   if(intent?.kind==='hide'&&exact(intent,['kind','tripId','range','selectionRevision'])&&
     validTrip(intent.tripId)&&['recent','older'].includes(intent.range)&&isHash(intent.selectionRevision)){
     normalized={kind:'hide',tripId:intent.tripId,range:intent.range,selectionRevision:intent.selectionRevision};
-  }else if(intent?.kind==='restore'&&exact(intent,['kind','suppressionId','expectedRevision'])&&
+  }else if(intent?.kind==='restore'&&exact(intent,['kind','suppressionId','expectedRevision','tripId'])&&validTrip(intent.tripId)&&
     isUuid(intent.suppressionId)&&intent.suppressionId!==scope.commandId&&intent.expectedRevision==='1'){
-    normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1'};
+    normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1',tripId:intent.tripId};
   }else return null;
   return {intent:normalized,digest:digest([1,scope.commandId,scope.actorId,scope.vehicleId,normalized])};
 }
@@ -37,7 +37,7 @@ export function terminalCommandOutcome(row,result){
   if(result?.status===200&&exact(body,['ok','id','vehicleId','tripId','revision','restored'])&&
     body.ok===true&&body.vehicleId===row.vehicle_id&&validTrip(body.tripId)){
     if(intent?.kind==='hide'&&body.id===row.id&&body.tripId===intent.tripId&&body.revision==='1'&&body.restored===false||
-      intent?.kind==='restore'&&body.id===intent.suppressionId&&body.revision==='2'&&body.restored===true)
+      intent?.kind==='restore'&&body.id===intent.suppressionId&&body.tripId===intent.tripId&&body.revision==='2'&&body.restored===true)
       return {state:'committed',outcome:{ok:true,id:body.id,vehicleId:body.vehicleId,tripId:body.tripId,revision:body.revision,restored:body.restored}};
   }
   if([404,409].includes(result?.status)&&exact(body,['error'])&&deterministicRejects.has(body.error))
@@ -48,10 +48,13 @@ export function terminalCommandOutcome(row,result){
 const validScope=(scope,command=true)=>isUuid(scope?.actorId)&&isUuid(scope?.vehicleId)&&isHash(scope?.tokenHash)&&(!command||isUuid(scope?.commandId));
 // Same actor/session -> vehicle row lock order as vetted #228; the session
 // token hash is only used as query parameter, never stored in the ledger.
-async function lockScope(query,scope){
+async function checkActor(query,scope){
  const actor=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
    AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR SHARE OF u,s`,[scope.actorId,scope.tokenHash])).rows[0];
- if(!actor)return failure('ADMIN_REQUIRED',403);
+ return actor?null:failure('ADMIN_REQUIRED',403);
+}
+async function lockScope(query,scope){
+ const denied=await checkActor(query,scope);if(denied)return denied;
  const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
  return vehicle?null:failure('VEHICLE_NOT_FOUND',404);
 }
@@ -98,7 +101,7 @@ function checkedRow(row){
 function summary(row){
  const intent=checkedRow(row);
  return {id:row.id,state:row.state,kind:intent.kind,vehicleId:row.vehicle_id,
-   ...(intent.kind==='hide'?{tripId:intent.tripId,range:intent.range}:{suppressionId:intent.suppressionId,expectedRevision:intent.expectedRevision}),
+   ...(intent.kind==='hide'?{tripId:intent.tripId,range:intent.range}:{suppressionId:intent.suppressionId,expectedRevision:intent.expectedRevision,tripId:intent.tripId}),
    ...(row.state==='pending'?{}:{outcome:row.outcome})};
 }
 const response=row=>({status:200,body:{command:summary(row)}});
@@ -107,6 +110,7 @@ export async function findOwnPendingRouteCommand(pool,scope){
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await pendingCommand(query,scope.vehicleId);
+  const expired=await checkActor(query,scope);if(expired)return expired;
   return {status:200,body:{pending:!!row,command:own(row,scope)?summary(row):null}};
  });
 }
@@ -115,6 +119,7 @@ export async function getOwnRouteCommand(pool,scope){
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await readCommand(query,scope.commandId);
+  const expired=await checkActor(query,scope);if(expired)return expired;
   return own(row,scope)?response(row):failure('ROUTE_COMMAND_NOT_FOUND',404);
  });
 }
@@ -128,8 +133,11 @@ export async function reserveRouteCommand(pool,scope,intent,verify){
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const prior=await readCommand(query,scope.commandId);
-  if(prior)return own(prior,scope)&&prior.command_digest===canonical.digest?response(prior):failure('ROUTE_COMMAND_CONFLICT');
-  if(await pendingCommand(query,scope.vehicleId))return failure('ROUTE_COMMAND_PENDING');
+  if(prior){const expired=await checkActor(query,scope);if(expired)return expired;
+    return own(prior,scope)&&prior.command_digest===canonical.digest?response(prior):failure('ROUTE_COMMAND_CONFLICT');}
+  const pending=await pendingCommand(query,scope.vehicleId);
+  const stale=await checkActor(query,scope);if(stale)return stale;
+  if(pending)return failure('ROUTE_COMMAND_PENDING');
   await query('SAVEPOINT route_command_verify');
   const confirmed=canonicalCommand(scope,await verify(query,scope,canonical.intent));
   // Verification cannot accidentally make durable writes in the reservation.
@@ -153,6 +161,7 @@ export async function cancelRouteCommand(pool,scope){
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await readCommand(query,scope.commandId);
+  const stale=await checkActor(query,scope);if(stale)return stale;
   if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
   checkedRow(row);
   if(row.state!=='pending')return response(row);
@@ -169,6 +178,7 @@ export async function executeRouteCommand(pool,scope,execute){
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await readCommand(query,scope.commandId);
+  const stale=await checkActor(query,scope);if(stale)return stale;
   if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
   const intent=checkedRow(row);
   if(row.state!=='pending')return response(row);

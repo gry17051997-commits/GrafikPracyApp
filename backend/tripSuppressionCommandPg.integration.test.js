@@ -15,7 +15,8 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
   const schema='route_command_'+randomUUID().replaceAll('-','');
   await root.query('CREATE SCHEMA '+schema);const u=new URL(safeDb);
   u.searchParams.set('sslmode','disable');u.searchParams.set('options','-c search_path='+schema);
-  const a=new pg.Pool({connectionString:u.toString(),ssl:false}),b=new pg.Pool({connectionString:u.toString(),ssl:false});
+  const bUrl=new URL(u);const applicationName=schema+'_second';bUrl.searchParams.set('application_name',applicationName);
+  const a=new pg.Pool({connectionString:u.toString(),ssl:false}),b=new pg.Pool({connectionString:bUrl.toString(),ssl:false});
   t.after(async()=>{await a.end();await b.end();await root.query('DROP SCHEMA '+schema+' CASCADE');await root.end();});
   await a.query(`CREATE TABLE users(id UUID PRIMARY KEY,role TEXT NOT NULL,disabled BOOLEAN NOT NULL DEFAULT false);
     CREATE TABLE vehicles(id UUID PRIMARY KEY,active BOOLEAN NOT NULL DEFAULT true);
@@ -78,8 +79,11 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
   const key5=randomUUID(),c5=ctx(key5);
   assert.equal((await reserve(a,c5,intent,async(query)=>{await query('INSERT INTO fixture_effects VALUES($1,$2)',[key5,'accidental verifier effect']);return null;})).status,409);
   assert.equal(await count(),n);assert.deepEqual(await gate(),{pending:false,revision:'8'});
-  const restore={kind:'restore',suppressionId:key1,expectedRevision:'1'};
-  assert.equal((await reserve(a,c5,restore)).status,200);assert.equal((await execute(b,ctx(key5,tok2),result)).body.command.outcome.revision,'2');
+  const restore={kind:'restore',suppressionId:key1,expectedRevision:'1',tripId:'trip-20'};
+  assert.equal((await reserve(a,c5,restore)).status,200);
+  await assert.rejects(execute(b,ctx(key5,tok2),async(...args)=>{const ack=await result(...args);return {...ack,body:{...ack.body,tripId:'trip-21'}};}),/ROUTE_COMMAND_OUTCOME_UNVERIFIED/);
+  assert.equal(await count(),n);assert.deepEqual(await gate(),{pending:true,revision:'9'});
+  assert.equal((await execute(b,ctx(key5,tok2),result)).body.command.outcome.revision,'2');
   assert.equal((await execute(a,c1,result)).body.command.state,'committed');
   assert.equal((await a.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands')).rows[0].n,5);
   await assert.rejects(a.query("UPDATE gps_trip_suppression_commands SET state='cancelled',outcome='{\"error\":\"ROUTE_COMMAND_CANCELLED\"}'::jsonb WHERE id=$1",[key1]),/ROUTE_COMMAND_IMMUTABLE/);
@@ -88,4 +92,39 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
   assert.equal((await actual.getOwnRouteCommand(b,second)).body.command.state,'committed');
   assert.deepEqual(await gate(),{pending:false,revision:'10'});
   assert.deepEqual(await actual.readCommandGate((q,p)=>b.query(q,p),otherVehicle),{pending:false,revision:'0'});
+  // Prove expiry really occurs DURING a vehicle row-lock wait, not before
+  // initial session admission. Observe the second physical connection waiting
+  // on the exact vehicle-lock query in pg_stat_activity.
+  const key6=randomUUID();assert.equal((await reserve(a,ctx(key6))).status,200);
+  const endEffects=await count();
+  async function expireDuringVehicleWait(id,action){
+    const locker=await a.connect();let pending;
+    try{
+      await locker.query('BEGIN');
+      await locker.query('SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE',[vehicleId]);
+      const expiring=hash(randomUUID());
+      const expires=(await a.query("INSERT INTO sessions VALUES($1,$2,clock_timestamp()+INTERVAL '1 second') RETURNING expires_at",[expiring,owner])).rows[0].expires_at;
+      pending=action(ctx(id,expiring));let waiting=false;
+      for(let i=0;i<35;i++){
+        const observed=(await root.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE '%FOR NO KEY UPDATE%') AS waiting",[applicationName])).rows[0].waiting;
+        if(observed){waiting=true;break;}await delay(15);
+      }
+      assert.equal(waiting,true,'second connection must enter actual vehicle row lock wait');
+      while(!(await root.query('SELECT clock_timestamp()>=$1::timestamptz AS expired',[expires])).rows[0].expired)await delay(15);
+      await locker.query('COMMIT');
+      const denied=await pending;assert.equal(denied.status,403,JSON.stringify(denied));
+      assert.deepEqual(denied.body,{error:'ADMIN_REQUIRED'});
+    }finally{
+      try{await locker.query('ROLLBACK');}catch{}
+      locker.release();if(pending)await pending.catch(()=>{});
+    }
+  }
+  await expireDuringVehicleWait(key6,c=>actual.findOwnPendingRouteCommand(b,c));
+  await expireDuringVehicleWait(key6,c=>actual.getOwnRouteCommand(b,c));
+  await expireDuringVehicleWait(key6,c=>reserve(b,c));
+  await expireDuringVehicleWait(key1,c=>execute(b,c,result));
+  await expireDuringVehicleWait(key1,c=>cancel(b,c));
+  assert.equal(await count(),endEffects);assert.deepEqual(await gate(),{pending:true,revision:'11'});
+  assert.equal((await cancel(a,ctx(key6))).body.command.state,'cancelled');
+  assert.deepEqual(await gate(),{pending:false,revision:'12'});
 });

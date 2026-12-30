@@ -15,9 +15,9 @@ test('trusted canonical command exact keys, scope and no private fields',()=>{
  assert.notEqual(actual.canonicalCommand({commandId:key,actorId:vehicle,vehicleId:actor},hide).digest,first.digest);
 });
 test('restore needs exact distinct command ID and ledger CAS, not hide proof',()=>{
- const restore={kind:'restore',suppressionId:ledger,expectedRevision:'1'};
+ const restore={kind:'restore',suppressionId:ledger,expectedRevision:'1',tripId:'trip-20'};
  assert.deepEqual(actual.canonicalCommand({commandId:key,actorId:actor,vehicleId:vehicle},restore)?.intent,restore);
- for(const wrong of [{...restore,expectedRevision:'2'},{...restore,suppressionId:key},{...restore,range:'older'}])
+ for(const wrong of [{...restore,expectedRevision:'2'},{...restore,suppressionId:key},{...restore,range:'older'},{...restore,tripId:'trip-0'}])
    assert.equal(actual.canonicalCommand({commandId:key,actorId:actor,vehicleId:vehicle},wrong),null);
 });
 test('neutral gate is monotonic, never exposes rows or guesses invalid database data',()=>{
@@ -42,7 +42,7 @@ test('terminal outcome only whitelisted exact result; unknown or retry conflict 
 // It deliberately does not emulate PostgreSQL concurrency; the separate PG
 // fixture is authoritative for isolation, locks and unique-index behavior.
 function fixture(){
- let committed={rows:new Map(),effects:0},tokens=new Set(['a'.repeat(64),'b'.repeat(64)]),calls=[];
+ let committed={rows:new Map(),effects:0},tokens=new Set(['a'.repeat(64),'b'.repeat(64)]),calls=[],expireAtVehicle=null;
  const clone=value=>structuredClone(value);
  const pool={connect:async()=>{
   let state,save;
@@ -55,7 +55,7 @@ function fixture(){
    if(sql.startsWith('ROLLBACK TO SAVEPOINT ')){state=clone(save);return {rows:[]};}
    if(sql.startsWith('RELEASE SAVEPOINT '))return {rows:[]};
    if(sql.startsWith('SELECT u.id FROM users'))return {rows:p[0]===actor&&tokens.has(p[1])?[{id:actor}]:[]};
-   if(sql.startsWith('SELECT id FROM vehicles'))return {rows:p[0]===vehicle?[{id:vehicle}]:[]};
+   if(sql.startsWith('SELECT id FROM vehicles')){if(expireAtVehicle){tokens.delete(expireAtVehicle);expireAtVehicle=null;}return {rows:p[0]===vehicle?[{id:vehicle}]:[]};}
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE id='))return {rows:state.rows.has(p[0])?[state.rows.get(p[0])]:[]};
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE vehicle_id='))return {rows:[...state.rows.values()].filter(r=>r.vehicle_id===p[0]&&r.state==='pending')};
    if(sql.startsWith('INSERT INTO gps_trip_suppression_commands')){
@@ -75,7 +75,7 @@ function fixture(){
  const exec=(ctx=scope(),outcome)=>actual.executeRouteCommand(pool,{...ctx,confirmation:'EXECUTE_ONE_ROUTE_COMMAND'},outcome);
  const cancel=ctx=>actual.cancelRouteCommand(pool,{...ctx,confirmation:'CANCEL_ONE_ROUTE_COMMAND'});
  const effect=async(q,_p,s)=>{await q('fixture effect');return {status:200,body:{ok:true,id:s.commandId,vehicleId:vehicle,tripId:'trip-20',revision:'1',restored:false}};};
- return {pool,scope,reserve,exec,cancel,effect,committed:()=>committed,calls,tokens};
+ return {pool,scope,reserve,exec,cancel,effect,committed:()=>committed,calls,tokens,expireAtVehicle:token=>expireAtVehicle=token};
 }
 test('reservation ACK loss, another current session recovers exact ID, execute replay once',async()=>{
  const f=fixture();assert.equal((await f.reserve()).body.command.state,'pending');
@@ -101,4 +101,24 @@ test('expired actor after callback rolls back the effect and command remains pen
  const f=fixture();await f.reserve();
  await assert.rejects(f.exec(f.scope(),async(q,p,s)=>{const result=await f.effect(q,p,s);f.tokens.delete(s.tokenHash);return result;}),/ROUTE_COMMAND_AUTH_CHANGED/);
  assert.equal(f.committed().effects,0);assert.equal(f.committed().rows.get(key).state,'pending');
+});
+
+test('restore acknowledgement must match the server-verified original ledger trip anchor',()=>{
+ const intent={kind:'restore',suppressionId:ledger,expectedRevision:'1',tripId:'trip-20'},row={id:key,vehicle_id:vehicle,intent};
+ const ack={status:200,body:{ok:true,id:ledger,vehicleId:vehicle,tripId:'trip-21',revision:'2',restored:true}};
+ assert.equal(actual.terminalCommandOutcome(row,ack),null);
+ assert.deepEqual(actual.terminalCommandOutcome(row,{...ack,body:{...ack.body,tripId:'trip-20'}}),
+ {state:'committed',outcome:{...ack.body,tripId:'trip-20'}});
+});
+for(const [name,terminal,action] of [
+ ['find pending',false,(f,c)=>actual.findOwnPendingRouteCommand(f.pool,c)],
+ ['get own command',false,(f,c)=>actual.getOwnRouteCommand(f.pool,c)],
+ ['reserve existing replay',false,(f,c)=>f.reserve(c)],
+ ['execute terminal replay',true,(f,c)=>f.exec(c,f.effect)],
+ ['cancel terminal replay',true,(f,c)=>f.cancel(c)]
+])test('expired session during vehicle lock denies '+name,async()=>{
+ const f=fixture();await f.reserve();if(terminal)await f.exec(f.scope(),f.effect);
+ const before=f.committed().effects,scope=f.scope(key,'b'.repeat(64));f.expireAtVehicle(scope.tokenHash);
+ const result=await action(f,scope);assert.equal(result.status,403);assert.deepEqual(result.body,{error:'ADMIN_REQUIRED'});
+ assert.equal(f.committed().effects,before);
 });

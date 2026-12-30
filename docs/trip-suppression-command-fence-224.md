@@ -14,7 +14,7 @@ proof integration is a separate gate.
 
 - One pending command per vehicle, UUID bound to actor/vehicle/canonical
   whitelisted exact hide intent (trip/range plus **server-derived stable selection
-  revision**, not an untrusted client fingerprint) or restore ledger UUID/CAS.
+  revision**, not an untrusted client fingerprint) or restore ledger UUID/CAS and the original **server-derived trip anchor**.
   Distinct restore command key, never reuse the suppression ledger UUID.
   Canonical digest includes actor/vehicle and command ID. No coordinates,
   source membership, token, token hash or arbitrary request body stored.
@@ -80,3 +80,29 @@ server bootstrap; never drop ledger/terminal tombstones on rollback. Drain or
 fence pending before downgrade. Actual GP/3GF client mounting across logout,
 new process/other device, export freshness and physical tests remain separate.
 No production migration, data, release or source GPS mutation.
+
+## Targeted independent HOLD corrections
+
+The first draft 7cf0b449 passed actual isolated PostgreSQL 172/172 but
+independent QA showed that a session could expire during the vehicle lock
+wait and still return private own read/replay status (five actual paths).
+Final actor/session clock admission now occurs after row retrieval for
+own pending lookup, own command lookup, existing reservation replay,
+terminal execution replay and terminal cancellation replay. No result or
+state is returned to the expired session; mutating paths retain their
+pre-terminal authorization checks. New deterministic local adapter cases
+reproduced all five 200 vs expected403 before correction. Actual PG fixture
+observes a second connection waiting on the vehicle lock via pg_stat_activity,
+waits for database clock expiry, then releases the lock, for all five paths.
+
+Restore canonical intent now also requires the trusted tripId read from the
+existing suppression ledger; the exact terminal acknowledgement must include
+that same tripId, matching ledger UUID and CAS revision2. A wrong but valid
+trip anchor cannot terminalize; any effect rolls back and the command remains
+pending. The public caller must never supply this stable anchor as trusted
+fact; the future server-side verifier derives it from that ledger record.
+No authorization or proof bypass, no public API or migration bootstrap.
+
+Local pure/adapter suite RED 7 failed before correction (five expiry, two
+restore anchor), GREEN14/14 after. New actual PG regression requires fresh
+real CI and independent QA. This is still an internal storage HOLD. 
