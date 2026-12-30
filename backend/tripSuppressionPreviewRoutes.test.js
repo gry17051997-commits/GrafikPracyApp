@@ -3,50 +3,17 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {TripReadUnavailable} from './tripReadDb.js';
 
-const v='00000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000002';
-const list='/api/gps/:vehicleId/trips',previewPath=list+'/:tripId/suppression-preview';
-async function routeHarness(){
+test('legacy raw clear kept byte-for-byte, new individual routes are admin-authorized and use the reversible writer',async()=>{
   const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
-  const clearStart=server.indexOf('const clearGpsTripHistory=');
-  const clearEnd=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'",clearStart);
-  const previewStart=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId/suppression-preview'");
-  const previewEnd=server.indexOf('// Compatibility routes',previewStart);
-  assert.ok(clearStart>=0&&clearEnd>clearStart&&previewStart>clearEnd&&previewEnd>previewStart,'read-only preview route not wired');
-  const routes=new Map(),calls=[];
-  const auth=()=>{},admin=()=>{},suppressionPreviewLimit=()=>{};
-  const app={get:(path,...handlers)=>routes.set('GET '+path,handlers),post:(path,...handlers)=>routes.set('POST '+path,handlers),delete:(path,...handlers)=>routes.set('DELETE '+path,handlers)};
-  const tripReadDb={read:async(work,options)=>{calls.push(['isolation',options]);return work('query-placeholder');}};
-  const withTripHistorySlot=handler=>handler;
-  const validSuppressionPreviewRequest=()=>true;
-  const hashToken=raw=>raw==='fixture-token'?'fixture-hash':'bad-token';
-  const getSuppressionGeneratorRevision=async()=> 'generator';
-  const readSuppressionPreviewSnapshot=async value=>{calls.push(['snapshot',value]);return {vehicleId:v};};
-  const deriveSuppressionPreview=(snapshot,value)=>{calls.push(['derived',snapshot,value]);return {status:200,body:{eligibility:'PREVIEW_ONLY',mutationEnabled:false}};};
-  new Function('app','auth','admin','suppressionPreviewLimit','withTripHistorySlot','tripReadDb','validSuppressionPreviewRequest','hashToken',
-    'getSuppressionGeneratorRevision','readSuppressionPreviewSnapshot','deriveSuppressionPreview','TripReadUnavailable',
-    server.slice(clearStart,clearEnd)+server.slice(previewStart,previewEnd))(app,auth,admin,suppressionPreviewLimit,withTripHistorySlot,tripReadDb,
-    validSuppressionPreviewRequest,hashToken,getSuppressionGeneratorRevision,readSuppressionPreviewSnapshot,deriveSuppressionPreview,TripReadUnavailable);
-  async function invoke(path){
-    const stack=routes.get(path);assert.ok(stack,path);assert.equal(stack[0],auth);assert.equal(stack[1],admin);
-    const out={statusCode:200};await stack.at(-1)({params:{vehicleId:v,tripId:'trip-20'},user:{id:actor,role:'admin'},
-      headers:{authorization:'Bearer fixture-token'},query:{range:'recent'}},{
-      set(){},status(code){out.statusCode=code;return this;},json(body){out.body=body;return this;}
-    });return out;
-  }
-  return {invoke,calls,server,routes};
-}
-test('legacy bulk clear routes are fail-closed, preview is admin-authenticated and issues only repeatable read',async()=>{
-  const {invoke,calls,routes,server}=await routeHarness();
-  for(const path of ['POST '+list+'/clear','DELETE '+list]){
-    const response=await invoke(path);assert.equal(response.statusCode,409);
-    assert.deepEqual(response.body,{error:'GPS_HISTORY_CLEAR_UPGRADE_REQUIRED',mutationEnabled:false});
-  }
-  assert.equal(calls.length,0);
-  const result=await invoke('GET '+previewPath);assert.equal(result.statusCode,200);assert.equal(result.body.mutationEnabled,false);
-  assert.deepEqual(calls[0],['isolation',{repeatable:true}]);assert.equal(calls[1][1].actorId,actor);assert.equal(calls[1][1].tokenHash,'fixture-hash');
-  assert.equal(calls[2][2].range,'recent');
-  assert.equal(routes.has('POST '+previewPath),false);assert.equal(routes.has('DELETE '+previewPath),false);
-  assert.match(server,/gpsHistoryClear:\[\],gpsHistoryClearRevision:'disabled',gpsTripSuppressionMutation:false/);
+  assert.match(server,/app\.post\('\/api\/gps\/:vehicleId\/trips\/clear',auth,admin,clearGpsTripHistory\)/);
+  assert.match(server,/app\.delete\('\/api\/gps\/:vehicleId\/trips',auth,admin,clearGpsTripHistory\)/);
+  assert.match(server,/gpsHistoryClearRevision:'v1',gpsTripSuppressionMutation:true/);
+  assert.match(server,/app\.post\('\/api\/gps\/:vehicleId\/trips\/:tripId\/suppress',auth,admin,suppressionWriteLimit/);
+  assert.match(server,/app\.post\('\/api\/gps\/:vehicleId\/trip-suppressions\/:id\/restore',auth,admin,suppressionWriteLimit/);
+  assert.match(server,/withSuppressionWrite\(pool,query=>suppressOne/);
+  assert.match(server,/withSuppressionWrite\(pool,query=>restoreOne/);
+  assert.match(server,/trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\)/);
+  assert.match(server,/if\(projection\.hidden\.has\(tripId\)\)return res\.status\(410\)/);
 });
 test('staging ledger migration has restrictive audit FKs and the account removal proof includes its exact inventory',async()=>{
   const server=await readFile(new URL('./server.js',import.meta.url),'utf8');

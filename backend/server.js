@@ -1,3 +1,4 @@
+import {makeSuppressionPreview,suppressOne,restoreOne,withSuppressionWrite,fetchProjection} from './tripSuppressionWrite.js';
 import {validSuppressionPreviewRequest,readSuppressionPreviewSnapshot,deriveSuppressionPreview,getSuppressionGeneratorRevision} from './tripSuppressionPreview.js';
 import {permanentRemoveAccount} from './employeeRemoval.js';
 import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
@@ -111,6 +112,7 @@ function createUserRateLimiter({windowMs,max}) {
 }
 const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 const suppressionPreviewLimit = createUserRateLimiter({windowMs:60_000,max:8});
+const suppressionWriteLimit = createUserRateLimiter({windowMs:60_000,max:8});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const accountRemovalLimit = createUserRateLimiter({windowMs:60_000,max:20});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
@@ -139,7 +141,7 @@ function assertCollectionName(v){
 }
 
 app.get('/api/health',async(_req,res)=>{
-  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:[],gpsHistoryClearRevision:'disabled',gpsTripSuppressionMutation:false});}
+  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:['POST /api/gps/:vehicleId/trips/clear','DELETE /api/gps/:vehicleId/trips'],gpsHistoryClearRevision:'v1',gpsTripSuppressionMutation:true});}
   catch(e){res.status(503).json({ok:false,error:e.message});}
 });
 
@@ -556,7 +558,7 @@ const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null},query)=>{
     ? 'SELECT $2::boolean AS older'
     : "SELECT observed_at < NOW()-INTERVAL '30 days' AS older FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'";
   return query(`WITH history_window AS (${windowQuery})
-    SELECT h.* FROM history_window w CROSS JOIN LATERAL (
+    SELECT h.*,w.older AS "windowOlder" FROM history_window w CROSS JOIN LATERAL (
       SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at
       FROM gps_history WHERE vehicle_id=$1
       AND observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END
@@ -593,21 +595,24 @@ app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(
     const older=req.query.range==='older';
     const r=await readTripHistoryRows(vehicle.id,{older},query);
     const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    return {vehicle,r,warehouseGeo};
-  });
+    const projection=await fetchProjection(query,vehicle.id,older?'older':'recent',await getSuppressionGeneratorRevision());
+    return {vehicle,r,warehouseGeo,projection};
+  },{repeatable:true});
   if(data.error)return res.status(data.status).json({error:data.error});
-  const {vehicle,r,warehouseGeo}=data;
+  const {vehicle,r,warehouseGeo,projection}=data;
   const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
   const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true});
   const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
-  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
+  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips:trips.filter(trip=>!projection.hidden.has(trip.id)),warehouseStops,suppressionReviewRequired:projection.reviewRequired,suppressionRevision:projection.revision,...(req.user.role==='admin'?{suppressedRoutes:projection.management}: {})});
 }));
-// Prepared fail-closed replacement boundary. Do not ship this draft until
-// the reversible scoped replacement is implemented and independently reviewed.
-const clearGpsTripHistory=async(_req,res)=>{
-  res.set('Cache-Control','no-store');
-  res.set('X-GPS-History-Clear','disabled');
-  res.status(409).json({error:'GPS_HISTORY_CLEAR_UPGRADE_REQUIRED',mutationEnabled:false});
+const clearGpsTripHistory=async(req,res)=>{
+  const vehicleId=String(req.params.vehicleId||'');
+  const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
+  if(!vehicle.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
+  const result=await q('DELETE FROM gps_history WHERE vehicle_id=$1',[vehicleId]);
+  console.info('GPS trip history cleared',{vehicleId,deletedCount:result.rowCount||0,method:req.method});
+  res.set('X-GPS-History-Clear','v1');
+  res.json({ok:true,deletedCount:result.rowCount||0,vehicleId,method:req.method});
 };
 app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
 app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
@@ -627,19 +632,22 @@ app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlo
     const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query);
     if(!r.rows.length)return {status:404,error:'TRIP_NOT_FOUND'};
     const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    return {vehicle,r,warehouseGeo};
-  });
+    const projection=await fetchProjection(query,vehicle.id,r.rows[0].windowOlder?'older':'recent',await getSuppressionGeneratorRevision());
+    return {vehicle,r,warehouseGeo,projection};
+  },{repeatable:true});
   if(data.error)return res.status(data.status).json({error:data.error});
-  const {vehicle,r,warehouseGeo}=data;
+  const {vehicle,r,warehouseGeo,projection}=data;
+  if(req.query.suppressionRevision!=null&&req.query.suppressionRevision!==projection.revision)return res.status(409).json({error:'ROUTE_PROJECTION_STALE'});
+  if(projection.hidden.has(tripId))return res.status(410).json({error:'TRIP_SUPPRESSED'});
   const {buildTrips}=await import('./tripHistory.js');
   const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true})[0];
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
   if(trip.pointsOmitted)return res.status(413).json({error:'GPS_TRIP_DETAIL_TOO_LARGE',pointCount:trip.pointCount,maxPoints:MAX_TRIP_DETAIL_POINTS});
   if(req.query.matched==='1'){
     const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId});
-    return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
+    return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,suppressionRevision:projection.revision,matchedSegments:matching.matchedSegments,matched:matching.matched});
   }
-  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
+  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,suppressionRevision:projection.revision});
 }));
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
@@ -651,22 +659,38 @@ app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   res.json({history:r.rows});
 });
 
-// Read-only preparation ONLY. No POST/DELETE or suppression application exists.
+// Single-route suppression is reversible ledger state, never a GPS source deletion.
+const suppressionContext=(req)=>({actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),vehicleId:req.params.vehicleId});
 app.get('/api/gps/:vehicleId/trips/:tripId/suppression-preview',auth,admin,suppressionPreviewLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, private');
-  const requested={vehicleId:req.params.vehicleId,tripId:req.params.tripId,range:req.query.range};
-  if(!validSuppressionPreviewRequest(requested))return res.status(400).json({error:'ROUTE_PREVIEW_CONTEXT_INVALID',mutationEnabled:false});
+  const requested={...suppressionContext(req),tripId:req.params.tripId,range:req.query.range};
+  if(!validSuppressionPreviewRequest(requested))return res.status(400).json({error:'ROUTE_PREVIEW_CONTEXT_INVALID'});
   try{
     const generatorRevision=await getSuppressionGeneratorRevision();
-    const snapshot=await tripReadDb.read(query=>readSuppressionPreviewSnapshot({query,actorId:req.user.id,
-      tokenHash:hashToken(req.headers.authorization.slice(7).trim()),vehicleId:requested.vehicleId}),{repeatable:true});
-    if(snapshot.error)return res.status(snapshot.status).json({error:snapshot.error,mutationEnabled:false});
-    const result=deriveSuppressionPreview(snapshot,{...requested,generatorRevision});
+    const result=await tripReadDb.read(query=>makeSuppressionPreview(query,{...requested,generatorRevision}),{repeatable:true});
     res.status(result.status).json(result.body);
   }catch(error){
     if(error instanceof TripReadUnavailable)throw error;
-    res.status(503).json({error:'ROUTE_SUPPRESSION_PREVIEW_UNAVAILABLE',mutationEnabled:false});
+    res.status(503).json({error:'ROUTE_SUPPRESSION_PREVIEW_UNAVAILABLE'});
   }
+}));
+app.post('/api/gps/:vehicleId/trips/:tripId/suppress',auth,admin,suppressionWriteLimit,withTripHistorySlot(async(req,res)=>{
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, private');
+  const requested={...suppressionContext(req),tripId:req.params.tripId,
+    range:req.body?.range,proofRevision:req.body?.proofRevision,idempotencyKey:req.body?.idempotencyKey,confirmation:req.body?.confirmation};
+  try{
+    const generatorRevision=await getSuppressionGeneratorRevision();
+    const result=await withSuppressionWrite(pool,query=>suppressOne(query,{...requested,generatorRevision}));
+    res.status(result.status).json(result.body);
+  }catch{res.status(503).json({error:'ROUTE_SUPPRESSION_UNAVAILABLE'});}
+}));
+app.post('/api/gps/:vehicleId/trip-suppressions/:id/restore',auth,admin,suppressionWriteLimit,withTripHistorySlot(async(req,res)=>{
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, private');
+  const requested={...suppressionContext(req),id:req.params.id,expectedRevision:req.body?.expectedRevision,confirmation:req.body?.confirmation};
+  try{
+    const result=await withSuppressionWrite(pool,query=>restoreOne(query,requested));
+    res.status(result.status).json(result.body);
+  }catch{res.status(503).json({error:'ROUTE_SUPPRESSION_UNAVAILABLE'});}
 }));
 
 // Compatibility routes use the same documents.schedules records as the app store and atomic patch API.

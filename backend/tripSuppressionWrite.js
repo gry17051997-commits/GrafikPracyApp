@@ -1,0 +1,122 @@
+import {createHash} from 'node:crypto';
+import {confirmTripSelection,classifySuppression} from './tripSuppressionPolicy.js';
+import {deriveSuppressionPreview,readSuppressionPreviewSnapshot,readSuppressionSource,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
+
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const hex=/^[0-9a-f]{64}$/;
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const fail=(error,status=409)=>({status,body:{error}});
+const limit=16;
+const activeLedger=async(query,vehicleId)=>(await query(`SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND restored_at IS NULL
+  ORDER BY id LIMIT ${limit+1}`,[vehicleId])).rows;
+const previewBucketMs=150*1000;
+const previewBucket=result=>Math.floor(Date.parse(result.body.snapshotAt)/previewBucketMs);
+const selectionRevision=(result,context,ledger,bucket=previewBucket(result))=>hash([2,context.actorId,context.tokenHash,bucket,result.body.proofRevision,ledger.map(row=>[row.id,String(row.revision)])]);
+export async function makeSuppressionPreview(query,context){
+  const source=await readSuppressionPreviewSnapshot({query,...context});
+  if(source.error)return fail(source.error,source.status);
+  const result=deriveSuppressionPreview(source,context);
+  if(result.status!==200)return result;
+  const ledger=await activeLedger(query,context.vehicleId);
+  if(ledger.length>=limit)return fail('ROUTE_SUPPRESSION_LIMIT');
+  if(ledger.some(row=>String(row.trip_anchor_id)===context.tripId.slice(5)))return fail('ROUTE_ALREADY_SUPPRESSED');
+  return {...result,internal:{...result.internal,previousProofRevision:selectionRevision(result,context,ledger,previewBucket(result)-1)},
+    body:{...result.body,eligibility:'CONFIRMABLE',mutationEnabled:true,
+    proofRevision:selectionRevision(result,context,ledger),expiresAt:new Date((previewBucket(result)+2)*previewBucketMs).toISOString()}};
+}
+export function validSuppressionWrite(input){
+  return validSuppressionPreviewRequest(input)&&typeof input?.idempotencyKey==='string'&&uuid.test(input.idempotencyKey)&&typeof input?.proofRevision==='string'&&hex.test(input.proofRevision)&&input.confirmation==='SUPPRESS_ONE_ROUTE';
+}
+const response=row=>({status:200,body:{ok:true,id:row.id,vehicleId:row.vehicle_id,tripId:'trip-'+row.trip_anchor_id,
+  revision:String(row.revision),restored:row.restored_at!=null}});
+async function lockActorAndVehicle(query,context){
+  const actor=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
+    AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR SHARE OF u,s`,[context.actorId,context.tokenHash])).rows[0];
+  if(!actor)return fail('ADMIN_REQUIRED',403);
+  const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[context.vehicleId])).rows[0];
+  if(!vehicle)return fail('VEHICLE_NOT_FOUND',404);
+  return null;
+}
+export async function suppressOne(query,context){
+  if(!validSuppressionWrite(context))return fail('ROUTE_CONFIRMATION_INVALID',400);
+  const denied=await lockActorAndVehicle(query,context);if(denied)return denied;
+  const prior=(await query('SELECT * FROM gps_trip_suppressions WHERE id=$1',[context.idempotencyKey])).rows[0];
+  const requestHash=hash([context.vehicleId,context.tripId,context.range,context.proofRevision]);
+  if(prior)return prior.vehicle_id===context.vehicleId&&prior.created_by===context.actorId&&prior.evidence?.requestHash===requestHash
+    ?{status:200,body:{...response(prior).body,replayed:true}}:fail('ROUTE_IDEMPOTENCY_CONFLICT');
+  const current=await makeSuppressionPreview(query,{...context,writer:true});
+  if(current.status!==200)return current;
+  if(current.body.proofRevision!==context.proofRevision&&current.internal.previousProofRevision!==context.proofRevision)return fail('ROUTE_SELECTION_STALE');
+  const p=current.internal;
+  const selection=confirmTripSelection(p.snapshot,{...context,fingerprint:p.snapshot.selectionFingerprint});
+  if(!selection.ok)return fail(selection.error);
+  const evidence={...selection.evidence,requestHash};
+  const expired=await lockActorAndVehicle(query,context);if(expired)return expired;
+  const created=(await query(`INSERT INTO gps_trip_suppressions(id,vehicle_id,trip_anchor_id,started_at,ended_at,evidence,
+    membership_fingerprint,selection_fingerprint,source_snapshot_revision,group_source_revision,geofence_revision,generator_revision,created_by)
+    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [context.idempotencyKey,context.vehicleId,context.tripId.slice(5),current.body.startedAt,current.body.endedAt,JSON.stringify(evidence),
+      p.snapshot.membershipFingerprint,p.snapshot.selectionFingerprint,p.sourceSnapshotRevision,p.groupSourceRevision,p.geoRevision,p.generatorRevision,context.actorId])).rows[0];
+  return response(created);
+}
+export async function restoreOne(query,context){
+  if(typeof context.vehicleId!=='string'||!uuid.test(context.vehicleId)||typeof context.id!=='string'||!uuid.test(context.id)||
+    context.expectedRevision!=='1'||context.confirmation!=='RESTORE_ONE_ROUTE')return fail('ROUTE_CONFIRMATION_INVALID',400);
+  const denied=await lockActorAndVehicle(query,context);if(denied)return denied;
+  const row=(await query('SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND id=$2 FOR UPDATE',[context.vehicleId,context.id])).rows[0];
+  if(!row)return fail('ROUTE_SUPPRESSION_NOT_FOUND',404);
+  if(row.restored_at!=null)return row.restored_by===context.actorId&&String(row.revision)==='2'?{status:200,body:{...response(row).body,replayed:true}}:fail('ROUTE_REVISION_CONFLICT');
+  const expired=await lockActorAndVehicle(query,context);if(expired)return expired;
+  const restored=(await query(`UPDATE gps_trip_suppressions SET restored_by=$3,restored_at=clock_timestamp(),revision=revision+1
+    WHERE vehicle_id=$1 AND id=$2 AND revision=1 AND restored_at IS NULL RETURNING *`,[context.vehicleId,context.id,context.actorId])).rows[0];
+  return restored?response(restored):fail('ROUTE_REVISION_CONFLICT');
+}
+export async function withSuppressionWrite(pool,work){
+  for(let n=0;n<3;n++){
+    const client=await pool.connect();let destroy=true;
+    try{
+      await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+      await client.query("SET LOCAL lock_timeout='1500ms'");
+      await client.query("SET LOCAL statement_timeout='5000ms'");
+      const result=await work((sql,params)=>client.query(sql,params));
+      await client.query('COMMIT');destroy=false;return result;
+    }catch(error){
+      try{await client.query('ROLLBACK');destroy=false;}catch{}
+      if(['40001','40P01','23505'].includes(error?.code)&&n<2)continue;
+      if(['40001','40P01','23505','55P03'].includes(error?.code))return fail('ROUTE_WRITE_CONFLICT');
+      throw error;
+    }finally{client.release(destroy);}
+  }
+  return fail('ROUTE_WRITE_CONFLICT');
+}
+export async function fetchProjection(query,vehicleId,range,generatorRevision){
+  const ledger=await activeLedger(query,vehicleId);
+  if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([[],[],false])};
+  const management=ledger.map(row=>({id:row.id,tripId:'trip-'+row.trip_anchor_id,revision:String(row.revision),startedAt:row.started_at,endedAt:row.ended_at}));
+  const revision=projection=>hash([ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
+  const uncertain={hidden:new Set(),reviewRequired:true,management};
+  if(ledger.length>limit)return {...uncertain,revision:revision(uncertain)};
+  const source=await readSuppressionSource({query,vehicleId});
+  if(source.error)return {...uncertain,revision:revision(uncertain)};
+  const projection=projectSuppression(source,ledger,range,generatorRevision);
+  return {...projection,management,revision:revision(projection)};
+}
+export function projectSuppression(source,ledger,range,generatorRevision){
+  const hidden=new Set();let reviewRequired=false;
+  for(const row of ledger){
+    const tripId='trip-'+row.trip_anchor_id;
+    const start=Date.parse(row.started_at),lower=Date.parse(range==='older'?source.olderFrom:source.recentFrom),upper=Date.parse(source.recentFrom);
+    const end=Date.parse(row.ended_at);
+    if(!Number.isFinite(start)||!Number.isFinite(end)){reviewRequired=true;continue;}
+    if(end<lower||(range==='older'&&start>=upper))continue;
+    if(start<lower){reviewRequired=true;continue;}
+    const result=deriveSuppressionPreview(source,{vehicleId:source.vehicleId,tripId,range,generatorRevision});
+    const p=result.internal;
+    if(result.status===200&&row.vehicle_id===source.vehicleId&&
+      row.membership_fingerprint===p.snapshot.membershipFingerprint&&row.selection_fingerprint===p.snapshot.selectionFingerprint&&
+      row.group_source_revision===p.groupSourceRevision&&row.geofence_revision===p.geoRevision&&row.generator_revision===p.generatorRevision&&
+      classifySuppression(row.evidence,p.snapshot)==='EXACT_MATCH')hidden.add(tripId);
+    else reviewRequired=true;
+  }
+  return {hidden,reviewRequired};
+}

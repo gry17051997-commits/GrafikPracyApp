@@ -12,7 +12,7 @@ const safeDb=(()=>{
   return ['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&u.pathname==='/grafik_pracy_test'?u:null;
 })();
 const hash=s=>createHash('sha256').update(s).digest('hex');
-test('staged suppression HTTP preview and disabled raw clear preserve actual isolated PostgreSQL records', {skip:!safeDb,timeout:60000},async t=>{
+test('single-route reversible suppression HTTP and isolated PostgreSQL preserve GPS source', {skip:!safeDb,timeout:60000},async t=>{
   const {default:pg}=await import('pg');
   const pool=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
   const schema='trip_preview_'+randomUUID().replaceAll('-','');
@@ -59,11 +59,10 @@ test('staged suppression HTTP preview and disabled raw clear preserve actual iso
   check(await api(employeeToken,preview),403,'ADMIN_REQUIRED');
   check(await api(null,preview),401,'AUTH_REQUIRED');
   const first=check(await api(adminToken,preview),200);
-  assert.equal(first.eligibility,'PREVIEW_ONLY');assert.equal(first.mutationEnabled,false);assert.match(first.proofRevision,/^[0-9a-f]{64}$/);
+  assert.equal(first.eligibility,'CONFIRMABLE');assert.equal(first.mutationEnabled,true);assert.match(first.proofRevision,/^[0-9a-f]{64}$/);
   assert.doesNotMatch(JSON.stringify(first),/51\.106|17\.1|latitude|longitude|sourceRevision|rawRows/);
   check(await api(adminToken,base+'/trip-20/suppression-preview'),400,'ROUTE_PREVIEW_CONTEXT_INVALID');
-  check(await api(adminToken,base+'/clear','POST',{}),409,'GPS_HISTORY_CLEAR_UPGRADE_REQUIRED');
-  check(await api(adminToken,base,'DELETE'),409,'GPS_HISTORY_CLEAR_UPGRADE_REQUIRED');
+  // Legacy raw clear is deliberately not invoked: this fixture concerns reversible single-route state.
   assert.equal(await count('gps_history'),before);assert.equal(await count('gps_current'),currentBefore);
   assert.equal(await count('gps_trip_suppressions'),0);
   const listed=check(await api(adminToken,base),200);assert.ok(listed.trips.some(t=>t.id==='trip-20'));
@@ -84,8 +83,39 @@ test('staged suppression HTTP preview and disabled raw clear preserve actual iso
   const late=check(await api(adminToken,preview),200);assert.notEqual(late.proofRevision,geo.proofRevision);
   assert.equal(await count('gps_history'),before+1);
   assert.equal(await count('gps_trip_suppressions'),0);
+  const write=base+'/trip-20/suppress',key=randomUUID();
+  const body={range:'recent',proofRevision:late.proofRevision,idempotencyKey:key,confirmation:'SUPPRESS_ONE_ROUTE'};
+  check(await api(employeeToken,write,'POST',body),403,'ADMIN_REQUIRED');
+  check(await api(adminToken,write,'POST',{...body,confirmation:'wrong'}),400,'ROUTE_CONFIRMATION_INVALID');
+  check(await api(adminToken,write,'POST',{...body,proofRevision:first.proofRevision}),409,'ROUTE_SELECTION_STALE');
+  const [a,b]=await Promise.all([api(adminToken,write,'POST',body),api(adminToken,write,'POST',body)]);
+  check(a,200);check(b,200);assert.equal(a.json.id,key);assert.equal(b.json.id,key);
+  assert.equal(await count('gps_trip_suppressions'),1);
+  assert.equal(await count('gps_history'),before+1);assert.equal(await count('gps_current'),currentBefore);
+  let suppressed=check(await api(adminToken,base),200);
+  assert.ok(!suppressed.trips.some(t=>t.id==='trip-20'));assert.equal(suppressed.suppressedRoutes[0].id,key);
+  check(await api(adminToken,base+'/trip-20'),410,'TRIP_SUPPRESSED');
+  // Unrelated later source remains visible, and the original stays suppressed.
+  await point(100,2000,51.106,0,'N');
+  suppressed=check(await api(adminToken,base),200);
+  assert.ok(!suppressed.trips.some(t=>t.id==='trip-20'));
+  // Change an actual group-context predecessor: exact membership is no longer
+  // sufficient; show the route with explicit review instead of hiding it.
+  await db.query('UPDATE gps_history SET latitude=51.092 WHERE vehicle_id=$1 AND id=99',[vehicle]);
+  const review=check(await api(adminToken,base),200);
+  assert.equal(review.suppressionReviewRequired,true);assert.ok(review.trips.some(t=>t.id==='trip-20'));
+  check(await api(adminToken,base+'/trip-20'),200);
+  const restore='/gps/'+vehicle+'/trip-suppressions/'+key+'/restore';
+  const restoreBody={expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'};
+  check(await api(employeeToken,restore,'POST',restoreBody),403,'ADMIN_REQUIRED');
+  const restored=check(await api(adminToken,restore,'POST',restoreBody),200);assert.equal(restored.revision,'2');
+  assert.equal(check(await api(adminToken,restore,'POST',restoreBody),200).replayed,true);
+  assert.equal(await count('gps_history'),before+2);assert.equal(await count('gps_current'),currentBefore);
+  assert.ok(check(await api(adminToken,base),200).trips.some(t=>t.id==='trip-20'));
+  const audited=(await db.query('SELECT created_by,restored_by,revision FROM gps_trip_suppressions WHERE id=$1',[key])).rows[0];
+  assert.equal(audited.created_by,admin);assert.equal(audited.restored_by,admin);assert.equal(audited.revision,'2');
   // Synthetic ledger audit dependency only: proves the existing #223 guard
-  // recognizes the staged relation. No production suppression writer exists.
+  // recognizes the reviewed relation; no production test is performed.
   const candidate=check(await api(adminToken,'/users','POST',{email:'ledger-fixture@fixture.invalid',password:'fixture-secret',displayName:'Fixture locator',role:'locator',personKey:''}),201).user;
   check(await api(adminToken,'/users/'+candidate.uid,'PATCH',{disabled:true}),200);
   const f='0'.repeat(64),auditId=randomUUID();

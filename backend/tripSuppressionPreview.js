@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {buildTrips} from './tripHistory.js';
 import {buildRouteSnapshot} from './tripSuppressionPolicy.js';
 
-// Staging read proof only. Keep the cap below the existing GPS trip-read cap;
+// Trusted bounded read proof. Keep the cap below the existing GPS trip-read cap;
 // LIMIT + 1 on the entire retained vehicle source proves absence of clipping
 // only under this bounded dedicated repeatable-read transaction.
 export const MAX_PREVIEW_RAW_POINTS=20000;
@@ -26,7 +26,7 @@ export function getSuppressionGeneratorRevision(){
   if(!generatorRevision)generatorRevision=(async()=>{
     const hash=createHash('sha256');
     for(const path of ['./tripHistory.js','./tripTimingEvidence.js','../GrafikPracy_Final/warehouseLocations.js',
-      './tripSuppressionPolicy.js','./tripSuppressionPreview.js']){
+      './tripSuppressionPolicy.js','./tripSuppressionPreview.js','./tripSuppressionWrite.js']){
       hash.update(path+'\0');hash.update(await readFile(new URL(path,import.meta.url)));hash.update('\0');
     }
     return hash.digest('hex');
@@ -34,20 +34,24 @@ export function getSuppressionGeneratorRevision(){
   return generatorRevision;
 }
 
-// Caller must run all of these reads inside the dedicated RR READ ONLY
-// transaction. Authorization, vehicle, snapshot clock, source, and geofence
+// Caller must run these reads inside dedicated RR READ ONLY or the
+// serializable suppression writer transaction. Authorization, vehicle, snapshot clock, source, and geofence
 // are verified there, not pieced together from old public DTOs.
-export async function readSuppressionPreviewSnapshot({query,actorId,tokenHash,vehicleId,limit=MAX_PREVIEW_RAW_POINTS}){
+export async function readSuppressionPreviewSnapshot({query,actorId,tokenHash,vehicleId,limit=MAX_PREVIEW_RAW_POINTS,writer=false}){
   if(typeof actorId!=='string'||!uuid.test(actorId)||typeof tokenHash!=='string'||!hex.test(tokenHash)||
     typeof vehicleId!=='string'||!uuid.test(vehicleId)||!Number.isSafeInteger(limit)||limit<1||limit>MAX_PREVIEW_RAW_POINTS)
     return problem('ROUTE_PREVIEW_CONTEXT_INVALID',400);
   const actor=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
-    AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled`,[actorId,tokenHash])).rows[0];
+    AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled${writer?' FOR SHARE OF u,s':''}`,[actorId,tokenHash])).rows[0];
   if(!actor)return problem('ADMIN_REQUIRED',403);
   const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true',[vehicleId])).rows[0];
   if(!vehicle)return problem('VEHICLE_NOT_FOUND',404);
+  return readSuppressionSource({query,vehicleId,limit,writer});
+}
+// Caller has independently authorized this vehicle read in the same transaction.
+export async function readSuppressionSource({query,vehicleId,limit=MAX_PREVIEW_RAW_POINTS,writer=false}){
   const clock=(await query(`SELECT transaction_timestamp() AS "asOf",
-    (current_setting('transaction_isolation')='repeatable read' AND current_setting('transaction_read_only')='on') AS "repeatableReadOnly",
+    (${writer?"current_setting('transaction_isolation')='serializable' AND current_setting('transaction_read_only')='off'":"current_setting('transaction_isolation')='repeatable read' AND current_setting('transaction_read_only')='on'"}) AS "repeatableReadOnly",
     transaction_timestamp()-INTERVAL '30 days' AS "recentFrom",
     transaction_timestamp()-INTERVAL '400 days' AS "olderFrom",
     (SELECT COUNT(*)=2 AND bool_and(c.relkind='r' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
@@ -132,13 +136,15 @@ export function deriveSuppressionPreview(snapshot,{vehicleId,tripId,range,genera
     return unavailable('ROUTE_WINDOW_MISMATCH');
   const verified=buildRouteSnapshot(full,{vehicleId,range,boundedGroupVerified:true});
   if(!verified.ok)return unavailable(verified.error);
+  const firstIndex=rows.findIndex(row=>row.id===fullProof.left.id),lastIndex=rows.findIndex(row=>row.id===fullProof.right.id);
+  if(firstIndex<0||lastIndex<=firstIndex)return unavailable('ROUTE_BOUNDARY_UNVERIFIED');
+  const groupSourceRevision=sourceDigest(rows.slice(firstIndex,lastIndex+1));
   const proofRevision=digest([1,vehicleId,tripId,range,sourceDigest(rows),snapshot.geoRevision,generatorRevision,
     verified.snapshot.membershipFingerprint,verified.snapshot.selectionFingerprint,fullProof]);
-  // This is not a selection authorization, suppression token or persistence
-  // decision. No public raw membership, coordinate, or internal source row
-  // hash is returned. A future mutation must bind actual user confirmation,
-  // current session, coherent group/source revision, and suppression audit.
-  return {status:200,body:{ok:true,eligibility:'PREVIEW_ONLY',mutationEnabled:false,vehicleId,tripId,range,
+  // Internal proof only; the transaction service binds this result to the
+  // current session, ledger state and time-bounded confirmation separately.
+  // Never serialize the internal raw membership or group/source hashes.
+  return {status:200,internal:{snapshot:verified.snapshot,groupSourceRevision,geoRevision:snapshot.geoRevision,generatorRevision,sourceSnapshotRevision:sourceDigest(rows)},body:{ok:true,eligibility:'PREVIEW_ONLY',mutationEnabled:false,vehicleId,tripId,range,
     startedAt:full.startedAt,endedAt:full.endedAt,pointCount:full.pointCount,activityStatus:full.activityStatus,
     snapshotAt:iso(snapshot.asOf),proofRevision}};
 }

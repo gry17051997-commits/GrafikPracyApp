@@ -1,6 +1,5 @@
--- Staged empty ledger only. No mutation or projection is implemented.
--- The future transactional server must populate evidence from its own exact
--- reviewed group and separate group-source revision (not the whole snapshot).
+-- Reversible single-route suppression audit. The transactional server populates
+-- evidence only from its own verified exact group and group-source revision (not the whole snapshot).
 BEGIN;
 CREATE TABLE IF NOT EXISTS gps_trip_suppressions (
   id UUID PRIMARY KEY,
@@ -24,4 +23,5 @@ CREATE TABLE IF NOT EXISTS gps_trip_suppressions (
   CHECK ((restored_by IS NULL AND restored_at IS NULL) OR
     (restored_by IS NOT NULL AND restored_at IS NOT NULL AND restored_at>=created_at))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS gps_trip_suppressions_active_anchor ON gps_trip_suppressions(vehicle_id,trip_anchor_id) WHERE restored_at IS NULL;
 COMMIT;

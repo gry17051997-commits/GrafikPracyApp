@@ -13,6 +13,20 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: grafik_pracy_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d grafik_pracy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
@@ -26,3 +40,5 @@ jobs:
       - run: node --check server.js
       - run: node --check mapMatching.js
       - run: node --test
+        env:
+          GPS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grafik_pracy_test
