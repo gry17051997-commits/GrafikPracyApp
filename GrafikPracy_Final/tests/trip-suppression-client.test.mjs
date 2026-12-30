@@ -125,6 +125,19 @@ test('bounded mutation wait stays uncertain without aborting or minting a new ke
   const recovered=await client.retry(intent,{confirmed:true});assert.equal(recovered.status,'confirmed');assert.equal(recovered.visibility,'hidden');
   finish(hideAck);await new Promise(resolve=>setImmediate(resolve));assert.equal(posts(f).length,2);assert.deepEqual(posts(f)[0].options.body,posts(f)[1].options.body);
 });
+test('ambiguous retry 409 and 429 never establish terminal rejection or allocate a fresh key',async()=>{
+  const f=fixture(),client=await read(f),intent=await client.prepareHide(scope,tripId);
+  f.setPostHook(()=>{throw Error('Network failed');});
+  assert.equal((await client.submit(intent,{confirmed:true})).status,'uncertain');
+  for(const [status,code] of [[409,'ROUTE_SELECTION_STALE'],[429,'RATE_LIMITED'],[409,'ROUTE_IDEMPOTENCY_CONFLICT']]){
+    f.setPostHook(()=>{throw Object.assign(Error(code),{status,code});});
+    assert.equal((await client.retry(intent,{confirmed:true})).status,'uncertain');
+  }
+  assert.equal(f.idCount,1);assert.equal(posts(f).length,4);
+  assert.deepEqual(posts(f)[3].options.body,posts(f)[0].options.body);
+  assert.deepEqual(posts(f)[1].options.body,posts(f)[0].options.body);
+  assert.deepEqual(posts(f)[2].options.body,posts(f)[0].options.body);
+});
 test('409/410 are honest refresh-required states; 409 never repeats a stale confirmation and no raw delete is sent',async()=>{
   for(const code of ['ROUTE_SELECTION_STALE','ROUTE_WRITE_CONFLICT']){
     const f=fixture(),client=await read(f),intent=await client.prepareHide(scope,tripId);
@@ -243,6 +256,8 @@ test('actual dialog 409 refresh forces new preview and confirmation; uncertain r
   f.setPostHook(()=>{throw Error('Network failed');});
   await h.button(h.render(),'Ukryj trasę').props.onPress();
   const retry=h.button(h.render(),'Sprawdź wynik – ponów to samo żądanie');assert.ok(retry);
+  assert.equal(h.button(h.render(),'Zamknij').props.disabled,true);
+  h.button(h.render(),'Zamknij').props.onPress();assert.equal(h.closes?.length??0,0);
   assert.match(h.textOf(h.render()),/Nie wiadomo jeszcze/);
   f.setPostHook(()=>{f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionRevision:nextRevision});return hideAck;});
   await retry.props.onPress();assert.equal(posts(f).length,3);assert.deepEqual(posts(f)[1].options.body,posts(f)[2].options.body);

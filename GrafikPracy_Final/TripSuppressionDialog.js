@@ -30,7 +30,8 @@ const statusText=state=>{
   if(state.phase==='ready')return '';
   if(state.phase==='loading')return 'Sprawdzam aktualną historię i uprawnienia administratora…';
   if(state.phase==='submitting')return 'Czekam na potwierdzenie centralnego serwera…';
-  if(state.phase==='uncertain')return 'Nie wiadomo jeszcze, czy centralny serwer wykonał operację. Nie usuwaj trasy ręcznie. Sprawdź wynik, ponawiając dokładnie to samo żądanie.'+(state.code==='ROUTE_MUTATION_GUARD_REQUIRED'?' Nie ponowiono żądania, ponieważ aktualny widok nie potwierdził bezpieczeństwa.':'');
+  if(state.phase==='uncertain')return 'Nie wiadomo jeszcze, czy centralny serwer wykonał operację. Najpierw rozstrzygnij to żądanie; zapis i nowe operacje są zablokowane. Sprawdź wynik, ponawiając dokładnie to samo żądanie.'+(state.code==='ROUTE_MUTATION_GUARD_REQUIRED'?' Nie ponowiono żądania, ponieważ aktualny widok nie potwierdził bezpieczeństwa.':'');
+  if(state.phase==='session_uncertain')return 'Sesja zmieniła się podczas operacji. Nie można potwierdzić jej wyniku. Nie ponawiaj nowego żądania; otwórz historię po ponownej weryfikacji sesji.';
   if(state.phase==='refresh_required'&&state.code==='ROUTE_MUTATION_GUARD_REQUIRED')return 'Nie można potwierdzić aktualności historii i eksportu. Nie wysłano operacji. Odśwież historię.';
   if(['refresh_required','limit_reached','reconcile_required'].includes(state.phase))return tripSuppressionErrorText(state.code);
   if(state.phase==='reconciled')return 'Odczytano aktualny stan historii i ukrytych tras. Nie wysłano ponownego żądania. Sprawdź stan przed rozpoczęciem nowej operacji.';
@@ -129,14 +130,20 @@ export default function TripSuppressionDialog({
         }
       }
       if(!['confirmed','confirmed_refresh_required','refresh_required','uncertain','limit_reached','reconcile_required','reconciled'].includes(phase))phase='uncertain';
-      show({key:command.key,phase,visibility,code:result.code||(phase==='reconcile_required'?'ROUTE_IDEMPOTENCY_CONFLICT':undefined),intent:command.intent});
+      const certainty=['confirmed','confirmed_refresh_required'].includes(result.status)?'confirmed':result.status==='reconciled'?'reconciled':
+        ['refresh_required','limit_reached'].includes(result.status)?'rejected':'unknown';
+      show({key:command.key,phase,visibility,certainty,code:result.code||(phase==='reconcile_required'?'ROUTE_IDEMPOTENCY_CONFLICT':undefined),intent:command.intent});
     }catch(error){
       if(current(command.id,command.key)){
         const code=error?.code||error?.message;
         // A veto before an ambiguous retry must preserve the original intent:
         // never turn unknown outcome into a new-key preparation flow.
-        const phase=kind==='reconcile'?'reconcile_required':kind==='retry'&&code==='ROUTE_MUTATION_GUARD_REQUIRED'?'uncertain':'refresh_required';
-        show({key:command.key,phase,code,intent:command.intent});
+        const authChanged=['ROUTE_SESSION_CHANGED','ROUTE_ADMIN_REQUIRED','HISTORY_SESSION_CHANGED'].includes(code);
+        const phase=authChanged?'session_uncertain':kind==='reconcile'?'reconcile_required':kind==='retry'?'uncertain':'refresh_required';
+        // Any failed retry of an already ambiguous command stays uncertain.
+        // A session change can invalidate result delivery after actual POST.
+        const certainty=kind==='submit'&&(error?.notDispatched===true||code==='ROUTE_MUTATION_GUARD_REQUIRED')?'rejected':'unknown';
+        show({key:command.key,phase,certainty,code,intent:command.intent});
       }
     }finally{if(busy.current===marker)busy.current=null;}
   }
@@ -152,9 +159,13 @@ export default function TripSuppressionDialog({
   function close(){
     if(busy.current||activeKey.current!==contextKey)return;
     const phase=phaseRef.current.phase;
-    const needsRefresh=['uncertain','refresh_required','confirmed_refresh_required','limit_reached','reconcile_required'].includes(phase);
+    // Unknown write result cannot be abandoned inside this scope: retain
+    // exact intent and key for explicit same-command reconciliation.
+    if(['uncertain','reconcile_required','submitting'].includes(phase))return;
+    const certainty=phaseRef.current.certainty??'none';
+    const needsRefresh=['refresh_required','confirmed_refresh_required','limit_reached','session_uncertain'].includes(phase);
     epoch.current++;prepared.current=null;
-    callbacks.current.onClose({needsRefresh,vehicleId,range,showSuppressedRoutes:phase==='limit_reached'||phase==='reconciled'});
+    callbacks.current.onClose({needsRefresh,vehicleId,range,certainty,phase,showSuppressedRoutes:phase==='limit_reached'||phase==='reconciled'});
   }
   if(!visible||!admin)return null;
   const title=mode==='restore'?'Przywróć trasę':'Ukryj trasę';
@@ -173,7 +184,7 @@ export default function TripSuppressionDialog({
         {loading?<ActivityIndicator color="#90baff" accessibilityLabel="Sprawdzanie stanu"/>:null}
         {statusText(view)?<Text accessibilityLiveRegion="polite" style={view.phase==='confirmed'?styles.text:styles.warning}>{statusText(view)}</Text>:null}
         <View style={styles.row}>
-          <Button label={view.phase==='limit_reached'?'Przejdź do ukrytych tras':['uncertain','reconcile_required'].includes(view.phase)?'Zamknij i odśwież':'Zamknij'} disabled={view.phase==='submitting'} onPress={close}/>
+          <Button label={view.phase==='limit_reached'?'Przejdź do ukrytych tras':'Zamknij'} disabled={['submitting','uncertain','reconcile_required'].includes(view.phase)} onPress={close}/>
           {view.phase==='ready'?<Button primary label={title} onPress={()=>act('submit',contextKey,intent)}/>:null}
           {view.phase==='uncertain'?<Button primary label="Sprawdź wynik – ponów to samo żądanie" onPress={()=>act('retry',contextKey,intent)}/>:null}
           {view.phase==='confirmed_refresh_required'?<Button primary label="Wczytaj historię" onPress={()=>act('refresh',contextKey,intent)}/>:null}

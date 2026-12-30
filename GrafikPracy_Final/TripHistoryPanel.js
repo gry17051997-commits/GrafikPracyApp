@@ -84,7 +84,7 @@ function ActivityStatusText({trip,allowRecent=true,listTrip,style}){
   return <Text style={style}>{activityStatusLabel(trip,activityClock(),allowRecent,listTrip)}</Text>;
 }
 
-export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={},cloudUser=undefined}) {
+export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={},cloudUser=undefined,unresolvedMutationRef=undefined}) {
   const [tripRows, setTrips] = useState([]);
   const tripContextRef = useRef(0);
   const detailMapRef=useRef(null);
@@ -103,7 +103,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const authorizationEpochRef=useRef(0);
   const accessDeniedRef=useRef(false);
   const historyProjectionRef=useRef(null),projectionPendingRef=useRef(false),detailProjectionRef=useRef(null);
-  const suppressionActionRef=useRef(null),suppressionActionSequence=useRef(0);
+  const suppressionActionRef=useRef(null),suppressionActionSequence=useRef(0),localUnresolvedRef=useRef(new Map());
+  const mutationHolds=unresolvedMutationRef??localUnresolvedRef;
+  const holdKey=admin?JSON.stringify([cloudUser.uid,vehicleId]):null;
+  const hasUnresolvedHold=()=>!!holdKey&&mutationHolds.current.has(holdKey);
+  const releaseActionHold=action=>{if(action?.holdKey&&mutationHolds.current.get(action.holdKey)===action.holdToken)mutationHolds.current.delete(action.holdKey);};
   const [suppressionAction,setSuppressionAction]=useState(null);
   const [managementOpen,setManagementOpen]=useState(false);
   const exportRevisionRef=useRef(0);
@@ -119,10 +123,15 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [detailKey,setDetailKey]=useState(contextKey);
   const selected=detailKey===contextKey?selectedRow:null;
   const selectedRef=useRef(selected);selectedRef.current=selected;
-  const [pointRow, setSelectedPoint] = useState(null);
+  const [pointRow,setPointRow] = useState(null);
   const selectedPoint=selected?pointRow:null;
-  const [editRow,setEditPoint]=useState(null);
+  const pointSelectionRef=useRef(selectedPoint);pointSelectionRef.current=selectedPoint;
+  const [editRow,setEditRow]=useState(null);
   const editPoint=selected?editRow:null;
+  const pointEditRef=useRef(editPoint);pointEditRef.current=editPoint;
+  const pointEditTicketRef=useRef(null),pointWriteRef=useRef(null);
+  const setSelectedPoint=value=>{pointSelectionRef.current=value;setPointRow(value);};
+  const setEditPoint=value=>{const next=typeof value==='function'?value(pointEditRef.current):value;pointEditRef.current=next;if(next===null)pointEditTicketRef.current=null;setEditRow(next);};
   const [editError,setEditError]=useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -136,8 +145,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [shiftFilter,setShiftFilter]=useState('all');
   const routeForTrip=trip=>getTripWarehouseRoute(trip,warehouseGeo);
   const closeDetail=()=>{
-    detailSequenceRef.current++;detailProjectionRef.current=null;
-    setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
+    detailSequenceRef.current++;detailProjectionRef.current=null;selectedRef.current=null;
+    pointEditTicketRef.current=null;setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
     setEditError('');setMatchedSegments([]);setMatchingStatus('');setRouteLinkError('');
   };
   const isAccessDenied=e=>e?.status===401||e?.status===403||['HISTORY_SESSION_CHANGED','ROUTE_SESSION_CHANGED'].includes(e?.code||e?.message);
@@ -151,7 +160,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const invalidateAccess=()=>{
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
-    historyProjectionRef.current=null;projectionPendingRef.current=false;suppressionActionRef.current=null;setSuppressionAction(null);setManagementOpen(false);
+    historyProjectionRef.current=null;projectionPendingRef.current=false;suppressionActionRef.current=null;pointWriteRef.current=null;setSuppressionAction(null);setManagementOpen(false);
     exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
     setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
@@ -216,7 +225,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
             available:admin&&isRevision(nextRevision)&&!Array.isArray(result)&&result?.suppressionAvailable===true};
           const shown=selectedRef.current;
           if(shown&&((previous?.revision??null)!==nextRevision||(nextRevision!==null&&!nextRows.some(row=>String(row.id)===String(shown.id)&&String(row.vehicleId)===String(shown.vehicleId)))))closeDetail();
-          if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
+          if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch&&!hasUnresolvedHold())
             exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
           setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
@@ -241,12 +250,12 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const refreshTrips=()=>loaderRef.current?.(true);
   const projection=currentProjection();
   const canUseSuppression=admin&&hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&!projectionPendingRef.current&&
-    !suppressionActionRef.current&&projection?.available===true&&projection.rows===tripRows;
+    !suppressionActionRef.current&&!pointWriteRef.current&&!hasUnresolvedHold()&&projection?.available===true&&projection.rows===tripRows;
   const isCurrentAction=action=>!!action&&suppressionActionRef.current===action&&action.contextKey===currentKeyRef.current&&
     action.contextId===tripContextRef.current&&action.epoch===authorizationEpochRef.current&&!accessDeniedRef.current;
   const startSuppression=(mode,subject)=>{
     const p=currentProjection();
-    if(!admin||!canUseSuppression||!p||!p.available||p.rows!==tripRows||!isRevision(p.revision)||contextKey!==currentKeyRef.current||projectionPendingRef.current||accessDeniedRef.current||suppressionActionRef.current)return;
+    if(!admin||!canUseSuppression||!p||!p.available||p.rows!==tripRows||!isRevision(p.revision)||contextKey!==currentKeyRef.current||projectionPendingRef.current||accessDeniedRef.current||suppressionActionRef.current||pointWriteRef.current||hasUnresolvedHold())return;
     let tripId,suppressionId=null;
     if(mode==='hide'){
       if(p.review||selectedRef.current!==subject||detailProjectionRef.current!==p.revision||
@@ -262,7 +271,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     // pending list/detail response synchronously, before dialog preparation.
     invalidateExport();projectionPendingRef.current=true;
     const action={id:++suppressionActionSequence.current,actorId:cloudUser.uid,contextKey,contextId:tripContextRef.current,
-      epoch:++authorizationEpochRef.current,vehicleId,range:historyRange,mode,tripId,suppressionId,initialRevision:p.revision,mutationRevision:null};
+      epoch:++authorizationEpochRef.current,vehicleId,range:historyRange,mode,tripId,suppressionId,initialRevision:p.revision,mutationRevision:null,holdKey,holdToken:{}};
     suppressionActionRef.current=action;setSuppressionAction(action);setRefreshing(false);closeDetail();
   };
   const beginSuppressionMutation=(action,event)=>{
@@ -270,7 +279,9 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       event.range!==action.range||event.tripId!==action.tripId||event.mode!==action.mode||
       !isRevision(event.suppressionRevision)||!['submit','retry'].includes(event.action)||
       (action.mutationRevision!==null&&action.mutationRevision!==event.suppressionRevision))return false;
-    action.mutationRevision=event.suppressionRevision;
+    const unresolved=mutationHolds.current.get(action.holdKey);
+    if(unresolved&&unresolved!==action.holdToken)return false;
+    action.mutationRevision=event.suppressionRevision;mutationHolds.current.set(action.holdKey,action.holdToken);
     // Mandatory literal-true acknowledgement only after ref invalidation.
     invalidateExport();projectionPendingRef.current=true;action.epoch=++authorizationEpochRef.current;closeDetail();
     return true;
@@ -290,11 +301,16 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     invalidateExport();projectionPendingRef.current=true;
     historyProjectionRef.current={contextKey,contextId:action.contextId,epoch:action.epoch,revision:snapshot.suppressionRevision,
       rows,management:snapshot.suppressedRoutes,review:snapshot.suppressionReviewRequired,available:true};
-    setTrips(rows);setLoadedKey(contextKey);setHistoryError('');closeDetail();
+    setTrips(rows);setLoadedKey(contextKey);setHistoryError('');closeDetail();releaseActionHold(action);
   };
   const closeSuppression=(action,outcome)=>{
     if(!isCurrentAction(action))return;
+    const terminal=['confirmed','rejected','reconciled'].includes(outcome?.certainty);
+    if(terminal)releaseActionHold(action);
+    // Even a direct stale close callback cannot abandon an unresolved POST.
+    if(mutationHolds.current.get(action.holdKey)===action.holdToken&&outcome?.phase!=='session_uncertain')return;
     suppressionActionRef.current=null;setSuppressionAction(null);
+    if(outcome?.phase==='session_uncertain'){invalidateAccess();return;}
     if(outcome?.showSuppressedRoutes)setManagementOpen(true);
     invalidateExport();projectionPendingRef.current=true;
     // Fresh own load captures activityStarted and can mint export proof only
@@ -331,6 +347,34 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       }
     }finally{if(isCurrent())setLoading(false);}
   };
+  // Capture the actual render authorization, never read a new sequence/epoch
+  // at invocation of an old map/editor callback.
+  const renderedDetail={contextId:tripContextRef.current,sequence:detailSequenceRef.current,epoch:authorizationEpochRef.current,revision:detailProjectionRef.current};
+  const isCurrentDetailRender=()=>!!selected&&selectedRef.current===selected&&
+    renderedDetail.contextId===tripContextRef.current&&renderedDetail.sequence===detailSequenceRef.current&&
+    renderedDetail.epoch===authorizationEpochRef.current&&renderedDetail.revision===detailProjectionRef.current&&
+    renderedDetail.revision===projectionForRequest()&&contextKey===currentKeyRef.current&&!accessDeniedRef.current&&!suppressionActionRef.current&&
+    String(selected.vehicleId??'')===String(vehicleId)&&!!currentProjection()?.rows.some(row=>String(row.id)===String(selected.id)&&String(row.vehicleId)===String(vehicleId));
+  const selectActualPoint=point=>{
+    if(!isCurrentDetailRender()||point?.id==null)return;
+    const actual=selected.points?.find(row=>String(row.id)===String(point.id));
+    if(!actual)return;
+    pointEditTicketRef.current=null;setEditPoint(null);setSelectedPoint(actual);
+  };
+  const handleGpsPointMessage=event=>{
+    if(!isCurrentDetailRender())return;
+    try{const message=JSON.parse(event.nativeEvent.data);if(message?.type==='gpsPoint'&&message.point)selectActualPoint(message.point);}catch{}
+  };
+  const beginPointEdit=()=>{
+    if(!admin||!isCurrentDetailRender()||hasUnresolvedHold()||pointWriteRef.current||!selectedPoint||pointSelectionRef.current!==selectedPoint||
+      !selected.points?.some(row=>row===selectedPoint))return;
+    const p=currentProjection();
+    if(renderedDetail.revision!==null&&!p?.rows.some(row=>sameTrip(row,selected)))return;
+    pointEditTicketRef.current={selected,point:selectedPoint,stamp:renderedDetail};
+    setEditError('');
+    setEditPoint({...selectedPoint,speedKmh:selectedPoint.speedKmh==null?'':String(selectedPoint.speedKmh),latitude:String(selectedPoint.latitude),longitude:String(selectedPoint.longitude),accuracy:String(selectedPoint.accuracy??'')});
+  };
+  const closePoint=()=>{setEditPoint(null);setSelectedPoint(null);};
   const openedInitialTrip=useRef('');
   useEffect(()=>{
     if(!initialTripId||!vehicleId||!trips.length||openedInitialTrip.current===String(initialTripId))return;
@@ -366,7 +410,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     if(!exportEvidenceFresh(exportEvidence.started)){exportEvidenceRef.current=null;return false;}
     return true;
   };
-  const exportAvailable=hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&!suppressionActionRef.current&&filteredTrips.length>0&&exportEvidenceCurrent();
+  const exportAvailable=hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&!suppressionActionRef.current&&!hasUnresolvedHold()&&filteredTrips.length>0&&exportEvidenceCurrent();
   let exportView=exportViewRef.current;
   if(!exportView||exportView.contextKey!==contextKey||exportView.contextId!==tripContextRef.current||
     exportView.epoch!==authorizationEpochRef.current||exportView.revision!==exportRevisionRef.current||exportView.evidence!==exportEvidence||
@@ -380,7 +424,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const saveVisibleHistory=async()=>{
     const authorize=()=>exportAliveRef.current&&exportView.available&&exportViewRef.current===exportView&&
       exportView.contextKey===currentKeyRef.current&&exportView.contextId===tripContextRef.current&&
-      exportView.epoch===authorizationEpochRef.current&&exportView.revision===exportRevisionRef.current&&!accessDeniedRef.current&&!suppressionActionRef.current&&exportEvidenceCurrent();
+      exportView.epoch===authorizationEpochRef.current&&exportView.revision===exportRevisionRef.current&&!accessDeniedRef.current&&!suppressionActionRef.current&&!hasUnresolvedHold()&&exportEvidenceCurrent();
     if(exportBusyRef.current||!authorize())return;
     exportBusyRef.current=true;setExportBusy(true);setExportNotice(null);
     try{
@@ -402,14 +446,24 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
+  const renderedEditTicket=pointEditTicketRef.current;
+  const isCurrentPointEdit=()=>!!admin&&!!selected&&!!editPoint&&!!renderedEditTicket&&
+    pointEditTicketRef.current===renderedEditTicket&&renderedEditTicket.selected===selected&&
+    renderedEditTicket.point===pointSelectionRef.current&&pointEditRef.current===editPoint&&
+    String(editPoint.id)===String(renderedEditTicket.point.id)&&selected.points?.some(point=>point===renderedEditTicket.point)&&
+    renderedEditTicket.stamp.contextId===renderedDetail.contextId&&renderedEditTicket.stamp.sequence===renderedDetail.sequence&&
+    renderedEditTicket.stamp.epoch===renderedDetail.epoch&&renderedEditTicket.stamp.revision===renderedDetail.revision&&
+    isCurrentDetailRender()&&!hasUnresolvedHold()&&(renderedDetail.revision===null||currentProjection()?.rows.some(row=>sameTrip(row,selected)));
   const savePointEdit=async()=>{
-    if(!selected||!editPoint||accessDeniedRef.current||suppressionActionRef.current||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
-    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id,epoch=authorizationEpochRef.current,projectionRevision=detailProjectionRef.current;
+    if(!isCurrentPointEdit()||pointWriteRef.current||projectionPendingRef.current)return;
+    const contextId=renderedDetail.contextId,requestId=renderedDetail.sequence,tripId=selected.id,epoch=renderedDetail.epoch,projectionRevision=renderedDetail.revision;
+    const marker={};pointWriteRef.current=marker;
+    const authorize=()=>pointWriteRef.current===marker&&isCurrentPointEdit()&&!projectionPendingRef.current;
     const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
-    const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
+    const isCurrent=()=>isCurrentAuthorization()&&requestId===detailSequenceRef.current&&pointWriteRef.current===marker&&isCurrentPointEdit();
     try{
       setEditError('');
-      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
+      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)},{expectedUser:cloudUser,authorize});
       if(!isCurrent())return;
       const activityStarted=activityClock();
       const result=await apiGetGpsTrip(vehicleId,tripId,{range:historyRange,suppressionRevision:projectionRevision,includeProjection:!!cloudUser,expectedUser:cloudUser});
@@ -425,7 +479,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if(isProjectionStale(e)){closeDetail();setError('Trasa lub historia zmieniła się. Odświeżam historię.');await refreshTrips();return;}
       if(deniedOrInvalid(e)){historyProjectionRef.current=null;setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
-    }
+    }finally{if(pointWriteRef.current===marker)pointWriteRef.current=null;}
   };
   const historyStats = aggregateTripTiming(filteredTrips);
   const routeSelectionRef=useRef(selected);
@@ -470,6 +524,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     </TouchableOpacity>
     <Text style={sub}>Tylko widoczne trasy wybranego pojazdu i bieżące filtry ({filteredTrips.length}). Nie jest to pełna historia ani kopia zapasowa.</Text>
     {exportNotice&&(exportNotice.key===null||exportNotice.key===exportNoticeKey)?<Text style={sub}>{exportNotice.text}</Text>:null}
+    {hasUnresolvedHold()&&!suppressionActionRef.current?<Text style={[sub,{color:'#f0b35a'}]}>Wynik wcześniejszej operacji dla tego pojazdu nie został potwierdzony. Zapis CSV i nowe zmiany pozostają zablokowane w tej sesji.</Text>:null}
     {projection?.review?<Text style={[sub,{color:'#f0b35a'}]}>Historia zawiera trasy wymagające sprawdzenia. Nie ukryto ich automatycznie.</Text>:null}
     {admin&&projection?.available?<View>
       <TouchableOpacity style={[button,!canUseSuppression?{opacity:0.5}:null]} accessibilityRole="button" disabled={!canUseSuppression} onPress={()=>setManagementOpen(old=>!old)}><Text style={buttonText}>UKRYTE TRASY ({projection.management.length})</Text></TouchableOpacity>
@@ -506,7 +561,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
               <Text style={sub}>Średnia z całego okresu i maksymalna prędkość: brak niezależnie zweryfikowanych danych.</Text>
               <Text style={sub}>Znaczniki postojów ≥10 min: {selected.stopListAvailable?selected.stops.length:'brak danych'} · szacowane wg API: {selected.stopListAvailable?selected.stops.filter(stop=>stop.estimated===true).length:'brak danych'}</Text>
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
-                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
+                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={handleGpsPointMessage} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
               <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={openTripInGoogleMaps}>
                 <Text style={buttonText}>Otwórz całą trasę w Mapach Google</Text>
@@ -522,7 +577,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
         </View>
       </View>
     </Modal>
-    <Modal visible={!!selectedPoint} transparent animationType="fade" onRequestClose={() => setSelectedPoint(null)}>
+    <Modal visible={!!selectedPoint} transparent animationType="fade" onRequestClose={closePoint}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:20}}>
         <View style={{backgroundColor:'#141922',borderRadius:16,padding:16}}>
           <Text style={title}>KONKRETNY POMIAR GPS</Text>
@@ -531,9 +586,9 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
             <Text style={{color:'#fff',fontSize:24,fontWeight:'900',marginTop:8}}>{selectedPoint.speedKmh == null ? 'Brak pomiaru prędkości' : Math.round(selectedPoint.speedKmh) + ' km/h'}</Text>
             <Text style={sub}>Dokładność GPS: ±{Math.round(selectedPoint.accuracy || 0)} m</Text>
             <Text style={sub}>Współrzędne: {Number(selectedPoint.latitude).toFixed(6)}, {Number(selectedPoint.longitude).toFixed(6)}</Text>
-            <TouchableOpacity style={button} onPress={()=>{setEditError('');setEditPoint({...selectedPoint, speedKmh:selectedPoint.speedKmh==null?'':String(selectedPoint.speedKmh),latitude:String(selectedPoint.latitude),longitude:String(selectedPoint.longitude),accuracy:String(selectedPoint.accuracy??'')});}}><Text style={buttonText}>EDYTUJ BŁĘDNY POMIAR</Text></TouchableOpacity>
+            {admin&&!hasUnresolvedHold()?<TouchableOpacity style={button} onPress={beginPointEdit}><Text style={buttonText}>EDYTUJ BŁĘDNY POMIAR</Text></TouchableOpacity>:null}
           </> : null}
-          <TouchableOpacity style={button} onPress={() => setSelectedPoint(null)}><Text style={buttonText}>WRÓĆ DO PRZEJAZDU</Text></TouchableOpacity>
+          <TouchableOpacity style={button} onPress={closePoint}><Text style={buttonText}>WRÓĆ DO PRZEJAZDU</Text></TouchableOpacity>
         </View>
       </View>
     </Modal>

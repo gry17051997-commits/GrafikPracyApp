@@ -111,5 +111,6 @@ test('live dashboard forwards the current authorized actor to the sole mounted h
  assert.match(dashboard,/if\(!user\?\.uid\|\|user\.disabled\)return/);
  assert.match(dashboard,/LiveLocationDashboardSession key=\{JSON\.stringify\(\[user\.uid,user\.role,user\.personKey\]\)\}/);
  assert.equal((dashboard.match(/<TripHistoryPanel\b/g)||[]).length,1);
- assert.match(dashboard,/<TripHistoryPanel key=\{JSON\.stringify\(\[String\(historyVehicleId\),revision\]\)\} vehicleId=\{historyVehicleId\} cloudUser=\{cloudUser\}/);
+ assert.match(dashboard,/<TripHistoryPanel key=\{JSON\.stringify\(\[String\(historyVehicleId\),revision\]\)\} vehicleId=\{historyVehicleId\} cloudUser=\{cloudUser\} unresolvedMutationRef=\{unresolvedMutationRef\}/);
+ assert.match(dashboard,/const unresolvedMutationRef=useRef\(new Map\(\)\)/);
 });

@@ -11,7 +11,7 @@ const detailStart=source.indexOf('export async function apiGetGpsTrip(');
 const next=source.indexOf('\n',detailStart);
 const client=source.slice(begin<0?listStart:begin,next).replace(/^export /gm,'');
 const createClient=(api,token=async()=>null)=>new Function('api','token',client+'; return {apiGetGpsTrips,apiGetGpsTrip};')(api,token);
-const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1'}]};
+const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1',latitude:51,longitude:17,speedKmh:0,accuracy:5,observedAt:'2026-01-01T10:00:00Z'}]};
 const list={vehicleId:'A',trips:[trip]};
 const detail={vehicleId:'A',trip,matched:false};
 for(const [name,value] of [
@@ -69,18 +69,33 @@ test('projection detail passes exact revision, rejects mismatches and switched a
  let token='session';const swapped=createClient(async path=>{if(path==='/me')return {user:actor};token='new';return list;},async()=>token);
  await assert.rejects(swapped.apiGetGpsTrips('A',{expectedUser:actor,includeProjection:true}),/HISTORY_SESSION_CHANGED/);
 });
+test('actual point PATCH requires current admin session and final synchronous guard after token checks',async()=>{
+ const apiStart=source.indexOf('export async function api('),apiEnd=source.indexOf('export async function apiLogin',apiStart);
+ const patchStart=source.indexOf('export async function apiPatchGpsPoint('),patchEnd=source.indexOf('\n',patchStart);
+ const raw=source.slice(apiStart,apiEnd).replace(/^export /gm,'')+source.slice(begin,patchEnd).replace(/^export /gm,'');
+ const actor={uid:'actor',role:'admin',disabled:false,personKey:'P'},calls=[];
+ let token='fixture-session',authorized=true;
+ const fetch=async(url,options)=>{calls.push({url,options});if(url.endsWith('/me'))return {ok:true,json:async()=>({user:actor})};return {ok:true,json:async()=>({ok:true})};};
+ const api=new Function('fetch','token','API_BASE_URL',raw+';return {apiPatchGpsPoint};')(fetch,async()=>token,'https://fixture.invalid/api');
+ await api.apiPatchGpsPoint('A','21',{latitude:51,longitude:17},{expectedUser:actor,authorize:()=>authorized});
+ assert.equal(calls.filter(x=>x.options.method==='PATCH').length,1);assert.equal(calls.at(-1).options.headers.Authorization,'Bearer fixture-session');
+ authorized=false;await assert.rejects(api.apiPatchGpsPoint('A','21',{latitude:51,longitude:17},{expectedUser:actor,authorize:()=>authorized}),/ROUTE_POINT_EDIT_STALE/);
+ await assert.rejects(api.apiPatchGpsPoint('A','21',{latitude:51,longitude:17},{expectedUser:{...actor,role:'employee'},authorize:()=>true}),/HISTORY_SESSION_CHANGED/);
+ assert.equal(calls.filter(x=>x.options.method==='PATCH').length,1);
+});
 const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
-const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const savePointEdit='),panel.indexOf('  const historyStats'));
+const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const renderedEditTicket='),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
  const {useRef,useState,useEffect,apiGetGpsTrips,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
- return (vehicleId,cloudUser=undefined)=>{
+ return (vehicleId,cloudUser=undefined,unresolvedMutationRef=undefined)=>{
  ${body}
- return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
+ return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,selectActualPoint,beginPointEdit,savePointEdit};
  };`);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function boot(){
+const editAdmin={uid:'actor',role:'admin',disabled:false,personKey:'P'};
+async function boot({user=undefined}={}){
  const cells=[],gets=[],details=[],patches=[];
  let i=0,timer;
  const app=compile({
@@ -90,9 +105,9 @@ async function boot(){
   useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
   apiGetGpsTrips:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,resolve,reject})),
   apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,resolve,reject})),
-  apiPatchGpsPoint:(vehicleId,id,payload)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,resolve,reject}))
+  apiPatchGpsPoint:(vehicleId,id,payload,options)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,options,resolve,reject}))
  });
- const render=(v='A')=>{i=0;return app(v);};
+ const render=(v='A')=>{i=0;return app(v,user);};
  render();gets.shift().resolve([trip]);await tick();
  return {render,gets,details,patches,timer:()=>timer()};
 }
@@ -135,9 +150,9 @@ test('edit is blocked if stale point is not in the authorized detail',async()=>{
  await render().savePointEdit();assert.equal(patches.length,0);
 });
 test('late point edit acknowledgement does not reload another vehicle',async()=>{
- const {render,patches,details,gets}=await boot();const op=render().openTrip(trip);details.shift().resolve(detail);await op;
- render().setEditPoint({id:'p1',latitude:'0',longitude:'0',speedKmh:'',accuracy:''});
- const edit=render().savePointEdit();assert.equal(patches.length,1);assert.equal(patches[0].vehicleId,'A');
+ const {render,patches,details,gets}=await boot({user:editAdmin});const op=render().openTrip(trip);details.shift().resolve(detail);await op;
+ render().selectActualPoint(trip.points[0]);render().beginPointEdit();
+ const edit=render().savePointEdit();assert.equal(patches.length,1);assert.equal(patches[0].vehicleId,'A');assert.equal(patches[0].options.expectedUser.uid,editAdmin.uid);assert.equal(patches[0].options.authorize(),true);
  render('B');gets.shift().resolve([]);await tick();patches.shift().resolve({ok:true});await edit;
  assert.equal(details.length,0);assert.equal(render('B').selected,null);assert.deepEqual(render('B').trips,[]);
 });
@@ -179,11 +194,12 @@ for(const status of [401,403]){
   assert.equal(render().historyError,'');
  });
  test('point edit '+status+' invalidates pending list',async()=>{
-  const {render,gets,details,patches}=await boot();
+  const {render,gets,details,patches}=await boot({user:editAdmin});
   const open=render().openTrip(trip);details.shift().resolve(detail);await open;
-  render().setEditPoint({id:'p1',latitude:'0',longitude:'0',speedKmh:'',accuracy:''});
+  render().selectActualPoint(trip.points[0]);render().beginPointEdit();
+  const edit=render().savePointEdit(),patch=patches.shift();assert.ok(patch);
   const refresh=render().refreshTrips(),old=gets.shift();
-  const edit=render().savePointEdit();patches.shift().reject({status});await edit;
+  patch.reject({status});await edit;
   old.resolve([trip]);await refresh;
   assert.deepEqual(render().trips,[]);assert.equal(render().selected,null);
  });

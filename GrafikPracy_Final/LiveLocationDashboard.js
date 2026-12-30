@@ -79,6 +79,9 @@ export default function LiveLocationDashboard(props){
 }
 
 function LiveLocationDashboardSession({vehicleRegistration='',warehouseGeo={},reportHistory=[],onApplySuggestion,personColors={},times={},weeks={},weekConfigs={},hours=10,cloudUser=null}){
+ // Non-secret in-memory unresolved command markers stay with this actor's
+ // dashboard across vehicle/range panel remounts, never in exports/storage.
+ const unresolvedMutationRef=useRef(new Map());
  const [location,setLocation]=useState(null),[fleet,setFleet]=useState([]),[history,setHistory]=useState([]),[matchedRoute,setMatchedRoute]=useState(null),[locationError,setLocationError]=useState(''),[locationAddress,setLocationAddress]=useState('Ustalanie adresu…'),[selectedPoint,setSelectedPoint]=useState(null);
  const [historySelection,setHistorySelection]=useState({authorized:[],automaticVehicle:null,historyVehicle:null,manualVehicleId:'',revision:0}),[fleetStatus,setFleetStatus]=useState('loading'),[fleetMessage,setFleetMessage]=useState(''),[fleetLoading,setFleetLoading]=useState(false);
  const reloadFleet=useRef(null),selectedVehicleRef=useRef('');
@@ -198,7 +201,7 @@ function LiveLocationDashboardSession({vehicleRegistration='',warehouseGeo={},re
    {fleetMessage?<Text style={styles.error}>{fleetMessage}</Text>:null}
    {fleetStatus!=='ready'?<TouchableOpacity style={[styles.button,fleetLoading&&{opacity:.6}]} disabled={fleetLoading} onPress={()=>reloadFleet.current?.()}><Text style={styles.buttonText}>{fleetLoading?'POBIERANIE POJAZDÓW…':'PONÓW POBIERANIE POJAZDÓW'}</Text></TouchableOpacity>:null}
   </View>
-  {historyVehicleId ? <TripHistoryPanel key={JSON.stringify([String(historyVehicleId),revision])} vehicleId={historyVehicleId} cloudUser={cloudUser} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
+  {historyVehicleId ? <TripHistoryPanel key={JSON.stringify([String(historyVehicleId),revision])} vehicleId={historyVehicleId} cloudUser={cloudUser} unresolvedMutationRef={unresolvedMutationRef} personColors={personColors} shiftTimes={{firstStart:(Number(String(times.s1||'06:00').split(':')[0])*60+Number(String(times.s1||'06:00').split(':')[1])),firstEnd:(Number(String(times.e1||'16:00').split(':')[0])*60+Number(String(times.e1||'16:00').split(':')[1]))}} warehouseGeo={warehouseGeo} /> : null}
  </ScrollView>;
 }
 const buildGpsEvents=rows=>{

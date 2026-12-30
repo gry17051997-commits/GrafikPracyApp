@@ -197,16 +197,20 @@ export async function openTripSuppressionClient({request,readToken,expectedUser,
       return await Promise.race([bound(record.path,{method:'POST',body:record.body}),deadline]);
     }finally{clearTimeout(timer);}
   }
-  async function perform(record){
+  async function perform(record,{afterUncertain=false}={}){
     record.phase='submitting';
     try{record.result=parseAck(await writeWithDeadline(record),record);}
     catch(e){
       if(authFailure(e)){record.phase='ended';throw e;}
       const code=safeCode(e);
-      if(e?.status===409&&['ROUTE_IDEMPOTENCY_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(code)){
+      if(!afterUncertain&&e?.status===409&&['ROUTE_IDEMPOTENCY_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(code)){
         record.phase='reconcile_required';latest.delete(scopeKey(record.scope));return {status:'reconcile_required',code};
       }
-      if(staleFailure(e)){record.phase='stale';latest.delete(scopeKey(record.scope));return {status:code==='ROUTE_SUPPRESSION_LIMIT'?'limit_reached':'refresh_required',code};}
+      // A retry can race an earlier POST whose result was never observed.
+      // A conflict/limit/redirected gateway response is not proof that the
+      // original command did not commit. Only exact acknowledgement is terminal
+      // after uncertainty, even when a retry reports an idempotency collision.
+      if(!afterUncertain&&staleFailure(e)){record.phase='stale';latest.delete(scopeKey(record.scope));return {status:code==='ROUTE_SUPPRESSION_LIMIT'?'limit_reached':'refresh_required',code};}
       record.phase='uncertain';latest.delete(scopeKey(record.scope));
       return {status:'uncertain',code:safeCode(e)};
     }
@@ -216,8 +220,9 @@ export async function openTripSuppressionClient({request,readToken,expectedUser,
   async function submit(intent,{confirmed=false}={}){
     const record=lookup(intent);if(confirmed!==true)fail('ROUTE_CONFIRMATION_REQUIRED');
     if(record.phase!=='ready')fail('ROUTE_INTENT_USED');
-    await guard();if(record.phase!=='ready')fail('ROUTE_INTENT_USED');
-    try{verifyFresh(record);}catch(e){record.phase='stale';throw e;}
+    try{await guard();}catch(e){if(record.phase==='ready')record.phase='stale';if(e&&typeof e==='object')e.notDispatched=true;throw e;}
+    if(record.phase!=='ready')fail('ROUTE_INTENT_USED');
+    try{verifyFresh(record);}catch(e){record.phase='stale';if(e&&typeof e==='object')e.notDispatched=true;throw e;}
     return perform(record);
   }
   // An ambiguous POST may already have committed. Retry only the original
@@ -227,7 +232,7 @@ export async function openTripSuppressionClient({request,readToken,expectedUser,
   async function retry(intent,{confirmed=false}={}){
     const record=lookup(intent);if(confirmed!==true)fail('ROUTE_CONFIRMATION_REQUIRED');
     if(record.phase!=='uncertain')fail('ROUTE_RETRY_NOT_ALLOWED');
-    await guard();if(record.phase!=='uncertain')fail('ROUTE_RETRY_NOT_ALLOWED');return perform(record);
+    await guard();if(record.phase!=='uncertain')fail('ROUTE_RETRY_NOT_ALLOWED');return perform(record,{afterUncertain:true});
   }
   // A conflict means this identifier is already associated with a different
   // request. Reconcile only the authoritative list/management state; never

@@ -140,9 +140,9 @@ test('only explicit Google Maps URL with correct encoding',()=>{const url=tripGo
 test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p(10,20),p(10.01,20,1,-1),p(10.02,20,2,'unknown'),p(10.03,20,3,true),p(10.04,20,4)]);assert.equal(q.get('waypoints'),null);});
 
 // Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
-function routePanelHarness(os,fixtures){
-  const cells=[],effects=[],links=[],fileExports=[],listCalls=[],detailCalls=[];
-  let cursor=0,vehicleId='A',cloudUser=undefined,denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,detailImplementation,autoRefresh;
+function routePanelHarness(os,fixtures,holds={current:new Map()}){
+  const cells=[],effects=[],links=[],fileExports=[],listCalls=[],detailCalls=[],patchCalls=[];
+  let cursor=0,vehicleId='A',cloudUser=undefined,denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,detailImplementation,patchImplementation,autoRefresh;
   function TripSuppressionDialog(){}
   const react={
     useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
@@ -165,18 +165,18 @@ function routePanelHarness(os,fixtures){
     './apiClient':{
       apiGetGpsTrips:async (id,options)=>{listCalls.push({id,options});if(listImplementation)return listImplementation(id,options);if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
       apiGetGpsTrip:async (id,tripId,options)=>{detailCalls.push({id,tripId,options});if(detailImplementation)return detailImplementation(id,tripId,options);return {vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)};},
-      apiPatchGpsPoint:async()=>({ok:true})
+      apiPatchGpsPoint:async (id,pointId,payload,options)=>{if(patchImplementation)return patchImplementation(id,pointId,payload,options);if(options?.authorize&&options.authorize()!==true)throw Error('ROUTE_POINT_EDIT_STALE');patchCalls.push({id,pointId,payload,options});return {ok:true};}
     }};
   const transformed=transformSync(readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[
     require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')
   ]});
   const out={};
   new Function('exports','require','setInterval','clearInterval',transformed.code)(out,id=>modules[id],fn=>{autoRefresh=fn;return 1;},()=>{});
-  const render=()=>{cursor=0;const tree=out.default({vehicleId,cloudUser});const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
+  const render=()=>{cursor=0;const tree=out.default({vehicleId,cloudUser,unresolvedMutationRef:holds});const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,listCalls,detailCalls,dialog:tree=>flatten(tree).find(n=>n.type===TripSuppressionDialog),setUser:user=>cloudUser=user,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,listCalls,detailCalls,patchCalls,holds,webView:tree=>flatten(tree).find(n=>n.type==='WebView'&&typeof n.props.onMessage==='function'),dialog:tree=>flatten(tree).find(n=>n.type===TripSuppressionDialog),setUser:user=>cloudUser=user,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setPatchImplementation:fn=>patchImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -473,7 +473,7 @@ for(const [reason,offset] of [['suspension',61000],['clock rollback',-61000]])te
 
 const mountVehicle='00000000-0000-4000-8000-000000000001',mountOther='00000000-0000-4000-8000-000000000002',mountActor='00000000-0000-4000-8000-000000000003',mountLedger='00000000-0000-4000-8000-000000000004';
 const mountAdmin={uid:mountActor,role:'admin',disabled:false,personKey:'P'},revR='a'.repeat(64),revS='b'.repeat(64),revT='d'.repeat(64);
-const mountTrip=(id,lat)=>({...routeTrip(id,lat,mountVehicle),pointCount:2,completed:true,activityStatus:'completed'});
+const mountTrip=(id,lat)=>{const value=routeTrip(id,lat,mountVehicle);return {...value,points:value.points.map((point,i)=>({...point,id:String(Number(id.slice(5))+i),speedKmh:10})),pointCount:2,completed:true,activityStatus:'completed'};};
 const mountA=mountTrip('trip-20',10),mountB=mountTrip('trip-30',11),mountEntry={id:mountLedger,tripId:mountA.id,revision:'1',startedAt:mountA.startedAt,endedAt:mountA.endedAt};
 const projectionView=(rows,revision=revR,{management=[],review=false,available=true}={})=>({vehicleId:mountVehicle,trips:rows,warehouseStops:[],suppressionRevision:revision,suppressionReviewRequired:review,suppressedRoutes:management,suppressionAvailable:available});
 const actionEvent=(dialog,revision=revR,action='submit')=>({actorId:mountActor,vehicleId:mountVehicle,range:'recent',tripId:dialog.props.tripId,mode:dialog.props.mode,suppressionRevision:revision,action});
@@ -564,13 +564,50 @@ test('mounted stale projection detail 409 or hidden 410 closes detail, refreshes
   }
 });
 
+test('mounted captured stale GPS editor and WebView callback after authoritative suppression cannot PATCH or reopen point',async()=>{
+  const {h,setView}=await mounted();let tree=await showRoute(h,10);
+  const oldMessage=h.webView(tree).props.onMessage;
+  oldMessage({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:mountA.points[0]})}});
+  tree=h.render();h.button(tree,'EDYTUJ BŁĘDNY POMIAR').props.onPress();tree=h.render();
+  const oldSave=h.button(tree,'ZAPISZ KOREKTĘ').props.onPress;
+  h.button(tree,'ANULUJ').props.onPress();h.button(h.render(),'WRÓĆ DO PRZEJAZDU').props.onPress();
+  h.button(h.render(),'UKRYJ TRASĘ W HISTORII').props.onPress();const dialog=h.dialog(h.render());assert.equal(dialog.props.onMutationStart(actionEvent(dialog)),true);
+  const next=projectionView([mountB],revS,{management:[mountEntry]});setView(next);dialog.props.onSnapshot({...next,range:'recent'});await dialog.props.onClose({needsRefresh:false,certainty:'confirmed',phase:'confirmed'});
+  await oldSave();oldMessage({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:mountA.points[0]})}});
+  tree=h.render();assert.equal(h.patchCalls.length,0);assert.equal(h.button(tree,'EDYTUJ BŁĘDNY POMIAR'),undefined);assert.equal(h.button(tree,'10.0 km'),undefined);
+});
+test('mounted authorized ordinary point edit uses trusted actual member and expected actor guard; forged or stale WebView point is ignored',async()=>{
+  const {h}=await mounted();let tree=await showRoute(h,10),message=h.webView(tree).props.onMessage;
+  message({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:{id:'foreign',latitude:88,longitude:66}})}});
+  assert.equal(h.button(h.render(),'EDYTUJ BŁĘDNY POMIAR'),undefined);
+  message({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:{id:mountA.points[0].id,latitude:88,longitude:66}})}});
+  tree=h.render();assert.match(h.textOf(tree),/Współrzędne: 10\.000000, 20\.000000/);
+  h.button(tree,'EDYTUJ BŁĘDNY POMIAR').props.onPress();await h.button(h.render(),'ZAPISZ KOREKTĘ').props.onPress();
+  assert.equal(h.patchCalls.length,1);assert.equal(h.patchCalls[0].pointId,mountA.points[0].id);assert.equal(h.patchCalls[0].payload.latitude,10);assert.equal(h.patchCalls[0].options.expectedUser.uid,mountActor);
+  await showRoute(h,11);message({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:mountA.points[0]})}});
+  assert.equal(h.button(h.render(),'EDYTUJ BŁĘDNY POMIAR'),undefined);
+});
+test('mounted unresolved marker persists across same actor/vehicle remount; ordinary read remains, export/new hide blocked; other scope does not leak',async()=>{
+  const {h}=await mounted();let tree=await showRoute(h,10);h.button(tree,'UKRYJ TRASĘ W HISTORII').props.onPress();const dialog=h.dialog(h.render());
+  assert.equal(dialog.props.onMutationStart(actionEvent(dialog)),true);
+  // A direct close callback cannot bypass unresolved hold either.
+  dialog.props.onClose({needsRefresh:true,certainty:'unknown',phase:'uncertain'});
+  assert.ok(h.dialog(h.render()));assert.equal(h.button(h.render(),'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
+  const remount=routePanelHarness('android',[mountA,mountB],h.holds);remount.selectVehicle(mountVehicle);remount.setUser(mountAdmin);
+  remount.setListImplementation(()=>projectionView([mountA,mountB]));remount.setDetailImplementation((id,tripId)=>({vehicleId:id,trip:mountA,suppressionRevision:revR}));
+  remount.render();await settle();tree=await showRoute(remount,10);
+  assert.match(remount.textOf(tree),/nie został potwierdzony/);assert.equal(remount.button(tree,'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
+  assert.equal(remount.button(tree,'UKRYJ TRASĘ W HISTORII').props.disabled,true);
+  const otherActor={...mountAdmin,uid:mountOther};remount.setUser(otherActor);remount.render();await settle();tree=remount.render();
+  assert.doesNotMatch(remount.textOf(tree),/nie został potwierdzony/);assert.equal(remount.button(tree,'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,false);
+});
 test('actual mounted Babel panel and actual dialog/client perform explicit reversible hide and restore, with server-only list/stat refresh',async()=>{
-  const {h,setView}=await mounted();let server=projectionView([mountA,mountB],revR),posts=[],reads=[];
+  const {h,setView}=await mounted();let server=projectionView([mountA,mountB],revR),posts=[],reads=[],lateResolve;
   const childSource=readFileSync(new URL('../TripSuppressionDialog.js',import.meta.url),'utf8');
   const dialogCode=transformSync(childSource,{babelrc:false,configFile:false,plugins:[
     require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')
   ]}).code;
-  const openClient=expectedUser=>openTripSuppressionClient({expectedUser,readToken:async()=> 'synthetic-session',makeId:()=>mountLedger,
+  const openClient=expectedUser=>openTripSuppressionClient({expectedUser,readToken:async()=> 'synthetic-session',makeId:()=>mountLedger,writeTimeoutMs:5,
     request:async(path,options)=>{
       assert.equal(options.expectedToken,'synthetic-session');
       if(path==='/me')return {user:mountAdmin};
@@ -585,6 +622,8 @@ test('actual mounted Babel panel and actual dialog/client perform explicit rever
         assert.equal(h.button(h.render(),'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
         const restore=path.endsWith('/restore');
         if(!restore)assert.ok(h.button(h.render(),'10.0 km'));
+        if(!restore&&posts.length===1)return new Promise(resolve=>{lateResolve=resolve;});
+        if(!restore&&posts.length===2)throw Object.assign(new Error('retry conflict'),{status:409,code:'ROUTE_WRITE_CONFLICT'});
         server=restore?projectionView([mountA,mountB],revT):projectionView([mountB],revS,{management:[mountEntry]});setView(server);
         return {ok:true,id:mountLedger,vehicleId:mountVehicle,tripId:mountA.id,revision:restore?'2':'1',restored:restore};
       }
@@ -617,13 +656,24 @@ test('actual mounted Babel panel and actual dialog/client perform explicit rever
   await dlg.button(dlg.render(),'Ukryj trasę').props.onPress();
   assert.equal(posts.length,1);assert.equal(posts[0].body.confirmation,'SUPPRESS_ONE_ROUTE');assert.equal(posts[0].body.idempotencyKey,mountLedger);
   assert.ok(reads.some(path=>path.includes('suppressionRevision='+revR)));
+  assert.equal(dlg.button(dlg.render(),'Zamknij')?.props.disabled??dlg.button(dlg.render(),'Zamknij i odśwież')?.props.disabled,true);
+  dlg.button(dlg.render(),'Zamknij').props.onPress();await settle();
+  assert.ok(h.dialog(h.render()));assert.equal(h.button(h.render(),'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
+  await dlg.button(dlg.render(),'Sprawdź wynik – ponów to samo żądanie').props.onPress();
+  assert.equal(posts.length,2);assert.deepEqual(posts[1],posts[0]);
+  assert.equal(dlg.button(dlg.render(),'Zamknij').props.disabled,true);
+  server=projectionView([mountB],revS,{management:[mountEntry]});setView(server);
+  lateResolve({ok:true,id:mountLedger,vehicleId:mountVehicle,tripId:mountA.id,revision:'1',restored:false});await settle();
+  assert.ok(h.button(h.render(),'10.0 km'));assert.equal(h.button(h.render(),'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
+  await dlg.button(dlg.render(),'Sprawdź wynik – ponów to samo żądanie').props.onPress();
+  assert.equal(posts.length,3);assert.deepEqual(posts[2],posts[0]);
   assert.equal(h.button(h.render(),'10.0 km'),undefined);assert.ok(h.button(h.render(),'11.0 km'));
   dlg.button(dlg.render(),'Zamknij').props.onPress();await settle();
   tree=h.render();assert.equal(h.button(tree,'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,false);
   h.button(tree,'UKRYTE TRASY (1)').props.onPress();h.button(h.render(),'PRZYWRÓĆ trip-20').props.onPress();
   mountedDialog=h.dialog(h.render());dlg=child(mountedDialog.props);dlg.render();await settle();
-  assert.equal(posts.length,1);await dlg.button(dlg.render(),'Przywróć trasę').props.onPress();
-  assert.equal(posts.length,2);assert.deepEqual(posts[1].body,{expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'});
+  assert.equal(posts.length,3);await dlg.button(dlg.render(),'Przywróć trasę').props.onPress();
+  assert.equal(posts.length,4);assert.deepEqual(posts[3].body,{expectedRevision:'1',confirmation:'RESTORE_ONE_ROUTE'});
   assert.ok(h.button(h.render(),'10.0 km'));dlg.button(dlg.render(),'Zamknij').props.onPress();await settle();
   assert.equal(h.button(h.render(),'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,false);
 });
