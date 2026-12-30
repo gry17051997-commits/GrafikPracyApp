@@ -15,7 +15,7 @@ export function accountRemovalCategories(user){
   return result;
 }
 
-export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirmation}){
+export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirmation,inventoryMode='baseline'}){
   if(typeof uid!=='string'||!uuid.test(uid)||confirmation!==uid)return {status:400,error:'DELETE_CONFIRMATION_REQUIRED'};
   if(uid.toLowerCase()===actorId.toLowerCase())return {status:400,error:'CANNOT_DELETE_SELF'};
   const client=await pool.connect();
@@ -39,12 +39,13 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
     if(categories.length)return await fail(409,'USER_DELETE_BLOCKED',categories);
     // No target or dependency mutation occurs before the independently
     // maintained inventory confirms all reviewed columns/FKs/triggers.
-    if(!await verifiedRemovalSchema(client))
+    if(!await verifiedRemovalSchema(client,inventoryMode))
       return await fail(409,'USER_DELETE_BLOCKED',['SCHEMA_NOT_VERIFIED']);
     // Non-FK documents can contain a UID as a key or value; serialize their
     // writes while checking. Existing target accounts with uncertain history
     // do not qualify for deletion even if every query below finds zero.
-    await client.query('LOCK TABLE documents,schedules IN SHARE MODE');
+    const routeMode=inventoryMode==='command-v1';
+    await client.query(routeMode?'LOCK TABLE documents,schedules,gps_trip_suppressions,gps_trip_suppression_commands IN SHARE MODE':'LOCK TABLE documents,schedules IN SHARE MODE');
     const deps=(await client.query(`SELECT
       EXISTS (SELECT 1 FROM assignments WHERE user_id=$1) AS "ASSIGNMENTS",
       EXISTS (SELECT 1 FROM sessions WHERE user_id=$1) AS "SESSIONS",
@@ -55,7 +56,12 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
       EXISTS (SELECT 1 FROM employee_availability WHERE owner_id=$1) AS "AVAILABILITY",
       EXISTS (SELECT 1 FROM schedules WHERE updated_by=$1 OR strpos(lower(payload::text),lower($1::text))>0) AS "SCHEDULES",
       EXISTS (SELECT 1 FROM documents WHERE updated_by=$1 OR strpos(lower(doc_id),lower($1::text))>0
-        OR strpos(lower(payload::text),lower($1::text))>0 OR strpos(lower(payload::text),lower($2::text))>0) AS "DOCUMENTS_AUDIT_LEDGER",
+        OR strpos(lower(payload::text),lower($1::text))>0 OR strpos(lower(payload::text),lower($2::text))>0)
+      ${routeMode?`OR EXISTS (SELECT 1 FROM gps_trip_suppressions WHERE created_by=$1 OR restored_by=$1
+        OR strpos(lower(evidence::text),lower($1::text))>0 OR strpos(lower(evidence::text),lower($2::text))>0)
+      OR EXISTS (SELECT 1 FROM gps_trip_suppression_commands WHERE actor_id=$1
+        OR strpos(lower(intent::text),lower($1::text))>0 OR strpos(lower(intent::text),lower($2::text))>0
+        OR strpos(lower(COALESCE(outcome::text,'')),lower($1::text))>0 OR strpos(lower(COALESCE(outcome::text,'')),lower($2::text))>0)` :''} AS "DOCUMENTS_AUDIT_LEDGER",
       EXISTS (SELECT 1 FROM gps_history WHERE driver_key=$1::text) AS "TRIPS"`,[uid,target.email])).rows[0];
     for(const [category,present] of Object.entries(deps))if(present!==false)categories.push(category);
     if(categories.length)return await fail(409,'USER_DELETE_BLOCKED',categories);
