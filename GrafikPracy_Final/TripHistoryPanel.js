@@ -13,6 +13,13 @@ import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 import {getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
 const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || '';
+// Two normal 30s refresh intervals at most; charge request time and picker suspension.
+const EXPORT_FRESH_MS=60000;
+const exportEvidenceFresh=(started,now=activityClock())=>{
+  const wall=now.wall-started?.wall,mono=now.mono-started?.mono;
+  return Number.isFinite(started?.wall)&&Number.isFinite(started?.mono)&&Number.isFinite(now.wall)&&Number.isFinite(now.mono)&&
+    wall>=0&&mono>=0&&Math.max(wall,mono)<EXPORT_FRESH_MS;
+};
 
 const paletteTripColor = id => ['#2d7cff','#f97316','#a855f7','#14b8a6','#eab308','#ec4899','#22c55e','#ef4444'][[...String(id)].reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%8];
 const formatDistanceKm=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+' km':'brak danych';
@@ -93,6 +100,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const authorizationEpochRef=useRef(0);
   const accessDeniedRef=useRef(false);
   const exportRevisionRef=useRef(0);
+  const exportEvidenceRef=useRef(null);
+  const [,setExportPending]=useState(false);
   const exportViewRef=useRef(null);
   const exportBusyRef=useRef(false);
   const exportAliveRef=useRef(true);
@@ -128,6 +137,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const invalidateAccess=()=>{
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
     setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
   };
@@ -143,12 +153,15 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     const contextId=++tripContextRef.current;
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
       const epoch=authorizationEpochRef.current;
       if(inFlightEpoch===epoch){
         if(!manual)return inFlightPromise;
+        // A queued manual refresh still means the earlier response is not the latest check.
+        exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(true);
         setRefreshing(true);
         if(queuedManualEpoch===epoch)return queuedManualPromise;
         queuedManualEpoch=epoch;
@@ -161,6 +174,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
         return queuedManualPromise;
       }
       inFlightEpoch=epoch;
+      const revision=++exportRevisionRef.current;
+      exportEvidenceRef.current=null;setExportPending(true);
       const isCurrent=()=>isCurrentContext()&&epoch===authorizationEpochRef.current;
       if(manual)setRefreshing(true);
       const operation=(async()=>{
@@ -171,17 +186,19 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
           if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
           if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
-          exportRevisionRef.current++;
-          setTrips(rows.map(row=>captureActivityEvidence(row,activityStarted)));setLoadedKey(contextKey);setHistoryError('');
+          const nextRows=rows.map(row=>captureActivityEvidence(row,activityStarted));
+          if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
+            exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
+          setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
-          exportRevisionRef.current++;
+          exportEvidenceRef.current=null;exportRevisionRef.current++;
           if(isAccessDenied(e)){invalidateAccess();return;}
           if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
           setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
         }finally{
           if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
-          if(manual&&isCurrent()&&queuedManualEpoch!==epoch)setRefreshing(false);
+          if(isCurrent()&&queuedManualEpoch!==epoch){setExportPending(false);if(manual)setRefreshing(false);}
         }
       })();
       inFlightPromise=operation;
@@ -247,21 +264,29 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   // refresh result, known access revocation or unmount invalidates the guard.
   const exportFilters={historyRange,periodFilter,dateFilter,driverFiltered:driverFilter!=='all',shiftFilter};
   const exportFilterKey=JSON.stringify([historyRange,periodFilter,dateFilter,driverFilter,shiftFilter]);
-  const exportAvailable=hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&filteredTrips.length>0;
+  const exportEvidence=exportEvidenceRef.current;
+  const exportEvidenceCurrent=()=>{
+    if(!exportEvidence||exportEvidenceRef.current!==exportEvidence||exportEvidence.contextKey!==currentKeyRef.current||
+       exportEvidence.contextId!==tripContextRef.current||exportEvidence.epoch!==authorizationEpochRef.current||
+       exportEvidence.revision!==exportRevisionRef.current||exportEvidence.rows!==tripRows)return false;
+    if(!exportEvidenceFresh(exportEvidence.started)){exportEvidenceRef.current=null;return false;}
+    return true;
+  };
+  const exportAvailable=hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&filteredTrips.length>0&&exportEvidenceCurrent();
   let exportView=exportViewRef.current;
   if(!exportView||exportView.contextKey!==contextKey||exportView.contextId!==tripContextRef.current||
-    exportView.epoch!==authorizationEpochRef.current||exportView.revision!==exportRevisionRef.current||
+    exportView.epoch!==authorizationEpochRef.current||exportView.revision!==exportRevisionRef.current||exportView.evidence!==exportEvidence||
     exportView.filterKey!==exportFilterKey||exportView.available!==exportAvailable||
     exportView.rows.length!==filteredTrips.length||exportView.rows.some((row,i)=>row!==filteredTrips[i])){
     exportView={contextKey,contextId:tripContextRef.current,epoch:authorizationEpochRef.current,
-      revision:exportRevisionRef.current,filterKey:exportFilterKey,available:exportAvailable,rows:filteredTrips};
+      revision:exportRevisionRef.current,evidence:exportEvidence,filterKey:exportFilterKey,available:exportAvailable,rows:filteredTrips};
     exportViewRef.current=exportView;
   }
   const exportNoticeKey=JSON.stringify([contextKey,exportFilterKey]);
   const saveVisibleHistory=async()=>{
     const authorize=()=>exportAliveRef.current&&exportView.available&&exportViewRef.current===exportView&&
       exportView.contextKey===currentKeyRef.current&&exportView.contextId===tripContextRef.current&&
-      exportView.epoch===authorizationEpochRef.current&&exportView.revision===exportRevisionRef.current&&!accessDeniedRef.current;
+      exportView.epoch===authorizationEpochRef.current&&exportView.revision===exportRevisionRef.current&&!accessDeniedRef.current&&exportEvidenceCurrent();
     if(exportBusyRef.current||!authorize())return;
     exportBusyRef.current=true;setExportBusy(true);setExportNotice(null);
     try{
