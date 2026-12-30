@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {KamagError,UUID,kamagOwner,validRate,kamagPay,parseShift,rowIntervals,
-  overlaps,isRosterPerson,mainPlan,publicMainPlan,validWeek,localWeekBounds} from './kamagPolicy.js';
+  overlaps,isRosterPerson,mainPlan,publicMainPlan,validWeek,localWeekBounds,availabilityBounds,parseInstant} from './kamagPolicy.js';
 
 // All writers that can alter effective GP or KAMAG planning use this same
 // transaction lock before their first read. Serializes cross-owner swaps,
@@ -39,9 +39,10 @@ async function mainState(c){
   const tombstones=(await c.query('SELECT week_id FROM kamag_schedule_tombstones')).rows;
   return {documents,legacySchedules,tombstones,settings:await settingsOf(c)};
 }
-async function owner(c,user){
+async function owner(c,user,employee=false){
   const r=(await c.query('SELECT id,role,person_key,disabled FROM users WHERE id=$1',[user.id])).rows[0];
-  if(!kamagOwner(r))fail('KAMAG_FORBIDDEN',403);
+  if(employee){if(!r||r.role!=='employee'||r.disabled!==false||!UUID.test(r.id))fail('AVAILABILITY_FORBIDDEN',403);}
+  else if(!kamagOwner(r))fail('KAMAG_FORBIDDEN',403);
   // Serialize retries/rates and edits per authenticated owner, after the common lock.
   await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,824756130))',[r.id]);
   return r;
@@ -64,15 +65,18 @@ async function withCorrections(c,r){
   const corrections=(await correctionsOf(c,r.owner_id,r.id)).map(correctionDto);
   return shiftDto(r,corrections);
 }
-const activeRows=async c=>(await c.query("SELECT * FROM kamag_shifts WHERE cancelled_at IS NULL")).rows;
+// Do not return private rate or correction columns from the planning source.
+const activeRows=async c=>(await c.query(`SELECT owner_id,id,person_key,starts_at,ends_at,actual_starts_at,actual_ends_at,'kamag' AS source FROM kamag_shifts WHERE cancelled_at IS NULL
+ UNION ALL SELECT owner_id,id,person_key,starts_at,ends_at,NULL,NULL,'availability' FROM employee_availability WHERE cancelled_at IS NULL`)).rows;
 const collision=(protection,intervals)=>protection.some(a=>intervals.some(b=>overlaps(a,b)));
 function ensureNoMain(plan,intervals){
   if(plan.some(shift=>collision(shift.protection,intervals)))fail('KAMAG_COLLISION');
 }
 async function checkShiftCollision(c,row){
   const intervals=rowIntervals(row);
-  const existing=(await c.query('SELECT * FROM kamag_shifts WHERE cancelled_at IS NULL AND (owner_id=$1 OR person_key=$2) AND NOT (owner_id=$1 AND id=$3)',[row.owner_id,row.person_key,row.id])).rows;
-  for(const other of existing)if(collision(rowIntervals(other),intervals))fail('KAMAG_COLLISION');
+  const existing=await activeRows(c);
+  const source=row.source||'kamag';
+  for(const other of existing)if((other.owner_id===row.owner_id||other.person_key===row.person_key)&&!(other.source===source&&other.owner_id===row.owner_id&&other.id===row.id)&&collision(rowIntervals(other),intervals))fail('KAMAG_COLLISION');
   ensureNoMain(mainPlan(await mainState(c),row.person_key,intervals),intervals);
 }
 // Invoke after each main-affecting mutation, but before COMMIT. Reads see
@@ -92,14 +96,14 @@ export async function validateKamagAgainstMain(c){
 export async function validateKamagProfileTransition(c,{uid,oldPerson='',oldRole='',nextPerson='',nextRole='',disabled=false}){
   if(nextRole==='employee'&&nextPerson&&!disabled){
     const conflict=(await c.query('SELECT 1 FROM kamag_bindings WHERE person_key=$1 AND owner_id<>$2',[nextPerson,uid])).rows[0];
-    const privateOther=(await c.query('SELECT 1 FROM kamag_shifts WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL LIMIT 1',[nextPerson,uid])).rows[0];
+    const privateOther=(await c.query('SELECT 1 FROM kamag_shifts WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL UNION ALL SELECT 1 FROM employee_availability WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL LIMIT 1',[nextPerson,uid])).rows[0];
     if(conflict||privateOther)fail('KAMAG_BINDING_CONFLICT');
     // Keep old user paths unchanged when there is no KAMAG data.
-    const ownsPrivate=(await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[uid])).rows[0];
+    const ownsPrivate=(await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL UNION ALL SELECT 1 FROM employee_availability WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[uid])).rows[0];
     if(ownsPrivate&&(await c.query("SELECT 1 FROM users WHERE id<>$1 AND role='employee' AND disabled=false AND person_key=$2 LIMIT 1",[uid,nextPerson])).rows[0])fail('KAMAG_BINDING_CONFLICT');
   }
   if((oldPerson!==nextPerson||oldRole!==nextRole)&&
-     (await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[uid])).rows[0])fail('KAMAG_BINDING_CONFLICT');
+     (await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL UNION ALL SELECT 1 FROM employee_availability WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[uid])).rows[0])fail('KAMAG_BINDING_CONFLICT');
 }
 export async function recordScheduleDeletion(c,collection,docId){
   if(collection==='schedules'&&docId!=='main')await c.query('INSERT INTO kamag_schedule_tombstones(week_id) VALUES($1) ON CONFLICT DO NOTHING',[docId]);
@@ -165,7 +169,7 @@ export async function protectAtomicRecovery(query,existing,effective,hasExpected
   let active=oldLedger.some(x=>x?.atomicOff===true);
   if(!active){
     const r=await query(`SELECT EXISTS(SELECT 1 FROM kamag_bindings b JOIN users u ON u.id=b.owner_id WHERE u.disabled=false)
-      OR EXISTS(SELECT 1 FROM kamag_shifts WHERE cancelled_at IS NULL) AS active`);
+      OR EXISTS(SELECT 1 FROM kamag_shifts WHERE cancelled_at IS NULL) OR EXISTS(SELECT 1 FROM employee_availability WHERE cancelled_at IS NULL) AS active`);
     active=r.rows[0]?.active===true;
   }
   if(!active)return;
@@ -199,15 +203,15 @@ function samePayload(row,parsed){
 }
 function payValid({shiftGrosz,overtimeHourGrosz}){if(!validRate(shiftGrosz)||!validRate(overtimeHourGrosz))fail('INVALID_KAMAG_INPUT',400);}
 export function mountKamagRoutes(app,{pool,auth,admin,writeLimit}){
-  const route=operation=>async(req,res)=>{
+  const route=(operation,employee=false)=>async(req,res)=>{
     noStore(res);
     try{
-      const data=await scheduleTransaction(pool,async c=>operation(c,await owner(c,req.user),req));
+      const data=await scheduleTransaction(pool,async c=>operation(c,await owner(c,req.user,employee),req));
       res.json(data);
     }catch(error){
       if(error instanceof KamagError)return res.status(error.status).json({error:error.code});
       console.error('KAMAG operation failed',error.code||'unexpected');
-      res.status(503).json({error:'KAMAG_UNAVAILABLE'});
+      res.status(503).json({error:employee?'AVAILABILITY_UNAVAILABLE':'KAMAG_UNAVAILABLE'});
     }
   };
   app.get('/api/kamag',auth,route(async(c,u)=>{
@@ -232,10 +236,10 @@ export function mountKamagRoutes(app,{pool,auth,admin,writeLimit}){
     if(!isRosterPerson(personKey,await settingsOf(c)))fail('INVALID_KAMAG_INPUT',400);
     const current=(await c.query('SELECT person_key FROM kamag_bindings WHERE owner_id=$1',[u.id])).rows[0]?.person_key;
     if(current===personKey)return {personKey};
-    if((await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[u.id])).rows[0])fail('KAMAG_BINDING_CONFLICT');
+    if((await c.query('SELECT 1 FROM kamag_shifts WHERE owner_id=$1 AND cancelled_at IS NULL UNION ALL SELECT 1 FROM employee_availability WHERE owner_id=$1 AND cancelled_at IS NULL LIMIT 1',[u.id])).rows[0])fail('KAMAG_BINDING_CONFLICT');
     if((await c.query("SELECT 1 FROM users WHERE person_key=$1 AND disabled=false AND role='employee' LIMIT 1",[personKey])).rows[0]||
        (await c.query('SELECT 1 FROM kamag_bindings WHERE person_key=$1 AND owner_id<>$2 LIMIT 1',[personKey,u.id])).rows[0]||
-       (await c.query('SELECT 1 FROM kamag_shifts WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL LIMIT 1',[personKey,u.id])).rows[0])fail('KAMAG_BINDING_CONFLICT');
+       (await c.query('SELECT 1 FROM kamag_shifts WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL UNION ALL SELECT 1 FROM employee_availability WHERE person_key=$1 AND owner_id<>$2 AND cancelled_at IS NULL LIMIT 1',[personKey,u.id])).rows[0])fail('KAMAG_BINDING_CONFLICT');
     await c.query('INSERT INTO kamag_bindings(owner_id,person_key) VALUES($1,$2) ON CONFLICT(owner_id) DO UPDATE SET person_key=EXCLUDED.person_key',[u.id,personKey]);
     return {personKey};
   }));
@@ -287,6 +291,53 @@ export function mountKamagRoutes(app,{pool,auth,admin,writeLimit}){
     const r=(await c.query('INSERT INTO kamag_corrections(owner_id,shift_id,id,delta_grosz,reason) VALUES($1,$2,$3,$4,$5) RETURNING *',[u.id,shiftId,id,delta,reason.trim()])).rows[0];
     return {correction:correctionDto(r)};
   }));
+  // Linked employee neutral availability: separate storage and DTO. Old
+  // employee KAMAG records remain untouched and only affect busy windows.
+  const employeePerson=async(c,u)=>{
+    const key=await personOf(c,u,await settingsOf(c));
+    if(!key)fail('AVAILABILITY_FORBIDDEN',403);
+    return key;
+  };
+  const availabilityDto=r=>({id:r.id,startsAt:iso(r.starts_at),endsAt:iso(r.ends_at),revision:revision(r),cancelledAt:iso(r.cancelled_at)});
+  const availabilityId=value=>{if(typeof value!=='string'||!UUID.test(value))fail('INVALID_AVAILABILITY_INPUT',400);return value.toLowerCase();};
+  app.get('/api/availability',auth,route(async(c,u,req)=>{
+    const personKey=await employeePerson(c,u);
+    const from=req.query.from,to=req.query.to;
+    let bounds=null;
+    if(from!==undefined||to!==undefined)bounds=availabilityBounds(from,to);
+    const rows=(await c.query('SELECT id,starts_at,ends_at,revision,cancelled_at FROM employee_availability WHERE owner_id=$1'+
+      (bounds?' AND starts_at<$2 AND ends_at>$3':'')+' ORDER BY starts_at,id',bounds?[u.id,new Date(bounds.end),new Date(bounds.start)]:[u.id])).rows;
+    return {personKey,intervals:rows.map(availabilityDto)};
+  },true));
+  app.put('/api/availability/:id',auth,writeLimit,route(async(c,u,req)=>{
+    const personKey=await employeePerson(c,u),id=availabilityId(req.params.id),b=req.body;
+    if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).some(key=>!['startsAt','endsAt','expectedRevision'].includes(key))||!Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0)fail('INVALID_AVAILABILITY_INPUT',400);
+    let start,end;
+    try{start=parseInstant(b.startsAt);end=parseInstant(b.endsAt);}catch{fail('INVALID_AVAILABILITY_INPUT',400);}
+    if(end<=start||end-start>86400000)fail('INVALID_AVAILABILITY_INPUT',400);
+    const current=(await c.query('SELECT * FROM employee_availability WHERE owner_id=$1 AND id=$2',[u.id,id])).rows[0];
+    if(current?.cancelled_at)fail('REVISION_CONFLICT');
+    if(current&&current.person_key!==personKey)fail('AVAILABILITY_FORBIDDEN',403);
+    if(current&&ms(current.starts_at)===start&&ms(current.ends_at)===end)return {interval:availabilityDto(current)};
+    if((current?revision(current):0)!==b.expectedRevision)fail('REVISION_CONFLICT');
+    const row={source:'availability',owner_id:u.id,id,person_key:personKey,starts_at:new Date(start),ends_at:new Date(end)};
+    await checkShiftCollision(c,row);
+    const params=[u.id,id,row.starts_at,row.ends_at];
+    const updated=current?(await c.query('UPDATE employee_availability SET starts_at=$3,ends_at=$4,revision=revision+1 WHERE owner_id=$1 AND id=$2 RETURNING *',params)).rows[0]:
+      (await c.query('INSERT INTO employee_availability(owner_id,id,starts_at,ends_at,person_key) VALUES($1,$2,$3,$4,$5) RETURNING *',[...params,personKey])).rows[0];
+    return {interval:availabilityDto(updated)};
+  },true));
+  app.delete('/api/availability/:id',auth,writeLimit,route(async(c,u,req)=>{
+    const personKey=await employeePerson(c,u),id=availabilityId(req.params.id),expected=req.body?.expectedRevision;
+    if(!Number.isSafeInteger(expected)||expected<1||Object.keys(req.body||{}).some(key=>key!=='expectedRevision'))fail('INVALID_AVAILABILITY_INPUT',400);
+    const row=(await c.query('SELECT * FROM employee_availability WHERE owner_id=$1 AND id=$2',[u.id,id])).rows[0];
+    if(!row)fail('AVAILABILITY_NOT_FOUND',404);
+    if(row.person_key!==personKey)fail('AVAILABILITY_FORBIDDEN',403);
+    if(row.cancelled_at){if(expected===revision(row)||expected===revision(row)-1)return {interval:availabilityDto(row)};fail('REVISION_CONFLICT');}
+    if(expected!==revision(row))fail('REVISION_CONFLICT');
+    const updated=(await c.query('UPDATE employee_availability SET cancelled_at=NOW(),revision=revision+1 WHERE owner_id=$1 AND id=$2 RETURNING *',[u.id,id])).rows[0];
+    return {interval:availabilityDto(updated)};
+  },true));
   // The coordinator receives only neutral windows for the selected week, no
   // shift/correction id, private rates, totals, reason or actual/plan label.
   app.get('/api/kamag/unavailability',auth,admin,route(async(c,u,req)=>{

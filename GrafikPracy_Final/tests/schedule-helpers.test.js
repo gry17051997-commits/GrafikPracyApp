@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {emptyWeek,generateWeek,cloneWeek,shiftTime,hexToRgb,contrastText,canExportConfirmedSchedule} from '../scheduleHelpers.js';
+import {emptyWeek,generateWeek,cloneWeek,shiftTime,hexToRgb,contrastText,canExportConfirmedSchedule,confirmedMainPatch,checkMainAvailability} from '../scheduleHelpers.js';
 
 test('emptyWeek creates seven days with two independent empty shifts',()=>{
   const week=emptyWeek('SP3');
@@ -71,4 +71,26 @@ test('all ready schedule exports, delayed summaries and modal preview use the ce
   assert.match(app,/weeklySummaryAutoShareStartedRef.current = true;\s*try \{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
   assert.match(app,/text:'TEKST DO SKOPIOWANIA',onPress:async\(\)=>\{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
   assert.match(app,/text:'OBRAZ JPG',onPress:async\(\)=>\{\s*if\(!requireConfirmedScheduleExport\(\)\)return;/);
+});
+
+
+test('main availability blocks overnight across weeks; touching boundaries allowed, errors fail closed',()=>{
+ const week='2026-12-28',cfg={times:{s1:'08:00',e1:'20:00',s2:'18:00',e2:'06:00'}};
+ const main={'shift_2026-12-28_1':{person:'P'},'shift_2027-01-03_2':{person:'M'}};
+ assert.throws(()=>checkMainAvailability(main,cfg,[{personKey:'P',startsAt:'2026-12-28T17:00:00Z',endsAt:'2026-12-29T05:00:00Z'}]),/KAMAG_COLLISION/);
+ assert.throws(()=>checkMainAvailability(main,cfg,[{personKey:'M',startsAt:'2027-01-04T00:00:00Z',endsAt:'2027-01-04T02:00:00Z'}]),/KAMAG_COLLISION/);
+ assert.doesNotThrow(()=>checkMainAvailability(main,cfg,[{personKey:'P',startsAt:'2026-12-28T19:00:00Z',endsAt:'2026-12-29T05:00:00Z'}]));
+ assert.throws(()=>checkMainAvailability(main,cfg,null),/AVAILABILITY_UNAVAILABLE/);
+});
+test('main patch only includes intended changed slots and preserves unrelated committed values',()=>{
+ const prior={a:{person:'P'},b:{person:'M'}},next={a:{person:'L'},b:{person:'M'}};
+ assert.deepEqual(confirmedMainPatch(prior,next,null,null),{slots:{a:{person:'L'}},expectedSlots:{a:{person:'P'}},createIfMissing:true});
+});
+
+
+test('legacy week config without times uses only recognized system hours; unknown hours fail closed',()=>{
+ const slot={'shift_2026-12-28_1':{person:'P'}};
+ assert.doesNotThrow(()=>checkMainAvailability(slot,{hours:10},[]));
+ assert.throws(()=>checkMainAvailability(slot,{hours:12},[{personKey:'P',startsAt:'2026-12-28T15:00:00Z',endsAt:'2026-12-28T16:00:00Z'}]),/KAMAG_COLLISION/);
+ assert.throws(()=>checkMainAvailability(slot,{hours:9},[]),/AVAILABILITY_UNAVAILABLE/);
 });

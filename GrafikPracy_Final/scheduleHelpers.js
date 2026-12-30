@@ -1,3 +1,4 @@
+import {localIso,plusDays} from './kamagViewModel.mjs';
 // Czyste helpery grafiku. Zachowują dotychczasowe zachowanie AppRuntime.js.
 export function emptyWeek(warehouse='PNT B') {
   return Array.from({length:7},(_,i)=>({dayIndex:i,warehouse,shifts:[
@@ -50,3 +51,29 @@ export function canExportConfirmedSchedule({centralAdmin,ownerUid,baselineOwnerU
   return canonicalScheduleJson(localSlots)===canonicalScheduleJson(remoteSlots)
     && canonicalScheduleJson(localConfig??null)===canonicalScheduleJson(remoteConfig??null);
 }
+
+export function confirmedMainPatch(prior,next,priorConfig,nextConfig){
+  const slots={},expectedSlots={};
+  for(const key of new Set([...Object.keys(prior||{}),...Object.keys(next||{})])){
+    if(canonicalScheduleJson(prior?.[key])===canonicalScheduleJson(next?.[key]))continue;
+    slots[key]=next?.[key]??null;
+    if(Object.hasOwn(prior||{},key))expectedSlots[key]=prior[key];
+  }
+  const patch={slots,expectedSlots,createIfMissing:true};
+  if(canonicalScheduleJson(priorConfig??null)!==canonicalScheduleJson(nextConfig??null)){patch.config=nextConfig??null;patch.expectedConfig=priorConfig??null;}
+  return patch;
+}
+export function checkMainAvailability(slots,config,windows){
+  if(!Array.isArray(windows)||windows.some(w=>typeof w?.personKey!=='string'||!Number.isFinite(Date.parse(w.startsAt))||!Number.isFinite(Date.parse(w.endsAt))||Date.parse(w.endsAt)<=Date.parse(w.startsAt)))throw new Error('AVAILABILITY_UNAVAILABLE');
+  const systemTimes={10:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}};
+  const times=config?.times||systemTimes[config?.hours];
+  for(const [key,slot] of Object.entries(slots)){
+    if(!slot?.person)continue;
+    const m=/^shift_(\d{4}-\d{2}-\d{2})_([12])$/.exec(key);if(!m)throw new Error('AVAILABILITY_UNAVAILABLE');
+    const start=slot.startTime||times?.['s'+m[2]],end=slot.endTime||times?.['e'+m[2]];
+    if(!start||!end||start===end)throw new Error('AVAILABILITY_UNAVAILABLE');
+    const a=Date.parse(localIso(m[1],start)),b=Date.parse(localIso(end<start?plusDays(m[1],1):m[1],end));
+    if(windows.some(w=>w.personKey===slot.person&&a<Date.parse(w.endsAt)&&Date.parse(w.startsAt)<b))throw new Error('KAMAG_COLLISION');
+  }
+}
+export const equalMainJson=(a,b)=>canonicalScheduleJson(a)===canonicalScheduleJson(b);

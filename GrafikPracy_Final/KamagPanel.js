@@ -1,7 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {AppState,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
 import {openKamagSession} from './apiClient';
-import {buildShiftPayload,createId,draftShift,moneyText,movePeriod,parseMoney,periodBounds,summarizeKamag,timeText,validateKamag,warsawFields} from './kamagViewModel.mjs';
+import {MonthCalendar,TimeFields} from './KamagCalendar';
+import {markDays} from './kamagCalendar.mjs';
+import {buildShiftPayload,createId,draftShift,moneyText,movePeriod,parseMoney,periodBounds,plusDays,summarizeKamag,timeText,validateKamag,warsawFields} from './kamagViewModel.mjs';
 
 const messages={
   KAMAG_COLLISION:'Ten przedział koliduje z inną zmianą. Zmień datę lub godziny.',
@@ -44,12 +46,14 @@ const confirmsShift=(data,id,payload)=>{const s=data.shifts.find(row=>row.id===i
 
 export default function KamagPanel({ownerUid,role,people,activeKeys}){
   const [snapshot,setSnapshot]=useState(null), [busy,setBusy]=useState(true), [error,setError]=useState(''), [notice,setNotice]=useState('');
-  const [period,setPeriod]=useState('week'),[date,setDate]=useState(getToday),[draft,setDraft]=useState(null),[correction,setCorrection]=useState(null),[cancel,setCancel]=useState(null);
-  const [rateDraft,setRateDraft]=useState(null),[binding,setBinding]=useState('');
+  const [period,setPeriod]=useState('month'),[date,setDate]=useState(getToday),[draft,setDraft]=useState(null),[correction,setCorrection]=useState(null),[cancel,setCancel]=useState(null);
+  const [rateDraft,setRateDraft]=useState(null),[binding,setBinding]=useState(''),[advanced,setAdvanced]=useState(false),[rateOpen,setRateOpen]=useState(false);
   const sessionRef=useRef(null),active=useRef(false),running=useRef(false),latest=useRef(null),editing=useRef(false);
   editing.current=!!(draft||rateDraft||correction||cancel);
   const setData=value=>{latest.current=value;setSnapshot(value);};
   function updateDraft(key,value){setDraft(d=>d?{...d,[key]:value}:null);}
+  function chooseDay(day){setDate(day);setDraft(d=>d?{...d,startDate:day,endDate:d.endDate!==d.startDate?plusDays(day,1):day}:null);}
+  function openDraft(value){setAdvanced(!!value.actualStartDate||Number(value.overtimeMinutes)>0);setDraft(value);setDate(value.startDate);}
   async function getSession(){return sessionRef.current||(sessionRef.current=await openKamagSession(ownerUid));}
   async function refresh(){
     if(!active.current||running.current)return;
@@ -94,6 +98,8 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
   const canEdit=!!snapshot?.personKey&&!!snapshot?.rates&&!busy;
   const canWritePlan=canEdit&&snapshot?.mainShifts!==null;
   const bounds=periodBounds(date,period);
+  const calendarRows=snapshot?[...(snapshot.mainShifts||[]).map(row=>({...row,source:'main'})),...snapshot.shifts.map(row=>({...row,source:'kamag'}))]:[];
+  const dayRows=markDays(calendarRows)[date]||[];
   return <ScrollView testID="kamag-panel" style={S.root} keyboardShouldPersistTaps="handled" contentContainerStyle={S.content}>
     <View style={S.card}><Text style={S.title}>MOJE · KAMAG</Text><Text style={S.muted}>Prywatny grafik dodatkowy i własne rozliczenie. Wszystkie daty i godziny: Europe/Warsaw.</Text><Button title="Odśwież dane MOJE" disabled={busy} onPress={refresh}/>{!!notice&&<Text accessibilityLiveRegion="polite" style={S.success}>{notice}</Text>}{!!error&&<Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.error}>{error}</Text>}{busy&&<Text accessibilityLiveRegion="polite" style={S.muted}>Łączenie z serwerem…</Text>}{!snapshot&&!busy&&<Text style={S.muted}>Prywatne dane i zapis są zablokowane do poprawnego odczytu API.</Text>}</View>
     {!!snapshot&&<>
@@ -103,27 +109,32 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         {role==='admin'&&!snapshot.personKey&&<><Text style={S.label}>Wybierz wyłącznie swój profil pracownika. Nic nie jest wybierane automatycznie.</Text><View style={S.row}>{activeKeys.map(key=><Button key={key} title={people[key]?.name||key} selected={binding===key} disabled={busy} onPress={()=>setBinding(key)}/>)}</View><Button title="Potwierdzam, że to mój profil" disabled={!binding||busy} onPress={()=>perform(session=>session.binding(binding),()=>setBinding(''),data=>data.personKey===binding)}/></>}
         <Text style={S.heading}>Moje stawki KAMAG</Text>
         {snapshot.rates?<Text style={S.muted}>{moneyText(snapshot.rates.shiftGrosz)} za zmianę · {moneyText(snapshot.rates.overtimeHourGrosz)}/h potwierdzonych nadgodzin</Text>:<Text style={S.muted}>Brak ustawionych stawek. Wpisz własne wartości.</Text>}
-        {!rateDraft?<Button title={snapshot.rates?'Zmień stawki KAMAG':'Ustaw stawki KAMAG'} disabled={busy} onPress={()=>setRateDraft({shift:snapshot.rates?inputMoney(snapshot.rates.shiftGrosz):'',hour:snapshot.rates?inputMoney(snapshot.rates.overtimeHourGrosz):''})}/>:<><Input label="Stawka za zmianę (zł)" value={rateDraft.shift} numeric disabled={busy} onChangeText={shift=>setRateDraft(d=>({...d,shift}))}/><Input label="Stawka za godzinę nadliczbową (zł)" numeric value={rateDraft.hour} disabled={busy} onChangeText={hour=>setRateDraft(d=>({...d,hour}))}/><Text style={S.muted}>Zmiana stawki dotyczy nowych wpisów. Historyczne stawki pozostają bez zmian.</Text><View style={S.row}><Button title="Zapisz stawki" disabled={busy} onPress={saveRates}/><Button title="Anuluj stawki" disabled={busy} onPress={()=>setRateDraft(null)}/></View></>}
+        {snapshot.rates&&!rateDraft&&<Button title={rateOpen?'Ukryj ustawienia stawek':'Pokaż ustawienia stawek'} onPress={()=>setRateOpen(v=>!v)}/>}
+        {(!snapshot.rates||rateOpen||!!rateDraft)&&(!rateDraft?<Button title={snapshot.rates?'Zmień stawki KAMAG':'Ustaw stawki KAMAG'} disabled={busy} onPress={()=>setRateDraft({shift:snapshot.rates?inputMoney(snapshot.rates.shiftGrosz):'',hour:snapshot.rates?inputMoney(snapshot.rates.overtimeHourGrosz):''})}/>:<><Input label="Stawka za zmianę (zł)" value={rateDraft.shift} numeric disabled={busy} onChangeText={shift=>setRateDraft(d=>({...d,shift}))}/><Input label="Stawka za godzinę nadliczbową (zł)" numeric value={rateDraft.hour} disabled={busy} onChangeText={hour=>setRateDraft(d=>({...d,hour}))}/><Text style={S.muted}>Zmiana stawki dotyczy nowych wpisów. Historyczne stawki pozostają bez zmian.</Text><View style={S.row}><Button title="Zapisz stawki" disabled={busy} onPress={saveRates}/><Button title="Anuluj stawki" disabled={busy} onPress={()=>setRateDraft(null)}/></View></>)}
       </View>
       <View style={S.card}>
         <Text style={S.heading}>Mój terminarz i rozliczenia</Text>
+        <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} disabled={busy}/>
+        <Text style={S.label}>Wybrany dzień: {date}</Text>
+        {dayRows.length===0?<Text style={S.muted}>Brak zapisanych wpisów tego dnia.</Text>:dayRows.map((row,i)=><Text key={row.id||i} style={S.body}>{row.source==='main'?'Grafik główny':row.cancelledAt?'KAMAG · anulowana':'KAMAG'}: {when(row.startsAt)} → {when(row.endsAt)}</Text>)}
         <View style={S.row}>{[['week','Tydzień'],['month','Miesiąc'],['year','Rok']].map(([key,title])=><Button key={key} title={title} selected={period===key} onPress={()=>setPeriod(key)}/>)}</View>
-        <View style={S.row}><Button title="Poprzedni okres" onPress={()=>setDate(movePeriod(date,period,-1))}/><Button title="Dzisiaj" onPress={()=>setDate(getToday())}/><Button title="Następny okres" onPress={()=>setDate(movePeriod(date,period,1))}/></View>
+        <View style={S.row}><Button title="Poprzedni okres" disabled={!!draft} onPress={()=>setDate(movePeriod(date,period,-1))}/><Button title="Dzisiaj" disabled={!!draft} onPress={()=>setDate(getToday())}/><Button title="Następny okres" disabled={!!draft} onPress={()=>setDate(movePeriod(date,period,1))}/></View>
         <Text style={S.label}>{bounds.start} – {bounds.last}</Text><Text style={S.muted}>Zmianę przypisujemy do dnia rozpoczęcia. Plan nie jest potwierdzeniem wypłaty ani czasu faktycznego.</Text>
         <Stats title="Grafik główny · plan" value={view.main}/><Stats title="KAMAG · plan" value={view.kamag}/><Stats title="Razem · plan" value={view.total}/>
         <Stats title="KAMAG · potwierdzone wykonanie i rozliczenie" value={{shifts:view.kamag.actualShifts,minutes:view.kamag.actualMinutes,grosz:view.kamag.settledGrosz}}/>
         <Text style={S.muted}>Potwierdzone nadgodziny KAMAG: {timeText(view.kamag.overtimeMinutes)}. Czas faktyczny głównego grafiku nie jest tutaj oszacowany.</Text>
-        <Button title="Dodaj zmianę KAMAG" disabled={!canWritePlan||!!draft} onPress={()=>setDraft(draftShift(null,date))}/>
+        <Button title="Dodaj zmianę KAMAG" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(null,date))}/>
         {!canEdit&&<Text style={S.muted}>Aby dodać zmianę, potrzebne jest potwierdzone powiązanie i stawki.</Text>}
         {canEdit&&!canWritePlan&&<Text style={S.error}>Główny grafik niedostępny. Nowe zmiany i edycja planu są zablokowane.</Text>}
       </View>
       {!!draft&&<View style={S.card} testID="kamag-shift-editor">
         <Text style={S.heading}>{draft.revision?'Edytuj zmianę KAMAG':'Nowa zmiana KAMAG'}</Text>
         <Text style={S.label}>Plan</Text>
-        {[["startDate","Data rozpoczęcia planu","RRRR-MM-DD"],["startTime","Godzina rozpoczęcia planu","GG:MM"],["endDate","Data zakończenia planu","RRRR-MM-DD"],["endTime","Godzina zakończenia planu","GG:MM"]].map(([k,label,ph])=><Input key={k} label={label} value={draft[k]} placeholder={ph} disabled={busy} onChangeText={v=>updateDraft(k,v)}/>)}
-        <Text style={S.label}>Faktyczny czas (opcjonalny, wpisz po wykonaniu)</Text>
+        <TimeFields date={draft.startDate} start={draft.startTime} end={draft.endTime} overnight={draft.endDate!==draft.startDate} disabled={busy} onDate={chooseDay} onStart={v=>updateDraft('startTime',v)} onEnd={v=>updateDraft('endTime',v)} onOvernight={v=>updateDraft('endDate',v?plusDays(draft.startDate,1):draft.startDate)}/>
+        <Button title={advanced?'Ukryj rozliczenie faktyczne':'Pokaż rozliczenie faktyczne i nadgodziny'} onPress={()=>setAdvanced(v=>!v)} disabled={busy}/>
+        {advanced&&<><Text style={S.label}>Faktyczny czas (opcjonalny, wpisz po wykonaniu)</Text>
         {[["actualStartDate","Faktyczna data rozpoczęcia","RRRR-MM-DD"],["actualStartTime","Faktyczna godzina rozpoczęcia","GG:MM"],["actualEndDate","Faktyczna data zakończenia","RRRR-MM-DD"],["actualEndTime","Faktyczna godzina zakończenia","GG:MM"]].map(([k,label,ph])=><Input key={k} label={label} value={draft[k]} placeholder={ph} disabled={busy} onChangeText={v=>updateDraft(k,v)}/>)}
-        <Input label="Potwierdzone nadgodziny (minuty)" value={draft.overtimeMinutes} numeric disabled={busy} onChangeText={v=>updateDraft('overtimeMinutes',v)}/><Text style={S.muted}>Nie doliczamy automatycznie nadgodzin. Potwierdź ich faktyczną liczbę samodzielnie.</Text>
+        <Input label="Potwierdzone nadgodziny (minuty)" value={draft.overtimeMinutes} numeric disabled={busy} onChangeText={v=>updateDraft('overtimeMinutes',v)}/><Text style={S.muted}>Nie doliczamy automatycznie nadgodzin. Potwierdź ich faktyczną liczbę samodzielnie.</Text></>}
         <View style={S.row}><Button title="Zapisz zmianę KAMAG" disabled={!canWritePlan} onPress={saveShift}/><Button title="Anuluj edycję" disabled={busy} onPress={()=>setDraft(null)}/></View>
       </View>}
       <Text style={S.heading}>Zmiany w okresie</Text>
@@ -135,7 +146,8 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         {!!s.actualStartsAt&&<Text style={S.success}>Rozliczenie: {moneyText(s.shiftGrosz+Math.round(s.overtimeHourGrosz*s.overtimeMinutes/60)+s.corrections.reduce((sum,c)=>sum+c.deltaGrosz,0))}</Text>}
         {s.corrections.map(c=><View key={c.id} style={S.correction}><Text style={S.body}>Korekta {moneyText(c.deltaGrosz)}</Text><Text style={S.muted}>{when(c.createdAt)} · {c.reason}</Text></View>)}
         {!!s.actualStartsAt&&!s.cancelledAt&&<Text style={S.muted}>Potwierdzony wpis jest zablokowany dla edycji i anulowania. Rozliczenie możesz zmienić wyłącznie osobną korektą.</Text>}
-        {!s.cancelledAt&&<View style={S.row}>{!s.actualStartsAt&&<Button title="Edytuj" disabled={!canWritePlan||!!draft} onPress={()=>setDraft(draftShift(s))}/>}<Button title="Kopiuj" disabled={!canWritePlan||!!draft} onPress={()=>setDraft(draftShift(s,date,{copy:true}))}/>{!s.actualStartsAt&&<Button title="Anuluj zmianę" danger disabled={!canEdit||!!cancel} onPress={()=>setCancel({id:s.id,revision:s.revision})}/>} {!!s.actualStartsAt&&<Button title="Dodaj korektę" disabled={!canEdit||!!correction} onPress={()=>setCorrection({shiftId:s.id,revision:s.revision,id:createId(),delta:'',reason:''})}/>}</View>}
+        {!s.cancelledAt&&<View style={S.row}>{!s.actualStartsAt&&<Button title="Edytuj" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s))}/>}<Button title="Kopiuj" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s,date,{copy:true}))}/>{!s.actualStartsAt&&<Button title="Anuluj zmianę" danger disabled={!canEdit||!!cancel} onPress={()=>setCancel({id:s.id,revision:s.revision})}/>}
+        {!!s.actualStartsAt&&<Button title="Dodaj korektę" disabled={!canEdit||!!correction} onPress={()=>setCorrection({shiftId:s.id,revision:s.revision,id:createId(),delta:'',reason:''})}/>}</View>}
         {cancel?.id===s.id&&<><Text style={S.error}>Potwierdź anulowanie zmiany. Wpis pozostanie w historii.</Text><View style={S.row}><Button title="Potwierdź anulowanie" danger disabled={!canEdit} onPress={()=>perform(async(session,confirmed)=>{checkRevision(confirmed,s.id,cancel.revision);await session.cancel(s.id,cancel.revision);},()=>{setCancel(null);if(draft?.id===s.id)setDraft(null);},data=>!!data.shifts.find(row=>row.id===s.id)?.cancelledAt)}/><Button title="Wróć" onPress={()=>setCancel(null)}/></View></>}
         {correction?.shiftId===s.id&&<><Input label="Kwota korekty (zł, +/−)" value={correction.delta} disabled={busy} onChangeText={delta=>setCorrection(c=>({...c,delta}))}/><Input label="Powód korekty" value={correction.reason} disabled={busy} multiline maxLength={500} onChangeText={reason=>setCorrection(c=>({...c,reason}))}/><View style={S.row}><Button title="Zapisz korektę" disabled={!canEdit} onPress={saveCorrection}/><Button title="Anuluj korektę" onPress={()=>setCorrection(null)}/></View></>}
       </View>)}

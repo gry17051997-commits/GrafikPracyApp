@@ -47,7 +47,7 @@ test('przeniesione kontrolki nie są zdublowane w zakładce Ustawienia', () => {
 test('przeniesienie nie usuwa istniejących handlerów, uprawnień ani zapisów ustawień', () => {
   for (const token of [
     'onPress={()=>changeRotation(k)}',
-    'setWarehouse(wh)',
+    'changeWeekWarehouse(w)',
     'onPress={regenerate}',
     'onPress={()=>setConditionModal(true)}',
     'setAutoGenerateWeeks(v=>!v)',
