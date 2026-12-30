@@ -1,3 +1,7 @@
+# CHECKPOINT 2026-12-30 15:00 CET
+
+Independent Majlo full audit report #136 comment8223309401: 75.985% (+0.550pp), GP/3GF categories 85/N-D;69/72;78/85;77/77;73/76;72/55;55/68;73/50;82/88. No draft credit. GP1.66 official exact6d95f542, SHA256 301814fefa9d538fae63c9c955191a1100934a1b835ee62aeee45f81fa586550. #222 metadata exact29a19a6f, Majlo START8223329167/KONIEC8223381681, independent source review underway, E3 pending, fresh backup/rehearsal blocked by capacity until verified free alternative. No production grant. #181 separate analysis, prefer 1.68 if integration delays #222. Codex limit until16:57.
+
 # CHECKPOINT 2026-12-30 12:00 CET
 
 3GF1.4.20/61 official per Majlo release503796948 asset971137978 exact9468d2643576009475b3aa47f83f9d87eeaa01b0, APK57826523 B SHA256 26c9501b39893090169a44c98992a98208b42f052784110f0b6b968bcb975acf. Physical screen-off pending. Next sole release GP1.66 #221 exact d45d1b021b30388965bb165b64a6ab7c2823171e, independent QA required (Majlo author), metadata/E3 pending. #220 next separate reservation during official GP build. No production grant. Audit75.435% historical unchanged.
