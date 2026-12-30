@@ -1,3 +1,4 @@
+import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
 import {KamagError} from './kamagPolicy.js';
 import {lockKamagSchedule,scheduleTransaction,validateKamagAgainstMain,validateKamagProfileTransition,recordScheduleDeletion,mainAffecting,mountKamagRoutes,validRecoverySlot,readRecoveryState,applyAtomicRecovery,protectAtomicRecovery} from './kamagStore.js';
 import {readWarehouseGeo} from './warehouseGeoRead.js';
@@ -311,6 +312,7 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
       if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'ADMIN_ALREADY_EXISTS'};}
     }
     await validateKamagProfileTransition(client,{uid,oldPerson:u.person_key||'',oldRole:u.role,nextPerson,nextRole,disabled:nextDisabled});
+    if(nextDisabled||nextRole!==u.role||nextPerson!==(u.person_key||''))await clearOwnerGrants(client,uid);
     const updated=await client.query('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
     await client.query('COMMIT');
     return {user:publicUser(updated.rows[0])};
@@ -335,6 +337,7 @@ async function disableUserWithAdminGuard({uid,actorId}){
       const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
       if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
     }
+    await clearOwnerGrants(client,uid);
     await client.query('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[uid]);
     await client.query('COMMIT');
     return {ok:true};
@@ -908,6 +911,7 @@ app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
 });
 
 mountKamagRoutes(app,{pool,auth,admin,writeLimit:scheduleWriteLimit});
+mountOwnerRead(app,{pool,auth,admin,writeLimit:scheduleWriteLimit,hashToken});
 
 app.use((err,_req,res,_next)=>{
   console.error('API error',err);

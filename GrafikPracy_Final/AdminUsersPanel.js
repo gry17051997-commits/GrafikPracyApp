@@ -1,3 +1,4 @@
+import {useOwnerGrants} from './OwnerRead';
 import React, {useEffect, useState} from 'react';
 import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {api} from './apiClient';
@@ -9,6 +10,7 @@ const ROLES=['employee','locator','admin'];
 
 export default function AdminUsersPanel({cloudUser}) {
   const [users,setUsers]=useState([]);
+  const grantControl=useOwnerGrants(cloudUser,users);
   const [showDisabled,setShowDisabled]=useState(false);
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
@@ -122,6 +124,7 @@ export default function AdminUsersPanel({cloudUser}) {
             </View>
             {self ? <Text style={{color:'#75a1ff',fontSize:12,fontWeight:'900'}}>TO TY</Text> : actionView}
           </View>
+          {grantControl(u)}
         </View>
       );
     })}

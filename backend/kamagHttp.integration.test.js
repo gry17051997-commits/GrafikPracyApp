@@ -150,6 +150,84 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     const pub=check(await api(null,'/public/schedule?weekId='+week),200);
     assert.ok(!JSON.stringify(pub).includes('fixture correction'));assert.ok(!JSON.stringify(pub).includes(id));
   });
+  await t.test('GP220 delegated times only, active UID, owner binding and revocation',async()=>{
+    const grant='/owner-read/grants/'+ids.emp, read='/owner-read?week='+week;
+    check(await api(null,read),401);
+    check(await api('emp',read),403);
+    check(await api('emp',grant,'PUT'),403);
+    check(await api('admin','/owner-read/grants/'+ids.locator,'PUT'),403);
+    check(await api('admin',grant,'PUT'),200);
+    assert.deepEqual(check(await api('admin','/owner-read/grants'),200),{uids:[ids.emp]});
+    for(const actor of ['other','locator','admin'])check(await api(actor,read),403);
+    check(await api('emp',read+'&owner='+ids.other),400);
+    check(await api('emp','/owner-read?week=2027-01-05'),400);
+    const verify='/owner-read/check?week='+week;
+    const revision=check(await api('emp',verify),200).revision;
+    const result=await api('emp',read);
+    assert.match(result.cache,/no-store/);
+    assert.deepEqual(check(result,200),{
+      main:[{date:day,warehouse:'FIXTURE',shift:1,startsAt:'2027-01-04T07:00:00.000Z',endsAt:'2027-01-04T17:00:00.000Z'}],
+      kamag:[{startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-04T20:00:00.000Z',
+        actualStartsAt:'2027-01-04T17:00:00.000Z',actualEndsAt:'2027-01-04T21:00:00.000Z'}]
+    });
+    check(await api('emp','/kamag'),403);
+    check(await api('emp',grant,'DELETE'),403);
+    await db.query('UPDATE users SET disabled=true WHERE id=$1',[ids.emp]);
+    check(await api('emp',read),401);
+    check(await api('admin',grant,'PUT'),403);
+    await db.query('UPDATE users SET disabled=false WHERE id=$1',[ids.emp]);
+    check(await api('admin',grant,'DELETE'),200);
+    check(await api('emp',verify),403);
+    check(await api('admin',grant,'PUT'),200);
+    assert.notEqual(check(await api('emp',verify),200).revision,revision);
+    check(await api('admin','/users/'+ids.emp,'PATCH',{disabled:true}),200);
+    check(await api('admin','/users/'+ids.emp,'PATCH',{disabled:false}),200);
+    assert.deepEqual(check(await api('admin','/owner-read/grants'),200),{uids:[]});
+    check(await api('emp',read),403);
+  });
+  await t.test('GP220 only overlapping owner slots from previous Sunday, excluding adjacent and other people',async()=>{
+    const monday='2027-01-11',sunday='2027-01-10',grant='/owner-read/grants/'+ids.emp;
+    const base=schedule(week,{[slotKey(day)]:slot('P','08:00','18:00')});
+    check(await putMain(week,schedule(week,{...base.shifts,
+      [slotKey(sunday)]:slot('M','21:00','05:00'),
+      [slotKey(sunday,2)]:slot('P','22:00','06:00')})),200);
+    check(await api('admin',grant,'PUT'),200);
+    const read='/owner-read?week='+monday;
+    assert.deepEqual(check(await api('emp',read),200),{
+      main:[{date:sunday,warehouse:'FIXTURE',shift:2,startsAt:'2027-01-10T21:00:00.000Z',endsAt:'2027-01-11T05:00:00.000Z'}],kamag:[]});
+    check(await putMain(week,base),200);
+    const id=randomUUID();
+    check(await save('admin',id,planned(iso(sunday,'21:00'),iso(monday,'01:00'))),200);
+    const night=check(await api('emp',read),200);
+    assert.equal(night.main.length,0);
+    assert.equal(night.kamag.length,1);
+    check(await deletePlan('admin',id,1),200);
+    assert.deepEqual(check(await api('emp',read),200),{main:[],kamag:[]});
+    check(await api('admin',grant,'DELETE'),200);
+  });
+  await t.test('GP220 fresh main and actual KAMAG under one uninterrupted grant',async()=>{
+    const monday='2028-01-17',day2='2028-01-18',grant='/owner-read/grants/'+ids.emp;
+    const read='/owner-read?week='+monday;
+    const change=(from,to,warehouse)=>putMain(monday,schedule(monday,{
+      [slotKey(monday)]:{...slot('P',from,to),warehouse,notes:'PRIVATE',shiftGrosz:88888},
+      [slotKey(day2)]:slot('M','11:00','13:00')
+    }));
+    check(await api('admin',grant,'PUT'),200);
+    check(await change('08:00','18:00','A'),200);
+    const id=randomUUID(),plan=planned(iso(day2,'06:00'),iso(day2,'09:00'));
+    check(await save('admin',id,plan),200);
+    const first=check(await api('emp',read),200);
+    assert.equal(first.main[0].warehouse,'A');
+    assert.equal(first.kamag[0].actualStartsAt,null);
+    check(await change('10:00','20:00','B'),200);
+    check(await save('admin',id,{...plan,expectedRevision:1,actualStartsAt:iso(day2,'06:15'),actualEndsAt:iso(day2,'09:15')}),200);
+    assert.deepEqual(check(await api('emp',read),200),{
+      main:[{date:monday,warehouse:'B',shift:1,startsAt:'2028-01-17T09:00:00.000Z',endsAt:'2028-01-17T19:00:00.000Z'}],
+      kamag:[{startsAt:'2028-01-18T06:00:00.000Z',endsAt:'2028-01-18T09:00:00.000Z',
+        actualStartsAt:'2028-01-18T06:15:00.000Z',actualEndsAt:'2028-01-18T09:15:00.000Z'}]
+    });
+    check(await api('admin',grant,'DELETE'),200);
+  });
   await t.test('KAMAG-first: every effective main writer rejects collision; rollback intact',async()=>{
     const w='2027-01-11',d=w,id=randomUUID();
     check(await save('admin',id,planned(iso(d,'08:00'),iso(d,'10:00'))),200);

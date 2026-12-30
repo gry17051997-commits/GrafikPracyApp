@@ -40,6 +40,7 @@ import AvailabilityPanel from './AvailabilityPanel';
 import {openKamagSession} from './apiClient';
 import {plusDays} from './kamagViewModel.mjs';
 import {confirmedMainPatch,checkMainAvailability,equalMainJson} from './scheduleHelpers';
+import OwnerRead from './OwnerRead';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
@@ -3022,6 +3023,7 @@ function AppContent() {
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>☰ LISTA</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>▣ KARTY</Text></TouchableOpacity>
       </View>
+      {personalAccess && cloudRole==='employee' && cloudUser.role==='employee' && <OwnerRead key={cloudUser.uid+':'+wkKey} user={cloudUser} week={wkKey}/>}
       {canViewMine ? <ScheduleLayers
         key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
         scope={layerScope}

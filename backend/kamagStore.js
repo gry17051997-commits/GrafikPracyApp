@@ -33,7 +33,7 @@ function shiftDto(r,corrections=[]){
     revision:revision(r),cancelledAt:iso(r.cancelled_at),corrections};
 }
 async function settingsOf(c){return (await c.query("SELECT payload FROM documents WHERE collection_name='settings' AND doc_id='main'")).rows[0]?.payload??{};}
-async function mainState(c){
+export async function mainState(c){
   const documents=(await c.query("SELECT doc_id,payload FROM documents WHERE collection_name='schedules'")).rows;
   const legacySchedules=(await c.query('SELECT week_id,payload FROM schedules')).rows;
   const tombstones=(await c.query('SELECT week_id FROM kamag_schedule_tombstones')).rows;
@@ -47,7 +47,7 @@ async function owner(c,user,employee=false){
   await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,824756130))',[r.id]);
   return r;
 }
-async function personOf(c,user,settings){
+export async function personOf(c,user,settings){
   let key=user.person_key;
   if(user.role==='admin')key=(await c.query('SELECT person_key FROM kamag_bindings WHERE owner_id=$1',[user.id])).rows[0]?.person_key;
   if(!isRosterPerson(key,settings))return null;

@@ -180,3 +180,12 @@ CREATE TABLE IF NOT EXISTS employee_availability (
   CHECK (ends_at > starts_at AND ends_at <= starts_at + INTERVAL '24 hours')
 );
 CREATE INDEX IF NOT EXISTS employee_availability_person_idx ON employee_availability(person_key, starts_at, ends_at) WHERE cancelled_at IS NULL;
+
+-- GP220. Empty by default. Separate from roles and roster assignment.
+CREATE TABLE IF NOT EXISTS owner_read_grants (
+  owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reader_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  binding_key TEXT NOT NULL,
+  PRIMARY KEY (owner_id,reader_id),
+  CHECK (owner_id <> reader_id)
+);
