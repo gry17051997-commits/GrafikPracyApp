@@ -1,6 +1,6 @@
 import {useOwnerGrants} from './OwnerRead';
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View,useWindowDimensions} from 'react-native';
 import {api} from './apiClient';
 import AdminFleetPanel from './AdminFleetPanel';
 import {createUserWithoutFunctions, updateUserProfileWithoutFunctions, disableUserWithoutFunctions, enableUserWithoutFunctions, deleteUserAccountWithoutFunctions} from './AdminUserService';
@@ -15,6 +15,9 @@ const sameUserRows=(a,b)=>a.length===b.length&&a.every((row,i)=>{
 });
 
 export default function AdminUsersPanel({cloudUser}) {
+  const {width,fontScale}=useWindowDimensions();
+  const scale=Math.max(1,Number(fontScale)||1),available=Math.max(120,(Number(width)||360)-104);
+  const rosterStatusSize=Math.ceil(2+19*scale*Math.max(2,Math.ceil(43*7*scale/available)));
   const [users,setUsers]=useState([]);
   const loadGeneration=useRef(0);
   const [rosterCheck,setRosterCheck]=useState({generation:0,verified:false});
@@ -44,7 +47,7 @@ export default function AdminUsersPanel({cloudUser}) {
         setUsers(current=>sameUserRows(current,next)?current:next);
         markRoster(true);
         setRosterNotice('');
-      }catch(e){if(mounted&&generation===loadGeneration.current){markRoster(false);setRosterNotice('Nie udało się pobrać użytkowników. Odświeżanie zostanie ponowione.');}}
+      }catch(e){if(mounted&&generation===loadGeneration.current){markRoster(false);setRosterNotice('Lista kont niepotwierdzona. Ponowię odczyt.');}}
     };
     load();
     const timer=setInterval(load,5000);
@@ -123,7 +126,7 @@ export default function AdminUsersPanel({cloudUser}) {
       <View style={{flex:1}}><Text style={{color:'#fff',fontSize:19,fontWeight:'900'}}>👥 Pracownicy i konta</Text><Text style={{color:'#9299a8',fontSize:13,marginTop:3}}>Dodawanie, edycja, role, przypisanie i bezpieczna archiwizacja.</Text></View>
       <TouchableOpacity onPress={create} disabled={!!busy} style={{backgroundColor:'#3f78ed',borderRadius:11,paddingVertical:10,paddingHorizontal:12}}><Text style={{color:'#fff',fontWeight:'900'}}>＋ DODAJ</Text></TouchableOpacity>
     </View>
-    <View style={{height:40,justifyContent:'center',marginBottom:8}}><Text accessibilityLiveRegion="polite" accessibilityLabel={rosterNotice||'Lista kont'} numberOfLines={2} style={{color:rosterNotice?'#fbbf24':'#9299a8',fontSize:13,lineHeight:19}}>{rosterNotice||'Lista kont odświeżana automatycznie.'}</Text></View>
+    <View style={{minHeight:rosterStatusSize,justifyContent:'center',marginBottom:8}}><Text accessibilityLiveRegion="polite" accessibilityLabel={rosterNotice||'Lista kont'} style={{color:rosterNotice?'#fbbf24':'#9299a8',fontSize:13,lineHeight:19}}>{rosterNotice||'Lista kont odświeżana automatycznie.'}</Text></View>
     {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>⚠️ {error}</Text>}
     {activeAdminCount>1&&<Text style={{color:'#fbbf24',fontSize:13,lineHeight:19,marginBottom:8,fontWeight:'800'}}>⚠️ Wykryto {activeAdminCount} aktywnych administratorów. Zachowaj jedno aktywne konto, a pozostałe zmień na pracowników lub lokalizatorów.</Text>}
     <TouchableOpacity onPress={()=>setShowDisabled(v=>!v)} disabled={!!busy} style={{backgroundColor:'#252b36',borderRadius:10,paddingVertical:9,paddingHorizontal:12,marginBottom:9}}>

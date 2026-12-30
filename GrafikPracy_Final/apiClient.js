@@ -6,12 +6,15 @@ export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken}={}){
+export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize,authorizationErrorCode='API_REQUEST_STALE'}={}){
   if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
   const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
   let timeoutId;
   const request=async()=>{
     const t=await token();if(expectedToken!==undefined && (!expectedToken || t!==expectedToken))throw new Error('KAMAG_SESSION_CHANGED');const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;
+    // Last synchronous admission after the API's own asynchronous token read.
+    // No effect on callers that do not supply a guard.
+    if(authorize!==undefined&&(typeof authorize!=='function'||authorize()!==true))throw Object.assign(new Error(authorizationErrorCode),{code:authorizationErrorCode});
     const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
     let data=null;try{data=await r.json();}catch{}
     if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
