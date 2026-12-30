@@ -98,6 +98,7 @@ jobs:
             1.63) RELEASE_PR=212 ;;
             1.64) RELEASE_PR=217 ;;
             1.65) RELEASE_PR=218 ;;
+            1.66) RELEASE_PR=221 ;;
             *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
           esac
           if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then

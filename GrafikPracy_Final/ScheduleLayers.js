@@ -1,8 +1,8 @@
-import React,{createContext,useContext,useEffect,useMemo,useState} from 'react';
+import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useState} from 'react';
 import {AppState,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
-import {project,readLayer} from './scheduleLayers.mjs';
+import {project,readLayer,makeLayerSnapshot,layerBadges} from './scheduleLayers.mjs';
 
 const Layers=createContext(null);
 const empty={};
@@ -24,6 +24,7 @@ function useLayer(kind,scope,allowed,days,times){
     let generation=0;
     async function refresh(){
       const request=++generation;
+      setData(null);
       try{
         const rows=await readLayer(kind,{uid,admin,personKey,week},openKamagSession,openAvailabilitySession);
         if(request===generation)setData({week,rows});
@@ -56,7 +57,7 @@ function useLayer(kind,scope,allowed,days,times){
   }
   const status=enabled&&(!marks||current?.error)?'Nie udało się potwierdzić danych':
     enabled&&!current?'Pobieranie…':enabled&&!Object.keys(marks).length?'Brak oznaczeń w tygodniu':'';
-  return {kind,enabled,marks:marks||empty,toggle,status,saveError};
+  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError};
 }
 
 function Control({layer,label,legend}){
@@ -74,27 +75,31 @@ function Control({layer,label,legend}){
   </View>;
 }
 
-export function SlotMarks({day,slot='gap'}){
+export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all'}){
   const context=useContext(Layers);
-  if(!context)return null;
-  const {layers,people}=context;
-  const badges=layers.flatMap(layer=>(layer.marks[day+':'+slot]||[]).map(({person,time},i)=>{
-    const label=layer.kind==='kamag'?person:'N · '+(people[person]?.name||person);
-    return <Text key={layer.kind+i} style={[styles.label,styles[layer.kind]]}
-      accessibilityLabel={(layer.kind==='kamag'?label:'Niedostępność '+label.slice(4))+' '+time}>
-      {label+'\n'+time}
-    </Text>;
-  }));
-  if(!badges.length)return null;
-  return <View style={styles.badges}>{slot==='gap'&&<Text style={styles.gap}>Poza zmianami</Text>}{badges}</View>;
+  const current=snapshot===undefined?context?.snapshot:snapshot;
+  const labels=layerBadges(current,day,slot,people||context?.people||{},personFilter);
+  if(!labels.length)return null;
+  return <View style={styles.badges}>
+    {slot==='gap'&&<Text style={styles.gap}>Poza zmianami</Text>}
+    {labels.map((badge,i)=>{
+      const continuation=badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+'\n':'';
+      return <Text key={badge.kind+i} style={[styles.label,styles[badge.kind]]}
+        accessibilityLabel={continuation+badge.label+' '+badge.time}>{continuation+badge.label+'\n'+badge.time}</Text>;
+    })}
+  </View>;
 }
 
-// Parent keys this component by verified identity and role. Exports never inherit Layers.
-export default function ScheduleLayers({scope,days,times,people,graphicRef,children}){
+// Identity/role/week are keyed by the parent. Publish only the sanitized,
+// current presentation snapshot for the sibling export modal, not the API data.
+export default function ScheduleLayers({scope,days,times,people,graphicRef,onSnapshot,children}){
   const kamag=useLayer('kamag',scope,scope.admin,days,times);
   const availability=useLayer('availability',scope,true,days,times);
   const layers=scope.admin?[kamag,availability]:[availability];
-  const visible=layers.some(layer=>layer.enabled);
+  const serialized=JSON.stringify(makeLayerSnapshot(scope,days,times,layers));
+  const snapshot=useMemo(()=>JSON.parse(serialized),[serialized]);
+  useLayoutEffect(()=>{onSnapshot?.(serialized);},[serialized,onSnapshot]);
+  useLayoutEffect(()=>()=>onSnapshot?.(null),[onSnapshot]);
   return <>
     <View style={styles.panel}>
       <Text style={styles.title}>Widoczność w grafiku</Text>
@@ -102,12 +107,9 @@ export default function ScheduleLayers({scope,days,times,people,graphicRef,child
       <Control layer={availability} label="Niedostępność" legend={scope.admin?'N · zajętość pracownika ze wszystkich źródeł':'N · moja niedostępność'}/>
       <Text style={styles.hint}>+1 oznacza następny dzień. Ukrycie oznaczeń nie wyłącza blokady kolizji.</Text>
     </View>
-    <Layers.Provider value={{layers,people}}>
-      <View collapsable={false} ref={visible?null:graphicRef}>{children}</View>
+    <Layers.Provider value={{snapshot,people}}>
+      <View collapsable={false} ref={graphicRef}>{children}</View>
     </Layers.Provider>
-    {visible&&<View ref={graphicRef} collapsable={false} accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants" aria-hidden={true} pointerEvents="none"
-      style={{position:'absolute',left:-10000,top:0,width:'100%'}}>{children}</View>}
   </>;
 }
 
