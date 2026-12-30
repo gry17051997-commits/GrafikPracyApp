@@ -1,3 +1,5 @@
+import {readTripTiming} from '../GrafikPracy_Final/tripTimingEvidence.mjs';
+
 // Pure formatter. No authentication, queries, snapshot acquisition, file
 // system access or export side effects. Trust only a server-built manifest and
 // server-confirmed pages. Never pass client assertions as authorization/proof.
@@ -28,26 +30,19 @@ const validText=value=>value==null||typeof value==='string'&&value.length<=MAX_T
 // quoted; semicolons, literal quotes and embedded CR/LF cannot add CSV cells.
 function neutralText(value){
   if(value==null)return '';
-  return /^[\t\r\n]/u.test(value)||/^[\s\u200b-\u200f\u202a-\u202e\u2060-\u206f]*[=+\-@]/u.test(value)?"'"+value:value;
+  return /^[\t\r\n]/u.test(value)||/^[\s\p{Default_Ignorable_Code_Point}\p{Cf}]*[=+\-@]/u.test(value)?"'"+value:value;
 }
 const quote=value=>'"'+String(value).replace(/"/g,'""')+'"';
 const record=values=>values.map(quote).join(';')+'\r\n';
 const decimal=value=>value.toFixed(3).replace(/\.?0+$/,'').replace('.',',');
 
 function readTiming(row){
-  const e=row.timingEvidence;
-  const blank=Array(6).fill('');
-  if(!e||e.version!==1)return blank;
-  const {wallMs,recognizedDrivingMs,verifiedStationaryMs,longSampleGapMs,unclassifiedMs,recognizedDrivingDistanceMeters}=e;
-  if(![wallMs,recognizedDrivingMs,verifiedStationaryMs,longSampleGapMs,unclassifiedMs].every(safeInt)||
-    wallMs!==Date.parse(row.endedAt)-Date.parse(row.startedAt)||
-    recognizedDrivingMs+verifiedStationaryMs+longSampleGapMs+unclassifiedMs!==wallMs||
-    typeof recognizedDrivingDistanceMeters!=='number'||!Number.isFinite(recognizedDrivingDistanceMeters)||
-    recognizedDrivingDistanceMeters<0||
-    (recognizedDrivingMs===0&&recognizedDrivingDistanceMeters!==0)||
-    recognizedDrivingDistanceMeters>recognizedDrivingMs*200/3600+0.001)return blank;
-  return [wallMs/1000,recognizedDrivingMs/1000,verifiedStationaryMs/1000,longSampleGapMs/1000,
-    unclassifiedMs/1000,recognizedDrivingDistanceMeters/1000].map(decimal);
+  // Use the canonical UI contract directly: do not maintain a second,
+  // potentially weaker interpretation of source evidence or legacy metrics.
+  const {evidence:e}=readTripTiming(row);
+  if(!e)return Array(6).fill('');
+  return [e.wallMs/1000,e.recognizedDrivingMs/1000,e.verifiedStationaryMs/1000,e.longSampleGapMs/1000,
+    e.unclassifiedMs/1000,e.recognizedDrivingDistanceMeters/1000].map(decimal);
 }
 function readStatus(row,snapshotAt){
   if(row.activityStatus==='completed'&&row.completed===true)return 'Zakończona';

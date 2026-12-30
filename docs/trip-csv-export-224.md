@@ -13,7 +13,10 @@ It cannot establish authorization or prove database completeness itself.
 Never forward client-supplied authorization or completeness assertions.
 The future API must independently verify role, vehicle access, scope and
 server session and produce the following internal evidence after querying
-a single consistent view:
+a single consistent view. The integration must additionally bind the exact
+selected date range/filters and displayed selection to that snapshot; this
+isolated formatter does not provide the selected-range API or authorization
+contract and must not infer it from the date endpoints of exported rows.
 
 - `manifest.serverAuthorized` true; `vehicleId` canonical UUID,
   `vehicleRegistration` verified display value; `snapshotId` an opaque
@@ -48,7 +51,9 @@ A successful result contains deterministic `csv`, `scope,complete,rowCount`,
 separator, CRLF records, double-quoted cells with doubled embedded quotes.
 Embedded Unicode and multiline text stay in their own cell. Formula-like
 user-controlled approved text is prefixed with an apostrophe even after
-leading whitespace/control/Unicode formatting characters. Generated numeric
+leading whitespace/control or Unicode default-ignorable/format characters,
+including U+00AD, U+061C, U+180E and U+034F. This is conservative protection,
+not a claim that a real spreadsheet executed any formula. Generated numeric
 metrics are nonnegative, decimal comma and no placeholder zero.
 
 Whitelist only: scope label, UTC snapshot and trip endpoints, vehicle
@@ -58,9 +63,13 @@ driving distance. Source route ID (used internally for deduplication),
 vehicle UUID, snapshot/cursors, raw point IDs, coordinates/geometry, device
 IDs/tokens and arbitrary nested metadata are never serialized. Unknown or
 invalid timing evidence is blank rather than falling back to legacy distance
-or elapsed/drive/stop fields. Wall time equals endpoint time difference and
-evidence categories partition it exactly; distance is validated and bounded
-before formatting. A genuinely known zero is shown as zero. A recent active
+or elapsed/drive/stop fields. The formatter calls the same canonical pure `readTripTiming` validator as the
+app UI; there is no separate weaker rule set. Wall time equals endpoint time
+difference and categories partition it exactly. A nonzero verified dwell must
+be at least 600000 ms, a nonzero long gap strictly greater than 120000 ms,
+and recognized movement requires at least 12 m and speed >5 and ≤200.0000001
+km/h; zero driving requires zero recognized distance. Every metric cell is
+blank when the canonical evidence is invalid. A genuinely known zero is shown as zero. A recent active
 label requires valid authoritative liveness at snapshot time; it does not
 imply confirmed movement or completion.
 
@@ -72,9 +81,10 @@ requires a verified full snapshot/export, explicit backup/confirmation,
 restore/audit and independent gates; a returned CSV string or a visible
 subset is not itself a backup or permission to clear anything.
 
-Ten synthetic tests exercise actual current buildTrips summary evidence,
+Thirteen synthetic tests exercise actual current buildTrips summary evidence,
 visible vs complete pages, missing/duplicate/mixed/truncated evidence,
 authorization flag/vehicle/identity/time validation, BOM/delimiter/quoted
 Unicode multiline text/formula neutralization, recognized time/distance
 partition, unknown and true-zero metrics, liveness, deterministic output,
-empty export and limit rejection. No user data or actual save.
+empty export and limit rejection, canonical timing boundary parity and
+Unicode format/default-ignorable formula-prefix cases. No user data or actual save.

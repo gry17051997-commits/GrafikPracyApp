@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildTrips} from './tripHistory.js';
 import {formatRouteHistoryCsv} from './tripHistoryCsv.js';
+import {readTripTiming} from '../GrafikPracy_Final/tripTimingEvidence.mjs';
 
 const vehicle='00000000-0000-4000-8000-000000000001';
 const other='00000000-0000-4000-8000-000000000002';
@@ -140,4 +141,58 @@ test('empty authorized retained snapshot emits only stable CSV header, scope is 
 test('bound overflow refuses output instead of creating deceptively partial full CSV',()=>{
   rejected({manifest:manifest({expectedRows:20001}),pages:full().pages},'EXPORT_LIMIT_EXCEEDED');
   rejected({manifest:manifest({expectedPages:201}),pages:full().pages},'EXPORT_LIMIT_EXCEEDED');
+});
+
+test('canonical v1 rejects short dwell/gap or implausible recognized motion; all six CSV metrics blank',()=>{
+  const baseEvidence={version:1,wallMs:600000,recognizedDrivingMs:0,recognizedDrivingDistanceMeters:0,
+    verifiedStationaryMs:0,longSampleGapMs:0,unclassifiedMs:600000};
+  const nonblank=[];
+  for(const patch of [
+    {verifiedStationaryMs:1000,unclassifiedMs:599000},
+    {longSampleGapMs:1000,unclassifiedMs:599000},
+    {recognizedDrivingMs:600000,recognizedDrivingDistanceMeters:1,unclassifiedMs:0},
+    {recognizedDrivingMs:600000,recognizedDrivingDistanceMeters:0,unclassifiedMs:0},
+    {recognizedDrivingMs:600000,recognizedDrivingDistanceMeters:800,unclassifiedMs:0}
+  ]){
+    const value=route(1,{startedAt:at(0),endedAt:at(600),timingEvidence:{...baseEvidence,...patch}});
+    assert.equal(readTripTiming(value).evidence,null);
+    const row=columns(ok(visible([value])).csv)[0];
+    if(recognized.some(k=>row[k]!==''))nonblank.push(patch);
+  }
+  assert.deepEqual(nonblank,[]);
+});
+test('canonical v1 bounds exactly match CSV evidence inclusion: stop 600s, gap >120s, distance >=12m, speed >5 and <=200.0000001',()=>{
+  const baseEvidence={version:1,wallMs:600000,recognizedDrivingMs:0,recognizedDrivingDistanceMeters:0,
+    verifiedStationaryMs:0,longSampleGapMs:0,unclassifiedMs:600000};
+  for(const [patch,valid] of [
+    [{},true],
+    [{verifiedStationaryMs:599999,unclassifiedMs:1},false],
+    [{verifiedStationaryMs:600000,unclassifiedMs:0},true],
+    [{longSampleGapMs:120000,unclassifiedMs:480000},false],
+    [{longSampleGapMs:120001,unclassifiedMs:479999},true],
+    [{recognizedDrivingMs:1000,recognizedDrivingDistanceMeters:11.999,unclassifiedMs:599000},false],
+    [{recognizedDrivingMs:1000,recognizedDrivingDistanceMeters:12,unclassifiedMs:599000},true],
+    [{recognizedDrivingMs:36000,recognizedDrivingDistanceMeters:50,unclassifiedMs:564000},false],
+    [{recognizedDrivingMs:36000,recognizedDrivingDistanceMeters:50.001,unclassifiedMs:564000},true],
+    [{recognizedDrivingMs:3600,recognizedDrivingDistanceMeters:200,unclassifiedMs:596400},true],
+    [{recognizedDrivingMs:3600,recognizedDrivingDistanceMeters:200.0000001,unclassifiedMs:596400},true],
+    [{recognizedDrivingMs:3600,recognizedDrivingDistanceMeters:200.00000011,unclassifiedMs:596400},false]
+  ]){
+    const value=route(1,{startedAt:at(0),endedAt:at(600),timingEvidence:{...baseEvidence,...patch}});
+    assert.equal(!!readTripTiming(value).evidence,valid,'canonical '+JSON.stringify(patch));
+    const cells=recognized.map(k=>columns(ok(visible([value])).csv)[0][k]);
+    assert.equal(cells.every(v=>v!==''),valid,JSON.stringify(patch));
+    if(!valid)assert.deepEqual(cells,Array(6).fill(''));
+  }
+});
+test('default-ignorable/format Unicode leading prefix cannot hide formula-like field text',()=>{
+  const unneutralized=[];
+  for(const prefix of ['\u00AD','\u061C','\u180E','\u034F','\u2066','\u200B','\uFEFF',' \u034F\u061C']){
+    const value=prefix+'=1';
+    const row=columns(ok(visible([route(1,{driverName:value})])).csv)[0];
+    if(row['Kierowca']!=="'"+value)unneutralized.push(prefix.codePointAt(0).toString(16));
+  }
+  assert.deepEqual(unneutralized,[]);
+  const ordinary='\u034FAnia Łódź';
+  assert.equal(columns(ok(visible([route(1,{driverName:ordinary})])).csv)[0]['Kierowca'],ordinary);
 });
