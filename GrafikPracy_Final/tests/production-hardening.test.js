@@ -1072,7 +1072,7 @@ test('central GPS history contract exposes warehouse events and idempotent point
   const insert = await fs.readFile(new URL('../../backend/gpsHistoryInsert.js', import.meta.url), 'utf8');
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
-  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\),warehouseStops,suppressionReviewRequired:projection\.reviewRequired,suppressionRevision:projection\.revision,/);
   assert.match(server, /historyInsert=await insertGpsHistoryPoint\(q,/);
   assert.match(server, /pointId,inserted:historyInsert\.inserted,duplicate:historyInsert\.duplicate/);
   assert.match(insert, /ON CONFLICT \(vehicle_id,point_id\) WHERE point_id IS NOT NULL DO NOTHING RETURNING id/);
@@ -1196,7 +1196,7 @@ test('trip history clears previous vehicle data and selected details before load
   const fs = await import('node:fs/promises');
   const panel = await fs.readFile(new URL('../TripHistoryPanel.js', import.meta.url), 'utf8');
   const start = panel.indexOf('useEffect(() => {');
-  const end = panel.indexOf('  },[vehicleId,historyRange]);', start);
+  const end = panel.indexOf('  },[vehicleId,historyRange,actorKey]);', start);
   assert.ok(start >= 0 && end > start);
   const effect = panel.slice(start, end);
   const reset = effect.indexOf('setTrips([])');
@@ -1210,6 +1210,8 @@ test('trip history clears previous vehicle data and selected details before load
   }
   assert.match(effect,/return \(\)=>\{active=false;tripContextRef\.current\+\+;detailSequenceRef\.current\+\+;.*clearInterval\(timer\);\}/);
   assert.match(panel, /const tripContextRef = useRef\(0\);/);
+  assert.match(panel,/const actorKey=JSON\.stringify\(\[cloudUser\?\.uid\?\?null,cloudUser\?\.role\?\?null,cloudUser\?\.personKey\?\?null,cloudUser\?\.disabled\?\?null\]\)/);
+  assert.match(panel,/const contextKey=JSON\.stringify\(\[actorKey,vehicleId,historyRange\]\)/);
   assert.match(effect, /const contextId=\+\+tripContextRef\.current;/);
   const openTripStart=panel.indexOf('  const openTrip=async trip=>{');
   const openTripEnd=panel.indexOf('  const openedInitialTrip',openTripStart);

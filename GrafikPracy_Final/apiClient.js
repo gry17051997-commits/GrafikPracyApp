@@ -6,12 +6,13 @@ export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken}={}){
+export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize}={}){
   if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
   const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
   let timeoutId;
   const request=async()=>{
     const t=await token();if(expectedToken!==undefined && (!expectedToken || t!==expectedToken))throw new Error('KAMAG_SESSION_CHANGED');const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;
+    if(authorize!==undefined&&(typeof authorize!=='function'||authorize()!==true))throw Object.assign(new Error('ROUTE_POINT_EDIT_STALE'),{code:'ROUTE_POINT_EDIT_STALE'});
     const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
     let data=null;try{data=await r.json();}catch{}
     if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
@@ -136,9 +137,28 @@ export function onSnapshot(target,options,callback,errorCallback){
 export async function runTransaction(_db,fn){const pending=[];const tx={get:getDoc,update:(r,d)=>{const p=updateDoc(r,d);pending.push(p);return p;},set:(r,d)=>{const p=setDoc(r,d);pending.push(p);return p;}};const result=await fn(tx);await Promise.all(pending);return result;}
 
 function assertHistoryVehicle(value,vehicleId){if(!vehicleId||String(value?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');}
-export async function apiGetGpsTrips(vehicleId,{range='recent'}={}){const suffix=range==='older'?'?range=older':'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);return data.trips;}
-export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent'}={}){const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');const suffix=params.toString()?'?'+params.toString():'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');return matched?data:data.trip;}
-export async function apiPatchGpsPoint(vehicleId,pointId,payload){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload});}
+const historyRevision=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const historySessionError=()=>Object.assign(new Error('HISTORY_SESSION_CHANGED'),{status:401,code:'HISTORY_SESSION_CHANGED'});
+async function historyRequest(expectedUser){
+  // Preserve old callers while the mounted panel binds reads to its actor.
+  if(expectedUser===undefined)return api;
+  if(!expectedUser?.uid||expectedUser.disabled||!expectedUser.role)throw historySessionError();
+  const uid=expectedUser.uid,role=expectedUser.role,personKey=expectedUser.personKey||'';
+  const expectedToken=await token();if(!expectedToken)throw historySessionError();
+  const request=async(path,options={})=>{
+    if(await token()!==expectedToken)throw historySessionError();
+    let result;
+    try{result=await api(path,{...options,expectedToken,headers:{'Cache-Control':'no-store'}});}
+    catch(e){if(await token()!==expectedToken||e?.message==='KAMAG_SESSION_CHANGED')throw historySessionError();throw e;}
+    if(await token()!==expectedToken)throw historySessionError();return result;
+  };
+  const me=(await request('/me',{timeoutMs:15000}))?.user;
+  if(me?.uid!==uid||me.role!==role||me.disabled!==false||(me.personKey||'')!==personKey)throw historySessionError();
+  return request;
+}
+export async function apiGetGpsTrips(vehicleId,{range='recent',includeProjection=false,expectedUser}={}){const request=await historyRequest(expectedUser);const suffix=range==='older'?'?range=older':'';const data=await request('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);if(!includeProjection)return data.trips;const meta=Object.hasOwn(data,'suppressionRevision')||Object.hasOwn(data,'suppressionReviewRequired')||Object.hasOwn(data,'suppressedRoutes');if(!meta)return {...data,suppressionRevision:null,suppressionReviewRequired:false,suppressedRoutes:[],suppressionAvailable:false};if(!historyRevision(data.suppressionRevision)||typeof data.suppressionReviewRequired!=='boolean')throw new Error('HISTORY_INVALID_RESPONSE');const admin=expectedUser?.role==='admin'&&expectedUser.disabled===false;const management=admin?data.suppressedRoutes:[];if(!Array.isArray(management)||management.some(row=>!row||typeof row.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(row.id)||typeof row.tripId!=='string'||!/^trip-[1-9][0-9]{0,18}$/.test(row.tripId)||row.revision!=='1'||!Number.isFinite(Date.parse(row.startedAt))||!Number.isFinite(Date.parse(row.endedAt)))||new Set(management.map(row=>row.id)).size!==management.length||new Set(management.map(row=>row.tripId)).size!==management.length)throw new Error('HISTORY_INVALID_RESPONSE');let available=false;if(admin){try{available=(await request('/health',{timeoutMs:10000}))?.gpsTripSuppressionMutation===true;}catch(e){if(e?.status===401||e?.status===403)throw e;}}return {...data,suppressedRoutes:management,suppressionAvailable:available};}
+export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent',suppressionRevision=null,includeProjection=false,expectedUser}={}){const request=await historyRequest(expectedUser);const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');if(suppressionRevision!=null){if(!historyRevision(suppressionRevision))throw new Error('HISTORY_INVALID_RESPONSE');params.set('suppressionRevision',suppressionRevision);}const suffix=params.toString()?'?'+params.toString():'';const data=await request('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');if(suppressionRevision!=null&&data.suppressionRevision!==suppressionRevision)throw Object.assign(new Error('ROUTE_PROJECTION_STALE'),{status:409,code:'ROUTE_PROJECTION_STALE'});return matched||includeProjection?data:data.trip;}
+export async function apiPatchGpsPoint(vehicleId,pointId,payload,{expectedUser,authorize}={}){if(!expectedUser?.uid||expectedUser.role!=='admin'||expectedUser.disabled!==false||typeof authorize!=='function')throw historySessionError();const request=await historyRequest(expectedUser);return request('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload,authorize});}
 
 // Bind private work requests to the authenticated session that opened MOJE. Do
 // not persist KAMAG data, tokens, or request queues separately.
