@@ -1,3 +1,9 @@
+# CHECKPOINT 2026-12-30 02:36 CET
+
+GP v1.62/65 official, #209 merge 4cc06752ec675f753b92b673cafd7f6191b246a1, run52650787418 SUCCESS, independent downloaded APK SHA256 48b3acdd14565e0978bae791170626920c8e90f96e1fab41cbd8938b28ea11be. Physical authenticated test pending. EK-017 initial release closed; corrective scope open.
+
+SOLE ACTIVE STAGE: #210 highest priority, owner AC1–8: admin-only KAMAG/rates/calendar/API; linked employee MOJE own availability only; atomic hard blocking both directions across local/queue/server/render, accessible modal, preserve unrelated edits, own admin calendar/optional overlay, no privacy leaks. No production schedule writes. Next #211 driver attribution/SP3 only after official corrective APK. No other stage starts. Preserve full backlog.
+
 # Rejestr postępu ekosystemu Grafik Pracy + 3GF
 
 > Kanoniczne źródło prawdy dla zakresu, statusów zadań i dowodów obu aplikacji. Aktualizuj ten plik po każdym rzeczywistym etapie prac. Nie traktuj go jako raportu z samej analizy.
