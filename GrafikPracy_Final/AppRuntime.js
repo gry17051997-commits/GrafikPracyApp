@@ -239,6 +239,7 @@ function AppContent() {
   const [scheduleExportWarning,setScheduleExportWarning] = useState('');
   const scheduleExportOwnerRef = useRef(null);
   const exportSettingsRef = useRef(null);
+  const exportSessionRef = useRef(null);
   const scheduleExportGuardRef = useRef(null);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
@@ -783,13 +784,24 @@ function AppContent() {
     );
     return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
   },[cloudUser,guestMode,cloudRole,ready]);
+  const recordExportSettings = (session,revision,data) => {
+    session.floor=revision;
+    exportSettingsRef.current=data?{
+      uid:session.uid,hours:data.hours,warehouse:data.warehouse,customPeople:data.customPeople
+    }:null;
+  };
   const applySharedSettings = snap => {
+      const session=exportSessionRef.current;
+      if(!session||session.uid!==currentCloudUidRef.current)return;
       const data=snap.exists()?snap.data()||{}:{};
-      exportSettingsRef.current={
-        uid:cloudUser?.uid,hours:data.hours||hours,warehouse:data.warehouse||warehouse,
-        customPeople:data.customPeople||customPeople
-      };
-      remoteSettingsRevisionRef.current=snap.exists()?(Number.isSafeInteger(Number(snap.revision))&&Number(snap.revision)>0?Number(snap.revision):null):0;
+      const revision=Number(snap.revision);
+      const valid=snap.exists()&&Number.isSafeInteger(revision)&&revision>0;
+      if(valid&&revision<Math.max(session.floor,remoteSettingsRevisionRef.current||0))return;
+      // A dirty form must not supply evidence, but can still receive server evidence.
+      if(valid)recordExportSettings(session,revision,data);
+      else exportSettingsRef.current=null;
+      if(cloudSettingsDirtyRef.current)return;
+      remoteSettingsRevisionRef.current=snap.exists()?(valid?revision:null):0;
       if (!snap.exists()) {
         settingsHydratedRef.current = true;
         setCloudSettingsReady(true);
@@ -814,13 +826,34 @@ function AppContent() {
       setCloudSettingsSnapshotTick(value => value + 1);
   };
   useEffect(() => {
+    exportSettingsRef.current=null;
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
+    const session={uid:cloudUser?.uid||null,floor:0};
+    exportSessionRef.current=session;
     remoteSettingsRevisionRef.current=null;
-    const unsub = onSnapshot(doc(db,'settings','main'), snap => {
-      if(snap.metadata.hasPendingWrites||cloudSettingsDirtyRef.current)return;
-      applySharedSettings(snap);
-    }, err => setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany')));
-    return unsub;
+    let unsub,retry,generation=0;
+    const subscribe=()=>{
+      const id=++generation;
+      const active=()=>exportSessionRef.current===session&&currentCloudUidRef.current===session.uid&&id===generation;
+      unsub=onSnapshot(doc(db,'settings','main'),snap=>{
+        if(active()&&!snap.metadata.hasPendingWrites)applySharedSettings(snap);
+      },err=>{
+        if(!active())return;
+        exportSettingsRef.current=null;
+        setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany'));
+        // The polling adapter deduplicates identical documents, even after errors.
+        generation++;
+        unsub();
+        retry=setTimeout(subscribe,4000);
+      });
+    };
+    subscribe();
+    return ()=>{
+      clearTimeout(retry);
+      unsub();
+      exportSessionRef.current=null;
+      exportSettingsRef.current=null;
+    };
   },[cloudUser,guestMode]);
 
   // Wspólne strefy GPS są przechowywane niezależnie od ustawień grafiku,
@@ -892,8 +925,11 @@ function AppContent() {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser || cloudRole !== 'admin' || !ready
       || !cloudSettingsReady || !cloudSettingsDirtyRef.current) return;
 
+    const session=exportSessionRef.current;
+    const active=()=>session&&session===exportSessionRef.current&&currentCloudUidRef.current===cloudUser.uid;
     if (cloudSettingsSaveTimerRef.current) clearTimeout(cloudSettingsSaveTimerRef.current);
     cloudSettingsSaveTimerRef.current = setTimeout(async () => {
+      if(!active())return;
       const revision = cloudSettingsRevisionRef.current;
       const settings = {
         hours,rotation,warehouse,autoGenerateWeeks,allow24h,
@@ -907,26 +943,30 @@ function AppContent() {
         const expectedRevision=remoteSettingsRevisionRef.current;
         if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('REVISION_CONFLICT');
         const saved=await setDoc(doc(db,'settings','main'),settings,{merge:true,expectedRevision});
+        if(!active())return;
         if(!Number.isSafeInteger(Number(saved?.revision))||Number(saved.revision)<=0)throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
-        remoteSettingsRevisionRef.current=Number(saved.revision);
+        const savedRevision=Number(saved.revision);
+        if(savedRevision>session.floor&&savedRevision>=(remoteSettingsRevisionRef.current||0)){
+          recordExportSettings(session,savedRevision,saved.data);
+        }
+        remoteSettingsRevisionRef.current=Math.max(savedRevision,remoteSettingsRevisionRef.current||0);
         cloudSettingsRetryAttemptRef.current = 0;
         if (revision === cloudSettingsRevisionRef.current) {
-          if(currentCloudUidRef.current===cloudUser.uid){
-            exportSettingsRef.current={uid:cloudUser.uid,hours,warehouse,customPeople};
-          }
           cloudSettingsDirtyRef.current = false;
           setSettingsConfirmation('');
         } else {
           setCloudSettingsRetryTick(value => value + 1);
         }
       } catch (error) {
+        if(!active())return;
         const code=error?.code||error?.message;
         if(code==='REVISION_CONFLICT'||code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'||code==='SETTINGS_SAVE_RESPONSE_INCOMPLETE'){
           cloudSettingsDirtyRef.current=false;
           cloudSettingsRetryAttemptRef.current=0;
+          exportSettingsRef.current=null;
           remoteSettingsRevisionRef.current=null;
           setSettingsConfirmation('Nie potwierdzono zapisu ustawień. Serwer mógł zapisać nowsze dane; lokalny zapis nie będzie sam ponawiany.');
-          try{const fresh=await getDoc(doc(db,'settings','main'));if(revision===cloudSettingsRevisionRef.current&&currentCloudUidRef.current===cloudUser.uid)applySharedSettings(fresh);}catch{}
+          try{const fresh=await getDoc(doc(db,'settings','main'));if(revision===cloudSettingsRevisionRef.current&&active())applySharedSettings(fresh);}catch{}
           return;
         }
         const neutral=mainCollisionMessage(code);
@@ -2460,8 +2500,9 @@ function AppContent() {
     if((config?.hours||baseline.hours)!==currentWeekHours||
        (config?.warehouse||baseline.warehouse)!==currentWeekWarehouse)return false;
     if(!config?.times&&!DEFAULT_TIMES[currentWeekHours])return false;
+    if(baseline.customPeople!==undefined&&(!baseline.customPeople||typeof baseline.customPeople!=='object'||Array.isArray(baseline.customPeople)))return false;
     const confirmedPeople={...DEFAULT_PEOPLE,...baseline.customPeople};
-    const matches=key=>!!confirmedPeople[key]?.name&&confirmedPeople[key].name===PEOPLE[key]?.name;
+    const matches=key=>typeof confirmedPeople[key]?.name==='string'&&!!confirmedPeople[key].name.trim()&&confirmedPeople[key].name===PEOPLE[key]?.name;
     return (sharePerson==='all'||matches(sharePerson))&&
       currentWeek.every(day=>day.shifts.every(slot=>!slot.person||matches(slot.person)));
   };
@@ -2473,10 +2514,11 @@ function AppContent() {
       (centralAdminExport&&!exportSettingsMatch())||
       !!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
   });
-  scheduleExportGuardRef.current={ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
+  const exportSession=exportSessionRef.current;
+  scheduleExportGuardRef.current={centralAdminExport,ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
   const requireConfirmedScheduleExport = () => {
     const latest=scheduleExportGuardRef.current;
-    if ((!centralAdminExport||latest?.ownerUid===cloudUser.uid&&latest.weekKey===wkKey) && latest?.check()) {
+    if ((!centralAdminExport||exportSession&&exportSession===exportSessionRef.current&&latest?.centralAdminExport&&latest.ownerUid===cloudUser.uid&&latest.weekKey===wkKey) && latest?.check()) {
       setScheduleExportWarning('');return true;
     }
     setScheduleExportWarning(exportWarningMessage);
