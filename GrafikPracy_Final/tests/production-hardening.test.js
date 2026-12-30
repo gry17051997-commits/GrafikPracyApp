@@ -350,7 +350,8 @@ test('admin role switching clears incompatible employee assignment in the UI', a
   const panel = fs.readFileSync(new URL('../AdminUsersPanel.js', import.meta.url), 'utf8');
   assert.match(panel, /role==='employee'\?f\.personKey:''/);
   assert.ok(panel.includes("personKey:u.role==='employee'?(u.personKey||''):''"));
-  assert.match(panel, /DEZAKTYWUJ/);
+  assert.match(panel, /ARCHIWIZUJ/);
+  assert.match(panel, /disableUserWithoutFunctions\(u.uid\)/);
 });
 
 
