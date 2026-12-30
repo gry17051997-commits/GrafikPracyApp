@@ -94,3 +94,60 @@ test('legacy week config without times uses only recognized system hours; unknow
  assert.throws(()=>checkMainAvailability(slot,{hours:12},[{personKey:'P',startsAt:'2026-12-28T15:00:00Z',endsAt:'2026-12-28T16:00:00Z'}]),/KAMAG_COLLISION/);
  assert.throws(()=>checkMainAvailability(slot,{hours:9},[]),/AVAILABILITY_UNAVAILABLE/);
 });
+
+// Execute the production gate and JPG/PDF handlers with synthetic platform adapters.
+function exportFixture(os,overrides={}){
+  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+  const section=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
+  const source=section('const centralAdminExport =','const saveScheduleJpg =')+
+    section('const exportJpg =','const listExport =');
+  const slots={a:{person:'A'}},config={hours:10,warehouse:'W'};
+  const calls=[],ref=current=>({current});
+  const scope={
+    canExportConfirmedSchedule,CENTRAL_API_ENABLED:true,cloudUser:{uid:'u'},cloudRole:'admin',guestMode:false,
+    ready:true,cloudSettingsReady:true,mainWriteBusy:false,mainWriteLockRef:ref(false),scheduleConfirmation:'',
+    settingsConfirmation:'pending',cloudSettingsDirtyRef:ref(true),offSaveLockRef:ref(false),
+    localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),scheduleExportOwnerRef:ref('u'),
+    scheduleExportGuardRef:ref(null),wkKey:'w',weekConfigs:{w:config},remoteWeekConfigByWeekRef:ref({w:config}),
+    remoteShiftMapByWeekRef:ref({w:slots}),weekToShiftMap:()=>slots,currentWeek:[{shifts:Object.values(slots)}],
+    currentWeekHours:10,currentWeekWarehouse:'W',currentWeekTimes:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
+    exportSettingsRef:ref({uid:'u',hours:10,warehouse:'W',customPeople:{A:{name:'Alpha'}}}),
+    PEOPLE:{A:{name:'Alpha'}},DEFAULT_TIMES:{10:{}},DEFAULT_PEOPLE:{},PERSON_KEYS:['A'],sharePerson:'all',shareFormat:'table',
+    setScheduleExportWarning:()=>{},setExportModal:()=>calls.push('modal'),Platform:{OS:os},Alert:{alert:()=>calls.push('alert')},
+    exportRef:ref({}),captureRef:async()=>'fixture',Dimensions:{get:()=>({width:320})},
+    weekStart:0,iso:String,fullDate:String,shortDate:String,addDays:(_,n)=>n,DAYS:['Mon'],shiftTime,
+    Print:{printToFileAsync:async()=>({uri:'fixture'})},shareFile:async(_,mime)=>calls.push(mime),
+    ...overrides
+  };
+  const handlers=new Function(...Object.keys(scope),source+';return {openReadyScheduleExport,exportJpg,exportPdf,checkScheduleExport};')(...Object.values(scope));
+  return {...handlers,calls,scope};
+}
+
+for(const os of ['android','web'])test(os+' confirmed week exports despite unrelated settings, rechecks pending writes',async()=>{
+  const f=exportFixture(os);
+  f.openReadyScheduleExport();
+  await f.exportJpg();
+  await f.exportPdf();
+  assert.deepEqual(f.calls,['modal','image/jpeg','application/pdf']);
+  const changed=exportFixture(os,{Print:{printToFileAsync:async()=>{
+    changed.scope.scheduleExportGuardRef.current.weekKey='next';
+    return {uri:'fixture'};
+  }}});
+  await changed.exportPdf();
+  assert.ok(!changed.calls.includes('application/pdf'));
+  const inFlight=exportFixture(os,{captureRef:async()=>{inFlight.scope.mainWriteLockRef.current=true;return 'fixture';}});
+  await inFlight.exportJpg();
+  assert.ok(!inFlight.calls.includes('image/jpeg'));
+});
+
+test('export still blocks week mutations, wrong owner, missing baseline and changed output data',()=>{
+  for(const change of [
+    {scheduleConfirmation:'pending'},{mainWriteBusy:true},{offSaveLockRef:{current:true}},
+    {cloudSettingsReady:false},{exportSettingsRef:{current:null}},{exportSettingsRef:{current:{uid:'other'}}},
+    {scheduleExportOwnerRef:{current:'other'}},{remoteShiftMapByWeekRef:{current:{}}},
+    {localDirtyShiftKeysRef:{current:{w:['a']}}},{localDirtyWeekConfigRef:{current:{w:true}}},
+    {weekConfigs:{w:{hours:12}}},{PEOPLE:{A:{name:'Changed'}}},
+    {weekConfigs:{},remoteWeekConfigByWeekRef:{current:{}},currentWeekHours:12},
+    {weekConfigs:{},remoteWeekConfigByWeekRef:{current:{}},currentWeekWarehouse:'other'}
+  ])assert.equal(exportFixture('web',change).checkScheduleExport(),false,JSON.stringify(change));
+});

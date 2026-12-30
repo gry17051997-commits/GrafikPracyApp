@@ -238,6 +238,7 @@ function AppContent() {
   const [exportModal,setExportModal] = useState(false);
   const [scheduleExportWarning,setScheduleExportWarning] = useState('');
   const scheduleExportOwnerRef = useRef(null);
+  const exportSettingsRef = useRef(null);
   const scheduleExportGuardRef = useRef(null);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
@@ -783,6 +784,11 @@ function AppContent() {
     return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
   },[cloudUser,guestMode,cloudRole,ready]);
   const applySharedSettings = snap => {
+      const data=snap.exists()?snap.data()||{}:{};
+      exportSettingsRef.current={
+        uid:cloudUser?.uid,hours:data.hours||hours,warehouse:data.warehouse||warehouse,
+        customPeople:data.customPeople||customPeople
+      };
       remoteSettingsRevisionRef.current=snap.exists()?(Number.isSafeInteger(Number(snap.revision))&&Number(snap.revision)>0?Number(snap.revision):null):0;
       if (!snap.exists()) {
         settingsHydratedRef.current = true;
@@ -790,7 +796,6 @@ function AppContent() {
         setCloudSettingsSnapshotTick(value => value + 1);
         return;
       }
-      const data = snap.data() || {};
       cloudSettingsApplyingRef.current = true;
       if (data.hours) setHours(data.hours);
       if (data.rotation) setRotation(data.rotation);
@@ -906,6 +911,9 @@ function AppContent() {
         remoteSettingsRevisionRef.current=Number(saved.revision);
         cloudSettingsRetryAttemptRef.current = 0;
         if (revision === cloudSettingsRevisionRef.current) {
+          if(currentCloudUidRef.current===cloudUser.uid){
+            exportSettingsRef.current={uid:cloudUser.uid,hours,warehouse,customPeople};
+          }
           cloudSettingsDirtyRef.current = false;
           setSettingsConfirmation('');
         } else {
@@ -2444,12 +2452,26 @@ function AppContent() {
 
   const centralAdminExport = CENTRAL_API_ENABLED && !!cloudUser && cloudRole==='admin' && !guestMode;
   const exportWarningMessage = 'Nie można udostępnić ani zapisać grafiku bez potwierdzenia serwera. Odśwież grafik lub popraw niezatwierdzone zmiany.';
+  // Only shared values used by this week's output can invalidate its confirmation.
+  const exportSettingsMatch = () => {
+    const baseline=exportSettingsRef.current;
+    if(!baseline||baseline.uid!==cloudUser?.uid)return false;
+    const config=weekConfigs[wkKey];
+    if((config?.hours||baseline.hours)!==currentWeekHours||
+       (config?.warehouse||baseline.warehouse)!==currentWeekWarehouse)return false;
+    if(!config?.times&&!DEFAULT_TIMES[currentWeekHours])return false;
+    const confirmedPeople={...DEFAULT_PEOPLE,...baseline.customPeople};
+    const matches=key=>!!confirmedPeople[key]?.name&&confirmedPeople[key].name===PEOPLE[key]?.name;
+    return (sharePerson==='all'||matches(sharePerson))&&
+      currentWeek.every(day=>day.shifts.every(slot=>!slot.person||matches(slot.person)));
+  };
   const checkScheduleExport = () => canExportConfirmedSchedule({
     centralAdmin:centralAdminExport,ownerUid:cloudUser?.uid,baselineOwnerUid:scheduleExportOwnerRef.current,
     localSlots:weekToShiftMap(currentWeek,wkKey),remoteSlots:remoteShiftMapByWeekRef.current[wkKey],
     localConfig:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,
-    pending:!ready||!cloudSettingsReady||mainWriteBusy||!!scheduleConfirmation||!!settingsConfirmation||offSaveLockRef.current||
-      cloudSettingsDirtyRef.current||!!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
+    pending:!ready||!cloudSettingsReady||mainWriteBusy||mainWriteLockRef.current||!!scheduleConfirmation||offSaveLockRef.current||
+      (centralAdminExport&&!exportSettingsMatch())||
+      !!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
   });
   scheduleExportGuardRef.current={ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
   const requireConfirmedScheduleExport = () => {
