@@ -20,7 +20,8 @@ async function project(c,owner,key,week){
   const range=localWeekBounds(week);
   // Never spread a plan DTO, which also contains pay.
   const main=mainPlan(await mainState(c),key,[range])
-    .filter(row=>overlaps(row,range)).map(({startsAt,endsAt})=>({startsAt,endsAt}));
+    .filter(row=>overlaps(row,range))
+    .map(({date,shift,warehouse,startsAt,endsAt})=>({date,shift,warehouse,startsAt,endsAt}));
   const {rows}=await c.query(`SELECT starts_at,ends_at,actual_starts_at,actual_ends_at
     FROM kamag_shifts WHERE owner_id=$1 AND person_key=$2 AND cancelled_at IS NULL
     AND ((starts_at<$4 AND ends_at>$3) OR (actual_starts_at<$4 AND actual_ends_at>$3))
@@ -53,11 +54,15 @@ export function mountOwnerRead(app,{pool,auth,admin,writeLimit,hashToken}){
           requireAccess(actor.role==='employee');
           const {week}=req.query;
           if(Object.keys(req.query).length!==1||!validWeek(week))throw new KamagError('INVALID_WEEK',400);
-          const grant=(await c.query('SELECT binding_key FROM owner_read_grants WHERE owner_id=$1 AND reader_id=$2',[owner,actor.id])).rows[0];
+          const grant=(await c.query('SELECT binding_key,xmin::text AS version FROM owner_read_grants WHERE owner_id=$1 AND reader_id=$2',[owner,actor.id])).rows[0];
           requireAccess(grant);
           const profile=await binding(c,owner);
           requireAccess(profile===grant.binding_key);
-          if(operation==='check')return {ok:true};
+          // Detect a revoke followed by a new grant even for the same UID.
+          // Bind the row version to this session without exposing PostgreSQL IDs.
+          if(operation==='check')return {ok:true,revision:hashToken(JSON.stringify([
+            req.headers.authorization,owner,profile,grant.version,week
+          ]))};
           return project(c,owner,profile,week);
         }
         requireAccess(owner===actor.id);

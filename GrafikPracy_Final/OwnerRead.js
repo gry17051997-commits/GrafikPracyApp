@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {AppState,Text,TouchableOpacity,View} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {api,API_TOKEN_KEY} from './apiClient';
-import {formatRange,readOnce} from './ownerRead.mjs';
+import {formatRange,readOnce,watchOwner} from './ownerRead.mjs';
 
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
@@ -56,14 +56,15 @@ export function useOwnerGrants(user,users){
 }
 
 export default function OwnerRead({user,week}){
-  const [open,setOpen]=useState(false);
+  const [revision,setRevision]=useState(null);
+  const open=!!revision;
   const [snapshot,set]=useState(null);
   const [foreground,show]=useState(true);
   useEffect(()=>{
     function visibility(){
       const visible=(typeof document==='undefined'||!document.hidden)
         && (!AppState.currentState||AppState.currentState==='active');
-      if(!visible){set(null);setOpen(false);}
+      if(!visible){set(null);setRevision(null);}
       show(visible);
     }
     const sub=AppState.addEventListener('change',visibility);
@@ -76,51 +77,48 @@ export default function OwnerRead({user,week}){
   },[]);
   useEffect(()=>{
     if(!foreground)return;
-    let live=true,timer,expiry;
+    let live=true,stop;
     const active=()=>live;
     const close=()=>{
       live=false;
-      clearTimeout(timer);
-      clearTimeout(expiry);
+      stop?.();
       set(null);
-      setOpen(false);
+      setRevision(null);
     };
     const query='?week='+encodeURIComponent(week);
     async function load(){
       const request=await session(user,active);
-      const data=open?await request(path+query):null;
-      // A late response cannot reopen the panel after the grant has been revoked.
-      async function verify(){
-        const result=await request(path+'/check'+query);
-        if(!active()||result?.ok!==true)throw Error('EXPIRED');
-        clearTimeout(expiry);
-        set({user,week,data});
-        if(open){
-          expiry=setTimeout(close,10000);
-          timer=setTimeout(()=>verify().catch(()=>{if(live)close();}),5000);
+      if(!live)return;
+      const check=()=>request(path+'/check'+query);
+      if(!revision){
+        const access=await check();
+        if(live&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
+          set({user,week,revision:access.revision,data:null});
         }
+        return;
       }
-      await verify();
+      stop=watchOwner({
+        revision,check,read:()=>request(path+query),
+        publish:data=>set({user,week,revision,data}),close
+      });
     }
     set(null);
     load().catch(()=>{if(live)close();});
     return ()=>{
       live=false;
-      clearTimeout(timer);
-      clearTimeout(expiry);
-
+      stop?.();
     };
-  },[user,week,open,foreground]);
+  },[user,week,revision,foreground]);
   if(!foreground||snapshot?.user!==user||snapshot.week!==week)return null;
   const data=open?snapshot.data:null;
   return <View style={{marginVertical:6}}>
-    <TouchableOpacity style={button} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setOpen(!open)}>
+    <TouchableOpacity style={button} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setRevision(open?null:snapshot.revision)}>
       <Text style={{...label,fontWeight:'800'}}>{open?'▴':'▾'} Grafik właściciela i KAMAG · tylko odczyt</Text>
     </TouchableOpacity>
     {data&&<View style={{backgroundColor:'#191f2a',padding:12,borderRadius:12}}>
       <Text style={label}>Tydzień od {week} · czas polski</Text>
       {!data.main.length&&!data.kamag.length&&<Text style={label}>Brak zmian</Text>}
-      {data.main.map((r,i)=><Text key={i} style={label}>Grafik · {formatRange(r.startsAt,r.endsAt)}</Text>)}
+      {data.main.map((r,i)=><Text key={i} style={label}>Magazyn {r.warehouse||'—'} · zmiana {r.shift}{'\n'}{formatRange(r.startsAt,r.endsAt)}</Text>)}
       {data.kamag.map((r,i)=><View key={i} style={{marginTop:8}}>
         {r.startsAt&&<Text style={{...label,color:'#ffca73'}}>KAMAG plan · {formatRange(r.startsAt,r.endsAt)}</Text>}
         {r.actualStartsAt&&<Text style={label}>KAMAG wykonanie · {formatRange(r.actualStartsAt,r.actualEndsAt)}</Text>}
