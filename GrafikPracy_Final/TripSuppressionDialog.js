@@ -31,7 +31,8 @@ const statusText=state=>{
   if(state.phase==='loading')return 'Sprawdzam aktualną historię i uprawnienia administratora…';
   if(state.phase==='submitting')return 'Czekam na potwierdzenie centralnego serwera…';
   if(state.phase==='uncertain')return 'Nie wiadomo jeszcze, czy centralny serwer wykonał operację. Nie usuwaj trasy ręcznie. Sprawdź wynik, ponawiając dokładnie to samo żądanie.';
-  if(state.phase==='refresh_required')return tripSuppressionErrorText(state.code);
+  if(['refresh_required','limit_reached','reconcile_required'].includes(state.phase))return tripSuppressionErrorText(state.code);
+  if(state.phase==='reconciled')return 'Odczytano aktualny stan historii i ukrytych tras. Nie wysłano ponownego żądania. Sprawdź stan przed rozpoczęciem nowej operacji.';
   if(state.phase==='confirmed_refresh_required')return 'Serwer potwierdził operację, ale nie udało się odświeżyć widoku. Wczytaj historię ponownie, bez ponawiania operacji.';
   if(state.phase==='confirmed'){
     if(state.visibility==='hidden')return 'Trasa została ukryta w aktualnej historii. Punkty GPS pozostały bez zmian.';
@@ -49,13 +50,13 @@ const statusText=state=>{
 // never optimistically filters routes or mutates GPS points.
 export default function TripSuppressionDialog({
   visible=false,user,vehicleId,range='recent',tripId,suppressionId,mode='hide',
-  onClose=()=>{},onSnapshot,onRefreshRequested,openClient=openGpTripSuppressionClient
+  onClose=()=>{},onSnapshot,onRefreshRequested,onMutationStart,openClient=openGpTripSuppressionClient
 }){
   const admin=isAdmin(user);
   const contextKey=JSON.stringify([visible,admin,user?.uid,vehicleId,range,tripId,suppressionId,mode]);
   const activeKey=useRef(contextKey);activeKey.current=contextKey;
   const epoch=useRef(0),prepared=useRef(null),busy=useRef(null),callbacks=useRef(null);
-  callbacks.current={onClose,onSnapshot,onRefreshRequested};
+  callbacks.current={onClose,onSnapshot,onRefreshRequested,onMutationStart};
   const [reload,setReload]=useState(0);
   const [state,setState]=useState({key:contextKey,phase:'loading'});
   const phaseRef=useRef({key:contextKey,phase:'loading'});
@@ -78,7 +79,7 @@ export default function TripSuppressionDialog({
         if(!current(id,key))return;
         prepared.current={client,intent,id,key};
         show({key,phase:'ready',intent});
-      }catch(e){if(current(id,key))show({key,phase:'refresh_required',code:e?.code||e?.message});}
+      }catch(e){if(current(id,key)){const code=e?.code||e?.message;show({key,phase:code==='ROUTE_SUPPRESSION_LIMIT'?'limit_reached':'refresh_required',code});}}
     })();
     return()=>{if(epoch.current===id)epoch.current++;};
     // Scalar identity/scope key changes invalidate in-flight callbacks before
@@ -90,28 +91,38 @@ export default function TripSuppressionDialog({
     if(!command||command.key!==expectedKey||command.intent!==expectedIntent||!current(command.id,command.key)||busy.current)return;
     const actualPhase=phaseRef.current.key===expectedKey?phaseRef.current.phase:'loading';
     const allowed=(kind==='submit'&&actualPhase==='ready')||(kind==='retry'&&actualPhase==='uncertain')||
-      (kind==='refresh'&&actualPhase==='confirmed_refresh_required');
+      (kind==='refresh'&&actualPhase==='confirmed_refresh_required')||(kind==='reconcile'&&actualPhase==='reconcile_required');
     if(!allowed)return;
     const marker={id:command.id,key:command.key};busy.current=marker;
     show({key:command.key,phase:'submitting',intent:command.intent});
     try{
+      if(kind==='submit'||kind==='retry'){
+        // Parent integration must synchronously invalidate any pending export
+        // proof and list/detail authorization before a mutation can start.
+        const invalidated=callbacks.current.onMutationStart?.({actorId:user.uid,vehicleId,range,tripId:command.intent.tripId,
+          mode:command.intent.kind,suppressionRevision:command.intent.suppressionRevision,action:kind});
+        if(invalidated&&typeof invalidated.then==='function'){Promise.resolve(invalidated).catch(()=>{});throw Object.assign(new Error('ROUTE_CLIENT_UNAVAILABLE'),{code:'ROUTE_CLIENT_UNAVAILABLE'});}
+        if(invalidated===false)throw Object.assign(new Error('ROUTE_CLIENT_UNAVAILABLE'),{code:'ROUTE_CLIENT_UNAVAILABLE'});
+        if(!current(command.id,command.key))return;
+      }
       const result=kind==='submit'?await command.client.submit(command.intent,{confirmed:true}):
-        kind==='retry'?await command.client.retry(command.intent,{confirmed:true}):await command.client.refreshCommitted(command.intent);
+        kind==='retry'?await command.client.retry(command.intent,{confirmed:true}):kind==='reconcile'?await command.client.reconcile(command.intent):await command.client.refreshCommitted(command.intent);
       if(!current(command.id,command.key))return;
       let phase=result.status,visibility=result.visibility;
-      if(phase==='confirmed'){
+      if(phase==='confirmed'||phase==='reconciled'){
+        const fallback=phase==='reconciled'?'reconcile_required':'confirmed_refresh_required';
         const callback=callbacks.current.onSnapshot;
         if(typeof callback!=='function'||result.snapshot?.vehicleId!==vehicleId||result.snapshot?.range!==range){
-          phase='confirmed_refresh_required';
+          phase=fallback;
         }else{
-          try{await callback(result.snapshot);}catch{phase='confirmed_refresh_required';}
+          try{await callback(result.snapshot);}catch{phase=fallback;}
           if(!current(command.id,command.key))return;
         }
       }
-      if(!['confirmed','confirmed_refresh_required','refresh_required','uncertain'].includes(phase))phase='uncertain';
-      show({key:command.key,phase,visibility,code:result.code,intent:command.intent});
+      if(!['confirmed','confirmed_refresh_required','refresh_required','uncertain','limit_reached','reconcile_required','reconciled'].includes(phase))phase='uncertain';
+      show({key:command.key,phase,visibility,code:result.code||(phase==='reconcile_required'?'ROUTE_IDEMPOTENCY_CONFLICT':undefined),intent:command.intent});
     }catch(error){
-      if(current(command.id,command.key))show({key:command.key,phase:'refresh_required',code:error?.code||error?.message,intent:command.intent});
+      if(current(command.id,command.key))show({key:command.key,phase:kind==='reconcile'?'reconcile_required':'refresh_required',code:error?.code||error?.message,intent:command.intent});
     }finally{if(busy.current===marker)busy.current=null;}
   }
   function refresh(){
@@ -125,9 +136,10 @@ export default function TripSuppressionDialog({
   }
   function close(){
     if(busy.current||activeKey.current!==contextKey)return;
-    const needsRefresh=['uncertain','refresh_required','confirmed_refresh_required'].includes(phaseRef.current.phase);
+    const phase=phaseRef.current.phase;
+    const needsRefresh=['uncertain','refresh_required','confirmed_refresh_required','limit_reached','reconcile_required'].includes(phase);
     epoch.current++;prepared.current=null;
-    callbacks.current.onClose({needsRefresh,vehicleId,range});
+    callbacks.current.onClose({needsRefresh,vehicleId,range,showSuppressedRoutes:phase==='limit_reached'||phase==='reconciled'});
   }
   if(!visible||!admin)return null;
   const title=mode==='restore'?'Przywróć trasę':'Ukryj trasę';
@@ -146,11 +158,12 @@ export default function TripSuppressionDialog({
         {loading?<ActivityIndicator color="#90baff" accessibilityLabel="Sprawdzanie stanu"/>:null}
         {statusText(view)?<Text accessibilityLiveRegion="polite" style={view.phase==='confirmed'?styles.text:styles.warning}>{statusText(view)}</Text>:null}
         <View style={styles.row}>
-          <Button label={view.phase==='uncertain'?'Zamknij i odśwież':'Zamknij'} disabled={view.phase==='submitting'} onPress={close}/>
+          <Button label={view.phase==='limit_reached'?'Przejdź do ukrytych tras':['uncertain','reconcile_required'].includes(view.phase)?'Zamknij i odśwież':'Zamknij'} disabled={view.phase==='submitting'} onPress={close}/>
           {view.phase==='ready'?<Button primary label={title} onPress={()=>act('submit',contextKey,intent)}/>:null}
           {view.phase==='uncertain'?<Button primary label="Sprawdź wynik – ponów to samo żądanie" onPress={()=>act('retry',contextKey,intent)}/>:null}
           {view.phase==='confirmed_refresh_required'?<Button primary label="Wczytaj historię" onPress={()=>act('refresh',contextKey,intent)}/>:null}
           {view.phase==='refresh_required'?<Button primary label="Odśwież i sprawdź ponownie" onPress={refresh}/>:null}
+          {view.phase==='reconcile_required'?<Button primary label="Sprawdź stan historii" onPress={()=>act('reconcile',contextKey,intent)}/>:null}
         </View>
       </View>
     </View>

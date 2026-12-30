@@ -49,6 +49,8 @@ export function tripSuppressionErrorText(value){
   const code=value?.code||value?.message||value;
   if(['ROUTE_SELECTION_STALE','ROUTE_PROJECTION_STALE','ROUTE_CLIENT_STALE','ROUTE_PREVIEW_EXPIRED','ROUTE_REVISION_CONFLICT','ROUTE_WRITE_CONFLICT','ROUTE_ALREADY_SUPPRESSED'].includes(code))
     return 'Dane trasy zmieniły się lub potwierdzenie wygasło. Odśwież historię i sprawdź trasę ponownie.';
+  if(code==='ROUTE_SUPPRESSION_LIMIT')return 'Osiągnięto limit aktywnych ukrytych tras dla tego pojazdu (16). Przywróć wcześniej ukrytą trasę w panelu ukrytych tras, a potem odśwież historię.';
+  if(['ROUTE_IDEMPOTENCY_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(code))return 'Konflikt identyfikatora żądania. Sprawdź aktualną historię i listę ukrytych tras. Nie ponawiaj operacji ani nie twórz nowego żądania przed sprawdzeniem stanu serwera.';
   if(code==='TRIP_SUPPRESSED')return 'Trasa została już ukryta. Odśwież historię przed dalszymi zmianami.';
   if(code==='ROUTE_REVIEW_REQUIRED')return 'Historia zawiera trasy wymagające sprawdzenia. Możesz przywrócić ukrytą trasę, ale nowe ukrycie wymaga ponownej weryfikacji.';
   if(['ROUTE_NOT_CONFIRMED_COMPLETE','ROUTE_BOUNDARY_UNVERIFIED','ROUTE_MEMBERSHIP_UNAVAILABLE','ROUTE_PROOF_SOURCE_LIMIT','ROUTE_SOURCE_UNVERIFIED','ROUTE_WINDOW_MISMATCH','ROUTE_WINDOW_UNVERIFIED'].includes(code))
@@ -200,7 +202,11 @@ export async function openTripSuppressionClient({request,readToken,expectedUser,
     try{record.result=parseAck(await writeWithDeadline(record),record);}
     catch(e){
       if(authFailure(e)){record.phase='ended';throw e;}
-      if(staleFailure(e)){record.phase='stale';latest.delete(scopeKey(record.scope));return {status:'refresh_required',code:safeCode(e)};}
+      const code=safeCode(e);
+      if(e?.status===409&&['ROUTE_IDEMPOTENCY_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(code)){
+        record.phase='reconcile_required';latest.delete(scopeKey(record.scope));return {status:'reconcile_required',code};
+      }
+      if(staleFailure(e)){record.phase='stale';latest.delete(scopeKey(record.scope));return {status:code==='ROUTE_SUPPRESSION_LIMIT'?'limit_reached':'refresh_required',code};}
       record.phase='uncertain';latest.delete(scopeKey(record.scope));
       return {status:'uncertain',code:safeCode(e)};
     }
@@ -223,9 +229,23 @@ export async function openTripSuppressionClient({request,readToken,expectedUser,
     if(record.phase!=='uncertain')fail('ROUTE_RETRY_NOT_ALLOWED');
     await guard();if(record.phase!=='uncertain')fail('ROUTE_RETRY_NOT_ALLOWED');return perform(record);
   }
+  // A conflict means this identifier is already associated with a different
+  // request. Reconcile only the authoritative list/management state; never
+  // re-POST it, mint another key, or claim the requested action succeeded.
+  async function reconcile(intent){
+    const record=lookup(intent),canReconcile=()=>['reconcile_required','reconciled'].includes(record.phase);
+    if(!canReconcile())fail('ROUTE_RECONCILE_NOT_ALLOWED');
+    await guard();if(!canReconcile())fail('ROUTE_RECONCILE_NOT_ALLOWED');
+    record.phase='reconciling';
+    try{
+      const snapshot=await readList(record.scope);
+      requireCurrent(record.scope,snapshot.suppressionRevision);
+      record.phase='reconciled';return {status:'reconciled',snapshot};
+    }catch(e){if(authFailure(e)){record.phase='ended';throw e;}record.phase='reconcile_required';return {status:'reconcile_required',code:'ROUTE_IDEMPOTENCY_CONFLICT'};}
+  }
   async function refreshCommitted(intent){
     const record=lookup(intent);if(record.phase!=='committed')fail('ROUTE_REFRESH_NOT_ALLOWED');
     await guard();return refreshResult(record);
   }
-  return Object.freeze({readList,readDetail,prepareHide,prepareRestore,submit,retry,refreshCommitted});
+  return Object.freeze({readList,readDetail,prepareHide,prepareRestore,submit,retry,reconcile,refreshCommitted});
 }

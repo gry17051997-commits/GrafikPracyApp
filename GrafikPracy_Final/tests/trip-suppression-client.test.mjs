@@ -16,14 +16,14 @@ function fixture(){
   let token='fixture-session',me=user,list={vehicleId:vehicle,registration:'FIX',name:'Fixture',trips:[trip],warehouseStops:[{id:'dwell-1'}],suppressionReviewRequired:false,suppressionRevision:revision,suppressedRoutes:[]};
   let detail={vehicleId:vehicle,trip:{...trip,points:Array.from({length:9},(_,i)=>({id:String(i+20)}))},suppressionRevision:revision};
   let preview={ok:true,eligibility:'CONFIRMABLE',mutationEnabled:true,vehicleId:vehicle,tripId,range:'recent',startedAt:start,endedAt:end,pointCount:9,activityStatus:'completed',snapshotAt,expiresAt,proofRevision:proof};
-  let wall=10000,mono=5000,postHook=null,listHook=null,detailHook=null,meHook=null;
+  let wall=10000,mono=5000,postHook=null,listHook=null,detailHook=null,meHook=null,previewHook=null,idCount=0;
   const calls=[];
   const request=async(path,options={})=>{
     calls.push({path,options});
     assert.equal(options.expectedToken,'fixture-session');
     assert.equal(options.headers['Cache-Control'],'no-store');
     if(path==='/me'){if(meHook)await meHook();return {user:me};}
-    if(path.endsWith('/suppression-preview?range=recent'))return preview;
+    if(path.endsWith('/suppression-preview?range=recent'))return previewHook?previewHook():preview;
     if(path.endsWith('/suppress')||path.endsWith('/restore')){
       if(postHook)return postHook(path,options);
       if(path.endsWith('/restore')){list={...list,trips:[trip],suppressedRoutes:[],suppressionRevision:nextRevision};return restoreAck;}
@@ -33,9 +33,9 @@ function fixture(){
     if(path.includes('/trips?range=')){if(listHook)return listHook();return list;}
     throw Error('unexpected path '+path);
   };
-  return {calls,request,options:{request,readToken:async()=>token,expectedUser:user,makeId:()=>key,wallNow:()=>wall,monoNow:()=>mono},
+  return {calls,request,options:{request,readToken:async()=>token,expectedUser:user,makeId:()=>{idCount++;return key;},wallNow:()=>wall,monoNow:()=>mono},
     setToken:x=>token=x,setMe:x=>me=x,setList:x=>list=x,setDetail:x=>detail=x,setPreview:x=>preview=x,
-    getList:()=>list,setPostHook:x=>postHook=x,setListHook:x=>listHook=x,setDetailHook:x=>detailHook=x,setMeHook:x=>meHook=x,
+    getList:()=>list,setPostHook:x=>postHook=x,setListHook:x=>listHook=x,setDetailHook:x=>detailHook=x,setMeHook:x=>meHook=x,setPreviewHook:x=>previewHook=x,get idCount(){return idCount;},
     advance:(w,m=w)=>{wall+=w;mono+=m;}};
 }
 const posts=f=>f.calls.filter(x=>x.options.method==='POST');
@@ -137,6 +137,27 @@ test('409/410 are honest refresh-required states; 409 never repeats a stale conf
   await assert.rejects(client.prepareHide(scope,tripId),/TRIP_SUPPRESSED/);assert.equal(posts(f).length,0);
   assert.match(tripSuppressionErrorText({code:'TRIP_SUPPRESSED'}),/ukryt/i);
 });
+test('suppression limit explains actionable restore and never allocates a new request key or writes',async()=>{
+  const f=fixture(),client=await read(f);
+  f.setPreviewHook(()=>{throw Object.assign(Error('ROUTE_SUPPRESSION_LIMIT'),{status:409,code:'ROUTE_SUPPRESSION_LIMIT'});});
+  await assert.rejects(client.prepareHide(scope,tripId),/ROUTE_SUPPRESSION_LIMIT/);
+  assert.match(tripSuppressionErrorText({code:'ROUTE_SUPPRESSION_LIMIT'}),/limit.*przywró/i);
+  assert.equal(f.idCount,0);assert.equal(posts(f).length,0);
+});
+test('idempotency conflict needs read-only reconciliation, never repeat POST or mint fresh UUID in the same intent',async()=>{
+  const f=fixture(),client=await read(f),intent=await client.prepareHide(scope,tripId);
+  f.setPostHook(()=>{throw Object.assign(Error('ROUTE_IDEMPOTENCY_CONFLICT'),{status:409,code:'ROUTE_IDEMPOTENCY_CONFLICT'});});
+  const conflict=await client.submit(intent,{confirmed:true});assert.equal(conflict.status,'reconcile_required');
+  assert.match(tripSuppressionErrorText(conflict),/identyfikator.*odśwież|identyfikator.*sprawdź/i);
+  await assert.rejects(client.retry(intent,{confirmed:true}),/ROUTE_RETRY_NOT_ALLOWED/);
+  await assert.rejects(client.submit(intent,{confirmed:true}),/ROUTE_INTENT_USED/);
+  f.setListHook(()=>{throw Error('offline');});
+  const failed=await client.reconcile(intent);assert.equal(failed.status,'reconcile_required');
+  f.setListHook(null);f.setList({...f.getList(),suppressionRevision:nextRevision,suppressedRoutes:[{...ledger,tripId:'trip-21'}]});
+  const result=await client.reconcile(intent);assert.equal(result.status,'reconciled');assert.equal(result.snapshot.suppressionRevision,nextRevision);
+  assert.equal(f.idCount,1);assert.equal(posts(f).length,1);assert.equal(result.snapshot.trips[0].id,tripId);
+  await assert.rejects(client.retry(intent,{confirmed:true}),/ROUTE_RETRY_NOT_ALLOWED/);
+});
 test('restore only verified current ledger revision; explicit CAS, same server refresh, review does not block restore',async()=>{
   const f=fixture();f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionReviewRequired:true});
   const client=await read(f),intent=await client.prepareRestore(scope,key);
@@ -175,7 +196,7 @@ test('actual default GP wrapper binds the existing api transport and existing se
   const client=await out.openGpTripSuppressionClient(user);assert.equal(f.calls[0].path,'/me');assert.equal((await client.readList(scope)).suppressionRevision,revision);assert.equal(posts(f).length,0);
 });
 function dialogHarness(f,initial={}){
-  const cells=[],effects=[],snapshots=[],closes=[],refreshes=[];let cursor=0,opens=0;
+  const cells=[],effects=[],snapshots=[],closes=[],refreshes=[],starts=[];let cursor=0,opens=0;
   const react={
     useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return cells[i]??={current:value};},
@@ -188,13 +209,13 @@ function dialogHarness(f,initial={}){
     './kamagViewModel.mjs':{createId:()=>key},'./tripSuppressionClient.mjs':{openTripSuppressionClient,tripSuppressionErrorText}};
   const out={};new Function('exports','require',compiled)(out,id=>modules[id]);
   let props={visible:true,user,vehicleId:vehicle,range:'recent',tripId,mode:'hide',
-    onSnapshot:s=>snapshots.push(s),onClose:s=>closes.push(s),onRefreshRequested:s=>refreshes.push(s),
+    onSnapshot:s=>snapshots.push(s),onClose:s=>closes.push(s),onRefreshRequested:s=>refreshes.push(s),onMutationStart:s=>starts.push(s),
     openClient:async()=>{opens++;return read(f);},...initial};
   const render=()=>{cursor=0;const tree=out.default(props);const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&n.props.accessibilityLabel===label);
-  return {render,button,textOf,snapshots,closes,refreshes,setProps:next=>{props={...props,...next};},get opens(){return opens;}};
+  return {render,button,textOf,snapshots,closes,refreshes,starts,setProps:next=>{props={...props,...next};},get opens(){return opens;}};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('actual dialog JSX is absent for non-admin; explicit hide only, authoritative refreshed snapshot and no misleading permanent deletion text',async()=>{
@@ -210,7 +231,7 @@ test('actual dialog stale hide button cannot trigger new restore command in same
   f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger]});
   h.setProps({mode:'restore',suppressionId:key});h.render();await settle();
   const restore=h.button(h.render(),'Przywróć trasę');assert.ok(restore);
-  await old();assert.equal(posts(f).length,0);
+  await old();assert.equal(posts(f).length,0);assert.equal(h.starts.length,0);
   await restore.props.onPress();assert.equal(posts(f).length,1);assert.match(posts(f)[0].path,/\/restore$/);
 });
 test('actual dialog 409 refresh forces new preview and confirmation; uncertain retry uses same exact command',async()=>{
@@ -225,6 +246,7 @@ test('actual dialog 409 refresh forces new preview and confirmation; uncertain r
   assert.match(h.textOf(h.render()),/Nie wiadomo jeszcze/);
   f.setPostHook(()=>{f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionRevision:nextRevision});return hideAck;});
   await retry.props.onPress();assert.equal(posts(f).length,3);assert.deepEqual(posts(f)[1].options.body,posts(f)[2].options.body);
+  assert.deepEqual(h.starts.map(x=>x.action),['submit','submit','retry']);
   const oldRetry=retry.props.onPress;await oldRetry();assert.equal(posts(f).length,3);
   assert.match(h.textOf(h.render()),/Trasa została ukryta/);
 });
@@ -243,4 +265,54 @@ test('actual dialog confirmed write with failed refresh offers reading only, nev
   const refresh=h.button(h.render(),'Wczytaj historię');assert.ok(refresh);assert.equal(h.snapshots.length,0);
   f.setListHook(null);f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionRevision:nextRevision});
   await refresh.props.onPress();assert.equal(posts(f).length,1);assert.equal(h.snapshots.length,1);
+});
+
+test('actual dialog limit state is actionable and closes toward management without new preview or mutation',async()=>{
+  const f=fixture();f.setPreviewHook(()=>{throw Object.assign(Error('ROUTE_SUPPRESSION_LIMIT'),{status:409,code:'ROUTE_SUPPRESSION_LIMIT'});});
+  const h=dialogHarness(f);h.render();await settle();const tree=h.render();
+  assert.match(h.textOf(tree),/limit.*przywró/i);assert.equal(h.button(tree,'Ukryj trasę'),undefined);
+  assert.equal(h.button(tree,'Odśwież i sprawdź ponownie'),undefined);
+  const close=h.button(tree,'Przejdź do ukrytych tras');assert.ok(close);close.props.onPress();assert.equal(h.closes[0].needsRefresh,true);assert.equal(h.closes[0].showSuppressedRoutes,true);
+  assert.equal(f.idCount,0);assert.equal(posts(f).length,0);
+});
+test('actual dialog conflict offers reconciliation only, mutation-start is synchronous and no new key is issued',async()=>{
+  const f=fixture(),h=dialogHarness(f);h.render();await settle();const selected=h.button(h.render(),'Ukryj trasę');
+  f.setPostHook(()=>{assert.equal(h.starts.length,1);throw Object.assign(Error('ROUTE_IDEMPOTENCY_CONFLICT'),{status:409,code:'ROUTE_IDEMPOTENCY_CONFLICT'});});
+  const pending=selected.props.onPress();assert.equal(h.starts.length,1);assert.equal(h.starts[0].tripId,tripId);await pending;
+  let tree=h.render();assert.equal(h.button(tree,'Odśwież i sprawdź ponownie'),undefined);assert.equal(h.button(tree,'Sprawdź wynik – ponów to samo żądanie'),undefined);
+  const reconcile=h.button(tree,'Sprawdź stan historii');assert.ok(reconcile);
+  await reconcile.props.onPress();assert.equal(f.idCount,1);assert.equal(posts(f).length,1);assert.equal(h.snapshots.length,1);
+  tree=h.render();assert.match(h.textOf(tree),/nie wysłano ponownego żądania/i);
+  await selected.props.onPress();assert.equal(posts(f).length,1);
+});
+test('actual dialog parent invalidation hook failure, false or async response stops POST instead of proceeding with stale export authorization',async()=>{
+  for(const onMutationStart of [()=>{throw Error('invalidation failed');},()=>false,async()=>true]){
+    const f=fixture(),h=dialogHarness(f,{onMutationStart});
+    h.render();await settle();await h.button(h.render(),'Ukryj trasę').props.onPress();assert.equal(posts(f).length,0);
+    assert.equal(h.button(h.render(),'Odśwież i sprawdź ponownie')!==undefined,true);
+  }
+});
+test('reconciled snapshot parent callback failure permits read-only reconciliation again, never new key or POST',async()=>{
+  const f=fixture();let callbackCount=0;const h=dialogHarness(f,{onSnapshot:()=>{if(++callbackCount===1)throw Error('apply failed');}});
+  h.render();await settle();f.setPostHook(()=>{throw Object.assign(Error('ROUTE_IDEMPOTENCY_CONFLICT'),{status:409,code:'ROUTE_IDEMPOTENCY_CONFLICT'});});
+  await h.button(h.render(),'Ukryj trasę').props.onPress();await h.button(h.render(),'Sprawdź stan historii').props.onPress();
+  assert.ok(h.button(h.render(),'Sprawdź stan historii'));await h.button(h.render(),'Sprawdź stan historii').props.onPress();
+  assert.match(h.textOf(h.render()),/nie wysłano ponownego żądania/i);assert.equal(callbackCount,2);assert.equal(posts(f).length,1);assert.equal(f.idCount,1);
+});
+
+test('actual dialog integration seam invalidates existing export authorization synchronously before pending POST, without optimistic list removal',async()=>{
+  const f=fixture();let epoch=0,evidence={rows:f.getList().trips},applied=null,release;
+  const oldEpoch=epoch,oldEvidence=evidence,authorizeOldPicker=()=>epoch===oldEpoch&&evidence===oldEvidence;
+  const h=dialogHarness(f,{onMutationStart:scope=>{
+    assert.equal(scope.actorId,actor);assert.equal(scope.vehicleId,vehicle);assert.equal(scope.range,'recent');assert.equal(scope.suppressionRevision,revision);
+    evidence=null;epoch++;
+  },onSnapshot:snapshot=>{applied=snapshot;}});
+  h.render();await settle();assert.equal(authorizeOldPicker(),true);
+  f.setPostHook(()=>{assert.equal(authorizeOldPicker(),false);return new Promise(resolve=>{release=resolve;});});
+  const pending=h.button(h.render(),'Ukryj trasę').props.onPress();assert.equal(authorizeOldPicker(),false);
+  assert.equal(f.getList().trips.length,1);assert.equal(applied,null);
+  await settle();f.setList({...f.getList(),trips:[],suppressedRoutes:[ledger],suppressionRevision:nextRevision});release(hideAck);
+  await pending;assert.equal(applied.suppressionRevision,nextRevision);assert.equal(applied.trips.length,0);assert.equal(authorizeOldPicker(),false);
+  // This is the dialog/parent callback seam, not a mounted TripHistoryPanel
+  // test. Parent must restore export authorization only via its own fresh read.
 });
