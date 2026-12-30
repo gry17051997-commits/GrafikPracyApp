@@ -285,3 +285,51 @@ test('PostgreSQL DATE objects are normalized to ISO dates when preserving a prev
   });
   assert.equal(result.shiftDate,'2026-12-15');
 });
+
+test('GP211: confirmed SP3 handover remains stable across repeated fixes and departure',async()=>{
+  let prior=previous({observed_at:'2026-10-12T13:27:00Z'});
+  const keys=[];
+  for(const time of ['13:30','13:31','13:32','13:33','14:01']){
+    const observedAt='2026-10-12T'+time+':00Z';
+    const point=time<'13:33'?current():current({latitude:0,longitude:0});
+    const result=await resolveGpsDriverAssignment(query,observedAt,{point,previousPoint:prior});
+    keys.push(result.driverKey);
+    prior={...point,...result,observedAt};
+  }
+  assert.deepEqual(keys,['M','M','M','M','M']);
+});
+
+test('GP211: upcoming shift wins at confirmed SP3 even without an assigned predecessor',async()=>{
+  const prior=previous({driver_key:null,observed_at:'2026-10-12T13:29:00Z'});
+  for(const [time,key] of [['13:29:59','P'],['13:30:00','M'],['13:32:01','P']]){
+    const result=await resolveGpsDriverAssignment(query,'2026-10-12T'+time+'Z',{point:current(),previousPoint:prior});
+    assert.equal(result.driverKey,key,time);
+  }
+});
+
+test('GP211: late Sunday night sample uses previous week, no shift yields no inferred driver',async()=>{
+  const db=async(sql,params)=> {
+    if(!sql.includes("collection_name='schedules'"))return {rows:[]};
+    assert.ok(params[0].includes('2026-10-05'));
+    return {rows:[{doc_id:'2026-10-05',payload:{shifts:{
+      'shift_2026-10-11_2':{person:'X',startTime:'22:00',endTime:'02:00'}
+    }}}]};
+  };
+  for(const [at,key] of [['2026-10-12T00:00:00Z',null],['2026-10-11T23:59:59Z','X']]){
+    assert.equal((await resolveGpsDriverAssignment(db,at)).driverKey,key);
+  }
+});
+
+test('GP211: overlapping shifts require a confirmed stop, with inclusive time and drift limits',async()=>{
+  const shifts={...schedule.shifts,'shift_2026-10-12_2':{person:'X',startTime:'15:45',endTime:'01:00'}};
+  const db=async sql=>sql.includes("collection_name='schedules'")
+    ? {rows:[{doc_id:'2026-10-12',payload:{shifts}}]}:query(sql);
+  for(const [gap,meters,key] of [[180000,11.99,'X'],[180001,0,'P'],[1000,12.01,'P'],[0,0,'P']]){
+    const at=Date.parse('2026-10-12T13:50:00Z');
+    const result=await resolveGpsDriverAssignment(db,at,{
+      previousPoint:previous({observed_at:new Date(at-gap)}),
+      point:current({latitude:sp3.latitude+meters*180/(Math.PI*6371000)})
+    });
+    assert.equal(result.driverKey,key);
+  }
+});
