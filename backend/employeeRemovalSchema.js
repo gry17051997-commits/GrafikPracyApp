@@ -66,6 +66,104 @@ export async function verifiedRouteDefaults(client){
  AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible'))`);
  return Array.isArray(rows)&&sameSet(rows.map(r=>r.relname+':'+r.attname+':'+r.expression),routeDefaults);
 }
+// Exact PostgreSQL 16 deparse of reviewed route checks; no grouping normalization.
+const routeChecks=[
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_trip_anchor_id_check",
+  "trip_anchor_id > 0"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_evidence_check",
+  "jsonb_typeof(evidence) = 'object'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_membership_fingerprint_check",
+  "membership_fingerprint ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_selection_fingerprint_check",
+  "selection_fingerprint ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_source_snapshot_revision_check",
+  "source_snapshot_revision ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_group_source_revision_check",
+  "group_source_revision ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_geofence_revision_check",
+  "geofence_revision ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_generator_revision_check",
+  "generator_revision ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_revision_check",
+  "revision > 0"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_check",
+  "ended_at >= started_at"
+ ],
+ [
+  "gps_trip_suppressions",
+  "gps_trip_suppressions_check1",
+  "restored_by IS NULL AND restored_at IS NULL OR restored_by IS NOT NULL AND restored_at IS NOT NULL AND restored_at >= created_at"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_intent_check",
+  "jsonb_typeof(intent) = 'object'::text"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_command_digest_check",
+  "command_digest ~ '^[0-9a-f]{64}$'::text"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_state_check",
+  "state = ANY (ARRAY['pending'::text, 'committed'::text, 'rejected'::text, 'cancelled'::text])"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_outcome_check",
+  "outcome IS NULL OR jsonb_typeof(outcome) = 'object'::text"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_check",
+  "state = 'pending'::text AND outcome IS NULL AND terminal_at IS NULL OR state <> 'pending'::text AND outcome IS NOT NULL AND terminal_at IS NOT NULL AND terminal_at >= created_at"
+ ],
+ [
+  "gps_trip_suppression_commands",
+  "gps_trip_suppression_commands_terminal_audit",
+  "state = 'pending'::text AND terminal_actor_id IS NULL AND terminal_reason IS NULL OR state <> 'pending'::text AND terminal_actor_id IS NOT NULL AND terminal_reason IS NOT NULL AND (terminal_reason = 'origin-command'::text AND terminal_actor_id = actor_id OR terminal_reason = 'orphan-inactive'::text AND state = 'cancelled'::text AND terminal_actor_id <> actor_id)"
+ ]
+];
+export async function verifiedRouteChecks(client){
+ const {rows}=await client.query(`SELECT c.relname,k.conname,pg_get_expr(k.conbin,k.conrelid,true) AS expression,
+ k.convalidated,k.conislocal,k.connoinherit,k.coninhcount,k.condeferrable,k.condeferred
+ FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid
+ WHERE k.contype='c' AND c.relnamespace=current_schema()::regnamespace
+ AND c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands')`);
+ if(!Array.isArray(rows)||rows.some(r=>r.convalidated!==true||r.conislocal!==true||r.connoinherit!==false||
+ Number(r.coninhcount)!==0||r.condeferrable!==false||r.condeferred!==false))return false;
+ return sameSet(rows.map(r=>JSON.stringify([r.relname,r.conname,r.expression])),routeChecks.map(r=>JSON.stringify(r)));
+}
 export async function verifiedRemovalSchema(client,mode='baseline'){
  if(!['baseline','command-v1'].includes(mode))return false;
  const routeMode=mode==='command-v1';
@@ -97,7 +195,7 @@ export async function verifiedRemovalSchema(client,mode='baseline'){
    if(table==='users'&&shape.includes('unlinked_access_approved:b!'))expected.push('unlinked_access_approved:b!');
    if(!sameSet(shape,expected))return false;
  }
- if(routeMode&&!await verifiedRouteDefaults(client))return false;
+ if(routeMode&&(!await verifiedRouteDefaults(client)||!await verifiedRouteChecks(client)))return false;
  const {rows:foreignKeys}=await client.query(`SELECT f.relname AS source,t.relname AS target,
    f.relnamespace=current_schema()::regnamespace AND t.relnamespace=current_schema()::regnamespace AS local,
    ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS x(attnum,ord)

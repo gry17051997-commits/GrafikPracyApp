@@ -24,7 +24,10 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  // Historical baseline omission is not silently changed in the internal mode correction.
  assert.equal(await check(undefined,'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE'),true);
  for(let i=0;i<2;i++){await apply('./migrations/224-trip-suppressions.sql');await apply('./migrations/224-trip-suppression-commands.sql');await apply('./migrations/224-trip-suppression-command-actors.sql');}
- assert.equal(await check(),false);assert.equal(await check('command-v1'),true);
+ assert.equal(await check(),false);
+ const checks=(await db.query(`SELECT c.relname,k.conname,pg_get_expr(k.conbin,k.conrelid,true) AS expression,k.convalidated,k.conislocal,k.connoinherit,k.coninhcount,k.condeferrable,k.condeferred FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid WHERE k.contype='c' AND c.relnamespace=current_schema()::regnamespace AND c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') ORDER BY c.relname,k.conname`)).rows;
+ console.log('Reviewed synthetic PG route CHECK catalog',JSON.stringify(checks));assert.equal(checks.length,17);
+ assert.equal(await check('command-v1'),true);
  const defaults=(await db.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum WHERE c.relnamespace=current_schema()::regnamespace AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible')) ORDER BY c.relname,a.attname`)).rows;
  console.log('Reviewed synthetic PG route defaults',JSON.stringify(defaults));assert.equal(defaults.length,5);
  const catalog=(await db.query(`SELECT t.tgname,t.tgtype,p.proname,p.prosrc FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
@@ -35,6 +38,11 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  assert.equal(fk.length,6);assert.ok(fk.every(x=>x.confdeltype==='r'));console.log('Reviewed synthetic PG route FKs',JSON.stringify(fk));
  for(const ddl of [
   'ALTER TABLE gps_trip_suppression_commands ADD COLUMN unexpected TEXT',
+  'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_terminal_audit',
+  'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_terminal_audit; ALTER TABLE gps_trip_suppression_commands ADD CONSTRAINT gps_trip_suppression_commands_terminal_audit CHECK (true)',
+  'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_terminal_audit; ALTER TABLE gps_trip_suppression_commands ADD CONSTRAINT gps_trip_suppression_commands_terminal_audit CHECK (true) NOT VALID',
+  'ALTER TABLE gps_trip_suppressions DROP CONSTRAINT gps_trip_suppressions_revision_check',
+  'ALTER TABLE gps_trip_suppressions ADD CONSTRAINT extra_check CHECK (true)',
   'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE',
   'ALTER TABLE gps_trip_suppressions ALTER COLUMN revision SET DEFAULT 99',
   "ALTER TABLE gps_trip_suppression_commands ALTER COLUMN state SET DEFAULT 'committed'",
