@@ -1,3 +1,7 @@
+# CHECKPOINT 2026-12-30 10:30 CET
+
+GP1.65/68 official per Majlo independent report, exact b09861a23104c46b30d780a52a6f1e5a5062b1ec, release503697402 asset970708601, APK59666375 B SHA256 ba36547bc860399ec961103a44a1a4556e7445354b82de401ca817f3e542c0bd, run52716726547 success. Physical export pending. Sole next release 3GF1.4.20/61 combined #163 labels and #164 durable cross-callback intake; independent 63/63 and45/45 reported PASS; #163 CI3/3 verified, #164 PR validation pending. No claim real missing trips resolved. Code rollback at3b2d4481. Combined exact integration QA/CI/E4 required, no backend/STOP/ACK/#214 changes. Audit score remains75.435% until verified update.
+
 ## NADRZĘDNA KOREKTA QA-GPS-20261230-01 | 30.12 09:44 CET
 
 Owner Sentinel_9d11e35af7488191a5c98de671450e95: retain outside-warehouse trips, explicitly label outside→warehouse, warehouse→outside, outside→outside separately from warehouse→warehouse. Supersedes all earlier warehouse-only restrictions. allowOutsideWarehouseTrips:true is NOT itself a defect. Transmitter reportedly active from ~07:30 and during shift; not proof of continuous native samples. P1 missing multiple trips and observation gaps: investigate capture/queue/ACK/API/segmentation separately. Preserve raw points, warehouse dwell and minimum distance rules, SP3; no imputation or private travel comparison as expected mileage. N/N+1 policy unchanged.
