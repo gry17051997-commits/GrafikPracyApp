@@ -99,13 +99,14 @@ export function confirmTripSelection(snapshot,expected){
   if(!settled(current.summary))return fail('ROUTE_NOT_CONFIRMED_COMPLETE');
   const {version,vehicleId,tripId,first,last,members,membershipFingerprint}=current;
   return {ok:true,evidence:{version,vehicleId,tripId,first,last,members,membershipFingerprint,
-    assignmentFingerprint:digest(assignmentOf(current.summary))}};
+    assignmentFingerprint:digest(assignmentOf(current.summary)),selectionFingerprint:current.selectionFingerprint}};
 }
 
 export function classifySuppression(evidence,candidate){
   const original=validatedIdentity(evidence),current=validatedSnapshot(candidate);
   if(!original||!current||typeof evidence.assignmentFingerprint!=='string'||
-    !/^[0-9a-f]{64}$/.test(evidence.assignmentFingerprint))return 'REVIEW_REQUIRED';
+    !/^[0-9a-f]{64}$/.test(evidence.assignmentFingerprint)||typeof evidence.selectionFingerprint!=='string'||
+    !/^[0-9a-f]{64}$/.test(evidence.selectionFingerprint))return 'REVIEW_REQUIRED';
   if(original.vehicleId!==current.vehicleId)return 'UNRELATED';
   const originalTimes=new Map(original.members.map(p=>[p.id,p.observedAt]));
   let shared=0;
@@ -120,9 +121,12 @@ export function classifySuppression(evidence,candidate){
   // neighboring trip merely because it reuses a dwell/departure anchor.
   if(shared===1&&(endsBefore===0||startsAfter===0))return 'UNRELATED';
   if(!settled(current.summary)||digest(assignmentOf(current.summary))!==evidence.assignmentFingerprint)return 'REVIEW_REQUIRED';
-  if(current.membershipFingerprint===original.membershipFingerprint)return 'EXACT_MATCH';
-  const contained=compare(current.first,original.first)>=0&&compare(current.last,original.last)<=0;
-  // A time interval alone is not identity. Require at least two unchanged
-  // original points; a one-anchor or no-anchor interior candidate is ambiguous.
-  return contained&&shared>=2?'CONTAINED_REDERIVED':'REVIEW_REQUIRED';
+  // Even a fully contained group with unchanged outer anchors can be a new
+  // journey after late telemetry or resegmentation. Current output carries no
+  // trusted lineage between groups, so automatic matching requires the entire
+  // exact prior membership AND reviewed coordinate-free summary fingerprint.
+  // A changed source/geofence revision must still be checked in the future API.
+  if(current.membershipFingerprint===original.membershipFingerprint&&
+    current.selectionFingerprint===evidence.selectionFingerprint)return 'EXACT_MATCH';
+  return 'REVIEW_REQUIRED';
 }

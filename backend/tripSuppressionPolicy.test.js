@@ -76,13 +76,19 @@ test('range rollover does not change stable group membership; exact match remain
   assert.equal(confirmTripSelection(after,confirmation(before)).error,'ROUTE_SELECTION_STALE');
 });
 
-test('strictly contained regenerated fragments with two original source points and new interior samples are recognized',()=>{
+test('every changed membership including contained fragments requires review without trusted lineage',()=>{
   const evidence=tomb(snap(original()));
-  assert.equal(classify(evidence,group([[101,20],[901,25],[102,30],[103,40]])),'CONTAINED_REDERIVED');
-  assert.equal(classify(evidence,group([[100,10],[901,25],[102,30],[104,50]])),'CONTAINED_REDERIVED');
-  assert.equal(classify(evidence,group([[100,10],[901,25],[902,35],[104,50]])),'CONTAINED_REDERIVED');
+  assert.equal(classify(evidence,group([[101,20],[901,25],[102,30],[103,40]])),'REVIEW_REQUIRED');
+  assert.equal(classify(evidence,group([[100,10],[901,25],[102,30],[104,50]])),'REVIEW_REQUIRED');
+  assert.equal(classify(evidence,group([[100,10],[901,25],[902,35],[104,50]])),'REVIEW_REQUIRED');
   assert.equal(classify(evidence,group([[901,15],[902,25],[903,35]])),'REVIEW_REQUIRED');
   assert.equal(classify(evidence,group([[901,15],[101,20],[902,25]])),'REVIEW_REQUIRED');
+});
+
+test('two old outer anchors plus 100 new interior points cannot silently hide a newly recognized trip',()=>{
+  const evidence=tomb(snap(original()));
+  const manyNew=Array.from({length:100},(_,i)=>[1000+i,10+(i+1)*0.3]);
+  assert.equal(classify(evidence,group([[100,10],...manyNew,[104,50]])),'REVIEW_REQUIRED');
 });
 
 test('mixed, extended, changed point time and active overlapping groups require review, never automatic suppression',()=>{
@@ -93,6 +99,15 @@ test('mixed, extended, changed point time and active overlapping groups require 
   assert.equal(classify(evidence,group([[100,10],[101,20],[102,30]],{activityStatus:'recent_open',completed:false})),'REVIEW_REQUIRED');
   assert.equal(classify(evidence,group([[100,10],[101,20],[102,30],[103,40],[104,50]],{driverKey:'M'})),'REVIEW_REQUIRED');
   assert.equal(classify(evidence,group([[101,20],[102,30],[103,40]],{shiftNumber:2})),'REVIEW_REQUIRED');
+});
+
+test('identical membership with changed distance or warehouse summary requires review',()=>{
+  const evidence=tomb(snap(original()));
+  const pairs=[[100,10],[101,20],[102,30],[103,40],[104,50]];
+  assert.equal(classify(evidence,group(pairs,{distanceMetersExact:1200})),'REVIEW_REQUIRED');
+  assert.equal(classify(evidence,group(pairs,{endWarehouse:'DIFFERENT'})),'REVIEW_REQUIRED');
+  assert.equal(classify(evidence,group(pairs,{durationSeconds:300})),'REVIEW_REQUIRED');
+  assert.equal(classify(evidence,original()),'EXACT_MATCH');
 });
 
 test('separate vehicle and non-overlapping or boundary-sharing neighboring routes are never suppressed',()=>{
@@ -111,5 +126,7 @@ test('bigint anchor ordering is exact and malformed/tampered evidence fails clos
   assert.equal(buildRouteSnapshot(group([['9007199254740993',10],['9007199254740992',10]]),context()).error,'ROUTE_MEMBERSHIP_INVALID');
   assert.equal(classifySuppression({...evidence,members:evidence.members.slice(1)},snapshot),'REVIEW_REQUIRED');
   assert.equal(classifySuppression({...evidence,membershipFingerprint:'invalid'},snapshot),'REVIEW_REQUIRED');
+  assert.equal(classifySuppression({...evidence,selectionFingerprint:undefined},snapshot),'REVIEW_REQUIRED');
+  assert.equal(classifySuppression({...evidence,selectionFingerprint:'0'.repeat(64)},snapshot),'REVIEW_REQUIRED');
   assert.equal(classifySuppression(evidence,null),'REVIEW_REQUIRED');
 });

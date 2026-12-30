@@ -33,18 +33,21 @@ membership identity, but confirmation belongs to the current range.
   `recent_open`, `historical_unconfirmed` and contradictory legacy completion
   labels are refused. User-selected historic unconfirmed entries require a
   separate explicit design, not an unsafe override of this guard.
-- `EXACT_MATCH`: same vehicle, ordered original members and matching
-  assignment. A successfully stored suppression can continue matching after
-  the historical range changes.
-- `CONTAINED_REDERIVED`: a completed rederived group wholly inside the saved
-  first/last tuples, same assignment, with at least two unchanged original
-  point IDs/timestamps. Late interior points may be present. A time range or
-  one shared endpoint alone is not proof.
+- `EXACT_MATCH`: same vehicle, every ordered original member, unchanged
+  assignment, and the same reviewed selection-summary fingerprint. A
+  successfully stored suppression can continue matching after the historical
+  range changes if these exact fingerprints remain unchanged.
+- There is **no automatic contained/rederived match**. An interval plus even
+  two unchanged outer anchors can enclose a distinct newly recognized trip
+  with 100 new interior points. Without trusted lineage in the current output,
+  every change to membership, including an apparently wholly-contained group,
+  requires review. This includes late interior samples and split fragments.
 - `UNRELATED`: a different vehicle, disjoint group, or ordinary neighboring
   group sharing exactly one outer boundary anchor. Do not hide these.
 - `REVIEW_REQUIRED`: partial overlap/merged or extended group, changed
-  point timestamp or driver/shift identity, insufficient shared membership,
-  active or uncertain candidate, or malformed evidence. Do not automatically
+  point timestamp or driver/shift identity, any changed membership or reviewed
+  summary (distance, duration, warehouse, completion, assignment), active or
+  uncertain candidate, or malformed evidence. Do not automatically
   suppress this group. A mixed group requires explicit reconciliation;
   never claim the route is hidden merely because there is a tombstone.
 
@@ -63,9 +66,10 @@ segmentation; that can join unrelated journeys. Historical export and
 confirmed scoped bulk clear will need their own snapshot/backup and separate
 authorization tests. Neither is implemented here.
 
-Nine synthetic tests include the actual current `buildTrips` completed
+Eleven synthetic tests include the actual current `buildTrips` completed
 outside-warehouse detail output; stale/mismatched context, clipped/incomplete
 data, active/uncertain status, range rollover, late/split/mixed/group
-assignment change, exact bigint order, adjacent/other vehicle, tampered
-evidence and absence of coordinates. The isolated policy uses no actual
+assignment change, two unchanged outer anchors with 100 new points, identical
+membership with a changed distance/duration/warehouse summary, exact bigint
+order, adjacent/other vehicle, tampered evidence and absence of coordinates. The isolated policy uses no actual
 user GPS or persistence.
