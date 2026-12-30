@@ -6,6 +6,7 @@ import {validTripStops} from '../validTripStops.js';
 import {tripGoogleMapsUrl} from '../tripGoogleMapsUrl.js';
 import * as tripActivityStatus from '../tripActivityStatus.mjs';
 import * as tripTimingEvidence from '../tripTimingEvidence.mjs';
+import * as visibleTripExport from '../visibleTripHistoryExport.mjs';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const source=readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
@@ -99,7 +100,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
         if(type==='TripStops')rows=props.stops;
       }};
     function thisRef(value){const index=cursor++;return hooks[index]??={current:value};}
-    const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},
+    const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},'expo-file-system/legacy':{},'./visibleTripHistoryExport.mjs':visibleTripExport,
       './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
       './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
@@ -139,8 +140,8 @@ test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p
 
 // Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
 function routePanelHarness(os,fixtures){
-  const cells=[],effects=[],links=[];
-  let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation;
+  const cells=[],effects=[],links=[],fileExports=[];
+  let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,autoRefresh;
   const react={
     useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return cells[i]??={current:value};},
@@ -154,12 +155,13 @@ function routePanelHarness(os,fixtures){
   };
   const reactNative={Platform:{OS:os},Linking:{openURL:async url=>{links.push(url);return linkImplementation?.(url);}}};
   for(const name of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])reactNative[name]=name;
-  const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},
+  const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},'expo-file-system/legacy':{},
+    './visibleTripHistoryExport.mjs':{...visibleTripExport,saveVisibleTripHistoryFile:async options=>{fileExports.push(options.file);return exportImplementation?exportImplementation(options):{status:'saved'};}},
     './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
     './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
     './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
     './apiClient':{
-      apiGetGpsTrips:async id=>{if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
+      apiGetGpsTrips:async id=>{if(listImplementation)return listImplementation(id);if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
       apiGetGpsTrip:async (id,tripId)=>({vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)}),
       apiPatchGpsPoint:async()=>({ok:true})
     }};
@@ -167,12 +169,12 @@ function routePanelHarness(os,fixtures){
     require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')
   ]});
   const out={};
-  new Function('exports','require','setInterval','clearInterval',transformed.code)(out,id=>modules[id],()=>1,()=>{});
+  new Function('exports','require','setInterval','clearInterval',transformed.code)(out,id=>modules[id],fn=>{autoRefresh=fn;return 1;},()=>{});
   const render=()=>{cursor=0;const tree=out.default({vehicleId});const pending=effects.splice(0);pending.forEach(fn=>fn());return tree;};
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -368,4 +370,101 @@ test('actual detail displays recognized short distance in metres instead of roun
  const tree=await showRoute(h,5.08),text=h.textOf(tree);
  assert.match(text,/Dystans trasy: 5\.08 km/);assert.match(text,/Dystans rozpoznanej jazdy: 12 m/);
  assert.match(text,/Szacowana średnia rozpoznanej jazdy: 43\.2 km\/h/);
+});
+
+const visibleExportButton='ZAPISZ WIDOCZNĄ HISTORIĘ CSV';
+test('actual history export button writes only selected vehicle visible list on explicit click',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);
+  const initial=h.render();assert.equal(h.button(initial,visibleExportButton).props.disabled,true);
+  await settle();const current=h.render();
+  assert.equal(h.button(current,visibleExportButton).props.disabled,false);
+  assert.match(h.textOf(current),/Nie jest to pełna historia ani kopia zapasowa/);
+  assert.equal(h.fileExports.length,0);
+  await h.button(current,visibleExportButton).props.onPress();
+  assert.equal(h.fileExports.length,1);const file=h.fileExports[0];
+  assert.equal(file.scope,'visible_subset');assert.equal(file.rowCount,1);
+  assert.doesNotMatch(file.csv,/first|other|10\.001|20\.001/);
+  assert.match(h.textOf(h.render()),/Zapisano plik CSV/);
+});
+for(const stale of ['vehicle','range','403'])test('actual visible history export refuses old callback after '+stale,async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);h.render();await settle();
+  const tree=h.render(),old=h.button(tree,visibleExportButton).props.onPress;
+  if(stale==='vehicle'){h.selectVehicle('B');h.render();await settle();}
+  else if(stale==='range'){h.button(tree,'Powyżej 30 dni').props.onPress();h.render();await settle();}
+  else {h.deny();await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();}
+  await old();assert.equal(h.fileExports.length,0);
+});
+test('actual visible history export guard turns false when vehicle changes while file picker pending',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);h.render();await settle();
+  let complete,guard;h.setExportImplementation(options=>{guard=options.authorize;return new Promise(resolve=>{complete=resolve;});});
+  const pending=h.button(h.render(),visibleExportButton).props.onPress();
+  assert.equal(guard(),true);
+  h.selectVehicle('B');h.render();await settle();
+  assert.equal(guard(),false);complete({status:'stale'});await pending;
+  assert.doesNotMatch(h.textOf(h.render()),/Zapisano plik CSV/);
+});
+
+test('actual visible history export guard turns false on observed 403 while file picker pending',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);h.render();await settle();
+  let complete,guard;h.setExportImplementation(options=>{guard=options.authorize;return new Promise(resolve=>{complete=resolve;});});
+  const pending=h.button(h.render(),visibleExportButton).props.onPress();
+  assert.equal(guard(),true);h.deny();
+  await h.button(h.render(),'ODŚWIEŻ HISTORIĘ').props.onPress();
+  assert.equal(guard(),false);complete({status:'stale'});await pending;
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+  assert.doesNotMatch(h.textOf(h.render()),/Zapisano plik CSV/);
+});
+
+for(const refresh of ['auto','manual'])test('held '+refresh+' invalidates export synchronously before 403 or render',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);h.render();await settle();
+  let complete,guard,reject;h.setExportImplementation(options=>{guard=options.authorize;return new Promise(resolve=>{complete=resolve;});});
+  const tree=h.render(),old=h.button(tree,visibleExportButton).props.onPress;
+  const pending=old();assert.equal(guard(),true);
+  h.setListImplementation(()=>new Promise((resolve,r)=>{reject=r;}));
+  const refreshPending=refresh==='auto'?h.autoRefresh():h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();
+  assert.equal(guard(),false); // No render, no API response.
+  complete({status:'stale'});await pending;
+  await old();assert.equal(h.fileExports.length,1);
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+  reject({status:403});await refreshPending;
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+});
+test('successful latest refresh never reauthorizes held prior callback or old rendered list',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);h.render();await settle();
+  let complete,guard,resolve;h.setExportImplementation(options=>{guard=options.authorize;return new Promise(r=>{complete=r;});});
+  const tree=h.render(),old=h.button(tree,visibleExportButton).props.onPress,pending=old();
+  h.setListImplementation(()=>new Promise(r=>{resolve=r;}));const request=h.autoRefresh();
+  assert.equal(guard(),false);resolve([{...routeTrip('new',11),startedAt:'2026-01-02T10:00:00Z',endedAt:'2026-01-02T10:10:00Z'}]);await request;
+  assert.equal(guard(),false);complete({status:'stale'});await pending;await old();
+  assert.equal(h.fileExports.length,1);h.setExportImplementation(null);
+  const updated=h.render();assert.equal(h.button(updated,visibleExportButton).props.disabled,false);
+  await h.button(updated,visibleExportButton).props.onPress();assert.equal(h.fileExports.length,2);
+  assert.match(h.fileExports[1].csv,/2026-01-02T10:00:00/);assert.doesNotMatch(h.fileExports[1].csv,/2026-01-01T10:00:00/);
+});
+test('queued manual stays disabled until the second response succeeds',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);h.render();await settle();
+  const old=h.render(),resolvers=[];h.setListImplementation(()=>new Promise(r=>resolvers.push(r)));
+  const auto=h.autoRefresh(),manual=h.button(old,'ODŚWIEŻ HISTORIĘ').props.onPress();
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+  resolvers[0]([routeTrip('new',11)]);await auto;await settle();
+  assert.equal(resolvers.length,2);assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+  resolvers[1]([routeTrip('newest',12)]);await manual;
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,false);
+});
+test('stale earlier context response cannot restore export authorization',async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);h.render();await settle();
+  const res=[];h.setListImplementation(id=>new Promise(r=>res.push([id,r])));
+  const stale=h.autoRefresh();h.selectVehicle('B');h.render();
+  res[0][1]([routeTrip('first',10)]);await stale;
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,true);
+  res[1][1]([routeTrip('other',11,'B')]);await settle();
+  assert.equal(h.button(h.render(),visibleExportButton).props.disabled,false);
+});
+for(const [reason,offset] of [['suspension',61000],['clock rollback',-61000]])test('held folder picker expires after '+reason,async()=>{
+  const h=routePanelHarness('android',[routeTrip('first',10)]);h.render();await settle();
+  const real=Date.now,now=real();let complete,guard;
+  h.setExportImplementation(options=>{guard=options.authorize;return new Promise(r=>{complete=r;});});
+  const pending=h.button(h.render(),visibleExportButton).props.onPress();assert.equal(guard(),true);
+  try{Date.now=()=>now+offset;assert.equal(guard(),false);Date.now=real;assert.equal(guard(),false);}
+  finally{Date.now=real;complete({status:'stale'});await pending;}
 });

@@ -6,11 +6,20 @@ import TripStops from './TripStops';
 import React, {useEffect, useRef, useState} from 'react';
 import {AppState, Linking, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {WebView} from 'react-native-webview';
+import * as FileSystem from 'expo-file-system/legacy';
+import {formatVisibleTripHistoryCsv,saveVisibleTripHistoryFile} from './visibleTripHistoryExport.mjs';
 import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
 
 import {getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
 const MAPTILER_KEY = process.env.EXPO_PUBLIC_MAPTILER_KEY || '';
+// Two normal 30s refresh intervals at most; charge request time and picker suspension.
+const EXPORT_FRESH_MS=60000;
+const exportEvidenceFresh=(started,now=activityClock())=>{
+  const wall=now.wall-started?.wall,mono=now.mono-started?.mono;
+  return Number.isFinite(started?.wall)&&Number.isFinite(started?.mono)&&Number.isFinite(now.wall)&&Number.isFinite(now.mono)&&
+    wall>=0&&mono>=0&&Math.max(wall,mono)<EXPORT_FRESH_MS;
+};
 
 const paletteTripColor = id => ['#2d7cff','#f97316','#a855f7','#14b8a6','#eab308','#ec4899','#22c55e','#ef4444'][[...String(id)].reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%8];
 const formatDistanceKm=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+' km':'brak danych';
@@ -90,6 +99,15 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const detailSequenceRef=useRef(0);
   const authorizationEpochRef=useRef(0);
   const accessDeniedRef=useRef(false);
+  const exportRevisionRef=useRef(0);
+  const exportEvidenceRef=useRef(null);
+  const [,setExportPending]=useState(false);
+  const exportViewRef=useRef(null);
+  const exportBusyRef=useRef(false);
+  const exportAliveRef=useRef(true);
+  const [exportBusy,setExportBusy]=useState(false);
+  const [exportNotice,setExportNotice]=useState(null);
+  useEffect(()=>{exportAliveRef.current=true;return()=>{exportAliveRef.current=false;};},[]);
   const [selectedRow, setSelected] = useState(null);
   const [detailKey,setDetailKey]=useState(contextKey);
   const selected=detailKey===contextKey?selectedRow:null;
@@ -119,6 +137,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const invalidateAccess=()=>{
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
     setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
   };
@@ -134,12 +153,15 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     const contextId=++tripContextRef.current;
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
       const epoch=authorizationEpochRef.current;
       if(inFlightEpoch===epoch){
         if(!manual)return inFlightPromise;
+        // A queued manual refresh still means the earlier response is not the latest check.
+        exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(true);
         setRefreshing(true);
         if(queuedManualEpoch===epoch)return queuedManualPromise;
         queuedManualEpoch=epoch;
@@ -152,6 +174,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
         return queuedManualPromise;
       }
       inFlightEpoch=epoch;
+      const revision=++exportRevisionRef.current;
+      exportEvidenceRef.current=null;setExportPending(true);
       const isCurrent=()=>isCurrentContext()&&epoch===authorizationEpochRef.current;
       if(manual)setRefreshing(true);
       const operation=(async()=>{
@@ -162,15 +186,19 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
           if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
           if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
-          setTrips(rows.map(row=>captureActivityEvidence(row,activityStarted)));setLoadedKey(contextKey);setHistoryError('');
+          const nextRows=rows.map(row=>captureActivityEvidence(row,activityStarted));
+          if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
+            exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
+          setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
+          exportEvidenceRef.current=null;exportRevisionRef.current++;
           if(isAccessDenied(e)){invalidateAccess();return;}
           if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
           setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
         }finally{
           if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
-          if(manual&&isCurrent()&&queuedManualEpoch!==epoch)setRefreshing(false);
+          if(isCurrent()&&queuedManualEpoch!==epoch){setExportPending(false);if(manual)setRefreshing(false);}
         }
       })();
       inFlightPromise=operation;
@@ -232,6 +260,51 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }
     return true;
   });
+  // Export only the confirmed visible list. A stale handler, context switch,
+  // refresh result, known access revocation or unmount invalidates the guard.
+  const exportFilters={historyRange,periodFilter,dateFilter,driverFiltered:driverFilter!=='all',shiftFilter};
+  const exportFilterKey=JSON.stringify([historyRange,periodFilter,dateFilter,driverFilter,shiftFilter]);
+  const exportEvidence=exportEvidenceRef.current;
+  const exportEvidenceCurrent=()=>{
+    if(!exportEvidence||exportEvidenceRef.current!==exportEvidence||exportEvidence.contextKey!==currentKeyRef.current||
+       exportEvidence.contextId!==tripContextRef.current||exportEvidence.epoch!==authorizationEpochRef.current||
+       exportEvidence.revision!==exportRevisionRef.current||exportEvidence.rows!==tripRows)return false;
+    if(!exportEvidenceFresh(exportEvidence.started)){exportEvidenceRef.current=null;return false;}
+    return true;
+  };
+  const exportAvailable=hasHistory&&!historyError&&!refreshing&&!accessDeniedRef.current&&filteredTrips.length>0&&exportEvidenceCurrent();
+  let exportView=exportViewRef.current;
+  if(!exportView||exportView.contextKey!==contextKey||exportView.contextId!==tripContextRef.current||
+    exportView.epoch!==authorizationEpochRef.current||exportView.revision!==exportRevisionRef.current||exportView.evidence!==exportEvidence||
+    exportView.filterKey!==exportFilterKey||exportView.available!==exportAvailable||
+    exportView.rows.length!==filteredTrips.length||exportView.rows.some((row,i)=>row!==filteredTrips[i])){
+    exportView={contextKey,contextId:tripContextRef.current,epoch:authorizationEpochRef.current,
+      revision:exportRevisionRef.current,evidence:exportEvidence,filterKey:exportFilterKey,available:exportAvailable,rows:filteredTrips};
+    exportViewRef.current=exportView;
+  }
+  const exportNoticeKey=JSON.stringify([contextKey,exportFilterKey]);
+  const saveVisibleHistory=async()=>{
+    const authorize=()=>exportAliveRef.current&&exportView.available&&exportViewRef.current===exportView&&
+      exportView.contextKey===currentKeyRef.current&&exportView.contextId===tripContextRef.current&&
+      exportView.epoch===authorizationEpochRef.current&&exportView.revision===exportRevisionRef.current&&!accessDeniedRef.current&&exportEvidenceCurrent();
+    if(exportBusyRef.current||!authorize())return;
+    exportBusyRef.current=true;setExportBusy(true);setExportNotice(null);
+    try{
+      const file=formatVisibleTripHistoryCsv({rows:exportView.rows,vehicleId:String(vehicleId??''),filters:exportFilters,exportedAtMs:Date.now()});
+      if(!file.ok){if(authorize())setExportNotice({key:exportNoticeKey,text:'Nie można utworzyć CSV z widocznej historii. Odśwież dane.'});return;}
+      const result=await saveVisibleTripHistoryFile({file,platform:Platform.OS,authorize,fileSystem:FileSystem,
+        web:Platform.OS==='web'?{document:globalThis.document,URL:globalThis.URL,Blob:globalThis.Blob,setTimeout:(fn,delay)=>setTimeout(fn,delay)}:undefined});
+      if(!exportAliveRef.current)return;
+      if(!authorize()){
+        if(result.fileCreated)setExportNotice({key:null,text:result.status==='saved-context-changed'?'Widok zmienił się podczas zapisu. Plik został zapisany z wcześniejszego widoku.':'Widok zmienił się podczas eksportu; mógł powstać niepełny plik.'});
+        return;
+      }
+      const messages={saved:'Zapisano plik CSV w wybranym folderze.','download-requested':'Rozpoczęto pobieranie CSV.',cancelled:'Anulowano zapis.',
+        unsupported:'Zapis CSV jest dostępny na Androidzie i w przeglądarce.',stale:'Widok zmienił się. Ponów zapis.'};
+      setExportNotice({key:exportNoticeKey,text:messages[result.status]||(result.fileCreated?'Nie udało się dokończyć zapisu CSV; mógł powstać niepełny plik.':'Nie udało się zapisać CSV.')});
+    }catch{if(authorize())setExportNotice({key:exportNoticeKey,text:'Nie udało się zapisać CSV.'});}
+    finally{exportBusyRef.current=false;if(exportAliveRef.current)setExportBusy(false);}
+  };
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
@@ -295,6 +368,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:18,fontWeight:'900'}}>{formatTimingMs(historyStats.recognizedDrivingMs)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Rozpoznana jazda ({historyStats.timingCount}/{historyStats.count} tras)</Text></View>
     </View> : null}
+    <TouchableOpacity style={[button,{opacity:exportAvailable&&!exportBusy?1:0.5}]} disabled={!exportAvailable||exportBusy} accessibilityRole="button" onPress={saveVisibleHistory}>
+      <Text style={buttonText}>{exportBusy?'ZAPISYWANIE…':'ZAPISZ WIDOCZNĄ HISTORIĘ CSV'}</Text>
+    </TouchableOpacity>
+    <Text style={sub}>Tylko widoczne trasy wybranego pojazdu i bieżące filtry ({filteredTrips.length}). Nie jest to pełna historia ani kopia zapasowa.</Text>
+    {exportNotice&&(exportNotice.key===null||exportNotice.key===exportNoticeKey)?<Text style={sub}>{exportNotice.text}</Text>:null}
     {filteredTrips.length ? filteredTrips.map(trip => {const timing=readTripTiming(trip);return <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
       <Text style={{color:'#aeb8c8',fontSize:13}}>{formatTripPeriod(trip)}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{formatDistanceKm(trip.distanceKm)} · jazda: {formatTimingMs(timing.evidence?.recognizedDrivingMs)}</Text>
