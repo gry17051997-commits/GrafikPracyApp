@@ -100,6 +100,7 @@ jobs:
             1.65) RELEASE_PR=218 ;;
             1.66) RELEASE_PR=221 ;;
             1.67) RELEASE_PR=222 ;;
+            1.68) RELEASE_PR=223 ;;
             *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
           esac
           if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -218,6 +219,11 @@ jobs:
           echo "Using installed baseline $LATEST_TAG"
           gh release download "$LATEST_TAG" --pattern app-release.apk --dir "$RUNNER_TEMP"
           test -s "$RUNNER_TEMP/app-release.apk"
+          if [ "${{ steps.app_version.outputs.value }}" = "1.68" ]; then
+            test "$LATEST_TAG" = "v1.67"
+            test "${{ steps.app_version.outputs.code }}" = "71"
+            echo "0b62e2ff136fb36edc8bc20afa3bc5eb3a5d29fd4c352654da33b404ef0ca4fa  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
           OLD_APK="$RUNNER_TEMP/latest-grafik-pracy.apk"
           NEW_APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -297,6 +303,10 @@ jobs:
           OLD_CODE="$(printf '%s' "$OLD_BADGING" | sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p")"
           CURRENT_VERSION="${{ steps.app_version.outputs.value }}"
           CURRENT_CODE="${{ steps.app_version.outputs.code }}"
+          if [ "$CURRENT_VERSION" = "1.68" ]; then
+            test "$OLD_VERSION" = "1.67"
+            test "$OLD_CODE" = "70"
+          fi
           HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
           if [ -z "$OLD_VERSION" ] || ! [[ "$OLD_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CURRENT_CODE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then
             echo "::error::New APK must increase versionName and versionCode over the latest release ($OLD_VERSION/$OLD_CODE)."

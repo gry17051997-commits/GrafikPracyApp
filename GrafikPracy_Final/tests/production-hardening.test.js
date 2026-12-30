@@ -1504,8 +1504,7 @@ test('GP 1.67 PR222 runs every E3 gate against the pinned official 1.66/69 and m
   const release = await read('../../.github/workflows/build-apk.yml');
   const app = JSON.parse(await read('../app.json')).expo;
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/ownerRead\.test\.mjs/);
-  assert.equal(app.version,'1.67');
-  assert.equal(app.android.versionCode,70);
+  // Historical mapping retained; current metadata checked by PR223 below.
   assert.equal(app.android.package,'pl.grafikpracy.app');
   assert.match(await read('../RELEASE_NOTES_v1.67.md'),/1\.66\/69/);
   const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
@@ -1517,6 +1516,36 @@ test('GP 1.67 PR222 runs every E3 gate against the pinned official 1.66/69 and m
   assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
   assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
   assert.match(release,/1\.67\) RELEASE_PR=222 ;;/);
+  assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
+  assert.match(release,/\.body == \$expected/);
+  assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
+  assert.match(release,/gh release create "v\$VERSION"/);
+});
+
+test('GP 1.68 PR223 runs every E3 gate against the pinned official 1.67/70 and maps exact release approval', async () => {
+  const fs = await import('node:fs/promises');
+  const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
+  const pr = await read('../../.github/workflows/pr-validation.yml');
+  const release = await read('../../.github/workflows/build-apk.yml');
+  const app = JSON.parse(await read('../app.json')).expo;
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/employee-removal\.test\.js/);
+  assert.equal(app.version,'1.68');
+  assert.equal(app.android.versionCode,71);
+  assert.equal(app.android.package,'pl.grafikpracy.app');
+  assert.match(await read('../RELEASE_NOTES_v1.68.md'),/1\.67\/70/);
+  const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
+  assert.equal(conditions.length,8);
+  for (const line of conditions) assert.match(line,/github\.event\.pull_request\.number == 223/);
+  assert.match(conditions[0],/ubuntu-24\.04/);
+  const checksum='0b62e2ff136fb36edc8bc20afa3bc5eb3a5d29fd4c352654da33b404ef0ca4fa';
+  assert.ok(pr.includes('223) tag=v1.67; checksum='+checksum+' ;;'));
+  assert.match(pr,/223\) OLD_VERSION=1\.67; OLD_CODE=70; NEW_VERSION=1\.68; NEW_CODE=71 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.match(release,/1\.68\) RELEASE_PR=223 ;;/);
+  assert.ok(release.includes(checksum+'  $RUNNER_TEMP/app-release.apk'));
+  assert.match(release,/test "\$LATEST_TAG" = "v1\.67"/);
+  assert.match(release,/test "\$OLD_VERSION" = "1\.67"\s+test "\$OLD_CODE" = "70"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
