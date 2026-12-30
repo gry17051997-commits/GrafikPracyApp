@@ -89,9 +89,9 @@ function checkedRow(row){
  const canonical=canonicalCommand({commandId:row?.id,actorId:row?.actor_id,vehicleId:row?.vehicle_id},row?.intent);
  if(!canonical||canonical.digest!==row.command_digest||!['pending','committed','rejected','cancelled'].includes(row.state))throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
  if(row.state==='pending'){
-  if(row.outcome!==null||row.terminal_at!==null)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+  if(row.outcome!==null||row.terminal_at!==null||row.terminal_actor_id!==null||row.terminal_reason!==null)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
  }else{
-  if(row.terminal_at===null)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+  if(row.terminal_at===null||!isUuid(row.terminal_actor_id)||!(row.terminal_reason==='origin-command'&&row.terminal_actor_id===row.actor_id||row.terminal_reason==='orphan-inactive'&&row.state==='cancelled'&&row.terminal_actor_id!==row.actor_id))throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
   const valid=row.state==='cancelled'?exact(row.outcome,['error'])&&row.outcome.error==='ROUTE_COMMAND_CANCELLED':
     terminalCommandOutcome(row,{status:row.state==='committed'?200:409,body:row.outcome})?.state===row.state;
   if(!valid)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
@@ -151,8 +151,8 @@ export async function reserveRouteCommand(pool,scope,intent,verify){
  });
 }
 async function terminalize(query,row,state,outcome){
- const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp()
-  WHERE id=$1 AND state='pending' RETURNING *`,[row.id,state,JSON.stringify(outcome)])).rows[0];
+ const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp(),terminal_actor_id=$4,terminal_reason=$5
+  WHERE id=$1 AND state='pending' RETURNING *`,[row.id,state,JSON.stringify(outcome),row.actor_id,'origin-command'])).rows[0];
  if(!changed)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
  return response(changed);
 }
@@ -190,5 +190,43 @@ export async function executeRouteCommand(pool,scope,execute){
   // A session which expires while source proof is read cannot commit.
   const expired=await lockScope(query,scope);if(expired)throw Error('ROUTE_COMMAND_AUTH_CHANGED');
   return terminalize(query,row,terminal.state,terminal.outcome);
+ });
+}
+
+/** Internal orphan fence. No foreign command ID or private intent is accepted/read/returned. */
+export async function cancelOrphanRouteCommand(pool,scope){
+ if(!exact(scope,['actorId','vehicleId','tokenHash','confirmation','expectedRevision'])||!validScope(scope,false)||
+  scope.confirmation!=='CANCEL_ORPHAN_ROUTE_COMMAND'||typeof scope.expectedRevision!=='string'||!/^(0|[1-9][0-9]*)$/.test(scope.expectedRevision))
+  return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  // Nonlocking admission only. Lock both users in deterministic UUID order
+  // before the current session, then vehicle and command. Recheck all facts.
+  const admitted=(await query(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
+   AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled`,[scope.actorId,scope.tokenHash])).rows[0];
+  if(!admitted)return failure('ADMIN_REQUIRED',403);
+  const initial=(await query("SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending'",[scope.vehicleId])).rows[0];
+  if(!initial||initial.actor_id===scope.actorId||!isUuid(initial.actor_id)){
+    const expired=await checkActor(query,scope);return expired||failure('ROUTE_ORPHAN_NOT_CONFIRMED');
+  }
+  const ids=[scope.actorId,initial.actor_id].sort();
+  const users=(await query('SELECT id,role,disabled FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',[ids])).rows;
+  const origin=users.find(u=>u.id===initial.actor_id);
+  const current=await checkActor(query,scope);if(current)return current;
+  if(!origin||typeof origin.disabled!=='boolean'||!['admin','employee','locator'].includes(origin.role)||
+     origin.role==='admin'&&!origin.disabled)return failure('ROUTE_ORPHAN_NOT_CONFIRMED');
+  const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
+  if(!vehicle)return failure('VEHICLE_NOT_FOUND',404);
+  const pending=(await query("SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
+  const gate=await readCommandGate(query,scope.vehicleId);
+  const expired=await checkActor(query,scope);if(expired)return expired;
+  if(!pending||pending.id!==initial.id||pending.actor_id!==initial.actor_id||!gate.pending||gate.revision!==scope.expectedRevision)
+   return failure('ROUTE_COMMAND_GATE_STALE');
+  const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp(),
+    terminal_actor_id=$4,terminal_reason=$5 WHERE id=$1 AND state='pending' RETURNING state`,
+    [pending.id,'cancelled',JSON.stringify({error:'ROUTE_COMMAND_CANCELLED'}),scope.actorId,'orphan-inactive'])).rows[0];
+  if(changed?.state!=='cancelled')throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
+  const next=await readCommandGate(query,scope.vehicleId);
+  if(next.pending||BigInt(next.revision)!==BigInt(gate.revision)+1n)throw Error('ROUTE_COMMAND_GATE_UNVERIFIED');
+  return {status:200,body:{...next,cancelled:true}};
  });
 }

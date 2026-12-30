@@ -43,11 +43,11 @@ const knownTriggers={
 // Explicitly reviewed additional inventory for the unmounted internal route command mode.
 const routeColumns={
  gps_trip_suppressions:'id:u! vehicle_id:u! trip_anchor_id:l! started_at:z! ended_at:z! evidence:j! membership_fingerprint:t! selection_fingerprint:t! source_snapshot_revision:t! group_source_revision:t! geofence_revision:t! generator_revision:t! created_by:u! created_at:z! restored_by:u restored_at:z revision:l!',
- gps_trip_suppression_commands:'id:u! actor_id:u! vehicle_id:u! intent:j! command_digest:t! state:t! outcome:j created_at:z! terminal_at:z'
+ gps_trip_suppression_commands:'id:u! actor_id:u! vehicle_id:u! intent:j! command_digest:t! state:t! outcome:j created_at:z! terminal_at:z terminal_actor_id:u terminal_reason:t'
 };
 const routeForeignKeys=[
  'gps_trip_suppressions:vehicle_id>vehicles:id:r','gps_trip_suppressions:created_by>users:id:r','gps_trip_suppressions:restored_by>users:id:r',
- 'gps_trip_suppression_commands:actor_id>users:id:r','gps_trip_suppression_commands:vehicle_id>vehicles:id:r'
+ 'gps_trip_suppression_commands:actor_id>users:id:r','gps_trip_suppression_commands:vehicle_id>vehicles:id:r','gps_trip_suppression_commands:terminal_actor_id>users:id:r'
 ];
 const routeTriggers={
  'gps_trip_suppression_commands:gps_trip_suppression_commands_immutable':['prevent_route_command_mutation',27,'','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51'],

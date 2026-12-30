@@ -59,7 +59,7 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
         OR strpos(lower(payload::text),lower($1::text))>0 OR strpos(lower(payload::text),lower($2::text))>0)
       ${routeMode?`OR EXISTS (SELECT 1 FROM gps_trip_suppressions WHERE created_by=$1 OR restored_by=$1
         OR strpos(lower(evidence::text),lower($1::text))>0 OR strpos(lower(evidence::text),lower($2::text))>0)
-      OR EXISTS (SELECT 1 FROM gps_trip_suppression_commands WHERE actor_id=$1
+      OR EXISTS (SELECT 1 FROM gps_trip_suppression_commands WHERE actor_id=$1 OR terminal_actor_id=$1
         OR strpos(lower(intent::text),lower($1::text))>0 OR strpos(lower(intent::text),lower($2::text))>0
         OR strpos(lower(COALESCE(outcome::text,'')),lower($1::text))>0 OR strpos(lower(COALESCE(outcome::text,'')),lower($2::text))>0)` :''} AS "DOCUMENTS_AUDIT_LEDGER",
       EXISTS (SELECT 1 FROM gps_history WHERE driver_key=$1::text) AS "TRIPS"`,[uid,target.email])).rows[0];

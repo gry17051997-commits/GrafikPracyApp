@@ -23,7 +23,7 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  assert.equal(await check(),true);
  // Historical baseline omission is not silently changed in the internal mode correction.
  assert.equal(await check(undefined,'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE'),true);
- for(let i=0;i<2;i++){await apply('./migrations/224-trip-suppressions.sql');await apply('./migrations/224-trip-suppression-commands.sql');}
+ for(let i=0;i<2;i++){await apply('./migrations/224-trip-suppressions.sql');await apply('./migrations/224-trip-suppression-commands.sql');await apply('./migrations/224-trip-suppression-command-actors.sql');}
  assert.equal(await check(),false);assert.equal(await check('command-v1'),true);
  const defaults=(await db.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum WHERE c.relnamespace=current_schema()::regnamespace AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible')) ORDER BY c.relname,a.attname`)).rows;
  console.log('Reviewed synthetic PG route defaults',JSON.stringify(defaults));assert.equal(defaults.length,5);
@@ -32,7 +32,7 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  assert.deepEqual(catalog,[['gps_trip_suppression_commands_immutable',27,'prevent_route_command_mutation','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51'],['gps_trip_suppression_commands_no_truncate',34,'prevent_route_command_mutation','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51']]);
  console.log('Reviewed synthetic PG route trigger signatures',JSON.stringify(catalog));
  const fk=(await db.query(`SELECT conname,confdeltype FROM pg_constraint WHERE contype='f' AND conrelid IN ('gps_trip_suppressions'::regclass,'gps_trip_suppression_commands'::regclass) ORDER BY conname`)).rows;
- assert.equal(fk.length,5);assert.ok(fk.every(x=>x.confdeltype==='r'));console.log('Reviewed synthetic PG route FKs',JSON.stringify(fk));
+ assert.equal(fk.length,6);assert.ok(fk.every(x=>x.confdeltype==='r'));console.log('Reviewed synthetic PG route FKs',JSON.stringify(fk));
  for(const ddl of [
   'ALTER TABLE gps_trip_suppression_commands ADD COLUMN unexpected TEXT',
   'ALTER TABLE users ALTER COLUMN deletion_eligible SET DEFAULT TRUE',
@@ -50,17 +50,17 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day')",[tokenHash,actor]);
  await db.query("INSERT INTO vehicles(id,registration) VALUES($1,'FIXTURE-ROUTE-INVENTORY')",[vehicle]);
  const locator=async()=>{const id=randomUUID();await db.query("INSERT INTO users(id,email,password_hash,display_name,role,person_key,disabled,deletion_eligible) VALUES($1,$2,'fixture','Locator','locator','',true,true)",[id,id+'@fixture.invalid']);return id;};
- const unused=await locator(),creator=await locator(),restorer=await locator(),commandActor=await locator(),jsonRef=await locator();
+ const unused=await locator(),creator=await locator(),restorer=await locator(),commandActor=await locator(),terminalActor=await locator(),jsonRef=await locator();
  const digest='a'.repeat(64),ledger=randomUUID(),command=randomUUID(),other=randomUUID(),now=new Date(Date.now()-1000);
  await db.query(`INSERT INTO gps_trip_suppressions(id,vehicle_id,trip_anchor_id,started_at,ended_at,evidence,membership_fingerprint,selection_fingerprint,source_snapshot_revision,group_source_revision,geofence_revision,generator_revision,created_by,restored_by,restored_at,revision)
  VALUES($1,$2,20,$3,$3,'{}',$4,$4,$4,$4,$4,$4,$5,$6,NOW(),2)`,[ledger,vehicle,now,digest,creator,restorer]);
- await db.query("INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest,state,outcome,terminal_at) VALUES($1,$2,$3,'{}',$4,'cancelled','{}',clock_timestamp())",[command,commandActor,vehicle,digest]);
- await db.query("INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest,state,outcome,terminal_at) VALUES($1,$2,$3,$4::jsonb,$5,'cancelled','{}',clock_timestamp())",[other,actor,vehicle,JSON.stringify({historicRef:jsonRef}),digest]);
+ await db.query("INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest,state,outcome,terminal_at,terminal_actor_id,terminal_reason) VALUES($1,$2,$3,'{}',$4,'cancelled','{}',clock_timestamp(),$5,'orphan-inactive')",[command,commandActor,vehicle,digest,terminalActor]);
+ await db.query("INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest,state,outcome,terminal_at,terminal_actor_id,terminal_reason) VALUES($1,$2,$3,$4::jsonb,$5,'cancelled','{}',clock_timestamp(),$2,'origin-command')",[other,actor,vehicle,JSON.stringify({historicRef:jsonRef}),digest]);
  const remove=(uid,inventoryMode)=>permanentRemoveAccount({pool:db,uid,actorId:actor,tokenHash,confirmation:uid,inventoryMode});
  const exists=async id=>Number((await db.query('SELECT COUNT(*) AS n FROM users WHERE id=$1',[id])).rows[0].n);
  // Prior binary/default inventory cannot delete after additive schema migration.
  const rollback=await remove(unused,undefined);assert.equal(rollback.status,409);assert.ok(rollback.categories.includes('SCHEMA_NOT_VERIFIED'));assert.equal(await exists(unused),1);
- for(const id of [creator,restorer,commandActor,jsonRef]){
+ for(const id of [creator,restorer,commandActor,terminalActor,jsonRef]){
   const blocked=await remove(id,'command-v1');assert.equal(blocked.status,409,JSON.stringify(blocked));assert.ok(blocked.categories.includes('DOCUMENTS_AUDIT_LEDGER'));assert.equal(await exists(id),1);
  }
  const expiryTarget=await locator();

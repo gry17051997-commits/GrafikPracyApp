@@ -19,7 +19,7 @@ test('real isolated PG command proof and actual route ledger atomic integration'
   const secondUrl=new URL(local);const appName=schema+'_second';secondUrl.searchParams.set('application_name',appName);
  const otherDb=new pg.Pool({connectionString:secondUrl.toString(),ssl:false});
   t.after(async()=>{await otherDb.end();await db.end();await pool.query('DROP SCHEMA '+schema+' CASCADE');await pool.end();});
-  for(const path of ['./schema.sql','./migrations/224-trip-suppressions.sql','./migrations/224-trip-suppression-commands.sql'])
+  for(const path of ['./schema.sql','./migrations/224-trip-suppressions.sql','./migrations/224-trip-suppression-commands.sql','./migrations/224-trip-suppression-command-actors.sql'])
    await db.query(await readFile(new URL(path,import.meta.url),'utf8'));
   const admin=randomUUID(),employee=randomUUID(),vehicle=randomUUID(),adminToken=randomUUID(),employeeToken=randomUUID();
   for(const [id,role,key,token] of [[admin,'admin','',adminToken],[employee,'employee','P',employeeToken]]){

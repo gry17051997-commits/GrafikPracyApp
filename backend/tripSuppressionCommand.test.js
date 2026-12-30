@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as actual from './tripSuppressionCommand.js';
 const key='11111111-1111-4111-8111-111111111111',vehicle='22222222-2222-4222-8222-222222222222',actor='33333333-3333-4333-8333-333333333333',ledger='44444444-4444-4444-8444-444444444444';
+const otherAdmin='55555555-5555-4555-8555-555555555555';
 const hash='a'.repeat(64),hide={kind:'hide',tripId:'trip-20',range:'recent',selectionRevision:hash};
 test('trusted canonical command exact keys, scope and no private fields',()=>{
  assert.equal(typeof actual.canonicalCommand,'function');
@@ -42,7 +43,8 @@ test('terminal outcome only whitelisted exact result; unknown or retry conflict 
 // It deliberately does not emulate PostgreSQL concurrency; the separate PG
 // fixture is authoritative for isolation, locks and unique-index behavior.
 function fixture(){
- let committed={rows:new Map(),effects:0},tokens=new Set(['a'.repeat(64),'b'.repeat(64)]),calls=[],expireAtVehicle=null;
+ let committed={rows:new Map(),effects:0},tokens=new Set(['a'.repeat(64),'b'.repeat(64)]),calls=[],expireAtVehicle=null,roles=new Map([[actor,{role:'admin',disabled:false}],[otherAdmin,{role:'admin',disabled:false}]]);
+ tokens.add('c'.repeat(64));
  const clone=value=>structuredClone(value);
  const pool={connect:async()=>{
   let state,save;
@@ -54,17 +56,20 @@ function fixture(){
    if(sql.startsWith('SAVEPOINT ')){save=clone(state);return {rows:[]};}
    if(sql.startsWith('ROLLBACK TO SAVEPOINT ')){state=clone(save);return {rows:[]};}
    if(sql.startsWith('RELEASE SAVEPOINT '))return {rows:[]};
-   if(sql.startsWith('SELECT u.id FROM users'))return {rows:p[0]===actor&&tokens.has(p[1])?[{id:actor}]:[]};
+   if(sql.startsWith('SELECT u.id FROM users'))return {rows:roles.get(p[0])?.role==='admin'&&!roles.get(p[0]).disabled&&tokens.has(p[1])?[{id:p[0]}]:[]};
+   if(sql.startsWith('SELECT id,role,disabled FROM users'))return {rows:p[0].map(id=>({id,...roles.get(id)}))};
+   if(sql.startsWith('SELECT id,actor_id FROM gps_trip_suppression_commands'))return {rows:[...state.rows.values()].filter(r=>r.vehicle_id===p[0]&&r.state==='pending').map(r=>({id:r.id,actor_id:r.actor_id}))};
+   if(sql.startsWith('SELECT COUNT(*)::text')){let rows=[...state.rows.values()].filter(r=>r.vehicle_id===p[0]),pending=rows.filter(r=>r.state==='pending').length;return {rows:[{count:String(rows.length),generation:String(rows.length*2-pending),pending:String(pending)}]};}
    if(sql.startsWith('SELECT id FROM vehicles')){if(expireAtVehicle){tokens.delete(expireAtVehicle);expireAtVehicle=null;}return {rows:p[0]===vehicle?[{id:vehicle}]:[]};}
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE id='))return {rows:state.rows.has(p[0])?[state.rows.get(p[0])]:[]};
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE vehicle_id='))return {rows:[...state.rows.values()].filter(r=>r.vehicle_id===p[0]&&r.state==='pending')};
    if(sql.startsWith('INSERT INTO gps_trip_suppression_commands')){
-    const row={id:p[0],actor_id:p[1],vehicle_id:p[2],intent:JSON.parse(p[3]),command_digest:p[4],state:'pending',outcome:null,terminal_at:null};
+    const row={id:p[0],actor_id:p[1],vehicle_id:p[2],intent:JSON.parse(p[3]),command_digest:p[4],state:'pending',outcome:null,terminal_at:null,terminal_actor_id:null,terminal_reason:null};
     state.rows.set(row.id,row);return {rows:[row]};
    }
    if(sql.startsWith('UPDATE gps_trip_suppression_commands')){
     const row=state.rows.get(p[0]);if(row.state!=='pending')return {rows:[]};
-    Object.assign(row,{state:p[1],outcome:JSON.parse(p[2]),terminal_at:new Date(1)});return {rows:[row]};
+    Object.assign(row,{state:p[1],outcome:JSON.parse(p[2]),terminal_at:new Date(1),terminal_actor_id:p[3],terminal_reason:p[4]});return {rows:[row]};
    }
    if(sql==='fixture effect'){state.effects++;return {rows:[]};}
    throw Error('unexpected fixture query '+sql);
@@ -75,7 +80,7 @@ function fixture(){
  const exec=(ctx=scope(),outcome)=>actual.executeRouteCommand(pool,{...ctx,confirmation:'EXECUTE_ONE_ROUTE_COMMAND'},outcome);
  const cancel=ctx=>actual.cancelRouteCommand(pool,{...ctx,confirmation:'CANCEL_ONE_ROUTE_COMMAND'});
  const effect=async(q,_p,s)=>{await q('fixture effect');return {status:200,body:{ok:true,id:s.commandId,vehicleId:vehicle,tripId:'trip-20',revision:'1',restored:false}};};
- return {pool,scope,reserve,exec,cancel,effect,committed:()=>committed,calls,tokens,expireAtVehicle:token=>expireAtVehicle=token};
+ return {pool,scope,reserve,exec,cancel,effect,committed:()=>committed,calls,tokens,roles,expireAtVehicle:token=>expireAtVehicle=token};
 }
 test('reservation ACK loss, another current session recovers exact ID, execute replay once',async()=>{
  const f=fixture();assert.equal((await f.reserve()).body.command.state,'pending');
@@ -121,4 +126,23 @@ for(const [name,terminal,action] of [
  const before=f.committed().effects,scope=f.scope(key,'b'.repeat(64));f.expireAtVehicle(scope.tokenHash);
  const result=await action(f,scope);assert.equal(result.status,403);assert.deepEqual(result.body,{error:'ADMIN_REQUIRED'});
  assert.equal(f.committed().effects,before);
+});
+
+test('neutral orphan cancellation rejects still eligible origin and fences inactive origin without private intent',async()=>{
+ const f=fixture();await f.reserve();const scope={actorId:otherAdmin,vehicleId:vehicle,tokenHash:'c'.repeat(64),confirmation:'CANCEL_ORPHAN_ROUTE_COMMAND',expectedRevision:'1'};
+ assert.equal((await actual.cancelOrphanRouteCommand(f.pool,scope)).status,409);
+ f.roles.set(actor,{role:'employee',disabled:false});
+ assert.equal((await actual.cancelOrphanRouteCommand(f.pool,{...scope,expectedRevision:'0'})).status,409);
+ const done=await actual.cancelOrphanRouteCommand(f.pool,scope);assert.deepEqual(done,{status:200,body:{pending:false,revision:'2',cancelled:true}});
+ assert.equal(f.committed().rows.get(key).terminal_actor_id,otherAdmin);assert.equal(f.committed().rows.get(key).terminal_reason,'orphan-inactive');
+ f.roles.set(actor,{role:'admin',disabled:false});
+ assert.equal((await f.exec(f.scope(),f.effect)).body.command.state,'cancelled');assert.equal(f.committed().effects,0);
+});
+test('foreign command id rejected and expired canceller cannot fence',async()=>{
+ const f=fixture();await f.reserve();f.roles.set(actor,{role:'admin',disabled:true});
+ const scope={actorId:otherAdmin,vehicleId:vehicle,tokenHash:'c'.repeat(64),confirmation:'CANCEL_ORPHAN_ROUTE_COMMAND',expectedRevision:'1'};
+ assert.equal((await actual.cancelOrphanRouteCommand(f.pool,{...scope,commandId:key})).status,400);
+ f.expireAtVehicle(scope.tokenHash);
+ assert.equal((await actual.cancelOrphanRouteCommand(f.pool,scope)).status,403);
+ assert.equal(f.committed().rows.get(key).state,'pending');
 });

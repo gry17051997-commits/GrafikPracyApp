@@ -23,12 +23,19 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
     CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,user_id UUID NOT NULL REFERENCES users(id),expires_at TIMESTAMPTZ NOT NULL);
     CREATE TABLE fixture_effects(command_id UUID PRIMARY KEY, value TEXT NOT NULL);`);
   const migration=await readFile(new URL('./migrations/224-trip-suppression-commands.sql',import.meta.url),'utf8');
-  await a.query(migration);await a.query(migration);
+  await a.query(migration);
   const owner=randomUUID(),other=randomUUID(),emp=randomUUID(),vehicleId=randomUUID(),otherVehicle=randomUUID(),tok1=hash('a'),tok2=hash('b'),otherTok=hash('other'),empTok=hash('employee');
   for(const [id,role] of [[owner,'admin'],[other,'admin'],[emp,'employee']])await a.query('INSERT INTO users(id,role) VALUES($1,$2)',[id,role]);
   for(const id of [vehicleId,otherVehicle])await a.query('INSERT INTO vehicles(id) VALUES($1)',[id]);
   for(const [id,tok] of [[owner,tok1],[owner,tok2],[other,otherTok],[emp,empTok]])
     await a.query("INSERT INTO sessions VALUES($1,$2,NOW()+INTERVAL '1 day')",[tok,id]);
+  const historic=randomUUID(),historicIntent={kind:'hide',tripId:'trip-20',range:'recent',selectionRevision:hash('historic')};
+  const historicCanonical=actual.canonicalCommand({commandId:historic,actorId:owner,vehicleId:otherVehicle},historicIntent);
+  await a.query("INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest,state,outcome,created_at,terminal_at) VALUES($1,$2,$3,$4::jsonb,$5,'cancelled','{\"error\":\"ROUTE_COMMAND_CANCELLED\"}'::jsonb,NOW(),NOW())",[historic,owner,otherVehicle,JSON.stringify(historicIntent),historicCanonical.digest]);
+  const actorMigration=await readFile(new URL('./migrations/224-trip-suppression-command-actors.sql',import.meta.url),'utf8');
+  await a.query(actorMigration);await a.query(migration);await a.query(actorMigration);
+  const old=(await a.query('SELECT terminal_actor_id,terminal_reason,state FROM gps_trip_suppression_commands WHERE id=$1',[historic])).rows[0];
+  assert.deepEqual(old,{terminal_actor_id:owner,terminal_reason:'origin-command',state:'cancelled'});
   const ctx=(commandId,tokenHash=tok1,actorId=owner,vehicle=vehicleId)=>({commandId,tokenHash,actorId,vehicleId:vehicle});
   const gate=()=>actual.readCommandGate((q,p)=>a.query(q,p),vehicleId);
   const intent={kind:'hide',tripId:'trip-20',range:'recent',selectionRevision:hash('server-evidence')};
@@ -85,13 +92,13 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
   assert.equal(await count(),n);assert.deepEqual(await gate(),{pending:true,revision:'9'});
   assert.equal((await execute(b,ctx(key5,tok2),result)).body.command.outcome.revision,'2');
   assert.equal((await execute(a,c1,result)).body.command.state,'committed');
-  assert.equal((await a.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands')).rows[0].n,5);
+  assert.equal((await a.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands WHERE vehicle_id=$1',[vehicleId])).rows[0].n,5);
   await assert.rejects(a.query("UPDATE gps_trip_suppression_commands SET state='cancelled',outcome='{\"error\":\"ROUTE_COMMAND_CANCELLED\"}'::jsonb WHERE id=$1",[key1]),/ROUTE_COMMAND_IMMUTABLE/);
   await assert.rejects(a.query('DELETE FROM gps_trip_suppression_commands WHERE id=$1',[key2]),/ROUTE_COMMAND_IMMUTABLE/);
   await assert.rejects(a.query('TRUNCATE gps_trip_suppression_commands'),/ROUTE_COMMAND_IMMUTABLE/);
   assert.equal((await actual.getOwnRouteCommand(b,second)).body.command.state,'committed');
   assert.deepEqual(await gate(),{pending:false,revision:'10'});
-  assert.deepEqual(await actual.readCommandGate((q,p)=>b.query(q,p),otherVehicle),{pending:false,revision:'0'});
+  assert.deepEqual(await actual.readCommandGate((q,p)=>b.query(q,p),otherVehicle),{pending:false,revision:'2'});
   // Prove expiry really occurs DURING a vehicle row-lock wait, not before
   // initial session admission. Observe the second physical connection waiting
   // on the exact vehicle-lock query in pg_stat_activity.
@@ -127,4 +134,35 @@ test('durable command reservation and atomic fence in isolated PostgreSQL', {ski
   assert.equal(await count(),endEffects);assert.deepEqual(await gate(),{pending:true,revision:'11'});
   assert.equal((await cancel(a,ctx(key6))).body.command.state,'cancelled');
   assert.deepEqual(await gate(),{pending:false,revision:'12'});
+  const key7=randomUUID();assert.equal((await reserve(a,ctx(key7))).status,200);
+  const orphanScope={actorId:other,tokenHash:otherTok,vehicleId,expectedRevision:'13',confirmation:'CANCEL_ORPHAN_ROUTE_COMMAND'};
+  assert.equal((await actual.cancelOrphanRouteCommand(b,orphanScope)).status,409);
+  await a.query("UPDATE users SET role='employee' WHERE id=$1",[owner]);
+  // Restore origin admin while the other transaction waits on deterministic user lock.
+  const ownerLock=await a.connect();let restoration;
+  try{
+   await ownerLock.query('BEGIN');await ownerLock.query("UPDATE users SET role='admin' WHERE id=$1",[owner]);
+   restoration=actual.cancelOrphanRouteCommand(b,orphanScope);let waiting=false;
+   for(let i=0;i<35;i++){if((await root.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE '%ORDER BY id FOR SHARE%') AS waiting",[applicationName])).rows[0].waiting){waiting=true;break;}await delay(15);}
+   assert.equal(waiting,true);await ownerLock.query('COMMIT');assert.equal((await restoration).status,409);
+  }finally{try{await ownerLock.query('ROLLBACK');}catch{}ownerLock.release();if(restoration)await restoration.catch(()=>{});}
+  assert.deepEqual(await gate(),{pending:true,revision:'13'});
+  await a.query("UPDATE users SET disabled=true WHERE id=$1",[owner]);
+  const vlock=await a.connect();let expiredCancel;
+  try{
+   await vlock.query('BEGIN');await vlock.query('SELECT id FROM vehicles WHERE id=$1 FOR NO KEY UPDATE',[vehicleId]);
+   const expiredTok=hash(randomUUID()),expires=(await a.query("INSERT INTO sessions VALUES($1,$2,clock_timestamp()+INTERVAL '1 second') RETURNING expires_at",[expiredTok,other])).rows[0].expires_at;
+   expiredCancel=actual.cancelOrphanRouteCommand(b,{...orphanScope,tokenHash:expiredTok});let waiting=false;
+   for(let i=0;i<35;i++){if((await root.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE '%FOR NO KEY UPDATE%') AS waiting",[applicationName])).rows[0].waiting){waiting=true;break;}await delay(15);}
+   assert.equal(waiting,true);while(!(await root.query('SELECT clock_timestamp()>=$1::timestamptz AS expired',[expires])).rows[0].expired)await delay(15);
+   await vlock.query('COMMIT');assert.equal((await expiredCancel).status,403);
+  }finally{try{await vlock.query('ROLLBACK');}catch{}vlock.release();if(expiredCancel)await expiredCancel.catch(()=>{});}
+  assert.deepEqual(await gate(),{pending:true,revision:'13'});
+  const two=await Promise.all([actual.cancelOrphanRouteCommand(a,orphanScope),actual.cancelOrphanRouteCommand(b,orphanScope)]);
+  assert.deepEqual(two.map(x=>x.status).sort(),[200,409]);
+  assert.deepEqual(two.find(x=>x.status===200).body,{pending:false,revision:'14',cancelled:true});
+  assert.deepEqual((await a.query('SELECT terminal_actor_id,terminal_reason,state FROM gps_trip_suppression_commands WHERE id=$1',[key7])).rows[0],{terminal_actor_id:other,terminal_reason:'orphan-inactive',state:'cancelled'});
+  await a.query("UPDATE users SET role='admin',disabled=false WHERE id=$1",[owner]);
+  assert.equal((await execute(a,ctx(key7),result)).body.command.state,'cancelled');
+  assert.equal(await count(),endEffects);
 });
