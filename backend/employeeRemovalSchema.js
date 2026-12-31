@@ -167,7 +167,7 @@ export async function verifiedRouteChecks(client){
  Number(r.coninhcount)!==0||r.condeferrable!==false||r.condeferred!==false))return false;
  return sameSet(rows.map(r=>JSON.stringify([r.relname,r.conname,r.expression])),routeChecks.map(r=>JSON.stringify(r)));
 }
-export async function verifiedRemovalSchema(client,mode='baseline'){
+export async function verifiedRemovalSchema(client,mode='baseline',{readOnly=false}={}){
  if(!['baseline','command-v1'].includes(mode))return false;
  const routeMode=mode==='command-v1';
  const expectedColumns=routeMode?{...columnInventory,...routeColumns}:columnInventory;
@@ -178,7 +178,7 @@ export async function verifiedRemovalSchema(client,mode='baseline'){
  // remains in effect; archive does not use this proof or these locks.
  await client.query(`LOCK TABLE vehicles,phones,assignments,gps_current,gps_history,schedules,sessions,
    documents,threegf_admin_pin_security,kamag_bindings,kamag_schedule_tombstones,kamag_rates,kamag_shifts,
-   kamag_corrections,employee_availability,owner_read_grants${routeMode?',gps_trip_suppressions,gps_trip_suppression_commands,gps_trip_legacy_fences':''} IN SHARE UPDATE EXCLUSIVE MODE`);
+   kamag_corrections,employee_availability,owner_read_grants${routeMode?',gps_trip_suppressions,gps_trip_suppression_commands,gps_trip_legacy_fences':''} IN ${readOnly?'ACCESS SHARE':'SHARE UPDATE EXCLUSIVE'} MODE`);
  const {rows:relations}=await client.query(`SELECT c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
    EXISTS(SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherited,
    EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid) AS rules

@@ -32,8 +32,8 @@ const errors={
  503:new Set(['ROUTE_COMMAND_UNAVAILABLE','ROUTE_RESTORE_UNAVAILABLE','ROUTE_WINDOW_UNVERIFIED'])
 };
 const selection=v=>exact(v,['tripId','range'])&&isTrip(v.tripId)&&isRange(v.range);
-const operations=['management','preview','reserve','execute','cancel','pending','status','orphan'];
-const fail=(res,status,error)=>res.status(status).json({error});
+const operations=['gate','management','preview','reserve','execute','cancel','pending','status','orphan'];
+const fail=(res,status,error)=>{if(status===503)res.set('Retry-After','2');return res.status(status).json({error});};
 const noStore=(req,res,next)=>{res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');res.set('Pragma','no-cache');res.set('Expires','0');next();};
 
 export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
@@ -65,7 +65,9 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
      return fail(res,result.status,result.body.error);
     }
     const b=result.body;
-    if(operation==='management'){
+    if(operation==='gate'){
+      if(!exact(b,['pending','revision'])||typeof b.pending!=='boolean'||!isDecimal(b.revision))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+    }else if(operation==='management'){
       if(!exact(b,['items'])||!Array.isArray(b.items)||b.items.length>16||
         b.items.some(i=>!exact(i,['tripId','handle','expiresAt'])||!isTrip(i.tripId)||!validExpiry(i.handle,i.expiresAt))||
         new Set(b.items.map(i=>i.tripId)).size!==b.items.length||new Set(b.items.map(i=>i.handle)).size!==b.items.length)
@@ -103,6 +105,7 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
     return fail(res,503,'ROUTE_COMMAND_UNAVAILABLE');
   }
  }));
+ add('get','/gate','gate',v=>exact(v,[]),(op,s)=>op(s));
  add('get','/management','management',v=>exact(v,['range'])&&isRange(v.range),(op,s,v)=>op(s,v));
  add('get','/pending','pending',v=>exact(v,[]),(op,s)=>op(s));
  add('post','/orphan/cancel','orphan',v=>exact(v,['confirmation','expectedRevision'])&&v.confirmation==='CANCEL_ORPHAN_ROUTE_COMMAND'&&isDecimal(v.expectedRevision),(op,s,v)=>op({...s,...v}));

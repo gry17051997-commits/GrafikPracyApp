@@ -72,7 +72,7 @@ async function transaction(pool,work,{reviewedSchema=false}={}){
    await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
    await client.query("SET LOCAL lock_timeout='1500ms'");
    await client.query("SET LOCAL statement_timeout='5000ms'");
-   if(reviewedSchema)await requireReviewedRouteSchema(client);
+   if(reviewedSchema)await requireReviewedRouteSchema(client,reviewedSchema);
    const result=await work((sql,params)=>client.query(sql,params));
    await client.query('COMMIT');destroy=false;return result;
   }catch(error){
@@ -124,6 +124,15 @@ function summary(row){
 const response=row=>({status:200,body:{command:summary(row)}});
 const rawRestore=intent=>intent.kind==='restore'&&!Object.hasOwn(intent,'requestDigest');
 const rawUnavailable=()=>failure('ROUTE_COMMAND_UNAVAILABLE',503);
+export async function getRouteCommandGate(pool,scope,{reviewedSchema=false}={}){
+ if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const gate=await readCommandGate(query,scope.vehicleId);
+  const expired=await checkActor(query,scope);if(expired)return expired;
+  return {status:200,body:{pending:gate.pending,revision:gate.revision}};
+ },{reviewedSchema});
+}
 export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{

@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const noStore=(req,res,next)=>{res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');res.set('Pragma','no-cache');res.set('Expires','0');next();};
-const fail=(res,status,error)=>res.status(status).json({error});
+const fail=(res,status,error)=>{if(status===503)res.set('Retry-After','2');return res.status(status).json({error});};
 const retry=res=>{res.set('Retry-After','2');return res.status(503).json({error:'GPS_TRIP_READ_UNAVAILABLE',retryAfter:2});};
 const tripId=v=>typeof v==='string'&&/^trip-[0-9]+$/.test(v);
 const scalar=v=>v==null||['string','number','boolean'].includes(typeof v);

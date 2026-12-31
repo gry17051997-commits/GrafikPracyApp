@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {lockKamagSchedule} from './kamagStore.js';
 
 import {verifiedRemovalSchema} from './employeeRemovalSchema.js';
+import {tryRouteSchemaShared,readRouteSchemaPresence,verifyRouteDbTarget,verifyRestrictedRouteRuntimeRole} from './routeSchemaLifecycle.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -15,7 +16,7 @@ export function accountRemovalCategories(user){
   return result;
 }
 
-export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirmation,inventoryMode='baseline'}){
+export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirmation,inventoryMode='baseline',routeAdmission=null}){
   if(typeof uid!=='string'||!uuid.test(uid)||confirmation!==uid)return {status:400,error:'DELETE_CONFIRMATION_REQUIRED'};
   if(uid.toLowerCase()===actorId.toLowerCase())return {status:400,error:'CANNOT_DELETE_SELF'};
   const client=await pool.connect();
@@ -24,6 +25,15 @@ export async function permanentRemoveAccount({pool,uid,actorId,tokenHash,confirm
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout='1500ms'");
     await client.query("SET LOCAL statement_timeout='4000ms'");
+    if(routeAdmission){
+      const query=(sql,args)=>client.query(sql,args);
+      if(!await tryRouteSchemaShared(query)||!await verifyRouteDbTarget(query,routeAdmission.target))
+        return await fail(503,'USER_DELETE_UNAVAILABLE');
+      const presence=await readRouteSchemaPresence(query);
+      if(presence==='absent'&&routeAdmission.allowLegacyAbsent===true)inventoryMode='baseline';
+      else if(presence==='complete'&&await verifyRestrictedRouteRuntimeRole(client))inventoryMode='command-v1';
+      else return await fail(503,'USER_DELETE_UNAVAILABLE');
+    }
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
     await lockKamagSchedule(client);
     await client.query('LOCK TABLE users IN SHARE UPDATE EXCLUSIVE MODE');

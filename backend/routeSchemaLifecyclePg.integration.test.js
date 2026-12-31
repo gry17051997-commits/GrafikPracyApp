@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {applyRouteSchema,ROUTE_MIGRATION_CONFIRM} from './migrateRouteSchema.js';
+import {readRouteSchemaPresence,verifyRouteDbTarget,verifyRestrictedRouteRuntimeRole,tryRouteSchemaShared,ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY} from './routeSchemaLifecycle.js';
+
+const safeDb=(()=>{
+ if(!process.env.GPS_TEST_DATABASE_URL)return null;
+ const u=new URL(process.env.GPS_TEST_DATABASE_URL);
+ return ['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&u.pathname==='/grafik_pracy_test'?u:null;
+})();
+test('route schema lifecycle: explicit atomic migration, advisory coordination, restricted runtime role on isolated PG', {skip:!safeDb,timeout:60000},async t=>{
+ const {default:pg}=await import('pg');
+ const pool=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
+ const suffix=randomUUID().replaceAll('-','');
+ const schema='route_lifecycle_'+suffix,role='route_runtime_'+suffix,event='route_rollback_'+suffix;
+ const password=randomBytes(24).toString('hex');
+ const local=new URL(safeDb);local.searchParams.set('sslmode','disable');local.searchParams.set('options','-c search_path='+schema);
+ await pool.query('CREATE SCHEMA '+schema);
+ const db=new pg.Pool({connectionString:local.toString(),ssl:false});
+ let runtime;
+ t.after(async()=>{
+  if(runtime)await runtime.end();
+  await db.end();
+  await pool.query('DROP EVENT TRIGGER IF EXISTS '+event);
+  await pool.query('DROP SCHEMA '+schema+' CASCADE');
+  await pool.query('DROP ROLE IF EXISTS '+role);
+  await pool.end();
+ });
+ for(const path of ['./schema.sql','./migrations/181-employee-removal.sql'])await db.query(await readFile(new URL(path,import.meta.url),'utf8'));
+ const operator=(await db.query('SELECT current_user::text AS name')).rows[0].name;
+ const target={confirmation:ROUTE_MIGRATION_CONFIRM,database:'grafik_pracy_test',schema,operator};
+ const apply=async(options=target)=>{
+   const c=await db.connect();try{return await applyRouteSchema(c,options);}finally{c.release();}
+ };
+ assert.equal(await verifyRouteDbTarget(db,target),true);
+ assert.equal(await verifyRouteDbTarget(db,{...target,schema:'public'}),false);
+ assert.equal(await readRouteSchemaPresence(db),'absent');
+ assert.equal(await readRouteSchemaPresence(async()=>{throw Error('fixture');}),'unknown');
+ await assert.rejects(apply({...target,confirmation:'wrong'}),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+ await assert.rejects(apply({...target,database:'wrong'}),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+ await assert.rejects(apply({...target,operator:'wrong'}),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+ assert.equal(await readRouteSchemaPresence(db),'absent');
+ await db.query('CREATE TABLE gps_trip_suppressions (dummy int)');
+ assert.equal(await readRouteSchemaPresence(db),'partial');
+ await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+ assert.equal(await readRouteSchemaPresence(db),'partial');
+ await db.query('DROP TABLE gps_trip_suppressions');
+
+ // A shared operation lock and the exclusive migration lock cannot overlap.
+ const holder=await db.connect();
+ try{
+  await holder.query('BEGIN');
+  assert.equal(await tryRouteSchemaShared(holder),true);
+  await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+  assert.equal(await readRouteSchemaPresence(db),'absent');
+  await holder.query('ROLLBACK');
+  await holder.query('BEGIN');
+  await holder.query('SELECT pg_advisory_xact_lock($1::int,$2::int)',[ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY]);
+  const reader=await db.connect();try{
+   await reader.query('BEGIN');
+   assert.equal(await tryRouteSchemaShared(reader),false);
+   await reader.query('ROLLBACK');
+  }finally{reader.release();}
+  await holder.query('ROLLBACK');
+ }finally{holder.release();}
+
+ // Scoped fixture-only event trigger raises during the SECOND reviewed
+ // migration, after the first table already exists IN THAT transaction.
+ // Other concurrently running schemas cannot satisfy the predicate.
+ await db.query(`CREATE FUNCTION ${schema}.force_route_rollback() RETURNS event_trigger LANGUAGE plpgsql AS $f$
+ BEGIN
+  IF current_schema()='${schema}' AND to_regclass('${schema}.gps_trip_suppressions') IS NOT NULL AND
+     EXISTS(SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity='${schema}.gps_trip_suppression_commands')
+  THEN RAISE EXCEPTION 'FIXTURE_ATOMIC_ROLLBACK'; END IF;
+ END; $f$;`);
+ await pool.query('CREATE EVENT TRIGGER '+event+' ON ddl_command_end WHEN TAG IN (\'CREATE TABLE\') EXECUTE FUNCTION '+schema+'.force_route_rollback()');
+ try{
+  await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+  assert.equal(await readRouteSchemaPresence(db),'absent');
+ }finally{await pool.query('DROP EVENT TRIGGER '+event);await db.query('DROP FUNCTION force_route_rollback()');}
+ assert.deepEqual(await apply(),{ok:true,applied:true});
+ assert.equal(await readRouteSchemaPresence(db),'complete');
+ assert.deepEqual(await apply(),{ok:true,applied:false});
+ assert.equal(await verifyRestrictedRouteRuntimeRole(db),false); // migration principal is owner
+ await pool.query('CREATE ROLE '+role+" LOGIN PASSWORD '"+password+"'");
+ await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+role);
+ await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA '+schema+' TO '+role);
+ await db.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA '+schema+' TO '+role);
+ await db.query('REVOKE DELETE, TRUNCATE ON gps_trip_suppressions,gps_trip_suppression_commands,gps_trip_legacy_fences FROM '+role);
+ const runtimeUrl=new URL(local);runtimeUrl.username=role;runtimeUrl.password=password;
+ runtime=new pg.Pool({connectionString:runtimeUrl.toString(),ssl:false});
+ assert.equal(await verifyRouteDbTarget(runtime,target),true);
+ assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),true);
+ assert.equal(await readRouteSchemaPresence(runtime),'complete');
+ await assert.rejects(runtime.query('ALTER TABLE gps_trip_suppression_commands DROP COLUMN intent'),e=>e.code==='42501');
+ await assert.rejects(runtime.query('TRUNCATE gps_trip_legacy_fences'),e=>e.code==='42501');
+ await assert.rejects(runtime.query('DELETE FROM gps_trip_suppression_commands'),e=>e.code==='42501');
+ await db.query('GRANT DELETE ON gps_trip_suppressions TO '+role);
+ assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),false);
+ await db.query('REVOKE DELETE ON gps_trip_suppressions FROM '+role);
+ await db.query('GRANT CREATE ON SCHEMA '+schema+' TO '+role);
+ assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),false);
+ await db.query('REVOKE CREATE ON SCHEMA '+schema+' FROM '+role);
+ assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),true);
+ // Ordinary GPS DML remains authorized despite journal deletion prohibition.
+ assert.equal((await runtime.query('SELECT count(*)::int AS n FROM gps_history')).rows[0].n,0);
+});

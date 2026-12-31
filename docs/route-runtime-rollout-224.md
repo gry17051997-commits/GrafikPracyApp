@@ -1,0 +1,91 @@
+# Route command runtime bridge / rollout HOLD
+
+This draft integrates the reviewed route journal, exact suppression projection,
+opaque restore and fenced legacy clear on the official GP baseline. It is not
+a production migration, deployment or release approval.
+
+## Startup and capabilities
+
+- `ROUTE_COMMANDS_MODE=off|drain|active` defaults to `off`.
+- `APP_SCHEMA_BOOTSTRAP=legacy|verify` defaults to legacy only for the
+  pre-schema OFF bridge. Legacy bootstrap is allowed only after successful
+  target-pinned catalog inspection proves every reviewed route relation and
+  function absent. Verify mode never runs schema.sql, migration181 or the old
+  schedule compatibility import at startup.
+- Active/drain require explicit `ROUTE_DB_NAME` and `ROUTE_DB_SCHEMA`, matching
+  the connection and exact effective search path. Legacy local fixtures may
+  derive the target schema from an explicit URL search_path; default public
+  is still checked against the actual database. Unknown, partial, altered or
+  wrong target/role => route unavailable, not raw fallback. Unrelated
+  approved-account/KAMAG/ingest API remains available when its own schema is valid.
+- OFF + proven absent: ordinary history GET remains available, no route
+  commands. The old irreversible raw full-history clear is intentionally
+  disabled during the bridge and returns explicit 503 + Retry-After, never
+  success/empty. Once any route schema is present, old raw read/clear cannot
+  be selected. Projected reads revalidate the exact catalog in the same RR
+  transaction under shared advisory + ACCESS SHARE locks.
+- OFF + complete verified schema becomes drain. DRAIN: projected list/detail,
+  current-admin own pending/status/gate/cancel/orphan recovery, no new
+  preview/management/reserve/execute/full-history clear. ACTIVE: projected
+  reads, opaque one-route hide/restore and fenced full clear. A canonical
+  32-byte base64 secret `ROUTE_HANDLE_HMAC_KEY_B64` is required for active;
+  invalid/missing key yields drain after schema/role verification. Rotation
+  invalidates old handles/exact reserve receipt retries, but status/pending
+  recovery remains key-independent. Never log the secret or raw handle.
+- Health exposes neutral mode/revision and legacy clear capability only when
+  active. Per-operation gates are authoritative even if a process advertised
+  a capability before a controlled schema transition.
+
+## Operator-only preparation (not executed here)
+
+The application runtime principal must be a restricted DML role: no
+superuser/CREATEDB/CREATEROLE/replication/BYPASSRLS, no ownership or membership
+in reviewed object owner roles, no schema/database CREATE, no TRIGGER or
+journal/ledger/fence DELETE/TRUNCATE/grant options. It must have ordinary
+app DML/sequence usage and GPS history DELETE for the fenced clear only.
+Controlled migration principal is distinct and explicitly verified.
+
+The route migration CLI is never called by bootstrap. On a separately
+authorized direct migration connection only, with an explicit target and
+operator, run `npm run migrate:route-schema -- --apply-route-schema` under
+backend with:
+
+- `ROUTE_SCHEMA_MIGRATION_DATABASE_URL`: direct migration connection, not
+  the runtime pooler DSN; provide securely and never print it.
+- `ROUTE_SCHEMA_EXPECT_DB`, `ROUTE_SCHEMA_EXPECT_SCHEMA`,
+  `ROUTE_SCHEMA_EXPECT_OPERATOR`: exact intended identities.
+- `ROUTE_SCHEMA_MIGRATION_CONFIRM=APPLY_REVIEWED_ROUTE_SCHEMA_224`.
+
+CLI checks the exact three reviewed migration file hashes, strips only
+their outer transaction delimiters, and applies all three atomically
+under exclusive route advisory coordination. Partial/altered schemas
+are not auto-repaired. Runtime writes acquire the shared route advisory
+gate then users/reviewed tables in deterministic order in the same transaction.
+The table locks cannot police an unrelated privileged function replacement:
+only the controlled migration principal may perform DDL, with all old
+instances drained/replaced first, and verified function/catalog digests.
+
+## Required rollout and rollback gates
+
+1. Verify integrated candidate full CI/E3/PG16+18, client capability and
+   actual role/admission tests. Deploy the same compatible OFF bridge first
+   only after explicit release approval, verify no old raw-clear instances
+   remain. No automatic route migration on startup.
+2. Before any production migration, separately authorize and verify a fresh
+   encrypted logical backup/checksum/restore rehearsal on PG18 and current
+   PITR window. Existing stale rehearsal branches are not current backups;
+   no new Neon branch cost is implied. Do not copy real data into tests.
+3. Apply explicit reviewed migration, verify exact catalog/functions and
+   restricted runtime role, start verify+drain; confirm ordinary history,
+   health/ingest and recovery. Enable ACTIVE only after separately verified
+   compatible 3GF client and release gates.
+4. Rollback after any journal/ledger write retains all schema, tombstones,
+   projection and fence. Use the same compatible drain binary, never the
+   old raw clear or unprojected list; do not delete pending/terminal records,
+   recreate a command on timeout, or silently resume legacy writes. Keep
+   recovery available to current authorized admins; exact pending/foreign
+   neutral statuses only. If schema/projection cannot be verified, route
+   operations fail closed until reviewed recovery.
+
+No production data, roles, backup, migration, deployment or release have been
+executed by this draft.

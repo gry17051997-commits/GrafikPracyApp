@@ -7,8 +7,8 @@ const proofRevision='a'.repeat(64),token='synthetic-token';
 function harness({ready=async()=>true,override={},omit}={}){
  const mounted=new Map(),calls=[],stages=[];
  const app=Object.fromEntries(['get','post'].map(m=>[m,(path,...f)=>mounted.set(m+path.split('/route-commands')[1],f)]));
- const ops=Object.fromEntries(['management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
-  calls.push([k,s,v]);return {status:200,body:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
+ const ops=Object.fromEntries(['gate','management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
+  calls.push([k,s,v]);return {status:200,body:k==='gate'?{pending:true,revision:'2'}:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
  }]));
  const config={auth:(req,res,next)=>{stages.push('auth');return req.authenticated===false?res.status(401).json({error:'AUTH_INVALID'}):next();},
  admin:(req,res,next)=>{stages.push('admin');return req.user.role==='admin'?next():res.status(403).json({error:'ADMIN_REQUIRED'});},
@@ -51,6 +51,7 @@ test('strict route scopes, whitelisted JSON and exact confirmations; no command 
 test('own status, neutral foreign pending, orphan CAS; exact operation only',async()=>{
  const h=harness();
  assert.deepEqual((await h.run('get','/pending')).body,{pending:true,command:null});
+ assert.deepEqual((await h.run('get','/gate')).body,{pending:true,revision:'2'});
  assert.equal((await h.run('get','/:commandId')).body.command.id,command);
  for(const action of ['execute','cancel']){
   const path='/:commandId/'+action,confirmation=action==='execute'?'EXECUTE_ONE_ROUTE_COMMAND':'CANCEL_ONE_ROUTE_COMMAND';

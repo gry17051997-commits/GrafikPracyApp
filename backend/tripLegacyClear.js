@@ -17,7 +17,7 @@ export async function clearLegacyRouteHistory(pool,scope,{reviewedSchema=false}=
   await c.query('BEGIN ISOLATION LEVEL READ COMMITTED');
   await c.query("SET LOCAL lock_timeout='1500ms'");
   await c.query("SET LOCAL statement_timeout='5000ms'");
-  if(reviewedSchema)await requireReviewedRouteSchema(c);
+  if(reviewedSchema)await requireReviewedRouteSchema(c,reviewedSchema);
   const q=(sql,args)=>c.query(sql,args);
   const rollback=async result=>{await q('ROLLBACK');destroy=false;return result;};
   if(!await actor(q,scope))return await rollback(fail(403,'ADMIN_REQUIRED'));
@@ -40,4 +40,4 @@ export async function clearLegacyRouteHistory(pool,scope,{reviewedSchema=false}=
 
 // Trusted test-only binding; direct legacy fixture calls retain the optional
 // old mode. Future runtime wiring must use the reviewed binding.
-export const createReviewedLegacyClear=pool=>scope=>clearLegacyRouteHistory(pool,scope,{reviewedSchema:true});
+export const createReviewedLegacyClear=(pool,target)=>scope=>clearLegacyRouteHistory(pool,scope,{reviewedSchema:target?{target}:true});

@@ -278,11 +278,12 @@ test('warehouse dwell of exactly ten minutes is included as a separate event',()
 test('central API returns warehouse stop events and uses the same warehouse-aware trip rules for list and detail',async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/const \{buildTrips,buildWarehouseStops\}=await import\('\.\/tripHistory\.js'\)/);
-  assert.match(server,/const warehouseGeo=await getWarehouseGeo\(\)/);
-  assert.match(server,/warehouseStops=buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
-  assert.match(server,/requireWarehouseEndpoints:true/);
-  assert.match(server,/warehouseStops\}\)/);
+  const read=await fs.readFile(new URL('./tripProjectedRead.js',import.meta.url),'utf8');
+  assert.match(server,/mountProjectedTripReadHttp\(app/);
+  assert.match(server,/createProjectedTripReads\(\{tripReadDb,canReadGpsVehicle,runtime:routeRuntime\}\)/);
+  assert.match(read,/buildWarehouseStops\(rows,\{warehouseGeo\}\)/);
+  assert.match(read,/requireWarehouseEndpoints:true/);
+  assert.match(read,/body:\{\.\.\.base,trips,warehouseStops\}/);
 });
 
 
