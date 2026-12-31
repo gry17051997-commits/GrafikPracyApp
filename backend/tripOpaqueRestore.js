@@ -58,7 +58,7 @@ const parsed=v=>{
  return m?{expiry:Number(m[1]),mac:Buffer.from(m[2],'hex')}:null;
 };
 // Only this DTO is suitable for a later authenticated HTTP handler.
-export async function issueOpaqueRestoreManagement(pool,scope,request,key){
+export async function issueOpaqueRestoreManagement(pool,scope,request,key,options){
  if(!validScope(scope)||!exact(request,['range'])||!validRange(request.range))return issueFail(400,'ROUTE_RESTORE_CONTEXT_INVALID');
  if(!validKey(key))return unavailable();
  try{
@@ -70,7 +70,7 @@ export async function issueOpaqueRestoreManagement(pool,scope,request,key){
    return {status:200,body:{items:c.rows.map(row=>({
     tripId:row.tripId,handle:token(key,scope,request.range,row,c,expiry),expiresAt:new Date(expiry).toISOString()
    }))}};
-  });
+  },options);
  }catch{return unavailable();}
 }
 // Trusted server-only intent, NOT an HTTP DTO; raw suppression IDs do not
@@ -98,7 +98,7 @@ export async function deriveOpaqueRestoreIntent(query,scope,request,key){
 // Trusted adapter for this isolated reserve-only slice. Same exact request
 // and session produce the same keyed receipt digest; no raw handle/token
 // is stored. New sessions recover durable own commands via status/pending.
-export async function reserveOpaqueRestore(pool,scope,request,key){
+export async function reserveOpaqueRestore(pool,scope,request,key,options){
  if(!validScope(scope)||!uuid.test(scope?.commandId??'')||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||
     !exact(request,['range','tripId','handle'])||!validRange(request.range)||!validTrip(request.tripId))
   return issueFail(400,'ROUTE_RESTORE_CONTEXT_INVALID');
@@ -109,6 +109,6 @@ export async function reserveOpaqueRestore(pool,scope,request,key){
  ])).digest('hex');
  try{
   return await reserveOpaqueRestoreCommand(pool,scope,{tripId:request.tripId,range:request.range,requestDigest,expiry:candidate.expiry},
-    q=>deriveOpaqueRestoreIntent(q,scope,request,key));
+    q=>deriveOpaqueRestoreIntent(q,scope,request,key),options);
  }catch{return unavailable();}
 }

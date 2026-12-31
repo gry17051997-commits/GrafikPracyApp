@@ -13,13 +13,13 @@ const visible=(vehicleId,range)=>async query=>(await query(`SELECT id,latitude,l
  AND observed_at<CASE WHEN $2::boolean THEN NOW()-INTERVAL '30 days' ELSE 'infinity'::timestamptz END
  ORDER BY observed_at DESC,id DESC LIMIT 120000`,[vehicleId,range==='older'])).rows;
 const context=async(scope,selection)=>({...scope,...selection,generatorRevision:await getSuppressionGeneratorRevision(),readVisibleRows:visible(scope.vehicleId,selection.range)});
-export async function previewVerifiedRoute(pool,scope,request){
+export async function previewVerifiedRoute(pool,scope,request,options){
  if(!validScope(scope)||!exact(request,['tripId','range'])||!validSuppressionPreviewRequest({...request,vehicleId:scope.vehicleId}))return fail('ROUTE_COMMAND_CONTEXT_INVALID');
  const c=await context(scope,request);
- const result=await withSuppressionWrite(pool,q=>previewReservedRoute(q,c));
+ const result=await withSuppressionWrite(pool,q=>previewReservedRoute(q,c),options);
  return {status:result.status,body:result.body};
 }
-export async function reserveVerifiedRoute(pool,scope,request){
+export async function reserveVerifiedRoute(pool,scope,request,options){
  if(!validScope(scope)||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND')return fail('ROUTE_COMMAND_CONTEXT_INVALID');
  let derive;
  if(request?.kind==='hide'&&exact(request,['kind','tripId','range','proofRevision'])&&validSuppressionPreviewRequest({...request,vehicleId:scope.vehicleId})&&hex.test(request.proofRevision)){
@@ -27,12 +27,12 @@ export async function reserveVerifiedRoute(pool,scope,request){
  }else if(request?.kind==='restore'&&exact(request,['kind','suppressionId','expectedRevision'])&&uuid.test(request.suppressionId)&&request.expectedRevision==='1'){
   derive=q=>deriveReservedRestoreIntent(q,{...scope,...request});
  }else return fail('ROUTE_COMMAND_CONTEXT_INVALID');
- const initial=await withSuppressionWrite(pool,derive);
+ const initial=await withSuppressionWrite(pool,derive,options);
  if(initial.status!==200)return initial;
  return reserveRouteCommand(pool,scope,initial.intent,async q=>{
   const verified=await derive(q);
   return verified.status===200?verified.intent:null;
- });
+ },options);
 }
 export async function executeVerifiedRoute(pool,scope,options){
  if(!validScope(scope)||scope.confirmation!=='EXECUTE_ONE_ROUTE_COMMAND')return fail('ROUTE_COMMAND_CONTEXT_INVALID');
