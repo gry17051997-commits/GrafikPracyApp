@@ -1,5 +1,5 @@
 """Synthetic debug fixture only; APK package must never be production app."""
-import datetime as dt, hashlib, io, json, pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+import datetime as dt, hashlib, io, json, pathlib, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from PIL import Image,ImageStat
 APP='com.example.gprangefixture';OUT=pathlib.Path('range-native-evidence');OUT.mkdir(exist_ok=True)
 CASES=[('2027-01-04',7),('2027-01-04',14),('2027-02-01',28),('2028-02-01',29),('2027-04-01',30),('2027-05-01',31)]
@@ -75,11 +75,17 @@ def scroll_to_page_header(height,width):
    time.sleep(.5);continue
   swipe(height,width)
  raise AssertionError('actual schedule page header not visible after bounded scroll')
+remaining=sys.argv[1:]==['--remaining-after-case4']
+if sys.argv[1:] and not remaining:raise AssertionError('unknown fixture mode')
+# Explicit earlier evidence chain, exact same verified APK. Never count unretrieved CASE5.
+if remaining:
+ (OUT/'prior-verified-coverage.json').write_text(json.dumps({'sourceBase':'789fb8607a8b79b879a5f16be659a22329150aaf','apkSha256':'d846c22a117d610e670c0601172425432c3f9a08132e9cea9d73be009a85efc4','apkArtifactId':18321674425,'priorArtifactId':18323801655,'priorArtifactSha256':'acd7ca0ad607aec448d4713eacf862f184a7b6098da7bf8dd2e129ca70c7e224','priorVerifiedCases':[{'widthDp':320,'case':i,'dates':d,'pages':n} for i,d,n in [(0,7,3),(1,14,6),(2,28,12),(3,29,12),(4,30,13)]]},indent=2))
 results=[]
 try:
  for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
   shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));launch_fixture();wait_label('CASE 0')
   for i,(start,count) in enumerate(CASES):
+   if remaining and width==320 and i<5:continue
    _,button=wait_label('CASE '+str(i));tap(button);root,_=wait_label('FIXTURE case'+str(i));fixture_info=[n.attrib.get('text','') for n in label(root,'FIXTURE case'+str(i))][0]
    scroll_to_page_header(pxh,pxw);(OUT/f'{width}-case{i}-first-page-visible.png').write_bytes(adb('exec-out','screencap','-p'))
    before=list_files();old=set(before);found=None
@@ -91,16 +97,23 @@ try:
     else:swipe(pxh,pxw)
    assert found is not None,('no save action',width,i)
    # Tap the accessible label, then await actual result. A refused capture is a visible failed gate, not a pass.
-   tap(found);deadline=time.time()+60;notice=None
-   while time.time()<deadline:
+   action_text=found.attrib.get('text','')+' '+found.attrib.get('content-desc','')
+   page_match=re.search(r'Zapisz (\d+) ponumerowanych plików JPG',action_text)
+   expected_pages=int(page_match[1]) if page_match else 1
+   assert 1<=expected_pages<=31,action_text
+   max_wait=min(180,max(60,30+10*expected_pages))
+   print(f'Capture case {i} width {width}: {expected_pages} pages, wait at most {max_wait}s',flush=True)
+   tap(found);deadline=time.monotonic()+max_wait;notice=None
+   while time.monotonic()<deadline:
     root=ui();matches=label(root,'Zapisano ')
     if matches:
      notice=matches[0].attrib.get('text','');break
     if label(root,'Nie potwierdzono zapisu kompletnego JPG'):break
     # The result appears immediately below the save action; reveal it if needed.
-    swipe(pxh,pxw);time.sleep(.6)
+    if not label(root,'Zapisywanie…'):swipe(pxh,pxw)
+    time.sleep(.6)
    assert notice and 'Nie ukończono' not in notice,('capture unavailable/partial',width,i,notice)
-   m=re.search(r'Zapisano (\d+) z (\d+) plików JPG',notice);assert m and m[1]==m[2],notice
+   m=re.search(r'Zapisano (\d+) z (\d+) plików JPG',notice);assert m and int(m[1])==int(m[2])==expected_pages,notice
    new=sorted(x for x in list_files()-old if x.startswith('case'+str(i)+'_Grafik_') and x.endswith('.jpg'));assert len(new)==int(m[1]),(notice,new)
    if len(new)>1:
     assert [re.search(r'_(\d{2})-z-(\d{2})\.jpg$',name).groups() for name in new]==[(f'{n:02d}',f'{len(new):02d}') for n in range(1,len(new)+1)],new
@@ -117,4 +130,6 @@ except Exception:
  failure_evidence();raise
 finally:
  shell('wm','size','reset',check=False);shell('wm','density','reset',check=False)
-print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results)}))
+expected_cases=[(320,5)]+[(360,i) for i in range(6)] if remaining else [(w,i) for w in [320,360] for i in range(6)]
+assert [(x['widthDp'],x['case']) for x in results]==expected_cases
+print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results),'remainingOnly':remaining}))
