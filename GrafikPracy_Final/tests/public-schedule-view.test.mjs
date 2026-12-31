@@ -76,3 +76,20 @@ test('returning A→B→A requires new confirmation; late work after cleanup is 
  h.auto();const late=h.requests.at(-1);h.unmount();late.resolve(payload(A,null));await h.tick();
  assert.equal(h.timers.size,0);
 });
+
+test('all-workers public view keeps assigned unresolved and archived historical workers visible',async()=>{
+ const h=mounted();let tree=h.render(),data=payload(A,'E_missing');
+ data.schedule.shifts['shift_'+A+'_1'].warehouse='FIXTURE UNKNOWN';
+ data.schedule.shifts['shift_'+A+'_2']={...data.schedule.shifts['shift_'+A+'_1'],id:'fixture-archived',shift:2,person:'E_old',warehouse:'FIXTURE ARCHIVED'};
+ data.people.E_old={name:'Były pracownik testowy',archived:true};
+ h.requests[0].resolve(data);await h.tick();tree=h.render();
+ h.press(tree,'Pokaż grafik wszystkich pracowników');tree=h.render();
+ assert.match(h.textOf(tree),/FIXTURE UNKNOWN/);assert.match(h.textOf(tree),/Pracownik spoza bieżącej listy/);
+ assert.match(h.textOf(tree),/FIXTURE ARCHIVED/);assert.match(h.textOf(tree),/Były pracownik testowy/);
+});
+test('malformed public config scalar cannot crash rendering or pretend a verified empty week',async()=>{
+ const h=mounted();let tree=h.render(),data=payload(A,null);
+ data.schedule.config.hours={toString:0,valueOf:0};
+ h.requests[0].resolve(data);await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/SPRÓBUJ PONOWNIE/);assert.doesNotMatch(h.textOf(tree),/Wolne/);
+});
