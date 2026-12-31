@@ -1,0 +1,129 @@
+name: Range fixture visual QA (test only)
+on:
+  pull_request:
+    branches: ['fix/majlo-personal-fridge-print']
+    paths:
+      - 'GrafikPracy_Final/scripts/schedule-range-visual-fixture/**'
+      - '.github/workflows/range-visual-qa.yml'
+permissions:
+  contents: read
+concurrency:
+  group: range-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Prepare disposable synthetic web fixture and export
+        run: |
+          node scripts/schedule-range-visual-fixture/prepare.cjs "$PWD/range-visual-fixture-disposable"
+          cd range-visual-fixture-disposable
+          CI=1 EXPO_NO_TELEMETRY=1 ./node_modules/.bin/expo export --platform web --output-dir dist
+      - name: Actual Chromium visual evidence
+        run: |
+          command -v google-chrome || command -v chromium
+          python3 -m venv "$RUNNER_TEMP/range-py"
+          "$RUNNER_TEMP/range-py/bin/pip" install playwright==1.62.0 Pillow==13.0.0
+          cd range-visual-fixture-disposable
+          "$RUNNER_TEMP/range-py/bin/python" check.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: range-web-visual-evidence
+          path: GrafikPracy_Final/range-visual-fixture-disposable/evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --ignore-scripts
+      - name: Prepare isolated synthetic Android fixture
+        run: |
+          node scripts/schedule-range-visual-fixture/prepare.cjs "$PWD/range-visual-fixture-disposable"
+          cd range-visual-fixture-disposable
+          CI=1 EXPO_NO_TELEMETRY=1 ./node_modules/.bin/expo prebuild --platform android --no-install --non-interactive
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle');s=p.read_text();assert 'com.example.gprangefixture' in s and s.count('react {')==1
+          # Bundle JS in disposable debug APK; never build/replace production app or contact Metro.
+          p.write_text(s.replace('react {','react {\n    debuggableVariants = []',1))
+          PY
+          cd android
+          ./gradlew assembleDebug --no-daemon --console=plain --max-workers=2
+      - name: Record synthetic APK provenance and hash
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = '44d2b838b0c5cd267be56a20726d7feb4a6cfe4b'
+          cd range-visual-fixture-disposable
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          mkdir fixture-apk-evidence
+          cp "$APK" fixture-apk-evidence/app-debug.apk
+          printf 'source-base=%s\ncheckout=%s\npackage=com.example.gprangefixture\n' "$FIXTURE_SOURCE_BASE" "$(git rev-parse HEAD)" > fixture-apk-evidence/provenance.txt
+          sha256sum ScheduleRangePanel.js scheduleRange.mjs scheduleRangeCapture.mjs scheduleExportPresentation.mjs kamagViewModel.mjs kamagCalendar.mjs scheduleLayers.mjs App.js apiClient.js index.js app.json >> fixture-apk-evidence/provenance.txt
+          (cd fixture-apk-evidence && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-debug-fixture-apk
+          path: GrafikPracy_Final/range-visual-fixture-disposable/fixture-apk-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Python image and OCR dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/range-py"
+          "$RUNNER_TEMP/range-py/bin/pip" install Pillow==13.0.0
+          if ! command -v tesseract; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr; fi
+          command -v tesseract
+      - name: Enable KVM with least privilege
+        run: |
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then command -v setfacl; sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final/range-visual-fixture-disposable"; APK=android/app/build/outputs/apk/debug/app-debug.apk; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" check_android.py'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: range-native-jpg-evidence
+          path: GrafikPracy_Final/range-visual-fixture-disposable/range-native-evidence/
+          if-no-files-found: warn
+          retention-days: 7
