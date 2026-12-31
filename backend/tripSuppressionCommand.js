@@ -296,6 +296,9 @@ export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={})
      origin.role==='admin'&&!origin.disabled)return failure('ROUTE_ORPHAN_NOT_CONFIRMED');
   const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
   if(!vehicle)return failure('VEHICLE_NOT_FOUND',404);
+  // Match canonicalCommand's exact JS JSON.stringify order. Every accepted
+  // value is a constrained ASCII string; to_jsonb(text)::text quotes it
+  // without JSONB object ordering/whitespace. Only a boolean leaves SQL.
   const pending=(await query(opaqueOnly?`SELECT id,actor_id, (CASE
     WHEN intent->>'kind'='hide' AND (SELECT count(*) FROM jsonb_object_keys(intent))=4
       AND intent ?& ARRAY['kind','tripId','range','selectionRevision']
@@ -304,6 +307,11 @@ export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={})
       AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
       AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
       AND intent->>'range' IN ('recent','older') AND intent->>'selectionRevision' ~ '^[0-9a-f]{64}$'
+      AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.format(
+        '[1,%s,%s,%s,{"kind":"hide","tripId":%s,"range":%s,"selectionRevision":%s}]',
+        pg_catalog.to_jsonb(id::text)::text,pg_catalog.to_jsonb(actor_id::text)::text,pg_catalog.to_jsonb(vehicle_id::text)::text,
+        pg_catalog.to_jsonb(intent->>'tripId')::text,pg_catalog.to_jsonb(intent->>'range')::text,
+        pg_catalog.to_jsonb(intent->>'selectionRevision')::text),'UTF8')),'hex')=command_digest
       THEN false
     WHEN intent->>'kind'='restore' AND (SELECT count(*) FROM jsonb_object_keys(intent))=6
       AND intent ?& ARRAY['kind','suppressionId','expectedRevision','tripId','range','requestDigest']
@@ -315,6 +323,12 @@ export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={})
       AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
       AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
       AND intent->>'range' IN ('recent','older') AND intent->>'requestDigest' ~ '^[0-9a-f]{64}$'
+      AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.format(
+        '[1,%s,%s,%s,{"kind":"restore","suppressionId":%s,"expectedRevision":%s,"tripId":%s,"range":%s,"requestDigest":%s}]',
+        pg_catalog.to_jsonb(id::text)::text,pg_catalog.to_jsonb(actor_id::text)::text,pg_catalog.to_jsonb(vehicle_id::text)::text,
+        pg_catalog.to_jsonb(intent->>'suppressionId')::text,pg_catalog.to_jsonb(intent->>'expectedRevision')::text,
+        pg_catalog.to_jsonb(intent->>'tripId')::text,pg_catalog.to_jsonb(intent->>'range')::text,
+        pg_catalog.to_jsonb(intent->>'requestDigest')::text),'UTF8')),'hex')=command_digest
       THEN false ELSE true END) AS legacy_raw
     FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE`:
     "SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];

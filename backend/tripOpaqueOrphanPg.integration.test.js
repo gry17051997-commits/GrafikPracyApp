@@ -118,13 +118,16 @@ test('opaque-only orphan canonical cancellation and malformed persisted shapes o
     ['wrong range',{...baseIntent,range:'all'}],
     ['invalid ledger uuid',{...baseIntent,suppressionId:'not-a-uuid'}],
     ['oversized trip id',{...baseIntent,tripId:'trip-9223372036854775808'}],
-    ['unknown kind',{...baseIntent,kind:'other'}]
+    ['unknown kind',{...baseIntent,kind:'other'}],
+    ['escaped trip',{...baseIntent,tripId:'trip-20"\\\\x'}],
+    ['escaped range',{...baseIntent,range:'recent"\\\\x'}],
+    ['escaped receipt digest',{...baseIntent,requestDigest:'a'.repeat(63)+'"'}]
   ];
   let syntheticPoint=1000;
   const seed=async(label,intent,digest)=>{
     const v=randomUUID(),id=randomUUID();
     await db.query('INSERT INTO vehicles(id,registration) VALUES($1,$2)',[v,'FIXTURE-ORPHAN-'+v]);
-    const d=digest??hash('fixture malformed '+label);
+    const d=typeof digest==='function'?digest({commandId:id,actorId:foreign,vehicleId:v},intent):digest??hash('fixture malformed '+label);
     await db.query('INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest) VALUES($1,$2,$3,$4::jsonb,$5)',[id,foreign,v,JSON.stringify(intent),d]);
     await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,observed_at) VALUES($1,$2,51,17,NOW())',[++syntheticPoint,v]);
     return {v,id};
@@ -136,11 +139,26 @@ test('opaque-only orphan canonical cancellation and malformed persisted shapes o
     assert.deepEqual(await gate(v),g,label);assert.equal(await generation(v),null,label);assert.equal(await count(v),1,label);
     assert.deepEqual(await state(id),{state:'pending',outcome:null,terminal_reason:null,terminal_actor_id:null},label);
   }
-  // Characterization, not a safety pass: current SQL validates shape but
-  // does not independently compare the journal command_digest. This exact
-  // shape with a deliberately mismatched valid hex digest currently cancels.
-  // A separate runtime correction is required before public rollout.
-  await t.test('known gap: exact-shape opaque orphan with mismatched journal digest currently cancels',async()=>{
+  // Actual SQL SHA256 equality must match JS canonicalCommand for both
+  // variants, JSONB key reordering, minimum/maximum BIGINT trip IDs and
+  // both ranges. Each correct digest cancels only the neutral inactive
+  // orphan state, without private fields, raw GPS or a generation fence.
+  await t.test('canonical JavaScript and PostgreSQL orphan digest agree across field order and bounds',async()=>{
+    const cases=[
+      {selectionRevision:'b'.repeat(64),range:'older',tripId:'trip-1',kind:'hide'},
+      {kind:'hide',tripId:'trip-9223372036854775807',range:'recent',selectionRevision:'0'.repeat(64)},
+      {requestDigest:'c'.repeat(64),range:'older',tripId:'trip-9223372036854775807',expectedRevision:'1',suppressionId:randomUUID(),kind:'restore'},
+      {kind:'restore',suppressionId:randomUUID(),expectedRevision:'1',tripId:'trip-1',range:'recent',requestDigest:'f'.repeat(64)}
+    ];
+    for(const [i,intent] of cases.entries()){
+      const {v,id}=await seed('valid canonical '+i,intent,(scope,value)=>canonicalCommand(scope,value).digest);
+      const g=await gate(v),r=await orphan(v,g.revision);
+      assert.deepEqual(r,{status:200,body:{pending:false,revision:String(BigInt(g.revision)+1n),cancelled:true}});
+      assert.ok(!JSON.stringify(r).includes(id));if(intent.suppressionId)assert.ok(!JSON.stringify(r).includes(intent.suppressionId));
+      assert.equal((await state(id)).state,'cancelled');assert.equal(await generation(v),null);assert.equal(await count(v),1);
+    }
+  });
+  await t.test('valid-shape wrong journal digest fails closed before any orphan terminal mutation',async()=>{
     // Reuse the exact real opaque intent and same vehicle/active ledger.
     // Only the journal digest is deliberately wrong for this new fixture ID.
     const id=randomUUID(),badDigest='0'.repeat(64);
@@ -148,10 +166,21 @@ test('opaque-only orphan canonical cancellation and malformed persisted shapes o
     assert.ok(canonical);assert.notEqual(canonical.digest,badDigest);
     await db.query('INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest) VALUES($1,$2,$3,$4::jsonb,$5)',[id,foreign,vehicle,JSON.stringify(persisted.intent),badDigest]);
     const g=await gate(vehicle),r=await orphan(vehicle,g.revision);
-    assert.deepEqual(r,{status:200,body:{pending:false,revision:String(BigInt(g.revision)+1n),cancelled:true}});
-    assert.equal((await state(id)).state,'cancelled');
+    assert.deepEqual(r,{status:503,body:{error:'ROUTE_COMMAND_UNAVAILABLE'}});
+    assert.deepEqual(await gate(vehicle),g);
+    assert.deepEqual(await state(id),{state:'pending',outcome:null,terminal_reason:null,terminal_actor_id:null});
     assert.equal(await generation(vehicle),gen);assert.equal(await count(vehicle),rawBefore);
     assert.equal((await db.query('SELECT revision::text AS n FROM gps_trip_suppressions WHERE id=$1',[hiddenId])).rows[0].n,'1');
+    const invalidHide={kind:'hide',tripId:'trip-1',range:'recent',selectionRevision:'a'.repeat(64)};
+    const h=await seed('wrong hide journal digest',invalidHide,(scope,value)=>{
+      const good=canonicalCommand(scope,value).digest;
+      return good.slice(0,-1)+(good.endsWith('0')?'1':'0');
+    });
+    const hg=await gate(h.v);
+    assert.deepEqual(await orphan(h.v,hg.revision),{status:503,body:{error:'ROUTE_COMMAND_UNAVAILABLE'}});
+    assert.deepEqual(await gate(h.v),hg);
+    assert.deepEqual(await state(h.id),{state:'pending',outcome:null,terminal_reason:null,terminal_actor_id:null});
+    assert.equal(await generation(h.v),null);assert.equal(await count(h.v),1);
   });
   assert.equal(await count(vehicle),rawBefore);assert.equal((await db.query('SELECT count(*)::int AS n FROM gps_current WHERE vehicle_id=$1',[vehicle])).rows[0].n,1);
 });
