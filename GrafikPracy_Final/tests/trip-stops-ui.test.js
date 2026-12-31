@@ -106,7 +106,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
       './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
       './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>''},
-      './apiClient':{apiGetGpsTrip:async()=>({vehicleId:'A',trip}),assertCurrentRouteProjection:view=>view}};
+      './apiClient':{apiGetGpsTrip:async()=>({vehicleId:'A',trip}),assertCurrentRouteProjection:view=>view,acceptHiddenRouteProjection:async()=>{}}};
     const panel=readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8');
     if(panel.includes("from './tripMapHtml'"))modules['./tripMapHtml']=await import('../tripMapHtml.js');
     const compiled=transformSync(panel,{babelrc:false,configFile:false,plugins:[
@@ -170,11 +170,11 @@ function routePanelHarness(os,fixtures){
         const projection=await guard(raw,{range});
         return {...raw,range,...projection};
       },
-      assertCurrentRouteProjection:guard.assertCurrent,
+      assertCurrentRouteProjection:guard.assertCurrent,acceptHiddenRouteProjection:guard.recordHidden,
       apiGetGpsTrip:async (id,tripId,options)=>{
         const raw=detailImplementation?await detailImplementation(id,tripId,options):{vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)};
         await guard(raw,{range:options?.range==='older'?'older':'recent',detail:true});
-        return options?.matched?raw:raw.trip;
+        return options?.matched||options?.withProjection?raw:raw.trip;
       },
       apiPatchGpsPoint:async(id,pointId,payload,options)=>{patchCalls.push({id,pointId,payload});if(options?.authorize&&options.authorize()!==true)throw Object.assign(Error('GPS_POINT_EDIT_STALE'),{code:'GPS_POINT_EDIT_STALE'});return {ok:true};}
     }};
@@ -187,7 +187,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,patchCalls,findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,patchCalls,observeProjection:(value)=>guard(value),findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -534,7 +534,7 @@ test('actual Android current detail hidden410 blocks retained CSV action until f
  const h=routePanelHarness('android',[firstTrip,secondTrip]);
  const view=rows=>({vehicleId:'A',range:'recent',trips:rows,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false});
  h.setListImplementation(()=>view([firstTrip,secondTrip]));
- h.setDetailImplementation(()=>Promise.reject({status:410,code:'TRIP_HIDDEN'}));
+ h.setDetailImplementation(()=>Promise.reject({status:410,code:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}}));
  h.render();await settle();let tree=h.render(),retained=h.button(tree,visibleExportButton).props.onPress;
  await h.button(tree,'10.0 km').props.onPress();
  await retained();assert.equal(h.fileExports.length,0);
@@ -545,4 +545,44 @@ test('actual Android current detail hidden410 blocks retained CSV action until f
  tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,false);
  await h.button(tree,visibleExportButton).props.onPress();assert.equal(h.fileExports.length,1);
  assert.match(h.fileExports[0].csv,/2026-01-02T10:00:00/);assert.doesNotMatch(h.fileExports[0].csv,/2026-01-01T10:00:00/);
+});
+
+
+test('actual Android first authoritative hidden410 from legacy blocks old CSV and rejects legacy recovery',async()=>{
+ const firstTrip=routeTrip('first',10),secondTrip={...routeTrip('second',11),startedAt:'2026-01-02T10:00:00Z',endedAt:'2026-01-02T10:10:00Z'};
+ const h=routePanelHarness('android',[firstTrip,secondTrip]);
+ h.render();await settle();let tree=h.render(),retained=h.button(tree,visibleExportButton).props.onPress;
+ h.setDetailImplementation(()=>Promise.reject({status:410,code:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}}));
+ await h.button(tree,'10.0 km').props.onPress();await retained();
+ assert.equal(h.fileExports.length,0);tree=h.render();
+ assert.match(h.textOf(tree),/Historia niedostępna/);assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów/);
+ assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ assert.match(h.textOf(tree),/starszy tryb historii/);assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ h.setListImplementation(()=>({vehicleId:'A',range:'recent',trips:[secondTrip],routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false}));
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ await h.button(tree,visibleExportButton).props.onPress();assert.equal(h.fileExports.length,1);
+ assert.match(h.fileExports[0].csv,/2026-01-02T10:00:00/);assert.doesNotMatch(h.fileExports[0].csv,/2026-01-01T10:00:00/);
+});
+test('actual Android successful first projected detail retires legacy export but keeps verified map',async()=>{
+ const route=routeTrip('first',10),h=routePanelHarness('android',[route]);
+ h.render();await settle();let tree=h.render(),old=h.button(tree,visibleExportButton).props.onPress;
+ h.setDetailImplementation(()=>({vehicleId:'A',trip:route,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false}));
+ tree=await showRoute(h,10);await old();assert.equal(h.fileExports.length,0);
+ assert.ok(h.button(tree,routeButton));assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ assert.match(h.textOf(tree),/Potwierdzono nowy tryb historii/);
+ h.setListImplementation(()=>({vehicleId:'A',range:'recent',trips:[route],routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false}));
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();
+ assert.equal(h.button(tree,visibleExportButton).props.disabled,false);
+ assert.ok(h.button(tree,routeButton));
+});
+test('actual Android other caller projection proof retires captured legacy CSV and route actions before render',async()=>{
+ const h=routePanelHarness('android',[routeTrip('first',10)]);
+ h.render();await settle();let tree=await showRoute(h,10);
+ const csv=h.button(tree,visibleExportButton).props.onPress,link=h.button(tree,routeButton).props.onPress;
+ await h.observeProjection({vehicleId:'B',range:'recent',trips:[],routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false});
+ await csv();await link();assert.equal(h.fileExports.length,0);assert.equal(h.links.length,0);
+ tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ assert.equal(h.button(tree,routeButton),undefined);assert.match(h.textOf(tree),/Historia niedostępna/);
+ assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów/);
 });

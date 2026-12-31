@@ -57,8 +57,18 @@ export function createRouteProjectionGuard(storage,key){
     return assertCurrent({routeProjectionContract:data.routeProjectionContract,routeCommandPending:data.routeCommandPending,routeReviewRequired:data.routeReviewRequired});
   };
   verify.assertCurrent=assertCurrent;
+  verify.recordHidden=async error=>{
+    if(!isAuthoritativeHiddenRouteError(error))throw invalid();
+    await recordSuppression();
+  };
   return verify;
 }
+
+// The central projection endpoint's exact hidden response is unique to
+// suppression. A generic/malformed 410 is not persistent projection proof.
+export const isAuthoritativeHiddenRouteError=e=>e?.status===410&&e?.code==='TRIP_HIDDEN'&&
+  !!e.details&&typeof e.details==='object'&&!Array.isArray(e.details)&&
+  Object.keys(e.details).length===1&&own(e.details,'error')&&e.details.error==='TRIP_HIDDEN';
 
 export const isProjectionFailure=e=>['HISTORY_PROJECTION_INVALID','HISTORY_PROJECTION_DOWNGRADE','HISTORY_PROJECTION_STORAGE'].includes(e?.code??e?.message);
 export function projectionErrorMessage(e){

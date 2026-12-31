@@ -151,15 +151,16 @@ export async function apiGetGpsTripHistoryView(vehicleId,{range='recent'}={}){
  return {vehicleId:data.vehicleId,range:normalizedRange,trips:data.trips,...projection};
 }
 export function assertCurrentRouteProjection(view){return routeProjectionGuard.assertCurrent(view);}
+export function acceptHiddenRouteProjection(error){return routeProjectionGuard.recordHidden(error);}
 export async function apiGetGpsTrips(vehicleId,options={}){return (await apiGetGpsTripHistoryView(vehicleId,options)).trips;}
-export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent'}={}){
+export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent',withProjection=false}={}){
  const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');
  const suffix=params.toString()?'?'+params.toString():'';
  const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000,cacheNoStore:true,headers:{'Cache-Control':'no-store'}});
  assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);
  if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
  routeProjectionGuard.assertCurrent(await routeProjectionGuard(data,{range:range==='older'?'older':'recent',detail:true}));
- return matched?data:data.trip;
+ return matched||withProjection?data:data.trip;
 }
 export async function apiPatchGpsPoint(vehicleId,pointId,payload,{authorize}={}){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload,authorize,authorizationErrorCode:'GPS_POINT_EDIT_STALE'});}
 

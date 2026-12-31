@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {activityClock,captureActivityEvidence} from '../tripActivityStatus.mjs';
-import {createRouteProjectionGuard,isProjectionFailure,projectionErrorMessage,projectionNotices} from '../routeProjectionContract.mjs';
+import {createRouteProjectionGuard,isProjectionFailure,isAuthoritativeHiddenRouteError,projectionErrorMessage,projectionNotices} from '../routeProjectionContract.mjs';
 
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const source=read('apiClient.js');
@@ -12,7 +12,7 @@ const detailStart=source.indexOf('export async function apiGetGpsTrip(');
 const next=source.indexOf('export async function apiPatchGpsPoint',detailStart);
 const client=source.slice(begin<0?listStart:begin,next).replace(/^export /gm,'');
 const memoryStorage=()=>{const values=new Map();return {getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}};};
-const createClient=(api,storage=memoryStorage())=>new Function('api','routeProjectionGuard',client+'; return {apiGetGpsTrips,apiGetGpsTripHistoryView,apiGetGpsTrip};')(api,createRouteProjectionGuard(storage,'fixture-projection'));
+const createClient=(api,storage=memoryStorage())=>new Function('api','routeProjectionGuard',client+'; return {apiGetGpsTrips,apiGetGpsTripHistoryView,apiGetGpsTrip,acceptHiddenRouteProjection};')(api,createRouteProjectionGuard(storage,'fixture-projection'));
 const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1'}]};
 const list={vehicleId:'A',trips:[trip]};
 const detail={vehicleId:'A',trip,matched:false};
@@ -50,7 +50,7 @@ const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
 const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const routeSelectionRef=useRef(selected)'),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
- const {useRef,useState,useEffect,apiGetGpsTripHistoryView,assertCurrentRouteProjection,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence,isProjectionFailure,projectionErrorMessage,projectionNotices}=hooks;
+ const {useRef,useState,useEffect,apiGetGpsTripHistoryView,assertCurrentRouteProjection,acceptHiddenRouteProjection,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence,isProjectionFailure,isAuthoritativeHiddenRouteError,projectionErrorMessage,projectionNotices}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
  return vehicleId=>{
  ${body}
@@ -62,7 +62,7 @@ async function boot(){
  const guard=createRouteProjectionGuard(memoryStorage(),'fixture-projection');
  let i=0,timer;
  const app=compile({
-  activityClock,captureActivityEvidence,isProjectionFailure,projectionErrorMessage,projectionNotices,assertCurrentRouteProjection:guard.assertCurrent,
+  activityClock,captureActivityEvidence,isProjectionFailure,isAuthoritativeHiddenRouteError,projectionErrorMessage,projectionNotices,assertCurrentRouteProjection:guard.assertCurrent,acceptHiddenRouteProjection:guard.recordHidden,
   useState(x){const k=i++;if(!(k in cells))cells[k]=x;return [cells[k],v=>cells[k]=v]},
   useRef(x){return cells[i++]??={current:x}},
   useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
@@ -71,12 +71,18 @@ async function boot(){
    const raw=Array.isArray(value)?{vehicleId,trips:value}:value;
    Promise.resolve().then(async()=>resolve({...raw,range,...await guard(raw,{range})})).catch(reject);
   }})),
-  apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,resolve,reject})),
+  apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,reject,resolve:value=>{
+   Promise.resolve().then(async()=>{
+    if((options?.matched||options?.withProjection)&&value?.vehicleId===vehicleId&&value?.trip?.vehicleId===vehicleId&&value?.trip?.id===id)
+      await guard(value,{range:options.range==='older'?'older':'recent',detail:true});
+    resolve(value);
+   }).catch(reject);
+  }})),
   apiPatchGpsPoint:(vehicleId,id,payload)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,resolve,reject}))
  });
  const render=(v='A')=>{i=0;return app(v);};
  render();gets.shift().resolve([trip]);await tick();
- return {render,gets,details,patches,timer:()=>timer()};
+ return {render,gets,details,patches,guard,timer:()=>timer()};
 }
 test('manual refresh keeps older range and late old context never updates list',async()=>{
  const {render,gets}=await boot();render().setHistoryRange('older');render();
@@ -439,7 +445,7 @@ test('mounted reader closes open and in-flight detail on verified same-range abs
 test('mounted hidden410 closes detail neutrally; downgrade clears data as unavailable, not empty history',async()=>{
  const {render,gets,details}=await boot();
  const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
- const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN',message:'TRIP_HIDDEN'});await open;
+ const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN',message:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}});await open;
  assert.equal(render().selected,null);assert.match(render().error,/nie jest już widoczna/);assert.deepEqual(render().trips,[trip]);
  assert.equal(render().hasHistory,true);assert.match(render().historyError,/Odśwież historię/);assert.equal(render().exportRows,null);
  const downgrade=render().refreshTrips();gets.shift().resolve([]);await downgrade;
@@ -484,7 +490,7 @@ test('a current hidden410 retires pre-error list and export evidence, only new s
  const {render,gets,details}=await boot();
  const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
  const pending=render().refreshTrips(),old=gets.shift();
- const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN'});await open;
+ const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}});await open;
  assert.equal(render().exportRows,null);assert.match(render().historyError,/Odśwież historię/);
  old.resolve(projectedList([trip],{pending:true}));await pending;
  assert.equal(render().exportRows,null);assert.match(render().historyError,/Odśwież historię/);assert.deepEqual(render().routeProjectionNotices,[]);
@@ -498,6 +504,43 @@ test('late hidden410 from another vehicle never retires fresh current list or ex
  const open=render().openTrip(trip),old=details.shift();
  render('B');const other={...trip,id:'other',vehicleId:'B'};
  gets.shift().resolve(projectedList([other],{vehicleId:'B'}));await tick();
- old.reject({status:410,code:'TRIP_HIDDEN'});await open;
+ old.reject({status:410,code:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}});await open;
  assert.deepEqual(render('B').trips,[other]);assert.deepEqual(render('B').exportRows,[other]);assert.equal(render('B').historyError,'');
+});
+
+const genuineHidden={status:410,code:'TRIP_HIDDEN',details:{error:'TRIP_HIDDEN'}};
+test('exact hidden response persists global proof, malformed 410 does not and cannot authorize legacy after proof',async()=>{
+ const storage=memoryStorage();
+ const guard=createRouteProjectionGuard(storage,'fixture');
+ await assert.rejects(guard.recordHidden({...genuineHidden,details:{error:'TRIP_HIDDEN',foreignId:'fixture'}}),/HISTORY_PROJECTION_INVALID/);
+ assert.equal((await guard(list)).routeProjectionContract,'unverified');
+ await guard.recordHidden(genuineHidden);
+ const restart=createRouteProjectionGuard(storage,'fixture');
+ await assert.rejects(restart(list),/HISTORY_PROJECTION_DOWNGRADE/);
+ assert.equal((await restart(projectedList([]))).routeProjectionContract,'suppression-v1');
+});
+test('mounted first genuine hidden410 retires a legacy list and cannot recover from another legacy response',async()=>{
+ const {render,gets,details}=await boot();
+ const open=render().openTrip(trip);details.shift().reject(genuineHidden);await open;
+ assert.equal(render().hasHistory,false);assert.equal(render().exportRows,null);assert.match(render().historyError,/Odśwież historię/);
+ const legacy=render().refreshTrips();gets.shift().resolve([trip]);await legacy;
+ assert.equal(render().hasHistory,false);assert.match(render().historyError,/starszy tryb historii/);
+ const fresh=render().refreshTrips();gets.shift().resolve(projectedList([]));await fresh;
+ assert.equal(render().hasHistory,true);assert.deepEqual(render().trips,[]);assert.equal(render().historyError,'');
+});
+test('mounted first verified detail retires legacy list, preserves verified detail and fresh projected list recovers',async()=>{
+ const {render,gets,details}=await boot();
+ const open=render().openTrip(trip);details.shift().resolve(projectedDetail);await open;
+ assert.equal(render().selected.id,trip.id);assert.equal(render().hasHistory,false);assert.equal(render().exportRows,null);
+ assert.match(render().historyError,/nowy tryb historii/);
+ const fresh=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await fresh;
+ assert.equal(render().selected.id,trip.id);assert.deepEqual(render().exportRows,[trip]);assert.equal(render().historyError,'');
+});
+test('mounted stale other-scope first hidden410 cannot persist proof or retire current legacy list',async()=>{
+ const {render,gets,details,guard}=await boot();
+ const open=render().openTrip(trip),old=details.shift();
+ render('B');const other={...trip,id:'other',vehicleId:'B'};gets.shift().resolve([other]);await tick();
+ old.reject(genuineHidden);await open;
+ assert.equal(render('B').hasHistory,true);assert.deepEqual(render('B').exportRows,[other]);assert.equal(render('B').historyError,'');
+ assert.equal((await guard({vehicleId:'B',trips:[other]})).routeProjectionContract,'unverified');
 });
