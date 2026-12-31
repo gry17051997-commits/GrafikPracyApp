@@ -78,7 +78,8 @@ function layerRowsForDay(kind,rows,date,people,scope,kamagBinding){
   const from=warsawFields(a),to=warsawFields(b);
   const label=kind==='kamag'?row.person:'N · '+(people[row.person]?.name??'Niedostępność');
   if(kind==='kamag'&&(!keyOf(row.ownerKey)||!own(people,row.ownerKey)||!['KAMAG','KAMAG · fakt'].includes(label)))throw err('RANGE_LAYER_SCOPE');
-  output.push({kind,ownerKey:kind==='kamag'?row.ownerKey:row.person,label,time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:row.start<start});
+  const interval=kind==='kamag'?{startDate:warsawFields(row.start).date,startTime:warsawFields(row.start).time,endDate:warsawFields(row.end).date,endTime:warsawFields(row.end).time}:null;
+  output.push({kind,ownerKey:kind==='kamag'?row.ownerKey:row.person,label,time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:row.start<start,...(interval?{interval}:{})});
  }
  return output;
 }

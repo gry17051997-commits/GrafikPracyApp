@@ -27,6 +27,27 @@ const monthMove=(date,step)=>{const [y,m]=date.split('-').map(Number);return new
 const labelFor=(data,filter)=>filter==='all'?'Cały grafik':data?.people?.[filter]?.name||'Wybrany pracownik';
 const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height,pixelRatio:PixelRatio.get()};};
 function Page({page,model,register,measure,selection,showKamag}){
+ if(model.personal)return <View collapsable={false} ref={register} onLayout={measure} style={{padding:6,backgroundColor:'#ffffff',borderColor:'#cbd5e1',borderWidth:1}}>
+  <View style={{borderBottomWidth:2,borderColor:'#334155',paddingBottom:5}}>
+   <Text style={{color:'#172033',fontSize:18,fontWeight:'900'}}>{model.personLabel}</Text>
+   <Text style={{color:'#334155',fontSize:12,fontWeight:'700'}}>{page.start} – {page.end} · {page.pageNumber}/{page.totalPages}</Text>
+  </View>
+  {page.days.map(day=><View key={day.date} style={{flexDirection:'row',borderBottomWidth:1,borderColor:'#cbd5e1',paddingVertical:3}}>
+   <View style={{width:56}}><Text style={{color:'#334155',fontSize:11,fontWeight:'800'}}>{day.dayName.slice(0,3)} · {day.date.slice(8)}.{day.date.slice(5,7)}</Text></View>
+   <View style={{flex:1,minWidth:0,gap:2}}>
+    {day.shifts.filter(slot=>slot.status==='occupied').map(slot=><View key={slot.shift} style={{borderLeftWidth:3,borderColor:'#2563eb',paddingLeft:4}}>
+     <Text style={{color:'#174c85',fontSize:17,fontWeight:'900'}}>{slot.time}</Text>
+     {!!slot.warehouse&&<Text style={{color:'#334155',fontSize:11}}>{slot.warehouse}</Text>}
+    </View>)}
+    {!day.shifts.some(slot=>slot.status==='occupied')&&<Text style={{color:'#64748b',fontSize:10}}>Brak własnej zmiany w grafiku</Text>}
+    {day.layers.map((line,i)=><View key={i} style={line.kind==='kamag'?{borderWidth:2,borderColor:'#92400e',backgroundColor:'#fff3d6',padding:3}:{borderLeftWidth:2,borderColor:'#64748b',paddingLeft:3}}>
+     <Text style={{color:line.kind==='kamag'?'#78350f':'#334155',fontSize:line.kind==='kamag'?14:11,fontWeight:'800'}}>{line.label}{line.continued?' · kontynuacja':''}</Text>
+     <Text style={{color:'#172033',fontSize:line.kind==='kamag'?12:10,fontWeight:'700'}}>{line.intervalText||line.time}</Text>
+    </View>)}
+   </View>
+  </View>)}
+  <Text style={{color:'#475569',fontSize:10,marginTop:4}}>+1 = następny dzień · {showKamag?(selection.kamag?'KAMAG: wł. · ':'KAMAG: wył. · '):''}{selection.availability?'Niedostępność: wł.':'Niedostępność: wył.'}</Text>
+ </View>;
  const c=SCHEDULE_PRINT_PRESETS[model.preset],modern=model.preset==='print-modern',planner=model.preset==='print-planner';
  const compact=planner?4:6;
  return <View collapsable={false} ref={register} onLayout={measure} style={{padding:planner?8:12,backgroundColor:c.background,borderColor:c.line,borderWidth:1,borderRadius:modern?12:0,marginBottom:8}}>
@@ -196,7 +217,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {!!dataState?.confirmedAt&&<Text style={S.muted}>Stan odczytu: {new Date(dataState.confirmedAt).toLocaleString('pl-PL')} · odśwież, aby sprawdzić zmiany.</Text>}
   {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
   {data&&!model&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
-  {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:SCHEDULE_PRINT_PRESETS[preset].background}}>
+  {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:model.personal?'#ffffff':SCHEDULE_PRINT_PRESETS[preset].background}}>
    {pagePlan.map(page=><Page key={page.chunkId} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.chunkId]=node;}} measure={event=>updateMeasurement(renderKey,page.chunkId,event)}/>)}
   </View>}
   {Platform.OS==='web'?null:Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
