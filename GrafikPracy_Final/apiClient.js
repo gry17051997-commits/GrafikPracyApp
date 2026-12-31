@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {createRouteProjectionGuard} from './routeProjectionContract.mjs';
+import {createRouteProjectionGuard,isAuthoritativeHiddenRouteError,isExactEarlyProjectionDenial} from './routeProjectionContract.mjs';
 
 const API_ORIGIN=String(process.env.EXPO_PUBLIC_API_URL||'').trim().replace(/\/+$/,'').replace(/\/api$/i,'');
 // The central Express API mounts all routes under /api (including /api/auth/login).
@@ -8,7 +8,7 @@ export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 const routeProjectionGuard=createRouteProjectionGuard(AsyncStorage,'grafik-pracy-route-projection-v1');
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,cacheNoStore=false,authorize,authorizationErrorCode='API_REQUEST_STALE'}={}){
+export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,cacheNoStore=false,readLifecycle,authorize,authorizationErrorCode='API_REQUEST_STALE'}={}){
   if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
   const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
   let timeoutId;
@@ -17,7 +17,10 @@ export async function api(path,{method='GET',body,headers={},timeoutMs=0,expecte
     // Last synchronous admission after the API's own asynchronous token read.
     // No effect on callers that do not supply a guard.
     if(authorize!==undefined&&(typeof authorize!=='function'||authorize()!==true))throw Object.assign(new Error(authorizationErrorCode),{code:authorizationErrorCode});
-    const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined||cacheNoStore?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
+    let r;
+    readLifecycle?.dispatched?.();
+    try{r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined||cacheNoStore?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});}catch(error){readLifecycle?.noResponse?.();throw error;}
+    readLifecycle?.response?.();
     let data=null;try{data=await r.json();}catch{}
     if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
   };
@@ -141,14 +144,35 @@ export function onSnapshot(target,options,callback,errorCallback){
 export async function runTransaction(_db,fn){const pending=[];const tx={get:getDoc,update:(r,d)=>{const p=updateDoc(r,d);pending.push(p);return p;},set:(r,d)=>{const p=setDoc(r,d);pending.push(p);return p;}};const result=await fn(tx);await Promise.all(pending);return result;}
 
 function assertHistoryVehicle(value,vehicleId){if(!vehicleId||String(value?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');}
+// Every eligible network read gets a durable intent before fetch when no
+// definitive projection marker is known. Only a proved unobserved failure
+// or exact early denial may retire its own intent; timeout races remain pending.
+async function projectedHistoryRequest(path,{range,detail,validate}){
+ const ticket=await routeProjectionGuard.beginRead();
+ let dispatched=false,noResponse=false,responseReceived=false;
+ try{
+  const data=await api(path,{timeoutMs:20000,cacheNoStore:true,headers:{'Cache-Control':'no-store'},readLifecycle:{
+   dispatched:()=>{dispatched=true;},noResponse:()=>{noResponse=true;},response:()=>{responseReceived=true;}
+  }});
+  responseReceived=true;
+  validate(data);
+  const projection=routeProjectionGuard.assertCurrent(await routeProjectionGuard(data,{range,detail,ticket}));
+  return {data,projection};
+ }catch(error){
+  const timeout=error?.code==='GPS_READ_TIMEOUT'||error?.name==='AbortError';
+  const unobserved=!timeout&&!responseReceived&&(!dispatched||noResponse)||isExactEarlyProjectionDenial(error);
+  await routeProjectionGuard.failRead(ticket,{unobserved,hiddenError:detail&&isAuthoritativeHiddenRouteError(error)?error:undefined});
+  throw error;
+ }
+}
 export async function apiGetGpsTripHistoryView(vehicleId,{range='recent'}={}){
  const normalizedRange=range==='older'?'older':'recent',suffix=normalizedRange==='older'?'?range=older':'';
- const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000,cacheNoStore:true,headers:{'Cache-Control':'no-store'}});
- assertHistoryVehicle(data,vehicleId);
- if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');
- for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);
- const projection=routeProjectionGuard.assertCurrent(await routeProjectionGuard(data,{range:normalizedRange}));
- return {vehicleId:data.vehicleId,range:normalizedRange,trips:data.trips,...projection};
+ const {data,projection}=await projectedHistoryRequest('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{range:normalizedRange,detail:false,validate:value=>{
+  assertHistoryVehicle(value,vehicleId);
+  if(!Array.isArray(value.trips))throw new Error('HISTORY_INVALID_RESPONSE');
+  for(const trip of value.trips)assertHistoryVehicle(trip,vehicleId);
+ }});
+ return {vehicleId:data.vehicleId,range:normalizedRange,trips:data.trips,...routeProjectionGuard.assertCurrent(projection)};
 }
 export function assertCurrentRouteProjection(view){return routeProjectionGuard.assertCurrent(view);}
 export function acceptHiddenRouteProjection(error){return routeProjectionGuard.recordHidden(error);}
@@ -156,10 +180,11 @@ export async function apiGetGpsTrips(vehicleId,options={}){return (await apiGetG
 export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent',withProjection=false}={}){
  const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');
  const suffix=params.toString()?'?'+params.toString():'';
- const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000,cacheNoStore:true,headers:{'Cache-Control':'no-store'}});
- assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);
- if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
- routeProjectionGuard.assertCurrent(await routeProjectionGuard(data,{range:range==='older'?'older':'recent',detail:true}));
+ const {data,projection}=await projectedHistoryRequest('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{range:range==='older'?'older':'recent',detail:true,validate:value=>{
+  assertHistoryVehicle(value,vehicleId);assertHistoryVehicle(value.trip,vehicleId);
+  if(!tripId||String(value.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
+ }});
+ routeProjectionGuard.assertCurrent(projection);
  return matched||withProjection?data:data.trip;
 }
 export async function apiPatchGpsPoint(vehicleId,pointId,payload,{authorize}={}){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload,authorize,authorizationErrorCode:'GPS_POINT_EDIT_STALE'});}

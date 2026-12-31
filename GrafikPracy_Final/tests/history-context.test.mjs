@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {activityClock,captureActivityEvidence} from '../tripActivityStatus.mjs';
-import {createRouteProjectionGuard,isProjectionFailure,isAuthoritativeHiddenRouteError,projectionErrorMessage,projectionNotices} from '../routeProjectionContract.mjs';
+import {createRouteProjectionGuard,isProjectionFailure,isAuthoritativeHiddenRouteError,isExactEarlyProjectionDenial,projectionErrorMessage,projectionNotices} from '../routeProjectionContract.mjs';
 
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const source=read('apiClient.js');
@@ -11,8 +11,21 @@ const listStart=source.indexOf('export async function apiGetGpsTrips(');
 const detailStart=source.indexOf('export async function apiGetGpsTrip(');
 const next=source.indexOf('export async function apiPatchGpsPoint',detailStart);
 const client=source.slice(begin<0?listStart:begin,next).replace(/^export /gm,'');
-const memoryStorage=()=>{const values=new Map();return {getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}};};
-const createClient=(api,storage=memoryStorage())=>new Function('api','routeProjectionGuard',client+'; return {apiGetGpsTrips,apiGetGpsTripHistoryView,apiGetGpsTrip,acceptHiddenRouteProjection};')(api,createRouteProjectionGuard(storage,'fixture-projection'));
+const memoryStorage=()=>{const values=new Map();return {values,getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);},removeItem:async k=>{values.delete(k);},getAllKeys:async()=>[...values.keys()]};};
+const createClient=(api,storage=memoryStorage())=>{
+ const transport=async(path,options)=>{
+  options.readLifecycle?.dispatched?.();
+  try{const value=await api(path,options);options.readLifecycle?.response?.();return value;}
+  catch(e){if(e?.status)options.readLifecycle?.response?.();else options.readLifecycle?.noResponse?.();throw e;}
+ };
+ return new Function('api','routeProjectionGuard','isAuthoritativeHiddenRouteError','isExactEarlyProjectionDenial',client+'; return {apiGetGpsTrips,apiGetGpsTripHistoryView,apiGetGpsTrip,acceptHiddenRouteProjection};')(
+  transport,createRouteProjectionGuard(storage,'fixture-projection'),isAuthoritativeHiddenRouteError,isExactEarlyProjectionDenial);
+};
+const verifyRead=async(guard,data,options={})=>{
+ const ticket=await guard.beginRead();
+ try{return await guard(data,{...options,ticket});}
+ catch(e){await guard.failRead(ticket);throw e;}
+};
 const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1'}]};
 const list={vehicleId:'A',trips:[trip]};
 const detail={vehicleId:'A',trip,matched:false};
@@ -69,12 +82,15 @@ async function boot(){
   apiGetGpsTripHistoryView:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,reject,resolve:value=>{
    const range=options.range==='older'?'older':'recent';
    const raw=Array.isArray(value)?{vehicleId,trips:value}:value;
-   Promise.resolve().then(async()=>resolve({...raw,range,...await guard(raw,{range})})).catch(reject);
+   Promise.resolve().then(async()=>resolve({...raw,range,...await verifyRead(guard,raw,{range})})).catch(reject);
   }})),
-  apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,reject,resolve:value=>{
+  apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,reject:error=>{
+   if(isAuthoritativeHiddenRouteError(error))Promise.resolve().then(async()=>{const ticket=await guard.beginRead();await guard.failRead(ticket,{hiddenError:error});reject(error);}).catch(reject);
+   else reject(error);
+  },resolve:value=>{
    Promise.resolve().then(async()=>{
     if((options?.matched||options?.withProjection)&&value?.vehicleId===vehicleId&&value?.trip?.vehicleId===vehicleId&&value?.trip?.id===id)
-      await guard(value,{range:options.range==='older'?'older':'recent',detail:true});
+      await verifyRead(guard,value,{range:options.range==='older'?'older':'recent',detail:true});
     resolve(value);
    }).catch(reject);
   }})),
@@ -389,23 +405,25 @@ test('projection metadata is literal, missing legacy is unverified, storage unce
   {...projectedList([]),routeCommandPending:'false'},{...projectedList([],{contract:'legacy-v1'}),routeReviewRequired:true},
   {...list,routeCommandPending:false},{...list,range:'recent'}
  ])await assert.rejects(createClient(async()=>value).apiGetGpsTripHistoryView('A'),/HISTORY_PROJECTION_INVALID/);
- const readFailure={getItem:async()=>{throw Error('fixture');},setItem:async()=>{}};
+ const readFailure={...memoryStorage(),getItem:async()=>{throw Error('fixture');}};
  await assert.rejects(createClient(async()=>({vehicleId:'A',trips:[]}),readFailure).apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
- const writeFailure={getItem:async()=>null,setItem:async()=>{throw Error('fixture');}};
+ const writeFailure=memoryStorage();const realSet=writeFailure.setItem;writeFailure.setItem=async(k,v)=>{if(v==='suppression-v1')throw Error('fixture');return realSet(k,v);};
  let response=projectedList([]);
  const broken=createClient(async()=>response,writeFailure);
  await assert.rejects(broken.apiGetGpsTripHistoryView('A'),/HISTORY_PROJECTION_STORAGE/);
  response={vehicleId:'A',trips:[]};
  await assert.rejects(broken.apiGetGpsTrips('A'),/HISTORY_PROJECTION_DOWNGRADE/);
- const noReadback={getItem:async()=>null,setItem:async()=>{}};
+ const noReadback={...memoryStorage(),setItem:async()=>{}};
  await assert.rejects(createClient(async()=>projectedList([]),noReadback).apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
 });
 test('legacy check cannot race a concurrent verified suppression marker',async()=>{
- let release,first=true;const values=new Map();
- const storage={getItem:key=>{if(first){first=false;return new Promise(r=>{release=r;});}return Promise.resolve(values.get(key)??null);},setItem:async(k,v)=>{values.set(k,v);}};
+ const storage=memoryStorage(),get=storage.getItem;
+ let release,paused=false;
+ storage.getItem=key=>{if(key==='proof'&&paused){paused=false;return new Promise(r=>{release=r;});}return get(key);};
  const guard=createRouteProjectionGuard(storage,'proof');
- const legacy=guard({vehicleId:'A',trips:[]});
- const verified=await guard(projectedList([]));
+ const ticket=await guard.beginRead();paused=true;
+ const legacy=guard({vehicleId:'A',trips:[]},{ticket});
+ const verified=await verifyRead(guard,projectedList([]));
  assert.equal(verified.routeProjectionContract,'suppression-v1');release(null);
  await assert.rejects(legacy,/HISTORY_PROJECTION_DOWNGRADE/);
  assert.throws(()=>guard.assertCurrent({routeProjectionContract:'unverified'}),/HISTORY_PROJECTION_DOWNGRADE/);
@@ -454,13 +472,13 @@ test('mounted hidden410 closes detail neutrally; downgrade clears data as unavai
 });
 
 test('projection persistence failure is sticky in memory and a later verified write can recover',async()=>{
- let value=null,fail=true;
- const guard=createRouteProjectionGuard({getItem:async()=>value,setItem(_key,next){if(fail)throw Error('fixture');value=next;return Promise.resolve();}},'proof');
- await assert.rejects(guard(projectedList([])),/HISTORY_PROJECTION_STORAGE/);
- await assert.rejects(guard(list),/HISTORY_PROJECTION_DOWNGRADE/);
- fail=false;assert.equal((await guard(projectedList([]))).routeProjectionContract,'suppression-v1');assert.equal(value,'suppression-v1');
+ const storage=memoryStorage(),set=storage.setItem;let fail=true;
+ storage.setItem=async(key,value)=>{if(value==='suppression-v1'&&fail)throw Error('fixture');return set(key,value);};
+ const guard=createRouteProjectionGuard(storage,'proof');
+ await assert.rejects(verifyRead(guard,projectedList([])),/HISTORY_PROJECTION_STORAGE/);
+ await assert.rejects(verifyRead(guard,list),/HISTORY_PROJECTION_DOWNGRADE/);
+ fail=false;assert.equal((await verifyRead(guard,projectedList([]))).routeProjectionContract,'suppression-v1');assert.equal(await storage.getItem('proof'),'suppression-v1');
 });
-
 test('retained Save handler from a now-hidden projected route cannot dispatch a point edit before rerender',async()=>{
  const {render,gets,details,patches}=await boot();
  const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
@@ -513,11 +531,11 @@ test('exact hidden response persists global proof, malformed 410 does not and ca
  const storage=memoryStorage();
  const guard=createRouteProjectionGuard(storage,'fixture');
  await assert.rejects(guard.recordHidden({...genuineHidden,details:{error:'TRIP_HIDDEN',foreignId:'fixture'}}),/HISTORY_PROJECTION_INVALID/);
- assert.equal((await guard(list)).routeProjectionContract,'unverified');
- await guard.recordHidden(genuineHidden);
+ assert.equal((await verifyRead(guard,list)).routeProjectionContract,'unverified');
+ const ticket=await guard.beginRead();await guard.failRead(ticket,{hiddenError:genuineHidden});await guard.recordHidden(genuineHidden);
  const restart=createRouteProjectionGuard(storage,'fixture');
- await assert.rejects(restart(list),/HISTORY_PROJECTION_DOWNGRADE/);
- assert.equal((await restart(projectedList([]))).routeProjectionContract,'suppression-v1');
+ await assert.rejects(verifyRead(restart,list),/HISTORY_PROJECTION_DOWNGRADE/);
+ assert.equal((await verifyRead(restart,projectedList([]))).routeProjectionContract,'suppression-v1');
 });
 test('mounted first genuine hidden410 retires a legacy list and cannot recover from another legacy response',async()=>{
  const {render,gets,details}=await boot();
@@ -542,5 +560,84 @@ test('mounted stale other-scope first hidden410 cannot persist proof or retire c
  render('B');const other={...trip,id:'other',vehicleId:'B'};gets.shift().resolve([other]);await tick();
  old.reject(genuineHidden);await open;
  assert.equal(render('B').hasHistory,true);assert.deepEqual(render('B').exportRows,[other]);assert.equal(render('B').historyError,'');
- assert.equal((await guard({vehicleId:'B',trips:[other]})).routeProjectionContract,'unverified');
+ // Current B state stays intact; a new legacy read sees the abandoned global intent.
+ await assert.rejects(verifyRead(guard,{vehicleId:'B',trips:[other]}),/HISTORY_PROJECTION_UNRESOLVED/);
+});
+
+
+test('durable intent precedes network and survives suppression marker write failure plus process restart',async()=>{
+ const storage=memoryStorage(),set=storage.setItem;let fail=true,calls=0;
+ storage.setItem=async(k,v)=>{if(v==='suppression-v1'&&fail)throw Error('fixture marker write failure');return set(k,v);};
+ const first=createClient(async()=>{calls++;assert.ok([...storage.values.entries()].some(([k,v])=>k.includes(':intent:')&&v==='pending-v1'));return projectedList([]);},storage);
+ await assert.rejects(first.apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
+ assert.equal(calls,1);assert.equal(await storage.getItem('fixture-projection'),null);
+ const restart=createClient(async()=>list,storage);
+ await assert.rejects(restart.apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+ assert.ok([...storage.values.keys()].some(k=>k.includes(':intent:')));
+ fail=false;assert.deepEqual(await createClient(async()=>projectedList([]),storage).apiGetGpsTrips('A'),[]);
+ assert.equal(await storage.getItem('fixture-projection'),'suppression-v1');
+});
+test('crashed read intent and malformed observed response cannot be cleared by a later legacy request',async()=>{
+ const storage=memoryStorage(),old=createRouteProjectionGuard(storage,'fixture-projection');
+ const abandoned=await old.beginRead();const key=abandoned.key;
+ const next=createClient(async()=>list,storage);
+ await assert.rejects(next.apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+ assert.equal(await storage.getItem(key),'pending-v1');
+ const malformed=memoryStorage();
+ await assert.rejects(createClient(async()=>({...list,routeCommandPending:false}),malformed).apiGetGpsTrips('A'),/HISTORY_PROJECTION_INVALID/);
+ await assert.rejects(createClient(async()=>list,malformed).apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+});
+test('successful legacy and provably unobserved same-request failure retire only their own intent',async()=>{
+ const storage=memoryStorage(),guard=createRouteProjectionGuard(storage,'fixture-projection');
+ const one=await guard.beginRead(),two=await guard.beginRead();
+ assert.equal((await guard(list,{ticket:one})).routeProjectionContract,'unverified');
+ assert.equal(await storage.getItem(one.key),null);assert.equal(await storage.getItem(two.key),'pending-v1');
+ assert.equal((await guard(list,{ticket:two})).routeProjectionContract,'unverified');
+ assert.equal((await storage.getAllKeys()).length,0);
+ await assert.rejects(createClient(async()=>{throw Error('before response');},storage).apiGetGpsTrips('A'),/before response/);
+ assert.equal((await storage.getAllKeys()).length,0);
+ const denial={status:401,code:'AUTH_REQUIRED',details:{error:'AUTH_REQUIRED'}};
+ await assert.rejects(createClient(async()=>{throw denial;},storage).apiGetGpsTrips('A'),e=>e===denial);
+ assert.equal((await storage.getAllKeys()).length,0);
+ assert.deepEqual(await createClient(async()=>list,storage).apiGetGpsTrips('A'),[trip]);
+});
+test('timeout, unknown denial, failed pending preflight and storage uncertainty are fail-closed',async()=>{
+ const timeout=memoryStorage(),error=Object.assign(Error('fixture timeout'),{code:'GPS_READ_TIMEOUT'});
+ await assert.rejects(createClient(async()=>{throw error;},timeout).apiGetGpsTrips('A'),/fixture timeout/);
+ await assert.rejects(createClient(async()=>list,timeout).apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+ const malformed=memoryStorage(),denial={status:401,code:'AUTH_REQUIRED',details:{error:'AUTH_REQUIRED',extra:'unknown'}};
+ await assert.rejects(createClient(async()=>{throw denial;},malformed).apiGetGpsTrips('A'),e=>e===denial);
+ await assert.rejects(createClient(async()=>list,malformed).apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+ let calls=0;
+ for(const storage of [{...memoryStorage(),getAllKeys:async()=>{throw Error('fixture');}},{...memoryStorage(),setItem:async()=>{throw Error('fixture');}}]){
+  await assert.rejects(createClient(async()=>{calls++;return list;},storage).apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
+ }
+ assert.equal(calls,0);
+});
+test('hidden proof persistence failure leaves the exact detail intent durable across restart',async()=>{
+ const storage=memoryStorage(),set=storage.setItem;
+ storage.setItem=async(k,v)=>{if(v==='suppression-v1')throw Error('fixture');return set(k,v);};
+ const client=createClient(async()=>{throw genuineHidden;},storage);
+ await assert.rejects(client.apiGetGpsTrip('A','trip-1'),e=>e===genuineHidden);
+ await assert.rejects(client.acceptHiddenRouteProjection(genuineHidden),/HISTORY_PROJECTION_STORAGE/);
+ await assert.rejects(createClient(async()=>list,storage).apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+});
+
+test('actual fetch lifecycle distinguishes no-response retirement from received stalled body',async()=>{
+ const real=(fetch,storage,timeoutMs=100)=>{
+  const transport=new Function('fetch','AsyncStorage','API_BASE_URL','API_TOKEN_KEY',apiBody+'; return api;')(fetch,storage,'https://fixture.invalid/api','fixture-token');
+  const api=(path,options)=>transport(path,{...options,timeoutMs});
+  return new Function('api','routeProjectionGuard','isAuthoritativeHiddenRouteError','isExactEarlyProjectionDenial',client+'; return apiGetGpsTrips;')(
+   api,createRouteProjectionGuard(storage,'fixture-projection'),isAuthoritativeHiddenRouteError,isExactEarlyProjectionDenial);
+ };
+ const clean=memoryStorage();
+ await assert.rejects(real(async()=>{assert.ok([...clean.values.keys()].some(k=>k.includes(':intent:')));throw Error('fetch rejected');},clean)('A'),/fetch rejected/);
+ assert.equal((await clean.getAllKeys()).length,0);
+ const ambiguous=memoryStorage();
+ await assert.rejects(real(async()=>({ok:true,json:()=>new Promise(()=>{})}),ambiguous,10)('A'),/Przekroczono czas/);
+ assert.ok([...ambiguous.values.keys()].some(k=>k.includes(':intent:')));
+ await assert.rejects(createClient(async()=>list,ambiguous).apiGetGpsTrips('A'),/HISTORY_PROJECTION_UNRESOLVED/);
+ const auth=memoryStorage();
+ await assert.rejects(real(async()=>({ok:false,status:401,json:async()=>({error:'AUTH_REQUIRED'})}),auth)('A'),e=>e.code==='AUTH_REQUIRED');
+ assert.equal((await auth.getAllKeys()).length,0);
 });

@@ -46,6 +46,16 @@ a production migration, deployment or release approval.
   503. Ordinary authorized list/detail return only the neutral
   routeProjectionContract (legacy-v1 or suppression-v1); list echoes the
   actual normalized range. They never return management IDs or revisions.
+  GP reader stores only a non-sensitive global proof and isolated per-read
+  durable intents before eligible requests while proof is absent. A successful
+  same-request verified legacy/unmarked response may retire only its own
+  intent; a proven pre-response failure or exact early auth denial may also
+  retire that request's intent. Timeout, malformed/ambiguous response, failed
+  proof storage or a crash leaves an unresolved intent. A later legacy response
+  cannot clear another unresolved intent; verified suppression establishes
+  the definitive marker. The reader explicitly shows unavailable rather than a
+  false empty history. Keep OFF bridge short, do not instruct users to bypass
+  the guard or erase app storage in order to restore legacy access.
   After a terminal own receipt the client may retire the local command only
   on a fresh matching suppression-v1 list with verified effect and no
   pending/review ambiguity. Per-operation gates remain authoritative.

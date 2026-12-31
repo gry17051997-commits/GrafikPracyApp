@@ -143,7 +143,8 @@ test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p
 function routePanelHarness(os,fixtures){
   const cells=[],effects=[],links=[],fileExports=[],patchCalls=[];
   let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,detailImplementation,autoRefresh;
-  const storage=new Map(),guard=routeProjection.createRouteProjectionGuard({getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>{storage.set(k,v);}},'fixture-projection');
+  const storage=new Map(),guard=routeProjection.createRouteProjectionGuard({getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>{storage.set(k,v);},removeItem:async k=>{storage.delete(k);},getAllKeys:async()=>[...storage.keys()]},'fixture-projection');
+  const verifyRead=async(data,options={})=>{const ticket=await guard.beginRead();try{return await guard(data,{...options,ticket});}catch(e){await guard.failRead(ticket);throw e;}};
   const react={
     useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return cells[i]??={current:value};},
@@ -167,13 +168,15 @@ function routePanelHarness(os,fixtures){
         if(denied)throw {status:403};const range=options.range==='older'?'older':'recent';
         const response=listImplementation?await listImplementation(id,options):fixtures.filter(t=>t.vehicleId===id);
         const raw=Array.isArray(response)?{vehicleId:id,trips:response}:response;
-        const projection=await guard(raw,{range});
+        const projection=await verifyRead(raw,{range});
         return {...raw,range,...projection};
       },
       assertCurrentRouteProjection:guard.assertCurrent,acceptHiddenRouteProjection:guard.recordHidden,
       apiGetGpsTrip:async (id,tripId,options)=>{
-        const raw=detailImplementation?await detailImplementation(id,tripId,options):{vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)};
-        await guard(raw,{range:options?.range==='older'?'older':'recent',detail:true});
+        let raw;
+        try{raw=detailImplementation?await detailImplementation(id,tripId,options):{vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)};}
+        catch(e){if(routeProjection.isAuthoritativeHiddenRouteError(e)){const ticket=await guard.beginRead();await guard.failRead(ticket,{hiddenError:e});}throw e;}
+        await verifyRead(raw,{range:options?.range==='older'?'older':'recent',detail:true});
         return options?.matched||options?.withProjection?raw:raw.trip;
       },
       apiPatchGpsPoint:async(id,pointId,payload,options)=>{patchCalls.push({id,pointId,payload});if(options?.authorize&&options.authorize()!==true)throw Object.assign(Error('GPS_POINT_EDIT_STALE'),{code:'GPS_POINT_EDIT_STALE'});return {ok:true};}
@@ -187,7 +190,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,patchCalls,observeProjection:(value)=>guard(value),findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,patchCalls,observeProjection:(value)=>verifyRead(value),findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
