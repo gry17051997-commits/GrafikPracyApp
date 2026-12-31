@@ -1,15 +1,17 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {AppState,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
 import {openKamagSession} from './apiClient';
-import {MonthCalendar,TimeFields} from './KamagCalendar';
+import {MonthCalendar} from './KamagCalendar';
 import {markDays} from './kamagCalendar.mjs';
-import {buildShiftPayload,createId,draftShift,moneyText,movePeriod,parseMoney,periodBounds,plusDays,summarizeKamag,timeText,validateKamag,warsawFields} from './kamagViewModel.mjs';
+import {buildShiftPayload,createId,draftShift,moneyText,movePeriod,parseMoney,periodBounds,plusDays,summarizeKamag,timeText,validateKamag,warsawFields,kamagPlanKind,selectKamagPlan,moveKamagDraftDate} from './kamagViewModel.mjs';
 
 const messages={
   KAMAG_COLLISION:'Ten przedział koliduje z inną zmianą. Zmień datę lub godziny.',
   KAMAG_BINDING_REQUIRED:'Najpierw potwierdź własne powiązanie z grafikiem głównym.',
   KAMAG_RATES_REQUIRED:'Najpierw zapisz własne stawki.',
   KAMAG_MAIN_UNAVAILABLE:'Serwer nie może potwierdzić głównego grafiku dla wybranego przedziału. Zmiana nie została zapisana. Wybierz inny termin lub uzupełnij główny grafik.',
+  INVALID_KAMAG_PLAN:'Wybierz zmianę dzienną 06:00–18:00 lub nocną 18:00–06:00.',
+  KAMAG_LEGACY_PLAN_LOCKED:'Dawny nietypowy plan jest zachowany bez zmian; możesz rozliczyć wykonanie lub anulować wpis.',
   KAMAG_SETTLED:'Potwierdzona zmiana jest zablokowana. Wprowadź osobną korektę rozliczenia.',
   KAMAG_ACTUAL_REQUIRED:'Korekta jest możliwa po potwierdzeniu czasu faktycznego.',
   REVISION_CONFLICT:'Wpis zmienił się na serwerze. Odśwież dane i rozpocznij edycję ponownie.',
@@ -52,8 +54,8 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
   editing.current=!!(draft||rateDraft||correction||cancel);
   const setData=value=>{latest.current=value;setSnapshot(value);};
   function updateDraft(key,value){setDraft(d=>d?{...d,[key]:value}:null);}
-  function chooseDay(day){setDate(day);setDraft(d=>d?{...d,startDate:day,endDate:d.endDate!==d.startDate?plusDays(day,1):day}:null);}
-  function openDraft(value){setAdvanced(!!value.actualStartDate||Number(value.overtimeMinutes)>0);setDraft(value);setDate(value.startDate);}
+  function chooseDay(day){if(draft?.planKind==='legacy')return;setDate(day);setDraft(d=>d?moveKamagDraftDate(d,day):null);}
+  function openDraft(value){setAdvanced(value.planKind==='legacy'||!!value.actualStartDate||Number(value.overtimeMinutes)>0);setDraft(value);setDate(value.startDate);}
   async function getSession(){return sessionRef.current||(sessionRef.current=await openKamagSession(ownerUid));}
   async function refresh(){
     if(!active.current||running.current)return;
@@ -114,7 +116,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
       </View>
       <View style={S.card}>
         <Text style={S.heading}>Mój terminarz i rozliczenia</Text>
-        <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} disabled={busy}/>
+        <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} disabled={busy||draft?.planKind==='legacy'}/>
         <Text style={S.label}>Wybrany dzień: {date}</Text>
         {snapshot.mainShifts===null&&<Text style={S.muted}>Kalendarz pokazuje tylko potwierdzone wpisy KAMAG; główny grafik jest niedostępny.</Text>}{dayRows.length===0?<Text style={S.muted}>{snapshot.mainShifts===null?'Brak zapisanych wpisów KAMAG tego dnia.':'Brak zapisanych wpisów tego dnia.'}</Text>:dayRows.map((row,i)=><Text key={row.id||i} style={S.body}>{row.source==='main'?'Grafik główny':row.cancelledAt?'KAMAG · anulowana':'KAMAG'}: {when(row.startsAt)} → {when(row.endsAt)}</Text>)}
         <View style={S.row}>{[['week','Tydzień'],['month','Miesiąc'],['year','Rok']].map(([key,title])=><Button key={key} title={title} selected={period===key} onPress={()=>setPeriod(key)}/>)}</View>
@@ -130,12 +132,12 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
       {!!draft&&<View style={S.card} testID="kamag-shift-editor">
         <Text style={S.heading}>{draft.revision?'Edytuj zmianę KAMAG':'Nowa zmiana KAMAG'}</Text>
         <Text style={S.label}>Plan</Text>
-        <TimeFields date={draft.startDate} start={draft.startTime} end={draft.endTime} overnight={draft.endDate!==draft.startDate} disabled={busy} onDate={chooseDay} onStart={v=>updateDraft('startTime',v)} onEnd={v=>updateDraft('endTime',v)} onOvernight={v=>updateDraft('endDate',v?plusDays(draft.startDate,1):draft.startDate)}/>
+        {draft.planKind==='legacy'?<Text style={S.muted}>Dawny nietypowy plan (bez edycji): {draft.startDate} {draft.startTime} → {draft.endDate} {draft.endTime}. Możesz rozliczyć czas faktyczny.</Text>:<><Text style={S.label}>Data rozpoczęcia: {draft.startDate}</Text><View style={S.row}><Button title="‹ Dzień" disabled={busy} onPress={()=>chooseDay(plusDays(draft.startDate,-1))}/><Button title="Dzień ›" disabled={busy} onPress={()=>chooseDay(plusDays(draft.startDate,1))}/></View><View style={S.row}><Button title="Dzienna · 06:00–18:00" selected={draft.planKind==='day'} disabled={busy} onPress={()=>setDraft(d=>selectKamagPlan(d,'day'))}/><Button title="Nocna · 18:00–06:00" selected={draft.planKind==='night'} disabled={busy} onPress={()=>setDraft(d=>selectKamagPlan(d,'night'))}/></View>{draft.planKind?<Text style={S.muted}>Plan: {draft.startDate} {draft.startTime} → {draft.endDate} {draft.endTime} (Europe/Warsaw)</Text>:<Text style={S.muted}>Wybierz zmianę dzienną albo nocną.</Text>}</>}
         <Button title={advanced?'Ukryj rozliczenie faktyczne':'Pokaż rozliczenie faktyczne i nadgodziny'} onPress={()=>setAdvanced(v=>!v)} disabled={busy}/>
         {advanced&&<><Text style={S.label}>Faktyczny czas (opcjonalny, wpisz po wykonaniu)</Text>
         {[["actualStartDate","Faktyczna data rozpoczęcia","RRRR-MM-DD"],["actualStartTime","Faktyczna godzina rozpoczęcia","GG:MM"],["actualEndDate","Faktyczna data zakończenia","RRRR-MM-DD"],["actualEndTime","Faktyczna godzina zakończenia","GG:MM"]].map(([k,label,ph])=><Input key={k} label={label} value={draft[k]} placeholder={ph} disabled={busy} onChangeText={v=>updateDraft(k,v)}/>)}
         <Input label="Potwierdzone nadgodziny (minuty)" value={draft.overtimeMinutes} numeric disabled={busy} onChangeText={v=>updateDraft('overtimeMinutes',v)}/><Text style={S.muted}>Nie doliczamy automatycznie nadgodzin. Potwierdź ich faktyczną liczbę samodzielnie.</Text></>}
-        <View style={S.row}><Button title={snapshot?.mainShifts===null?"Sprawdź i zapisz zmianę KAMAG":"Zapisz zmianę KAMAG"} disabled={!canWritePlan} onPress={saveShift}/><Button title="Anuluj edycję" disabled={busy} onPress={()=>setDraft(null)}/></View>
+        <View style={S.row}><Button title={snapshot?.mainShifts===null?"Sprawdź i zapisz zmianę KAMAG":"Zapisz zmianę KAMAG"} disabled={!canWritePlan||!draft.planKind} onPress={saveShift}/><Button title="Anuluj edycję" disabled={busy} onPress={()=>setDraft(null)}/></View>
       </View>}
       <Text style={S.heading}>Zmiany w okresie</Text>
       {view.rows.length===0&&<Text style={S.muted}>{view.main?'Brak zapisanych zmian w tym okresie.':'Brak wpisów KAMAG; główny grafik niedostępny.'}</Text>}
@@ -146,7 +148,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         {!!s.actualStartsAt&&<Text style={S.success}>Rozliczenie: {moneyText(s.shiftGrosz+Math.round(s.overtimeHourGrosz*s.overtimeMinutes/60)+s.corrections.reduce((sum,c)=>sum+c.deltaGrosz,0))}</Text>}
         {s.corrections.map(c=><View key={c.id} style={S.correction}><Text style={S.body}>Korekta {moneyText(c.deltaGrosz)}</Text><Text style={S.muted}>{when(c.createdAt)} · {c.reason}</Text></View>)}
         {!!s.actualStartsAt&&!s.cancelledAt&&<Text style={S.muted}>Potwierdzony wpis jest zablokowany dla edycji i anulowania. Rozliczenie możesz zmienić wyłącznie osobną korektą.</Text>}
-        {!s.cancelledAt&&<View style={S.row}>{!s.actualStartsAt&&<Button title="Edytuj" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s))}/>}<Button title="Kopiuj" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s,date,{copy:true}))}/>{!s.actualStartsAt&&<Button title="Anuluj zmianę" danger disabled={!canEdit||!!cancel} onPress={()=>setCancel({id:s.id,revision:s.revision})}/>}
+        {!s.cancelledAt&&<View style={S.row}>{!s.actualStartsAt&&<Button title={kamagPlanKind(s.startsAt,s.endsAt)?'Edytuj':'Rozlicz dawną zmianę'} disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s))}/>}<Button title="Kopiuj" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(s,date,{copy:true}))}/>{!s.actualStartsAt&&<Button title="Anuluj zmianę" danger disabled={!canEdit||!!cancel} onPress={()=>setCancel({id:s.id,revision:s.revision})}/>}
         {!!s.actualStartsAt&&<Button title="Dodaj korektę" disabled={!canEdit||!!correction} onPress={()=>setCorrection({shiftId:s.id,revision:s.revision,id:createId(),delta:'',reason:''})}/>}</View>}
         {cancel?.id===s.id&&<><Text style={S.error}>Potwierdź anulowanie zmiany. Wpis pozostanie w historii.</Text><View style={S.row}><Button title="Potwierdź anulowanie" danger disabled={!canEdit} onPress={()=>perform(async(session,confirmed)=>{checkRevision(confirmed,s.id,cancel.revision);await session.cancel(s.id,cancel.revision);},()=>{setCancel(null);if(draft?.id===s.id)setDraft(null);},data=>!!data.shifts.find(row=>row.id===s.id)?.cancelledAt)}/><Button title="Wróć" onPress={()=>setCancel(null)}/></View></>}
         {correction?.shiftId===s.id&&<><Input label="Kwota korekty (zł, +/−)" value={correction.delta} disabled={busy} onChangeText={delta=>setCorrection(c=>({...c,delta}))}/><Input label="Powód korekty" value={correction.reason} disabled={busy} multiline maxLength={500} onChangeText={reason=>setCorrection(c=>({...c,reason}))}/><View style={S.row}><Button title="Zapisz korektę" disabled={!canEdit} onPress={saveCorrection}/><Button title="Anuluj korektę" onPress={()=>setCorrection(null)}/></View></>}

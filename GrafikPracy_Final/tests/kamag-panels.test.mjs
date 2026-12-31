@@ -50,11 +50,27 @@ test('actual native JSX children stay text-wrapped for empty, planned, actual, c
  let tree=render();check(tree);
  const add=findButton(tree,'Dodaj zmianę KAMAG');
  assert.equal(add.props.disabled,false);add.props.onPress();tree=render();check(tree);
+ assert.equal(findButton(tree,'Sprawdź i zapisz zmianę KAMAG').props.disabled,true);
+ const night=findButton(tree,'Nocna · 18:00–06:00');assert.ok(night);night.props.onPress();tree=render();check(tree);
+ assert.equal(findButton(tree,'Nocna · 18:00–06:00').props.selected,true);
  assert.equal(findButton(tree,'Sprawdź i zapisz zmianę KAMAG').props.disabled,false);
+ assert.equal(cells[6].endDate,'2027-01-03');assert.equal(cells[6].startTime,'18:00');
+ findButton(tree,'Dzień ›').props.onPress();tree=render();check(tree);
+ assert.equal(cells[6].startDate,'2027-01-03');assert.equal(cells[6].endDate,'2027-01-04');
+ findButton(tree,'Dzienna · 06:00–18:00').props.onPress();tree=render();check(tree);
+ assert.equal(cells[6].endDate,'2027-01-03');assert.equal(cells[6].endTime,'18:00');
  assert.ok(JSON.stringify(tree).includes('Kalendarz pokazuje tylko potwierdzone wpisy KAMAG'));
  assert.ok(JSON.stringify(tree).includes('Brak zapisanych wpisów KAMAG tego dnia.'));
  cells.length=0;cells[0]=model.validateKamag({...snapshot([]),mainShifts:[{hours:12}],mainUnavailable:true});cells[1]=false;cells[4]='month';cells[5]='2027-01-02';
  assert.equal(findButton(render(),'Dodaj zmianę KAMAG').props.disabled,true);
+ // Historical nonstandard plan remains immutable, with separate actual fields.
+ cells.length=0;cells[0]=model.validateKamag(snapshot([row(8,'2027-01-02')]));cells[1]=false;cells[4]='month';cells[5]='2027-01-02';
+ tree=render();findButton(tree,'Rozlicz dawną zmianę').props.onPress();tree=render();check(tree);
+ assert.equal(cells[6].planKind,'legacy');assert.ok(!findButton(tree,'Dzienna · 06:00–18:00'));assert.ok(!findButton(tree,'Nocna · 18:00–06:00'));
+ assert.ok(JSON.stringify(tree).includes('Dawny nietypowy plan (bez edycji)'));
+ assert.ok(JSON.stringify(tree).includes('Faktyczna godzina rozpoczęcia'));
+ findButton(tree,'Anuluj edycję').props.onPress();tree=render();findButton(tree,'Kopiuj').props.onPress();tree=render();check(tree);
+ assert.equal(cells[6].planKind,null);assert.equal(cells[6].revision,0);assert.equal(findButton(tree,'Zapisz zmianę KAMAG').props.disabled,true);
 });
 
 test('actual AvailabilityPanel actions use own session, revisioned save/cancel and fail closed',async()=>{

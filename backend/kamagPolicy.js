@@ -72,6 +72,23 @@ const localWall=epoch=>{
   const parts=Object.fromEntries(fmt.formatToParts(new Date(epoch)).map(p=>[p.type,p.value]));
   return Date.UTC(+parts.year,+parts.month-1,+parts.day,+parts.hour,+parts.minute,+parts.second);
 };
+// KAMAG's planned systems are fixed by Warsaw wall time, not UTC duration.
+// A night across a DST transition is still 18:00–06:00 (11 or 13 elapsed h).
+export function kamagPlanKind(start,end){
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start%MINUTE!==0||end%MINUTE!==0||end<=start)return null;
+  const a=localWall(start),b=localWall(end);
+  if(b-a!==12*60*MINUTE)return null;
+  const wall=new Date(a);
+  if(wall.getUTCMinutes()!==0)return null;
+  return wall.getUTCHours()===6?'day':wall.getUTCHours()===18?'night':null;
+}
+export function validateKamagPlan(parsed,current=null){
+  const oldStart=current?new Date(current.starts_at).getTime():null,oldEnd=current?new Date(current.ends_at).getTime():null;
+  // Preserve exact historical intervals and allow explicit actual-only settlement.
+  if(current&&parsed.start===oldStart&&parsed.end===oldEnd)return;
+  if(current&&!kamagPlanKind(oldStart,oldEnd))throw new KamagError('KAMAG_LEGACY_PLAN_LOCKED',409);
+  if(!kamagPlanKind(parsed.start,parsed.end))throw new KamagError('INVALID_KAMAG_PLAN',400);
+}
 function wallEpoch(day,minute,end=false){
   const target=Date.parse(day+'T00:00:00Z')+minute*MINUTE;
   const offsets=[-36,-12,0,12,36].map(h=>{const sample=target+h*3600000;return localWall(sample)-sample;});

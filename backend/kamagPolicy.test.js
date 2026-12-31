@@ -20,7 +20,7 @@ test('individual snapshot integer grosz and explicit overtime only',()=>{
   assert.throws(()=>kamagPay({shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:-1}),/INVALID_OVERTIME/);
 });
 
-import {mainPlan,parseShift,parseInstant,localWeekBounds,isRosterPerson} from './kamagPolicy.js';
+import {mainPlan,parseShift,parseInstant,localWeekBounds,isRosterPerson,kamagPlanKind,validateKamagPlan} from './kamagPolicy.js';
 const doc=(doc_id,payload)=>({doc_id,payload});
 const state=(documents,settings={})=>({documents,settings});
 test('absolute time validation: invalid calendar, fractions, local ambiguous wall timestamp; explicit offsets distinguish DST repeated hour',()=>{
@@ -48,4 +48,26 @@ test('ambiguous legacy settings fallback does not fabricate main overlap; roster
   assert.equal(isRosterPerson('P',{}),true);assert.equal(isRosterPerson('E_unknown',{}),false);
   assert.equal(isRosterPerson('E_a',{customPeople:{E_a:{name:'Archived',archived:true}}}),false);
   assert.equal(isRosterPerson('E_a',{customPeople:{E_a:{name:'Active'}}}),true);
+});
+
+test('planned KAMAG D/N Warsaw wall times include DST nights and year/decade boundary',()=>{
+  const make=(a,b)=>({start:parseInstant(a),end:parseInstant(b)});
+  for(const [a,b,kind,hours] of [
+    ['2027-01-10T06:00+01:00','2027-01-10T18:00+01:00','day',12],
+    ['2027-03-27T18:00+01:00','2027-03-28T06:00+02:00','night',11],
+    ['2027-10-30T18:00+02:00','2027-10-31T06:00+01:00','night',13],
+    ['2029-12-31T18:00+01:00','2030-01-01T06:00+01:00','night',12]
+  ]){
+    const p=make(a,b);assert.equal(kamagPlanKind(p.start,p.end),kind);
+    assert.equal((p.end-p.start)/3600000,hours);assert.doesNotThrow(()=>validateKamagPlan(p));
+  }
+  for(const [a,b] of [['2027-01-10T08:00+01:00','2027-01-10T20:00+01:00'],['2027-01-10T06:00+01:00','2027-01-10T17:59+01:00'],['2027-01-10T18:00+01:00','2027-01-11T18:00+01:00']]){
+    assert.throws(()=>validateKamagPlan(make(a,b)),/INVALID_KAMAG_PLAN/);
+  }
+  const old=make('2027-01-10T08:00+01:00','2027-01-10T20:00+01:00');
+  const current={starts_at:new Date(old.start),ends_at:new Date(old.end)};
+  assert.doesNotThrow(()=>validateKamagPlan({...old,actualStart:old.start,actualEnd:old.end+60000},current));
+  assert.throws(()=>validateKamagPlan(make('2027-01-10T06:00+01:00','2027-01-10T18:00+01:00'),current),/KAMAG_LEGACY_PLAN_LOCKED/);
+  const fixed=make('2027-01-10T06:00+01:00','2027-01-10T18:00+01:00');
+  assert.doesNotThrow(()=>validateKamagPlan(make('2027-01-10T18:00+01:00','2027-01-11T06:00+01:00'),{starts_at:new Date(fixed.start),ends_at:new Date(fixed.end)}));
 });

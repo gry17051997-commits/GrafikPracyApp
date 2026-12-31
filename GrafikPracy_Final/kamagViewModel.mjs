@@ -54,8 +54,34 @@ export function createId(){
     const n=Math.floor(Math.random()*16);return (c==='x'?n:(n&3)|8).toString(16);
   });
 }
+export function kamagPlanKind(startsAt,endsAt){
+  const a=Date.parse(startsAt),b=Date.parse(endsAt);
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a%MIN!==0||b%MIN!==0||b<=a)return null;
+  const start=warsawFields(startsAt),end=warsawFields(endsAt);
+  if(start.time==='06:00'&&end.time==='18:00'&&end.date===start.date)return 'day';
+  if(start.time==='18:00'&&end.time==='06:00'&&end.date===plusDays(start.date,1))return 'night';
+  return null;
+}
+export function selectKamagPlan(draft,kind,date=draft.startDate){
+  if(draft.planKind==='legacy'||!['day','night'].includes(kind))throw new Error('INVALID_KAMAG_PLAN');
+  return {...draft,planKind:kind,startDate:date,startTime:kind==='day'?'06:00':'18:00',
+    endDate:kind==='day'?date:plusDays(date,1),endTime:kind==='day'?'18:00':'06:00'};
+}
+export function moveKamagDraftDate(draft,date){
+  if(draft.planKind==='legacy')return draft;
+  return draft.planKind?selectKamagPlan(draft,draft.planKind,date):{...draft,startDate:date,endDate:date};
+}
 export function buildShiftPayload(draft){
-  const startsAt=localIso(draft.startDate,draft.startTime),endsAt=localIso(draft.endDate,draft.endTime);
+  let startsAt,endsAt;
+  if(draft.planKind==='legacy'&&draft.revision>0&&draft.legacyPlan){
+    ({startsAt,endsAt}=draft.legacyPlan);
+    const start=warsawFields(startsAt),end=warsawFields(endsAt);
+    if(start.date!==draft.startDate||start.time!==draft.startTime||end.date!==draft.endDate||end.time!==draft.endTime)throw new Error('KAMAG_LEGACY_PLAN_LOCKED');
+  }else{
+    const fixed=selectKamagPlan(draft,draft.planKind);
+    if(fixed.startTime!==draft.startTime||fixed.endTime!==draft.endTime||fixed.endDate!==draft.endDate)throw new Error('INVALID_KAMAG_PLAN');
+    startsAt=localIso(fixed.startDate,fixed.startTime);endsAt=localIso(fixed.endDate,fixed.endTime);
+  }
   const actualValues=['actualStartDate','actualStartTime','actualEndDate','actualEndTime'].map(k=>String(draft[k]||'').trim());
   let actualStartsAt=null,actualEndsAt=null;
   if(actualValues.some(Boolean)){
@@ -71,15 +97,19 @@ export function buildShiftPayload(draft){
   return {startsAt,endsAt,actualStartsAt,actualEndsAt,overtimeMinutes,expectedRevision:draft.revision};
 }
 export function draftShift(shift,date=warsawFields(new Date()).date,{copy=false}={}){
-  const start=shift?warsawFields(shift.startsAt):{date,time:'06:00'};
-  const end=shift?warsawFields(shift.endsAt):{date,time:'14:00'};
+  const start=shift?warsawFields(shift.startsAt):{date,time:''};
+  const end=shift?warsawFields(shift.endsAt):{date,time:''};
+  const kind=shift?kamagPlanKind(shift.startsAt,shift.endsAt):null;
   const actualStart=!copy&&shift?.actualStartsAt?warsawFields(shift.actualStartsAt):{};
   const actualEnd=!copy&&shift?.actualEndsAt?warsawFields(shift.actualEndsAt):{};
-  const delta=shift?(serialDate(end.date)-serialDate(start.date))/DAY:0;
-  return {id:shift&&!copy?shift.id:createId(),revision:shift&&!copy?shift.revision:0,
-    startDate:copy?date:start.date,startTime:start.time,endDate:copy?plusDays(date,delta):end.date,endTime:end.time,
+  const draft={id:shift&&!copy?shift.id:createId(),revision:shift&&!copy?shift.revision:0,planKind:null,
+    startDate:copy?date:start.date,startTime:'',endDate:copy?date:start.date,endTime:'',
     actualStartDate:actualStart.date||'',actualStartTime:actualStart.time||'',actualEndDate:actualEnd.date||'',actualEndTime:actualEnd.time||'',
     overtimeMinutes:String(!copy&&shift?shift.overtimeMinutes:0)};
+  if(kind)return selectKamagPlan(draft,kind,draft.startDate);
+  if(shift&&!copy)return {...draft,planKind:'legacy',legacyPlan:{startsAt:shift.startsAt,endsAt:shift.endsAt},
+    startDate:start.date,startTime:start.time,endDate:end.date,endTime:end.time};
+  return draft;
 }
 export function periodBounds(date,period){
   const d=new Date(serialDate(date));let start,stop;

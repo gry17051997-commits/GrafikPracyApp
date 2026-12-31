@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {KamagError,UUID,kamagOwner,validRate,kamagPay,parseShift,rowIntervals,
-  overlaps,isRosterPerson,mainPlan,publicMainPlan,validWeek,localWeekBounds,availabilityBounds,parseInstant} from './kamagPolicy.js';
+  overlaps,isRosterPerson,mainPlan,publicMainPlan,validWeek,localWeekBounds,availabilityBounds,parseInstant,validateKamagPlan} from './kamagPolicy.js';
 
 // All writers that can alter effective GP or KAMAG planning use this same
 // transaction lock before their first read. Serializes cross-owner swaps,
@@ -255,6 +255,7 @@ export function mountKamagRoutes(app,{pool,auth,admin,writeLimit}){
     if(!personKey||(current&&current.person_key!==personKey))fail('KAMAG_BINDING_REQUIRED');
     const rate=current??(await c.query('SELECT shift_grosz,overtime_hour_grosz FROM kamag_rates WHERE owner_id=$1',[u.id])).rows[0];
     if(!rate)fail('KAMAG_RATES_REQUIRED');
+    validateKamagPlan(p,current);
     kamagPay({...toRates(rate),overtimeMinutes:p.overtimeMinutes});
     const row={owner_id:u.id,id,person_key:personKey,starts_at:new Date(p.start),ends_at:new Date(p.end),
       actual_starts_at:p.actualStart===null?null:new Date(p.actualStart),actual_ends_at:p.actualEnd===null?null:new Date(p.actualEnd)};
