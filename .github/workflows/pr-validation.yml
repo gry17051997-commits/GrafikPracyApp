@@ -164,8 +164,8 @@ jobs:
             232) tag=v1.69; checksum=b46bab4151a87301a483920acaf903832c0282d7c6a6b00de73e71d5c87fea9d ;;
             240) tag=v1.70; checksum=a822a14fba413a97e84edacb1d69d8a140bf080e8ce4d0837a4efc66fa65d468 ;;
             241) tag=v1.71; checksum=bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819 ;;
-            # Workflow-only rehearsal; same signed previous-release fixture, never publishes.
-            242) tag=v1.71; checksum=bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819 ;;
+            # Workflow-only official release candidate; E3 rehearsal remains nonpublishing.
+            242) tag=v1.72; checksum=c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5 ;;
             *) exit 1 ;;
           esac
           gh release download "$tag" --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
@@ -194,7 +194,7 @@ jobs:
             232) OLD_VERSION=1.69; OLD_CODE=72; NEW_VERSION=1.70; NEW_CODE=73 ;;
             240) OLD_VERSION=1.70; OLD_CODE=73; NEW_VERSION=1.71; NEW_CODE=74 ;;
             241) OLD_VERSION=1.71; OLD_CODE=74; NEW_VERSION=1.72; NEW_CODE=75 ;;
-            242) OLD_VERSION=1.71; OLD_CODE=74; NEW_VERSION=1.72; NEW_CODE=75 ;;
+            242) OLD_VERSION=1.72; OLD_CODE=75; NEW_VERSION=1.73; NEW_CODE=76 ;;
             *) exit 1 ;;
           esac
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
@@ -297,7 +297,7 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
             python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
-            if [ "$PR_NUMBER" = "242" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=75" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.72"; fi
+            if [ "$PR_NUMBER" = "242" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=76" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.73"; fi
       - name: Upload E3 UI evidence
         if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
