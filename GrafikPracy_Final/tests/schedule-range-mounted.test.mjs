@@ -127,3 +127,12 @@ test('range navigation while preferences load or save cannot strand the panel',a
  h.button(tree,'2 tygodnie').props.onPress();tree=h.render();writeDone();await changing;await h.tick();tree=h.render();await h.tick();tree=h.render();
  assert.match(h.textOf(tree),/Niedostępność WYŁ./);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
 });
+
+test('failed layer preference write shows retry instead of permanent pending state',async()=>{
+ const h=mounted();let tree=await h.ready(),rejectWrite;
+ h.holdPreferenceWrite(new Promise((_resolve,reject)=>rejectWrite=reject));
+ const changed=h.button(tree,'Niedostępność WŁ.').props.onPress();tree=h.render();rejectWrite(new Error('storage failure'));await changed;tree=h.render();
+ assert.match(h.textOf(tree),/Nie potwierdzono ustawień warstw/);assert.ok(h.button(tree,'Ponów ustawienia warstw'));
+ await h.button(tree,'Ponów ustawienia warstw').props.onPress();await h.tick();tree=h.render();await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/Niedostępność WŁ./);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
+});

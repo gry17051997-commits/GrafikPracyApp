@@ -83,7 +83,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   setLayerState({session,scopeKey,value:next,pending:true});
   try{await AsyncStorage.setItem(layerKeys[kind],next[kind]?'1':'0');
    if(mounted.current&&parentCurrent()&&preferenceGeneration.current===id)setLayerState({session,scopeKey,value:next});
-  }catch{if(mounted.current&&parentCurrent()&&generation.current===id)setLayerState({session,scopeKey,error:true});}
+  }catch{if(mounted.current&&parentCurrent()&&preferenceGeneration.current===id)setLayerState({session,scopeKey,error:true});}
   finally{layerBusy.current=false;}
  };
  const read=async isCurrent=>readScheduleRange({plan,scope,layers,defaultPeople,readToken:()=>AsyncStorage.getItem(API_TOKEN_KEY),request:api,isCurrent});
