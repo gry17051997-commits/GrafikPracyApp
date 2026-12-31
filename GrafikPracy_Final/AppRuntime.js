@@ -35,6 +35,7 @@ import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiReje
 import NowDashboard from './NowDashboard';
 import KamagPanel from './KamagPanel';
 import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
+import ScheduleRangePanel,{ScheduleRangeSelector} from './ScheduleRangePanel';
 import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText} from './scheduleLayers.mjs';
 import AvailabilityPanel from './AvailabilityPanel';
 import {openKamagSession} from './apiClient';
@@ -206,6 +207,8 @@ function AppContent() {
   const [rotation,setRotation] = useState('P');
   const [warehouse,setWarehouse] = useState('PNT B');
   const [weekStart,setWeekStart] = useState(monday(new Date()));
+  const [scheduleRangeMode,setScheduleRangeMode] = useState('weekly');
+  const rangeAuthRef=useRef(null);
   const [weekConfigs,setWeekConfigs] = useState({});
   const [autoGenerateWeeks,setAutoGenerateWeeks] = useState(false);
   const [allow24h,setAllow24h] = useState(false);
@@ -359,6 +362,7 @@ function AppContent() {
   const canViewKamag = personalAccess && cloudUser.role==='admin' && cloudRole==='admin';
   const canViewAvailability = personalAccess && cloudUser.role==='employee' && cloudRole==='employee' && !!cloudUser.personKey;
   const canViewMine=canViewKamag||canViewAvailability;
+  useEffect(()=>setScheduleRangeMode('weekly'),[cloudUser?.uid,cloudRole,guestMode,cloudUser?.personKey]);
   useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
@@ -2454,14 +2458,18 @@ function AppContent() {
     }
   };
 
-  const requestExportDirectory = async authorize => {
-    const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-    if (!authorize() || !permission.granted || !permission.directoryUri) return null;
+  const requestExportDirectory = async (authorize,pickerLifecycle=null,authorizeFresh=null) => {
+    if(pickerLifecycle&&!pickerLifecycle.beforePicker())return null;
+    let permission,returned=true;
+    try{permission=await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();}
+    finally{if(pickerLifecycle)returned=await pickerLifecycle.afterPicker();}
+    if (!returned||!authorize() || !permission?.granted || !permission.directoryUri) return null;
+    if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return null;
     await AsyncStorage.setItem(EXPORT_DIRECTORY_KEY,permission.directoryUri);
     return permission.directoryUri;
   };
 
-  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false,authorize=()=>true}={}) => {
+  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false,authorize=()=>true,authorizeFresh=null,pickerLifecycle=null}={}) => {
     if(!authorize())return false;
     if (Platform.OS !== 'android') {
       await shareFile(uri,mimeType,'Zapisz plik na urządzeniu',authorize);
@@ -2470,9 +2478,20 @@ function AppContent() {
     try {
       let directoryUri = await AsyncStorage.getItem(EXPORT_DIRECTORY_KEY);
       const base64 = await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
+      // Check a cached SAF folder before any create/write. Only a failed
+      // read-only probe may reopen the picker for a range export; never retry
+      // a create/write whose outcome could be uncertain.
+      if(authorizeFresh&&directoryUri){
+        try{await FileSystem.StorageAccessFramework.readDirectoryAsync(directoryUri);}
+        catch{
+          if(!authorize())return false;
+          await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
+          directoryUri=null;
+        }
+      }
       for (let attempt=0; attempt<2; attempt++) {
         if(!authorize())return false;
-        if (!directoryUri) directoryUri = await requestExportDirectory(authorize);
+        if (!directoryUri) directoryUri = await requestExportDirectory(authorize,pickerLifecycle,authorizeFresh);
         if(!authorize())return false;
         if (!directoryUri) {
           if (!silent) Alert.alert('Zapis anulowany','Nie wybrano folderu docelowego. Wybierz folder, np. Pobrane, aby zapisać plik.');
@@ -2482,13 +2501,17 @@ function AppContent() {
           const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
           const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
           const displayName = safeName + extension;
+          // Multi-week JPGs require an exact full-range reread immediately before each
+          // file creation/write. Weekly callers retain their existing synchronous guard.
+          if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
           const targetUri = await FileSystem.StorageAccessFramework.createFileAsync(directoryUri,safeName,mimeType);
           if(!authorize())return false;
+          if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
           await FileSystem.writeAsStringAsync(targetUri,base64,{encoding:FileSystem.EncodingType.Base64});
           if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
           return true;
         } catch (writeError) {
-          if(!authorize())return false;
+          if(!authorize()||authorizeFresh)return false;
           await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
           directoryUri = null;
           if (attempt === 1) throw writeError;
@@ -2501,6 +2524,8 @@ function AppContent() {
       return false;
     }
   };
+
+  const forgetRangeExportFolder = async authorize => {if(authorize())await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});};
 
   const centralAdminExport = CENTRAL_API_ENABLED && !!cloudUser && cloudRole==='admin' && !guestMode;
   const exportWarningMessage = 'Nie można udostępnić ani zapisać grafiku bez potwierdzenia serwera. Odśwież grafik lub popraw niezatwierdzone zmiany.';
@@ -2876,9 +2901,18 @@ function AppContent() {
       })}
     </View>
   );
+  const rangeSession=exportSessionRef.current;
+  const rangeScope={uid:cloudUser?.uid||null,role:cloudRole,personKey:cloudUser?.personKey||null};
+  const rangeEligible=canViewMine&&!!rangeSession&&rangeSession.uid===rangeScope.uid&&ready&&cloudSettingsReady&&
+    !mainWriteBusy&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!scheduleConfirmation&&!offSaveLockRef.current;
+  rangeAuthRef.current={session:rangeSession,scope:JSON.stringify(rangeScope),eligible:rangeEligible,mode:scheduleRangeMode};
+  const rangeAuthorized=()=>rangeAuthRef.current?.eligible===true&&rangeAuthRef.current.mode===scheduleRangeMode&&
+    rangeAuthRef.current.session===rangeSession&&exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
+    rangeAuthRef.current.scope===JSON.stringify(rangeScope)&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
+      {rangeEligible&&<ScheduleRangeSelector mode="weekly" onMode={setScheduleRangeMode}/>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
         onPress={()=>setShowScheduleControls(value=>!value)}
@@ -4046,7 +4080,7 @@ const settings = (
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify(rangeScope)} mode={scheduleRangeMode} onMode={setScheduleRangeMode} initialAnchor={wkKey} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>

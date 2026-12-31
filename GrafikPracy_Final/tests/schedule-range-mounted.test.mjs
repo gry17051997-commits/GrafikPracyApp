@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {planScheduleRange} from '../scheduleRange.mjs';
+import * as presentation from '../scheduleExportPresentation.mjs';
+import {captureVerifiedScheduleRange} from '../scheduleRangeCapture.mjs';
+const require=createRequire(import.meta.url),babel=require('@babel/core');
+const source=readFileSync(new URL('../ScheduleRangePanel.js',import.meta.url),'utf8');
+const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+const P={name:'Pracownik A',color:'#123456'},R={name:'Pracownik B',color:'#654321'};
+function fixture(plan,layers,revision=1){
+ return {plan,settingsRevision:1,people:{P,R},layerSelection:layers,ready:true,weeks:plan.weeks.map(w=>({
+  week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:10,dates:w.dates,
+  days:w.dates.map(date=>({date,shifts:[{shift:1,person:'P',name:P.name,color:P.color,warehouse:'MAG A',startTime:'06:00',endTime:'16:00'},
+    {shift:2,person:'R',name:R.name,color:R.color,warehouse:'MAG B',startTime:'16:00',endTime:'02:00'}],
+   layers:layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]}))
+ }))};
+}
+function mounted(role='admin'){
+ let cursor=0,mode='two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[];
+ let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
+ const scope={uid:'fixture',role,personKey:'P'};
+ const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+ const react={
+  useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
+  useRef(value){const i=cursor++;return cells[i]??={current:value};},
+  useMemo(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps))cells[i]={deps,value:fn()};return cells[i].value;},
+  useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
+  createElement(type,props,...children){return {type,props:props||{},children};}
+ };
+ const native={Platform:{OS:'android'},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
+ for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
+ const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
+ const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
+  '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
+  './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
+  './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange}};
+ const out={};new Function('exports','require',code)(out,id=>mod[id]);
+ const lifecycle=value=>{native.AppState.currentState=value;appListener?.(value);};
+ const saveFile=async(uri,mime,name,guard)=>{
+  if(picker){
+   assert.equal(guard.pickerLifecycle.beforePicker(),true);
+   lifecycle('background');assert.equal(guard.authorize(),false);
+   if(picker.changeRevision)revision++;
+   lifecycle('active');
+   if(!await guard.pickerLifecycle.afterPicker())return false;
+  }
+  if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
+  saved.push(name);return true;
+ };
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile});effects.splice(0).forEach(fn=>fn());return r;};
+ function flatten(x){
+  if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
+  if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
+  return [x,...flatten(x.children)];
+ }
+ function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return typeof x.type==='function'?textOf(x.type({...x.props,children:x.children})):textOf(x.children);return String(x);}
+ const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
+ const tick=()=>new Promise(r=>setImmediate(r));
+ const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
+ const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+}
+test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
+ const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
+ h.button(tree,'Pracownik A').props.onPress();const selected=h.render();
+ assert.match(h.textOf(selected),/MAG A/);assert.doesNotMatch(h.textOf(selected),/MAG B|N · Pracownik B/);
+ assert.equal(h.reads.every(x=>x.scope.personKey==='P'&&x.scope.role==='admin'),true);
+ const ready=h.measure(selected);assert.equal(h.button(ready,'Zapisz JPG zakresu').props.disabled,false);
+ await h.button(ready,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);assert.equal(h.captures.length,1);
+});
+test('employee uses own filter and same-layer privacy; month missing week never enables JPG',async()=>{
+ const h=mounted('employee');let tree=await h.ready();assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|Pokaż pracownika/);
+ h.missing();h.mode('month');tree=h.render();assert.doesNotMatch(h.textOf(tree),/MAG A/);await h.tick();tree=h.render();assert.match(h.textOf(tree),/Niepotwierdzone dane/);assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,true);
+});
+test('midcapture revision or session changes produce no saved JPG',async()=>{
+ const h=mounted();let tree=h.measure(await h.ready());let release;h.hold(new Promise(r=>release=r));
+ const pending=h.button(tree,'Zapisz JPG zakresu').props.onPress();await h.tick();assert.equal(h.captures.length,1);
+ h.rev();release();await pending;assert.equal(h.saved.length,0);
+ const b=mounted();tree=b.measure(await b.ready());let done;b.hold(new Promise(r=>done=r));
+ const next=b.button(tree,'Zapisz JPG zakresu').props.onPress();await b.tick();b.session();b.render();done();await next;assert.equal(b.saved.length,0);
+});
+test('range capture requires every page before saving and reports partial explicitly',async()=>{
+ const snapshot={ready:true,revision:1};const calls=[];
+ let result=await captureVerifiedScheduleRange({snapshot,pages:[1,2],viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>{calls.push('capture'+n);return 'fixture://'+n;},save:async(uri,name)=>{calls.push('save'+name);return name.includes('01-z-02');},name:'Grafik_2027-01'});
+ assert.equal(result.status,'partial');assert.equal(result.saved,1);assert.equal(result.total,2);assert.deepEqual(calls.slice(0,2),['capture1','capture2']);
+ result=await captureVerifiedScheduleRange({snapshot,pages:[1,2],viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>{if(n===2)throw new Error('test');return 'fixture://'+n;},save:async()=>{throw new Error('must not save');},name:'Grafik_2027-01'});
+ assert.equal(result.status,'capture-error');assert.equal(result.saved,0);
+});
+
+test('measured large range uses complete numbered week files, no cropped single image',async()=>{
+ const h=mounted();let tree=h.measure(await h.ready(),1800);const button=h.button(tree,'Zapisz 2 ponumerowanych plików JPG');assert.ok(button);assert.equal(button.props.disabled,false);
+ await button.props.onPress();assert.equal(h.saved.length,2);assert.ok(h.saved[0].includes('01-z-02'));assert.ok(h.saved[1].includes('02-z-02'));assert.equal(h.captures.length,2);
+});
+
+test('mounted expected SAF Activity return keeps export lease only with fresh full range',async()=>{
+ const h=mounted();h.picker({});let tree=h.measure(await h.ready());await h.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);
+ const changed=mounted();changed.picker({changeRevision:true});tree=changed.measure(await changed.ready());await changed.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(changed.saved.length,0);
+ const background=mounted();tree=background.measure(await background.ready());let finish;background.hold(new Promise(r=>finish=r));const work=background.button(tree,'Zapisz JPG zakresu').props.onPress();await background.tick();background.lifecycle('background');background.lifecycle('active');finish();await work;assert.equal(background.saved.length,0);
+});
+test('actual file helper replaces inaccessible cached folder before creating; uncertainty never retries',async()=>{
+ const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const start=app.indexOf('  const requestExportDirectory = async '),end=app.indexOf('  const centralAdminExport =',start);
+ assert.ok(start>=0&&end>start);
+ function run(stale,uncertain){
+  const calls=[];let folder='old';const storage={getItem:async()=>folder,removeItem:async()=>{calls.push('clear');folder=null;},setItem:async(_key,value)=>{calls.push('remember:'+value);folder=value;}};
+  const fs={EncodingType:{Base64:'base64'},readAsStringAsync:async()=>{calls.push('read-jpg');return 'fixture';},writeAsStringAsync:async()=>calls.push('write'),StorageAccessFramework:{
+   readDirectoryAsync:async dir=>{calls.push('probe:'+dir);if(stale)throw new Error('inaccessible');return [];},
+   requestDirectoryPermissionsAsync:async()=>{calls.push('picker');return {granted:true,directoryUri:'new'};},
+   createFileAsync:async dir=>{calls.push('create:'+dir);if(uncertain)throw new Error('uncertain');return 'fixture://file';}
+  }};
+  const save=new Function('AsyncStorage','FileSystem','Platform','Alert','shareFile','EXPORT_DIRECTORY_KEY',app.slice(start,end)+';return saveFileToDevice;')(storage,fs,{OS:'android'},{alert:()=>{}},()=>{},'fixture-key');
+  return {calls,save:()=>save('fixture://jpg','image/jpeg','Grafik_fixture.jpg',{silent:true,authorize:()=>true,
+    authorizeFresh:async()=>{calls.push('fresh');return true;},pickerLifecycle:{beforePicker:()=>{calls.push('begin-picker');return true;},afterPicker:async()=>{calls.push('end-picker');return true;}}})};
+ }
+ const repaired=run(true,false);assert.equal(await repaired.save(),true);assert.deepEqual(repaired.calls,['read-jpg','probe:old','clear','begin-picker','picker','end-picker','fresh','remember:new','fresh','create:new','fresh','write']);
+ const uncertain=run(false,true);assert.equal(await uncertain.save(),false);assert.equal(uncertain.calls.filter(x=>x.startsWith('create:')).length,1);assert.doesNotMatch(uncertain.calls.join(','),/picker|write|clear/);
+});
+
+test('range navigation while preferences load or save cannot strand the panel',async()=>{
+ const h=mounted();let resume;h.holdPreference(new Promise(r=>resume=r));let tree=h.render();
+ h.button(tree,'Miesiąc').props.onPress();tree=h.render();resume();await h.tick();tree=h.render();await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/2027-01-01\s+–\s+2027-01-31/);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
+ let writeDone;h.holdPreferenceWrite(new Promise(r=>writeDone=r));const changing=h.button(tree,'Niedostępność WŁ.').props.onPress();tree=h.render();
+ h.button(tree,'2 tygodnie').props.onPress();tree=h.render();writeDone();await changing;await h.tick();tree=h.render();await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/Niedostępność WYŁ./);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
+});
+
+test('failed layer preference write shows retry instead of permanent pending state',async()=>{
+ const h=mounted();let tree=await h.ready(),rejectWrite;
+ h.holdPreferenceWrite(new Promise((_resolve,reject)=>rejectWrite=reject));
+ const changed=h.button(tree,'Niedostępność WŁ.').props.onPress();tree=h.render();rejectWrite(new Error('storage failure'));await changed;tree=h.render();
+ assert.match(h.textOf(tree),/Nie potwierdzono ustawień warstw/);assert.ok(h.button(tree,'Ponów ustawienia warstw'));
+ await h.button(tree,'Ponów ustawienia warstw').props.onPress();await h.tick();tree=h.render();await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/Niedostępność WŁ./);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
+});
+
+test('actual mounted capture measures native density; safe resized JPG alone is insufficient',async()=>{
+ const h=mounted();h.density(3);let tree=h.measure(await h.ready(),1500,800,400);
+ assert.ok(h.button(tree,'Zapisz 2 ponumerowanych plików JPG'));await h.button(tree,'Zapisz 2 ponumerowanych plików JPG').props.onPress();assert.equal(h.saved.length,2);
+ const blocked=mounted();blocked.density(3);tree=await blocked.ready();
+ for(let i=0;i<5;i++){tree=blocked.measure(tree,1500,800,1500);tree=blocked.render();}
+ tree=blocked.measure(tree,1500,800,1500);
+ assert.equal(blocked.button(tree,'Zapisz JPG zakresu').props.disabled,true);assert.match(blocked.textOf(tree),/przekracza bezpieczny rozmiar bitmapy/);assert.equal(blocked.captures.length,0);
+});
+
+test('oversize measured weeks adapt into complete numbered day chunks before capture',async()=>{
+ const h=mounted();let tree=await h.ready();
+ tree=h.measure(tree,2400,320,1200);tree=h.render();
+ assert.match(h.textOf(tree),/strona\s+1\s+z\s+4/);
+ tree=h.measure(tree,2400,320,550);
+ const save=h.button(tree,'Zapisz 4 ponumerowanych plików JPG');assert.ok(save);assert.equal(save.props.disabled,false);
+ await save.props.onPress();assert.equal(h.saved.length,4);assert.equal(h.captures.length,4);
+ assert.ok(h.saved[0].includes('01-z-04'));assert.ok(h.saved.at(-1).includes('04-z-04'));
+});
+test('capture coordinator supports complete 31-day numbered sequence but rejects over-limit',async()=>{
+ const snapshot={ready:true,revision:1};const pages=Array.from({length:31},(_,i)=>i);
+ const names=[];const args={snapshot,pages,viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>'fixture://'+n,save:async(_uri,name)=>{names.push(name);return true;},name:'Grafik_2027-05'};
+ const result=await captureVerifiedScheduleRange(args);assert.equal(result.saved,31);assert.equal(result.status,'saved');assert.ok(names[0].includes('01-z-31'));assert.ok(names.at(-1).includes('31-z-31'));
+ assert.equal((await captureVerifiedScheduleRange({...args,pages:[...pages,31]})).status,'unavailable');
+});

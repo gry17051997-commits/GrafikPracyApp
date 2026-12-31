@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const mod=()=>import('../scheduleRange.mjs');
+const uid='synthetic-owner',PERSON='P';
+const defaultPeople={P:{name:'Pracownik testowy',color:'#123456'}};
+const scope={uid,role:'admin',personKey:PERSON};
+const cfg={hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}};
+const stamp='fixture-token';
+function weekDoc(week,overrides={}){
+ const shifts={};
+ for(let i=0;i<7;i++){
+  const d=new Date(week+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);
+  const day=d.toISOString().slice(0,10);
+  for(const slot of [1,2])shifts['shift_'+day+'_'+slot]={shift:slot,person:i===0&&slot===1?'P':null,warehouse:'FIXTURE'};
+ }
+ return {exists:true,id:week,revision:7,data:{weekId:week,config:cfg,shifts},...overrides};
+}
+function fixture(opts={}){
+ const calls=[];const currentScope=opts.scope||scope;let current=true,token=stamp;const handle={calls,stop:()=>current=false,rotate:()=>token='different'};
+ const request=async(path,options)=>{
+  calls.push(path);
+  assert.equal(options.expectedToken,stamp);assert.equal(options.authorize(),true);assert.equal(options.method,'GET');
+  if(opts.hook){const value=await opts.hook(path,handle);if(value!==undefined)return value;}
+  if(path==='/me')return{user:{...currentScope,disabled:false}};
+  if(path==='/store/settings/main')return{exists:true,id:'main',revision:4,data:{customPeople:{},personColors:{P:'#123456'}}};
+  if(path.startsWith('/store/schedules/'))return weekDoc(path.split('/').at(-1));
+  throw new Error('unexpected path '+path);
+ };
+ return {...handle,read:({plan,layers={kamag:false,availability:false}})=>mod().then(m=>m.readScheduleRange({plan,scope:currentScope,layers,defaultPeople,readToken:async()=>token,isCurrent:()=>current,request}))};
+}
+test('range week, 2 weeks and calendar month incl year/leap/partial Monday boundaries',async()=>{
+ const {planScheduleRange}=await mod();
+ const two=planScheduleRange('two','2026-12-30');assert.equal(two.start,'2026-12-28');assert.equal(two.end,'2027-01-11');assert.equal(two.weeks.length,2);
+ const month=planScheduleRange('month','2028-02-20');assert.equal(month.start,'2028-02-01');assert.equal(month.end,'2028-03-01');assert.equal(month.dayCount,29);assert.equal(month.weeks[0].dates[0],'2028-02-01');assert.equal(month.weeks.at(-1).dates.at(-1),'2028-02-29');
+ assert.equal(planScheduleRange('month','2027-05-01').weeks.length,6);
+ assert.equal(planScheduleRange('week','2027-01-01').start,'2026-12-28');
+ assert.throws(()=>planScheduleRange('month','2027-02-30'));
+});
+test('confirmed scoped range gets explicit rows, revisions and neutral unknown for missing week',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const h=fixture();let result=await h.read({plan});assert.equal(result.ready,true);assert.equal(result.weeks.length,2);assert.equal(result.weeks[0].days[0].shifts[0].name,'Pracownik testowy');assert.equal(result.weeks[0].days[0].shifts[1].person,null);assert.equal(result.weeks[0].revision,7);assert.doesNotMatch(JSON.stringify(result),/fixture-token/);
+ const missing=fixture({hook:path=>path.endsWith('2027-01-11')?{exists:false}:undefined});result=await missing.read({plan});assert.equal(result.ready,false);assert.equal(result.weeks[1].status,'unavailable');assert.deepEqual(result.weeks[1].days,[]);
+});
+test('malformed or foreign week identity and missing explicit slot cannot authorize export',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ for(const bad of [weekDoc('2027-01-11',{id:'2027-01-04'}),weekDoc('2027-01-11',{data:{...weekDoc('2027-01-11').data,weekId:'2027-01-04'}}),weekDoc('2027-01-11',{data:{...weekDoc('2027-01-11').data,shifts:{}}})]){
+  const h=fixture({hook:path=>path.endsWith('2027-01-11')?bad:undefined});const result=await h.read({plan});assert.equal(result.ready,false);assert.deepEqual(result.weeks[1].days,[]);
+ }
+});
+test('current session, role, token and settings proof fail closed',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const rotated=fixture({hook:(path,h)=>{if(path.endsWith('2027-01-04'))h.rotate();}});await assert.rejects(rotated.read({plan}),/RANGE_STALE/);
+ const unmounted=fixture({hook:(path,h)=>{if(path.endsWith('2027-01-04'))h.stop();}});await assert.rejects(unmounted.read({plan}),/RANGE_STALE/);
+ for(const hook of [path=>path==='/me'?{user:{...scope,role:'employee'}}:undefined,path=>path==='/store/settings/main'?{exists:false}:undefined]){
+  await assert.rejects(fixture({hook}).read({plan}));
+ }
+});
+
+test('enabled layer must be explicitly confirmed, no private reason or rate projection',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const h=fixture({hook:path=>path.startsWith('/kamag/unavailability?weekId=')?{unavailable:path.endsWith('2027-01-04')?[{personKey:'P',startsAt:'2027-01-04T06:00:00Z',endsAt:'2027-01-04T07:00:00Z',reason:'PRIVATE',shiftGrosz:98765}]:[]}:undefined});
+ const result=await h.read({plan,layers:{kamag:false,availability:true}});assert.equal(result.ready,true);
+ assert.match(JSON.stringify(result),/N · Pracownik testowy/);assert.doesNotMatch(JSON.stringify(result),/PRIVATE|98765/);
+ const broken=fixture({hook:path=>path.startsWith('/kamag/unavailability?')?{unavailable:null}:undefined});const unavailable=await broken.read({plan,layers:{kamag:false,availability:true}});assert.equal(unavailable.ready,false);
+});
+
+test('admin KAMAG binding is owner-scoped separate from /me key; missing actual binding rejects rows',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-04T05:00:00Z',endsAt:'2027-01-04T17:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
+ for(const personKey of [null,'M','P']){
+  const linked=fixture({scope:{...scope,personKey},hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:undefined});
+  const result=await linked.read({plan,layers:{kamag:true,availability:false}});assert.equal(result.ready,true);assert.match(JSON.stringify(result),/"kind":"kamag","ownerKey":"P"/);assert.doesNotMatch(JSON.stringify(result),/38000|overtimeHourGrosz/);
+ }
+ const noBinding=fixture({scope:{...scope,personKey:null},hook:path=>path==='/kamag'?{personKey:null,rates:null,shifts:[],mainShifts:[]}:undefined});
+ assert.equal((await noBinding.read({plan,layers:{kamag:true,availability:false}})).ready,true);
+ const wrong=fixture({scope:{...scope,personKey:null},hook:path=>path==='/kamag'?{personKey:null,rates:null,shifts:[row],mainShifts:[]}:undefined});
+ const blocked=await wrong.read({plan,layers:{kamag:true,availability:false}});assert.equal(blocked.ready,false);assert.ok(blocked.weeks.every(w=>!w.layerReady));
+ assert.doesNotMatch(JSON.stringify(blocked),/38000|"kind":"kamag"/);
+});
