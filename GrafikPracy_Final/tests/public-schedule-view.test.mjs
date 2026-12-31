@@ -64,3 +64,15 @@ test('public week label crossing New Year states both years',()=>{
  const h=mounted(),tree=h.render();
  assert.match(h.textOf(tree),/28\.12\.2026\s*[–-]\s*03\.01\.2027/);
 });
+
+test('returning A→B→A requires new confirmation; late work after cleanup is ignored',async()=>{
+ const h=mounted();let tree=h.render(),oldA=h.requests[0];
+ h.press(tree,'Następny tydzień');tree=h.render();const oldB=h.requests[1];
+ h.press(tree,'Poprzedni tydzień');tree=h.render();const latest=h.requests[2];
+ assert.equal(latest.week,A);assert.match(h.textOf(tree),/Ładowanie grafiku/);
+ oldA.resolve(payload(A));oldB.resolve(payload(B));await h.tick();tree=h.render();
+ assert.match(h.textOf(tree),/Ładowanie grafiku/);assert.doesNotMatch(h.textOf(tree),/Wolne|FIXTURE/);
+ latest.resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
+ h.auto();const late=h.requests.at(-1);h.unmount();late.resolve(payload(A,null));await h.tick();
+ assert.equal(h.timers.size,0);
+});
