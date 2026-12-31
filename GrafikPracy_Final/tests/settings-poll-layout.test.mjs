@@ -142,7 +142,7 @@ test('large-font narrow screen grant status has stable minimum size and no text 
 
 test('actual generic API admission rejects after its own token wait with explicit code and preserves absent guard',async()=>{
  const token=deferred(),calls=[],actual={};let allow=true;
- new Function('exports','require','process','fetch',apiCode)(actual,()=>({getItem:()=>token.promise}),{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},async(url,options)=>{calls.push(options.method);return {ok:true,json:async()=>({ok:true})};});
+ new Function('exports','require','process','fetch',apiCode)(actual,name=>name==='./routeProjectionContract.mjs'?actualProjection:{getItem:()=>token.promise},{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},async(url,options)=>{calls.push(options.method);return {ok:true,json:async()=>({ok:true})};});
  const pending=actual.api('/fixture',{method:'PUT',expectedToken:'synthetic',authorize:()=>allow,authorizationErrorCode:'OWNER_GRANT_STALE'});
  allow=false;token.resolve('synthetic');await assert.rejects(pending,e=>e.code==='OWNER_GRANT_STALE');assert.deepEqual(calls,[]);
  await actual.api('/fixture',{method:'GET',expectedToken:'synthetic'});assert.deepEqual(calls,['GET']);
