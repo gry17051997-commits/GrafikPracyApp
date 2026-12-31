@@ -107,6 +107,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/53017829167/artifacts" > "$RUNNER_TEMP/range-prior-artifacts.json"
           jq -e '.artifacts | map(select(.id == 18351783128 and .name == "range-native-jpg-evidence" and .expired == false and .digest == "sha256:6f61c160707cdae525b94114ad9dfa1bf34dfa1e92213e70c2d43905b35648f2")) | length == 1' "$RUNNER_TEMP/range-prior-artifacts.json"
           gh run download 53017829167 --repo "$GITHUB_REPOSITORY" --name range-native-jpg-evidence --dir "$RUNNER_TEMP/range-prior-verified"
+      - name: Fetch independently revalidated remaining 320dp actual JPEG evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53019731390/artifacts" > "$RUNNER_TEMP/range-prior-artifacts-second.json"
+          jq -e '.artifacts | map(select(.id == 18350904896 and .name == "range-native-jpg-evidence" and .expired == false and .digest == "sha256:b6e9f902aabe4ebf24966f23167d1abe9b8b6f5c2b87230830ad4b36818741e2")) | length == 1' "$RUNNER_TEMP/range-prior-artifacts-second.json"
+          gh run download 53019731390 --repo "$GITHUB_REPOSITORY" --name range-native-jpg-evidence --dir "$RUNNER_TEMP/range-prior-verified-second"
       - name: Python image and OCR dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/range-py"
@@ -128,7 +135,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
-            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final"; APK="$RUNNER_TEMP/range-fixture-apk/app-debug.apk"; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" scripts/schedule-range-visual-fixture/check_android.py --resume-verified-320-first3'
+            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final"; APK="$RUNNER_TEMP/range-fixture-apk/app-debug.apk"; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" scripts/schedule-range-visual-fixture/check_android.py --resume-verified-all320'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
