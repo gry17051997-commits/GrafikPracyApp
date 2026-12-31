@@ -37,6 +37,9 @@ test('real isolated PG reviewed route command inventory, dependencies, migration
  const fk=(await db.query(`SELECT conname,confdeltype FROM pg_constraint WHERE contype='f' AND conrelid IN ('gps_trip_suppressions'::regclass,'gps_trip_suppression_commands'::regclass) ORDER BY conname`)).rows;
  assert.equal(fk.length,6);assert.ok(fk.every(x=>x.confdeltype==='r'));console.log('Reviewed synthetic PG route FKs',JSON.stringify(fk));
  for(const ddl of [
+  'ALTER TABLE gps_trip_legacy_fences DROP CONSTRAINT gps_trip_legacy_fences_generation_check',
+  'ALTER TABLE gps_trip_legacy_fences DROP CONSTRAINT gps_trip_legacy_fences_pkey',
+  'ALTER TABLE gps_trip_legacy_fences ALTER COLUMN generation SET DEFAULT 1',
   'ALTER TABLE gps_trip_suppression_commands ADD COLUMN unexpected TEXT',
   'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_terminal_audit',
   'ALTER TABLE gps_trip_suppression_commands DROP CONSTRAINT gps_trip_suppression_commands_terminal_audit; ALTER TABLE gps_trip_suppression_commands ADD CONSTRAINT gps_trip_suppression_commands_terminal_audit CHECK (true)',

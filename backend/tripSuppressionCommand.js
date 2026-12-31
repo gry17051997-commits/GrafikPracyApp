@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {advanceLegacyFence} from './tripLegacyFence.js';
 
 // Internal storage protocol only. No HTTP entry point or route executor is
 // mounted until the trusted, token-independent source proof is integrated.
@@ -145,6 +146,7 @@ export async function reserveRouteCommand(pool,scope,intent,verify){
   await query('RELEASE SAVEPOINT route_command_verify');
   if(!confirmed||confirmed.digest!==canonical.digest)return failure('ROUTE_COMMAND_PROOF_UNVERIFIED');
   const expired=await lockScope(query,scope);if(expired)return expired;
+  await advanceLegacyFence(query,scope.vehicleId);
   const row=(await query(`INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest)
     VALUES($1,$2,$3,$4::jsonb,$5) RETURNING *`,[scope.commandId,scope.actorId,scope.vehicleId,JSON.stringify(confirmed.intent),confirmed.digest])).rows[0];
   return response(row);

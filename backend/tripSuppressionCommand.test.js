@@ -61,6 +61,7 @@ function fixture(){
    if(sql.startsWith('SELECT id,actor_id FROM gps_trip_suppression_commands'))return {rows:[...state.rows.values()].filter(r=>r.vehicle_id===p[0]&&r.state==='pending').map(r=>({id:r.id,actor_id:r.actor_id}))};
    if(sql.startsWith('SELECT COUNT(*)::text')){let rows=[...state.rows.values()].filter(r=>r.vehicle_id===p[0]),pending=rows.filter(r=>r.state==='pending').length;return {rows:[{count:String(rows.length),generation:String(rows.length*2-pending),pending:String(pending)}]};}
    if(sql.startsWith('SELECT id FROM vehicles')){if(expireAtVehicle){tokens.delete(expireAtVehicle);expireAtVehicle=null;}return {rows:p[0]===vehicle?[{id:vehicle}]:[]};}
+   if(sql.startsWith('INSERT INTO gps_trip_legacy_fences'))return {rows:[{generation:'1'}]};
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE id='))return {rows:state.rows.has(p[0])?[state.rows.get(p[0])]:[]};
    if(sql.startsWith('SELECT * FROM gps_trip_suppression_commands WHERE vehicle_id='))return {rows:[...state.rows.values()].filter(r=>r.vehicle_id===p[0]&&r.state==='pending')};
    if(sql.startsWith('INSERT INTO gps_trip_suppression_commands')){

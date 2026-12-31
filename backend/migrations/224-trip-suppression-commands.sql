@@ -40,4 +40,9 @@ BEGIN
    FOR EACH STATEMENT EXECUTE FUNCTION prevent_route_command_mutation();
  END IF;
 END; $route_command$;
+-- Explicit per-vehicle tuple version. No writes to vehicle metadata.
+CREATE TABLE IF NOT EXISTS gps_trip_legacy_fences (
+ vehicle_id UUID PRIMARY KEY REFERENCES vehicles(id) ON DELETE CASCADE,
+ generation BIGINT NOT NULL CHECK (generation > 0)
+);
 COMMIT;
