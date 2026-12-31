@@ -806,6 +806,11 @@ function AppContent() {
   };
   const settingsReadUnavailable='Ustawienia grafiku niedostępne – oczekujemy na aktualny odczyt serwera.';
   const plainSettingsObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+  // PostgreSQL BIGINT arrives as a decimal string in the generic store DTO.
+  const sharedSettingsRevision=value=>{
+    const n=typeof value==='number'?value:typeof value==='string'&&/^[1-9][0-9]{0,15}$/.test(value)?Number(value):null;
+    return Number.isSafeInteger(n)&&n>0?n:null;
+  };
   // Core settings are required; legacy optional fields may be absent, but may
   // not masquerade as confirmed malformed objects.
   const validSharedSettings=data=>plainSettingsObject(data)&&[8,10,12].includes(data.hours)&&
@@ -826,8 +831,8 @@ function AppContent() {
       const session=exportSessionRef.current;
       if(!session||session.uid!==currentCloudUidRef.current)return false;
       const data=snap.exists()===true?snap.data():null;
-      const revision=snap.revision;
-      if(snap.id!=='main'||!Number.isSafeInteger(revision)||revision<=0||!validSharedSettings(data)){
+      const revision=sharedSettingsRevision(snap.revision);
+      if(snap.id!=='main'||revision===null||!validSharedSettings(data)){
         markSettingsUnavailable();return false;
       }
       if(revision<Math.max(session.floor,remoteSettingsRevisionRef.current||0))return false;
@@ -994,8 +999,8 @@ function AppContent() {
         if(!Number.isSafeInteger(expectedRevision)||expectedRevision<=0)throw new Error('REVISION_CONFLICT');
         const saved=await setDoc(doc(db,'settings','main'),settings,{merge:true,expectedRevision});
         if(!active())return;
-        const savedRevision=saved?.revision;
-        if(saved?.id!=='main'||!Number.isSafeInteger(savedRevision)||savedRevision!==expectedRevision+1||
+        const savedRevision=sharedSettingsRevision(saved?.revision);
+        if(saved?.id!=='main'||savedRevision===null||savedRevision!==expectedRevision+1||
           savedRevision<session.floor||savedRevision<(remoteSettingsRevisionRef.current||0)||!validSharedSettings(saved.data))throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
         recordExportSettings(session,savedRevision,saved.data);
         remoteSettingsRevisionRef.current=Math.max(savedRevision,remoteSettingsRevisionRef.current||0);

@@ -188,3 +188,15 @@ test('initial missing settings and malformed write response never synthesize con
  await h.runTimer(4000);h.poll(true,h.good('REMOTE'),2);
  assert.equal(h.status().ready,true);assert.equal(h.status().warehouse,'REMOTE');assert.equal(h.puts.length,1);
 });
+
+test('generic store BIGINT canonical decimal revisions match the numeric CAS and malformed wire values fail closed',async()=>{
+ const h=settingsHarness();h.poll(true,h.good(),'7');assert.equal(h.status().ready,true);
+ assert.equal(h.status().remote,7);assert.equal(h.status().floor,7);
+ for(const invalid of ['07','7.0','+7',' 7','7e0','9007199254740992',0,-1,true,null,[],{},7.5]){
+  h.poll(true,h.good(),invalid);assert.equal(h.status().ready,false);assert.equal(h.status().exportProof,false);
+  assert.equal(h.status().floor,7);assert.equal(h.status().dirty,false);assert.equal(h.puts.length,0);
+ }
+ h.poll(true,h.good(),'7');h.edit('LOCAL');h.saveBehavior(()=>({id:'main',revision:'8',data:h.good('LOCAL')}));
+ await h.runTimer(250);assert.equal(h.status().dirty,false);assert.equal(h.status().remote,8);
+ assert.equal(h.status().floor,8);assert.equal(h.puts[0].opts.expectedRevision,7);
+});
