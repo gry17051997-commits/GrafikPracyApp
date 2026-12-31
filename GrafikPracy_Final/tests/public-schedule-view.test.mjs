@@ -10,7 +10,7 @@ function payload(week,person='P'){
  const shifts=person?{['shift_'+week+'_1']:{id:'fixture-'+week,shift:1,person,warehouse:'FIXTURE '+week,startTime:'06:00',endTime:'16:00'}}:{};
  return {weekId:week,schedule:{weekId:week,shifts,config:{}},people:{P:{name:'Pracownik testowy'}},personColors:{}};
 }
-function mounted({initialHidden=false,withDocument=true}={}){
+function mounted({initialHidden=false,withDocument=true,abortBehavior='ignored'}={}){
  let cursor=0,timerId=0;const cells=[],effects=[],timers=new Map(),deadlines=new Map(),requests=[],listeners=new Set();
  const document={visibilityState:initialHidden?'hidden':'visible',
   addEventListener(type,fn){assert.equal(type,'visibilitychange');listeners.add(fn);},
@@ -27,16 +27,26 @@ function mounted({initialHidden=false,withDocument=true}={}){
  const native={StyleSheet:{create:x=>x}};
  for(const type of ['SafeAreaView','ScrollView','View','Text','TouchableOpacity','ActivityIndicator'])native[type]=type;
  const modules={react,'react-native':native,'./apiClient':{API_BASE_URL:'https://fixture.invalid/api'}};
- const fetch=(url,options)=>new Promise((resolve,reject)=>requests.push({url,week:new URL(url).searchParams.get('weekId'),signal:options?.signal,resolve:body=>resolve({ok:true,json:async()=>body}),resolveResponse:resolve,reject}));
+ const fetch=(url,options)=>new Promise((resolve,reject)=>{
+  const signal=options?.signal;
+  const abort=()=>reject(Object.assign(new Error('synthetic transport abort'),{name:'AbortError'}));
+  const release=()=>signal?.removeEventListener('abort',abort);
+  const finish=body=>{release();resolve(body);};
+  requests.push({url,week:new URL(url).searchParams.get('weekId'),signal,resolve:body=>finish({ok:true,json:async()=>body}),resolveResponse:finish,reject:error=>{release();reject(error);}});
+  if(abortBehavior==='effective'){
+   if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
+  }
+ });
  class FixedDate extends Date{constructor(...args){super(...(args.length?args:[2026,11,30,12]));}}
  const out={};
- new Function('exports','require','fetch','setInterval','clearInterval','Date','document','setTimeout','clearTimeout','AbortController',code)(out,id=>modules[id],fetch,(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},id=>timers.delete(id),FixedDate,withDocument?document:undefined,(fn,ms)=>{deadlines.set(++timerId,{fn,ms});return timerId;},id=>deadlines.delete(id),AbortController);
+ new Function('exports','require','fetch','setInterval','clearInterval','Date','document','setTimeout','clearTimeout','AbortController',code)(out,id=>modules[id],fetch,(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},id=>timers.delete(id),FixedDate,withDocument?document:undefined,(fn,ms)=>{deadlines.set(++timerId,{fn,ms});return timerId;},id=>deadlines.delete(id),abortBehavior==='absent'?undefined:AbortController);
  const render=()=>{cursor=0;const r=out.default({personKey:'P'});effects.splice(0).forEach(fn=>fn());return r;};
  const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
  const textOf=x=>Array.isArray(x)?x.map(textOf).join(' '):x&&typeof x==='object'?textOf(x.children):typeof x==='string'||typeof x==='number'?String(x):'';
- const press=(tree,label)=>{const b=flatten(tree).find(n=>n.type==='TouchableOpacity'&&(n.props.accessibilityLabel===label||textOf(n).includes(label)));assert.ok(b,label);b.props.onPress();};
+ const button=(tree,label)=>{const b=flatten(tree).find(n=>n.type==='TouchableOpacity'&&(n.props.accessibilityLabel===label||textOf(n).includes(label)));assert.ok(b,label);return b;};
+ const press=(tree,label)=>button(tree,label).props.onPress();
  const tick=()=>new Promise(resolve=>setImmediate(resolve));
- return {render,textOf,press,requests,tick,auto:()=>{for(const {fn} of [...timers.values()])fn();},
+ return {render,textOf,press,button,requests,tick,auto:()=>{for(const {fn} of [...timers.values()])fn();},
   visibility:state=>{document.visibilityState=state;for(const fn of [...listeners])fn();},
   expire:()=>{assert.equal(deadlines.size,1);const [id,{fn,ms}]=[...deadlines.entries()][0];assert.ok(ms>0&&ms<=30000);deadlines.delete(id);fn();},
   unmount:()=>{for(const x of cells)x?.cleanup?.();},timers,deadlines,listeners};
@@ -57,9 +67,10 @@ test('public week change: failed or malformed target never claims days free or d
 });
 test('late A cannot replace verified B; same-week polling coalesces and stale rows remain labelled',async()=>{
  const h=mounted();let tree=h.render();const lateA=h.requests[0];
- h.press(tree,'Następny tydzień');tree=h.render();assert.equal(h.requests[1].week,B);
- h.requests[1].resolve(payload(B));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2027-01-04/);
- lateA.resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2027-01-04/);assert.doesNotMatch(h.textOf(tree),/FIXTURE 2026-12-28/);
+ h.press(tree,'Następny tydzień');tree=h.render();assert.equal(h.requests.length,1);
+ assert.doesNotMatch(h.textOf(tree),/FIXTURE|Wolne/);
+ lateA.resolve(payload(A));await h.tick();tree=h.render();assert.equal(h.requests.length,2);assert.equal(h.requests[1].week,B);assert.doesNotMatch(h.textOf(tree),/FIXTURE|Wolne/);
+ h.requests[1].resolve(payload(B));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2027-01-04/);assert.doesNotMatch(h.textOf(tree),/FIXTURE 2026-12-28/);
  h.auto();const current=h.requests.at(-1),count=h.requests.length;h.auto();assert.equal(h.requests.length,count);
  current.resolve(payload(B));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2027-01-04/);
  h.auto();tree=h.render();assert.match(h.textOf(tree),/nieaktualne/i);assert.match(h.textOf(tree),/FIXTURE 2027-01-04/);
@@ -73,11 +84,10 @@ test('public week label crossing New Year states both years',()=>{
 
 test('returning A→B→A requires new confirmation; late work after cleanup is ignored',async()=>{
  const h=mounted();let tree=h.render(),oldA=h.requests[0];
- h.press(tree,'Następny tydzień');tree=h.render();const oldB=h.requests[1];
- h.press(tree,'Poprzedni tydzień');tree=h.render();const latest=h.requests[2];
- assert.equal(latest.week,A);assert.match(h.textOf(tree),/Ładowanie grafiku/);
- oldA.resolve(payload(A));oldB.resolve(payload(B));await h.tick();tree=h.render();
- assert.match(h.textOf(tree),/Ładowanie grafiku/);assert.doesNotMatch(h.textOf(tree),/Wolne|FIXTURE/);
+ h.press(tree,'Następny tydzień');tree=h.render();
+ h.press(tree,'Poprzedni tydzień');tree=h.render();assert.equal(h.requests.length,1);assert.doesNotMatch(h.textOf(tree),/Wolne|FIXTURE/);
+ oldA.resolve(payload(A));await h.tick();tree=h.render();assert.equal(h.requests.length,2);const latest=h.requests[1];
+ assert.equal(latest.week,A);assert.match(h.textOf(tree),/Ładowanie grafiku/);assert.doesNotMatch(h.textOf(tree),/Wolne|FIXTURE/);
  latest.resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
  h.auto();const late=h.requests.at(-1);h.unmount();late.resolve(payload(A,null));await h.tick();
  assert.equal(h.timers.size,0);
@@ -135,8 +145,8 @@ test('deadline covers response body, preserves stale same-week rows, allows one 
  const obsolete=h.requests[1];let finishJson;
  obsolete.resolveResponse({ok:true,json:()=>new Promise(resolve=>{finishJson=resolve;})});await h.tick();assert.equal(typeof finishJson,'function');
  h.expire();await h.tick();tree=h.render();assert.equal(obsolete.signal?.aborted,true);assert.match(h.textOf(tree),/SPRÓBUJ PONOWNIE|nieaktualne/);assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
- const retryTree=tree;h.press(retryTree,'SPRÓBUJ PONOWNIE');h.press(retryTree,'SPRÓBUJ PONOWNIE');h.auto();assert.equal(h.requests.length,3);
- finishJson(payload(A,null));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);assert.match(h.textOf(tree),/nieaktualne/);
+ const retryTree=tree;assert.equal(h.button(retryTree,'SPRÓBUJ PONOWNIE').props.disabled,true);h.press(retryTree,'SPRÓBUJ PONOWNIE');h.press(retryTree,'SPRÓBUJ PONOWNIE');h.auto();assert.equal(h.requests.length,2);
+ finishJson(payload(A,null));await h.tick();tree=h.render();assert.equal(h.requests.length,3);assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);assert.match(h.textOf(tree),/nieaktualne/);
  h.requests[2].resolve(payload(A));await h.tick();tree=h.render();assert.doesNotMatch(h.textOf(tree),/nieaktualne|SPRÓBUJ PONOWNIE/);
  h.unmount();assert.equal(h.deadlines.size,0);
 });
@@ -144,13 +154,45 @@ test('rapid hidden, navigate A→B→A, resume and unmount retire every previous
  const h=mounted();let tree=h.render();const abandoned=h.requests[0];
  h.visibility('hidden');tree=h.render();h.press(tree,'Następny tydzień');tree=h.render();h.press(tree,'Poprzedni tydzień');tree=h.render();
  assert.equal(h.requests.length,1);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
- h.visibility('visible');const newest=h.requests[1];assert.equal(newest.week,A);assert.equal(abandoned.signal?.aborted,true);
- h.visibility('hidden');h.visibility('visible');assert.equal(h.requests.length,3);assert.equal(newest.signal?.aborted,true);
- abandoned.resolve(payload(A));newest.resolve(payload(A,null));await h.tick();tree=h.render();assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
- const late=h.requests[2];h.unmount();assert.equal(late.signal?.aborted,true);late.resolve(payload(A));await h.tick();assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);assert.equal(h.listeners.size,0);
+ h.visibility('visible');assert.equal(h.requests.length,1);assert.equal(abandoned.signal?.aborted,true);
+ h.visibility('hidden');h.visibility('visible');assert.equal(h.requests.length,1);
+ abandoned.resolve(payload(A,null));await h.tick();tree=h.render();assert.equal(h.requests.length,2);assert.equal(h.requests[1].week,A);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
+ const late=h.requests[1];h.unmount();assert.equal(late.signal?.aborted,true);late.resolve(payload(A));await h.tick();assert.equal(h.requests.length,2);assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);assert.equal(h.listeners.size,0);
 });
 test('document-free host keeps ordinary viewer polling and cleanup',async()=>{
  const h=mounted({withDocument:false});let tree=h.render();assert.equal(h.requests.length,1);h.requests[0].resolve(payload(A));await h.tick();tree=h.render();
  assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);h.auto();assert.equal(h.requests.length,2);h.unmount();
  assert.equal(h.requests[1].signal?.aborted,true);assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);
+});
+
+for(const abortBehavior of ['absent','ignored'])test('unsettled transport holds across deadline, polls, manual retry and repeated visibility when abort '+abortBehavior,async()=>{
+ const h=mounted({abortBehavior});let tree=h.render(),original=h.requests[0];assert.equal(h.requests.length,1);
+ h.expire();await h.tick();tree=h.render();assert.match(h.textOf(tree),/Przekroczono czas|oczekiwanie/i);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
+ const retryTree=tree;assert.equal(h.button(retryTree,'SPRÓBUJ PONOWNIE').props.disabled,true);
+ if(abortBehavior==='ignored')assert.equal(original.signal?.aborted,true);else assert.equal(original.signal,undefined);
+ for(let i=0;i<5;i++){
+  h.auto();h.press(retryTree,'SPRÓBUJ PONOWNIE');h.visibility('hidden');h.auto();h.visibility('visible');h.auto();await h.tick();tree=h.render();
+  assert.equal(h.requests.length,1);assert.equal(h.deadlines.size,0);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
+ }
+ original.resolve(payload(A,null));await h.tick();tree=h.render();assert.equal(h.requests.length,2);
+ assert.equal(h.requests[1].week,A);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
+ h.auto();h.press(retryTree,'SPRÓBUJ PONOWNIE');assert.equal(h.requests.length,2);
+ h.requests[1].resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);assert.doesNotMatch(h.textOf(tree),/nieaktualne|SPRÓBUJ PONOWNIE/);
+ h.unmount();assert.equal(h.deadlines.size,0);
+});
+test('effective abort settles before one fresh load on visible resume and after deadline',async()=>{
+ const h=mounted({abortBehavior:'effective'});let tree=h.render();const first=h.requests[0];
+ h.visibility('hidden');h.visibility('visible');h.auto();assert.equal(h.requests.length,1);assert.equal(first.signal?.aborted,true);
+ await h.tick();tree=h.render();assert.equal(h.requests.length,2);const second=h.requests[1];h.auto();h.auto();assert.equal(h.requests.length,2);
+ h.expire();h.auto();assert.equal(h.requests.length,2);assert.equal(second.signal?.aborted,true);
+ await h.tick();tree=h.render();assert.equal(h.requests.length,3);h.auto();assert.equal(h.requests.length,3);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
+ h.requests[2].resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);h.unmount();assert.equal(h.deadlines.size,0);
+});
+test('retired request settling with response headers still holds latch until body completes',async()=>{
+ const h=mounted({abortBehavior:'ignored'});let tree=h.render(),old=h.requests[0];
+ h.visibility('hidden');h.visibility('visible');h.auto();assert.equal(h.requests.length,1);
+ let finishBody;
+ old.resolveResponse({ok:true,json:()=>new Promise(resolve=>{finishBody=resolve;})});await h.tick();assert.equal(typeof finishBody,'function');h.auto();assert.equal(h.requests.length,1);
+ finishBody(payload(A,null));await h.tick();tree=h.render();assert.equal(h.requests.length,2);assert.doesNotMatch(h.textOf(tree),/Wolne|FIXTURE/);
+ h.requests[1].resolve(payload(A));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);h.unmount();
 });
