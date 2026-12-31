@@ -61,7 +61,7 @@ function mounted(role='admin'){
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
  const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -160,4 +160,77 @@ test('capture coordinator supports complete 31-day numbered sequence but rejects
  const names=[];const args={snapshot,pages,viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>'fixture://'+n,save:async(_uri,name)=>{names.push(name);return true;},name:'Grafik_2027-05'};
  const result=await captureVerifiedScheduleRange(args);assert.equal(result.saved,31);assert.equal(result.status,'saved');assert.ok(names[0].includes('01-z-31'));assert.ok(names.at(-1).includes('31-z-31'));
  assert.equal((await captureVerifiedScheduleRange({...args,pages:[...pages,31]})).status,'unavailable');
+});
+
+/* Actual AppRuntime admission/JSX branches, mounted selector via the same Babel
+ * component harness. No API or device access; range mounting is observed only. */
+function rangeParentHarness(){
+ const source=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const access=source.slice(source.indexOf('  const personalAccess ='),source.indexOf('  useEffect(',source.indexOf('  const canViewMine=')));
+ const block=source.slice(source.indexOf('  const rangeSession=exportSessionRef.current;'),source.indexOf('  const schedule = (',source.indexOf('  const rangeSession=exportSessionRef.current;')));
+ const selector=source.match(/^\s*\{(.*<ScheduleRangeSelector\b.*)\}\s*$/m)?.[1];
+ const begin=source.indexOf("{tab==='grafik' ? (")+ "{tab==='grafik' ? (".length;
+ const end=source.indexOf(':schedule)',begin);
+ assert.ok(access.includes('const canViewMine=')&&block.includes('const rangeAuthorized=')&&selector&&begin>20&&end>begin);
+ const branch=source.slice(begin,end);
+ const compiled=babel.transformSync(
+  'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React}=input;'+
+  (block.includes('const scheduleRangeMode=')?'':'const scheduleRangeMode=legacyMode;')+
+  "const wkKey='2027-01-04',DEFAULT_PEOPLE={},saveFileToDevice=()=>{},forgetRangeExportFolder=()=>{};"+
+  access+block+'return {eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
+  {babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
+ const renderParent=new Function(compiled+';return render;')();
+ const h=mounted(),ref=current=>({current});
+ const input={CENTRAL_API_ENABLED:true,cloudReady:true,cloudUser:{uid:'fixture',role:'admin',personKey:'P'},cloudRole:'admin',guestMode:false,
+  ready:true,cloudSettingsReady:true,mainWriteBusy:false,scheduleConfirmation:'',settingsConfirmation:'',
+  rangeAuthRef:ref(null),exportSessionRef:ref({uid:'fixture'}),currentCloudUidRef:ref('fixture'),mainWriteLockRef:ref(false),cloudDirtyRef:ref(false),cloudSettingsDirtyRef:ref(false),offSaveLockRef:ref(false),
+  scheduleRangeSelection:null,setScheduleRangeSelection:value=>{input.scheduleRangeSelection=value;},legacyMode:'weekly',setScheduleRangeMode:value=>{input.legacyMode=value;},
+  ScheduleRangeSelector:h.selector,ScheduleRangePanel:'ScheduleRangePanel',React:{createElement:(type,props,...children)=>({type,props:props||{},children})}};
+ const render=()=>renderParent(input);
+ return {input,render,button:(tree,label)=>h.button(tree.selector,label),text:tree=>h.textOf(tree.selector)};
+}
+test('actual weekly parent selector remains visible with truthful disabled choices for every blocked sync state',()=>{
+ const h=rangeParentHarness(),labels=['Tydzień · edycja','JPG tygodnia','2 tygodnie','Miesiąc'];
+ const blocks=[
+  ['ready',false],['cloudSettingsReady',false],['mainWriteBusy',true],['scheduleConfirmation','fixture'],
+  ['mainWriteLockRef',true],['cloudDirtyRef',true],['cloudSettingsDirtyRef',true],['offSaveLockRef',true],['exportSessionRef',null]];
+ for(const [key,val] of blocks){
+  let old=h.input[key],isRef=key.endsWith('Ref'),prev=isRef?old.current:old;
+  if(isRef)old.current=val;else h.input[key]=val;
+  const tree=h.render();assert.equal(tree.eligible,false,key);assert.equal(tree.panel,null,key);
+  assert.ok(tree.selector,key+' selector disappeared');assert.match(h.text(tree),/potwierdz|wczytyw|synchroniz|sesj|zapis/i);
+  for(const [index,label] of labels.entries()){
+   const button=h.button(tree,label);assert.ok(button,label);assert.equal(button.props.disabled,index>0);
+   assert.equal(button.props.accessibilityState.disabled,index>0);
+   if(index>0)button.props.onPress();
+  }
+  assert.equal(h.input.scheduleRangeSelection,null);assert.equal(h.input.legacyMode,'weekly');
+  if(isRef)old.current=prev;else h.input[key]=prev;
+ }
+ const tree=h.render();assert.equal(tree.eligible,true);for(const label of labels)assert.equal(h.button(tree,label).props.disabled,false);
+});
+test('actual parent selector stays within existing authenticated admin and linked employee access',()=>{
+ const h=rangeParentHarness();
+ const role=(role,personKey,extra={})=>{h.input.cloudRole=role;h.input.cloudUser={uid:'fixture',role,personKey,...extra};return h.render();};
+ assert.ok(role('employee','P').selector);assert.ok(role('admin',null).selector);
+ for(const tree of [role('employee',null),role('locator','P'),role('guest','P'),role('admin','P',{disabled:true})]){
+  assert.equal(tree.eligible,false);assert.equal(Boolean(tree.selector),false);assert.equal(tree.panel,null);
+ }
+ role('admin','P');h.input.guestMode=true;assert.equal(Boolean(h.render().selector),false);
+ h.input.guestMode=false;h.input.cloudReady=false;assert.equal(Boolean(h.render().selector),false);
+});
+test('actual parent retains period only for same session, blocks stale panel and stale clicks through temporary sync and logout',()=>{
+ const h=rangeParentHarness();let tree=h.render();h.button(tree,'2 tygodnie').props.onPress();tree=h.render();
+ assert.equal(tree.panel.props.mode,'two');assert.equal(tree.authorize(),true);
+ const old=tree.authorize;h.input.cloudSettingsDirtyRef.current=true;
+ assert.equal(old(),false);let blocked=h.render();assert.equal(blocked.panel,null);assert.ok(blocked.selector);assert.equal(h.button(blocked,'Miesiąc').props.disabled,true);
+ h.button(blocked,'Miesiąc').props.onPress();h.input.cloudSettingsDirtyRef.current=false;tree=h.render();
+ assert.equal(tree.panel.props.mode,'two');assert.equal(tree.authorize(),true);assert.equal(old(),false);
+ const oldPanel=tree.authorize;h.input.exportSessionRef.current={uid:'fixture'};
+ assert.equal(oldPanel(),false);tree=h.render();assert.equal(tree.panel,null);assert.ok(tree.selector);
+ const staleClick=h.button(tree,'Miesiąc').props.onPress;h.input.mainWriteLockRef.current=true;staleClick();
+ h.input.mainWriteLockRef.current=false;tree=h.render();assert.equal(tree.panel,null);
+ h.button(tree,'Miesiąc').props.onPress();tree=h.render();assert.equal(tree.panel.props.mode,'month');
+ h.input.mainWriteBusy=true;blocked=h.render();h.button(blocked,'Tydzień · edycja').props.onPress();
+ h.input.mainWriteBusy=false;assert.equal(h.render().panel,null);
 });
