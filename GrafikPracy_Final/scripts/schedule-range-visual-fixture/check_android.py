@@ -1,0 +1,60 @@
+"""Synthetic debug fixture only; APK package must never be production app."""
+import datetime as dt, hashlib, io, json, pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+from PIL import Image,ImageStat
+APP='com.example.gprangefixture';OUT=pathlib.Path('range-native-evidence');OUT.mkdir(exist_ok=True)
+CASES=[('2027-01-04',7),('2027-01-04',14),('2027-02-01',28),('2028-02-01',29),('2027-04-01',30),('2027-05-01',31)]
+def adb(*a,timeout=60,check=True):return subprocess.run(['adb',*a],capture_output=True,check=check,timeout=timeout).stdout
+def shell(*a,**k):return adb('shell',*a,**k).decode(errors='replace')
+def ui():
+ shell('uiautomator','dump','/sdcard/range-fixture-window.xml');return ET.fromstring(shell('cat','/sdcard/range-fixture-window.xml'))
+def label(root,value):return [n for n in root.iter('node') if value in n.attrib.get('text','') or value in n.attrib.get('content-desc','')]
+def tap(n):
+ b=list(map(int,re.findall(r'\d+',n.attrib['bounds'])));assert len(b)==4; shell('input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
+def wait_label(value,limit=35):
+ deadline=time.time()+limit
+ while time.time()<deadline:
+  root=ui();matches=label(root,value)
+  if matches:return root,matches[0]
+  time.sleep(0.5)
+ raise AssertionError('missing fixture UI '+value)
+def list_files():return set(shell('run-as',APP,'ls','files/visual-evidence',check=False).splitlines())
+def swipe(height,width):shell('input','swipe',str(width*5//8),str(height*8//10),str(width*5//8),str(height*3//10),'320')
+results=[]
+try:
+ for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
+  shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));shell('am','force-stop',APP);shell('monkey','-p',APP,'1');wait_label('CASE 0')
+  for i,(start,count) in enumerate(CASES):
+   _,button=wait_label('CASE '+str(i));tap(button);root,_=wait_label('FIXTURE case'+str(i));fixture_info=[n.attrib.get('text','') for n in label(root,'FIXTURE case'+str(i))][0]
+   wait_label('GRAFIK PRACY · Cały grafik');before=list_files();old=set(before);found=None
+   for _ in range(45):
+    root=ui();poss=[n for n in root.iter('node') if re.search(r'Zapisz (?:JPG zakresu|\d+ ponumerowanych plików JPG)',n.attrib.get('text','')+' '+n.attrib.get('content-desc',''))]
+    if poss:
+     if poss[0].attrib.get('enabled')!='false':found=poss[0];break
+     time.sleep(.5)
+    else:swipe(pxh,pxw)
+   assert found is not None,('no save action',width,i)
+   # Tap the accessible label, then await actual result. A refused capture is a visible failed gate, not a pass.
+   tap(found);deadline=time.time()+60;notice=None
+   while time.time()<deadline:
+    root=ui();matches=label(root,'Zapisano ')
+    if matches:
+     notice=matches[0].attrib.get('text','');break
+    if label(root,'Nie potwierdzono zapisu kompletnego JPG'):break
+    time.sleep(.6)
+   assert notice and 'Nie ukończono' not in notice,('capture unavailable/partial',width,i,notice)
+   m=re.search(r'Zapisano (\d+) z (\d+) plików JPG',notice);assert m and m[1]==m[2],notice
+   new=sorted(x for x in list_files()-old if x.startswith('case'+str(i)+'_Grafik_') and x.endswith('.jpg'));assert len(new)==int(m[1]),(notice,new)
+   if len(new)>1:
+    assert [re.search(r'_(\d{2})-z-(\d{2})\.jpg$',name).groups() for name in new]==[(f'{n:02d}',f'{len(new):02d}') for n in range(1,len(new)+1)],new
+   expected=[(dt.date.fromisoformat(start)+dt.timedelta(days=d)).isoformat() for d in range(count)];dates=set();pages=[]
+   for name in new:
+    b=adb('exec-out','run-as',APP,'cat','files/visual-evidence/'+name);img=Image.open(io.BytesIO(b));assert img.format=='JPEG' and img.width==1440 and 0<img.height<=3600
+    assert ImageStat.Stat(img.convert('L')).stddev[0]>10
+    file=OUT/f'{width}-{name}';file.write_bytes(b)
+    text=subprocess.run(['tesseract',str(file),'stdout','--psm','6'],capture_output=True,check=True).stdout.decode(errors='replace')
+    dates.update(re.findall(r'\d{4}-\d{2}-\d{2}',text));pages.append({'name':name,'width':img.width,'height':img.height,'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()})
+   assert set(expected)<=dates,('OCR missing visible calendar dates',width,i,sorted(set(expected)-dates))
+   results.append({'fixture':fixture_info,'widthDp':width,'case':i,'dates':count,'pages':pages,'displayPixels':[pxw,pxh],'densityDpi':density,'completeDatesViaOCR':True});(OUT/'manifest.json').write_text(json.dumps(results,indent=2));(OUT/f'{width}-case{i}-last-screen.png').write_bytes(adb('exec-out','screencap','-p'))
+finally:
+ shell('wm','size','reset',check=False);shell('wm','density','reset',check=False)
+print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results)}))
