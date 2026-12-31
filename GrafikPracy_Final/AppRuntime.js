@@ -283,6 +283,7 @@ function AppContent() {
   const cloudSettingsDirtyTrackingStartedRef = useRef(false);
   const cloudSettingsLocalKeyRef = useRef(null);
   const cloudSettingsReadRefreshRef = useRef(null);
+  const cloudSettingsConflictRef = useRef(false);
   const settingsHydratedRef = useRef(false);
   const cloudSettingsRevisionRef = useRef(0);
   const remoteSettingsRevisionRef = useRef(null);
@@ -805,6 +806,7 @@ function AppContent() {
     }:null;
   };
   const settingsReadUnavailable='Ustawienia grafiku niedostępne – oczekujemy na aktualny odczyt serwera.';
+  const settingsUnsavedConflict='Nowsze zmiany lokalne nie zostały zapisane. Zapis wstrzymany bez ponawiania. Zanotuj zmiany, wyloguj się i zaloguj ponownie, a następnie wprowadź je na aktualnych ustawieniach.';
   const plainSettingsObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
   // PostgreSQL BIGINT arrives as a decimal string in the generic store DTO.
   const sharedSettingsRevision=value=>{
@@ -841,7 +843,11 @@ function AppContent() {
       recordExportSettings(session,revision,data);
       setCloudSettingsReady(true);
       setSettingsConfirmation(previous=>previous===settingsReadUnavailable?'':previous);
-      if(cloudSettingsDirtyRef.current)return true;
+      if(cloudSettingsDirtyRef.current){
+        if(cloudSettingsConflictRef.current)setSettingsConfirmation(settingsUnsavedConflict);
+        return true;
+      }
+      cloudSettingsConflictRef.current=false;
       remoteSettingsRevisionRef.current=revision;
       cloudSettingsApplyingRef.current = true;
       if (data.hours) setHours(data.hours);
@@ -868,7 +874,7 @@ function AppContent() {
     setCloudSettingsReady(false);setSettingsConfirmation('');
     cloudSettingsApplyingRef.current=false;cloudSettingsDirtyRef.current=false;
     cloudSettingsDirtyTrackingStartedRef.current=false;cloudSettingsLocalKeyRef.current=null;
-    settingsHydratedRef.current=false;cloudSettingsRetryAttemptRef.current=0;
+    settingsHydratedRef.current=false;cloudSettingsRetryAttemptRef.current=0;cloudSettingsConflictRef.current=false;
     remoteSettingsRevisionRef.current=null;
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
     const session={uid:cloudUser?.uid||null,floor:0};
@@ -972,19 +978,19 @@ function AppContent() {
     if(cloudSettingsLocalKeyRef.current===localKey)return;
     cloudSettingsLocalKeyRef.current=localKey;
     cloudSettingsDirtyRef.current = true;
-    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation('Ustawienia lokalne – oczekują potwierdzenia serwera.');
+    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation(cloudSettingsConflictRef.current?settingsUnsavedConflict:'Ustawienia lokalne – oczekują potwierdzenia serwera.');
     cloudSettingsRevisionRef.current += 1;
   },[ready,cloudSettingsReady,cloudSettingsSnapshotTick,hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser || cloudRole !== 'admin' || !ready
-      || !cloudSettingsReady || !cloudSettingsDirtyRef.current) return;
+      || !cloudSettingsReady || !cloudSettingsDirtyRef.current || cloudSettingsConflictRef.current) return;
 
     const session=exportSessionRef.current;
     const active=()=>session&&session===exportSessionRef.current&&currentCloudUidRef.current===cloudUser.uid;
     if (cloudSettingsSaveTimerRef.current) clearTimeout(cloudSettingsSaveTimerRef.current);
     cloudSettingsSaveTimerRef.current = setTimeout(async () => {
-      if(!active())return;
+      if(!active()||cloudSettingsConflictRef.current)return;
       const revision = cloudSettingsRevisionRef.current;
       const settings = {
         hours,rotation,warehouse,autoGenerateWeeks,allow24h,
@@ -1015,13 +1021,25 @@ function AppContent() {
         if(!active())return;
         const code=error?.code||error?.message;
         if(code==='REVISION_CONFLICT'||code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'||code==='SETTINGS_SAVE_RESPONSE_INCOMPLETE'){
-          cloudSettingsDirtyRef.current=false;
+          const newerLocalEdit=revision!==cloudSettingsRevisionRef.current;
+          cloudSettingsConflictRef.current=true;
           cloudSettingsRetryAttemptRef.current=0;
+          clearTimeout(cloudSettingsSaveTimerRef.current);cloudSettingsSaveTimerRef.current=null;
+          if(!newerLocalEdit)cloudSettingsDirtyRef.current=false;
           markSettingsUnavailable();
+          if(newerLocalEdit){
+            // Preserve a newer unsaved edit. Never adopt the remote revision
+            // as its base, and never retry it without explicit re-entry.
+            setSettingsConfirmation(settingsUnsavedConflict);
+            cloudSettingsReadRefreshRef.current?.();
+            return;
+          }
           remoteSettingsRevisionRef.current=null;
           setSettingsConfirmation('Nie potwierdzono zapisu ustawień. Serwer mógł zapisać nowsze dane; lokalny zapis nie będzie sam ponawiany.');
-          try{const fresh=await getDoc(doc(db,'settings','main'));if(revision===cloudSettingsRevisionRef.current&&active()&&!applySharedSettings(fresh))cloudSettingsReadRefreshRef.current?.();}
-          catch{if(active())cloudSettingsReadRefreshRef.current?.();}
+          try{
+            const fresh=await getDoc(doc(db,'settings','main'));
+            if(active()&&(revision!==cloudSettingsRevisionRef.current||!applySharedSettings(fresh)))cloudSettingsReadRefreshRef.current?.();
+          }catch{if(active())cloudSettingsReadRefreshRef.current?.();}
           return;
         }
         const neutral=mainCollisionMessage(code);

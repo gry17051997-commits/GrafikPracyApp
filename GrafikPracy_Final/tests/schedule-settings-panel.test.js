@@ -80,7 +80,7 @@ function settingsHarness(){
  const ref=current=>({current});
  const rangeAuthRef=ref({fixture:true}),exportSettingsRef=ref(null),exportSessionRef=ref(null),currentCloudUidRef=ref('fixture'),remoteSettingsRevisionRef=ref(null),
   cloudSettingsDirtyRef=ref(false),settingsHydratedRef=ref(false),cloudSettingsApplyingRef=ref(false),cloudSettingsDirtyTrackingStartedRef=ref(false),
-  cloudSettingsRevisionRef=ref(0),cloudSettingsSaveTimerRef=ref(null),cloudSettingsRetryAttemptRef=ref(0),cloudSettingsLocalKeyRef=ref(null),cloudSettingsReadRefreshRef=ref(null);
+  cloudSettingsRevisionRef=ref(0),cloudSettingsSaveTimerRef=ref(null),cloudSettingsRetryAttemptRef=ref(0),cloudSettingsLocalKeyRef=ref(null),cloudSettingsReadRefreshRef=ref(null),cloudSettingsConflictRef=ref(false);
  let ready=true,cloudSettingsReady=false,cloudSettingsSnapshotTick=0,cloudSettingsRetryTick=0,
   cloudUser={uid:'fixture'},cloudRole='admin',guestMode=false,hours=10,rotation='P',warehouse='FIXTURE',
   autoGenerateWeeks=false,allow24h=false,times={s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
@@ -109,7 +109,7 @@ function settingsHarness(){
  const fail=()=>{subscriptions.at(-1).error(Error('429'));render()};
  const status=()=>({ready:cloudSettingsReady,dirty:cloudSettingsDirtyRef.current,revision:cloudSettingsRevisionRef.current,
   remote:remoteSettingsRevisionRef.current,floor:exportSessionRef.current?.floor,settingsConfirmation,exportProof:!!exportSettingsRef.current,
-  timers:jobs.filter(j=>!j.done).map(j=>j.delay),puts:puts.length,warehouse,viewPrefs,rangeCurrent:rangeAuthRef.current!==null});
+  timers:jobs.filter(j=>!j.done).map(j=>j.delay),puts:puts.length,warehouse,viewPrefs,rangeCurrent:rangeAuthRef.current!==null,conflict:cloudSettingsConflictRef.current});
  const runTimer=async(delay)=>{const job=jobs.find(j=>!j.done&&(delay==null||j.delay===delay));if(job){job.done=true;await job.fn();render()}};
  const switchUser=(uid,role='admin')=>{cloudUser=uid?{uid}:null;cloudRole=role;currentCloudUidRef.current=uid;render()};
  render();
@@ -199,4 +199,32 @@ test('generic store BIGINT canonical decimal revisions match the numeric CAS and
  h.poll(true,h.good(),'7');h.edit('LOCAL');h.saveBehavior(()=>({id:'main',revision:'8',data:h.good('LOCAL')}));
  await h.runTimer(250);assert.equal(h.status().dirty,false);assert.equal(h.status().remote,8);
  assert.equal(h.status().floor,8);assert.equal(h.puts[0].opts.expectedRevision,7);
+});
+
+test('deferred conflicting PUT never discards a newer genuine edit or automatically rebases it',async()=>{
+ const h=settingsHarness();h.poll(true,h.good(),1);h.edit('FIRST');
+ let reject;h.saveBehavior(()=>new Promise((_r,j)=>reject=j));
+ const first=h.runTimer(250);h.edit('SECOND');assert.equal(h.status().dirty,true);
+ reject(Object.assign(Error('REVISION_CONFLICT'),{code:'REVISION_CONFLICT'}));await first;
+ assert.equal(h.status().warehouse,'SECOND');assert.equal(h.status().dirty,true);assert.equal(h.status().conflict,true);
+ assert.match(h.status().settingsConfirmation,/Nowsze zmiany lokalne/);assert.equal(h.puts.length,1);
+ assert.deepEqual(h.status().timers,[4000]);await h.runTimer(4000);h.poll(true,h.good('REMOTE'),2);
+ assert.equal(h.status().warehouse,'SECOND');assert.equal(h.status().remote,1);assert.equal(h.status().dirty,true);
+ assert.equal(h.status().conflict,true);assert.equal(h.puts.length,1);assert.deepEqual(h.status().timers,[]);
+ h.pref('cards');await h.runTimer(250);assert.equal(h.puts.length,1);
+ // Explicit fresh session and manual re-entry, never implicit rebase.
+ h.switchUser('fixture');h.poll(true,h.good('REMOTE'),2);assert.equal(h.status().dirty,false);assert.equal(h.status().conflict,false);
+ h.edit('SECOND');h.saveBehavior(()=>({id:'main',revision:'3',data:h.good('SECOND')}));await h.runTimer(250);
+ assert.equal(h.puts[1].opts.expectedRevision,2);assert.equal(h.status().dirty,false);
+});
+test('new edit while conflict recovery read is in flight remains pending without automatic second PUT',async()=>{
+ const h=settingsHarness();h.poll(true,h.good(),1);h.edit('FIRST');
+ h.saveBehavior(()=>{throw Object.assign(Error('REVISION_CONFLICT'),{code:'REVISION_CONFLICT'})});
+ let release;h.freshBehavior(()=>new Promise(r=>release=r));
+ const pending=h.runTimer(250);await new Promise(r=>setImmediate(r));assert.equal(h.status().conflict,true);
+ h.edit('SECOND');release(h.snap(true,h.good('REMOTE'),2));await pending;
+ assert.equal(h.status().dirty,true);assert.equal(h.status().warehouse,'SECOND');assert.equal(h.puts.length,1);
+ await h.runTimer(4000);h.poll(true,h.good('REMOTE'),2);
+ assert.equal(h.status().dirty,true);assert.equal(h.status().warehouse,'SECOND');assert.equal(h.status().conflict,true);
+ assert.deepEqual(h.status().timers,[]);assert.equal(h.puts.length,1);
 });
