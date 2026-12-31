@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {requireReviewedRouteSchema,ReviewedRouteSchemaUnavailable} from './tripSchemaAdmission.js';
 import {confirmTripSelection,classifySuppression} from './tripSuppressionPolicy.js';
 import {deriveSuppressionPreview,readSuppressionPreviewSnapshot,readSuppressionContext,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
 import {deriveTargetSuppression,buildVisibleSuppressionEvidence} from './tripSuppressionTarget.js';
@@ -85,17 +86,19 @@ export async function restoreOne(query,context){
     WHERE vehicle_id=$1 AND id=$2 AND revision=1 AND restored_at IS NULL RETURNING *`,[context.vehicleId,context.id,context.actorId])).rows[0];
   return restored?response(restored):fail('ROUTE_REVISION_CONFLICT');
 }
-export async function withSuppressionWrite(pool,work){
+export async function withSuppressionWrite(pool,work,{reviewedSchema}={}){
   for(let n=0;n<3;n++){
     const client=await pool.connect();let destroy=true;
     try{
       await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
       await client.query("SET LOCAL lock_timeout='1500ms'");
       await client.query("SET LOCAL statement_timeout='5000ms'");
+      if(reviewedSchema)await requireReviewedRouteSchema(client,reviewedSchema===true?{}:reviewedSchema);
       const result=await work((sql,params)=>client.query(sql,params));
       await client.query('COMMIT');destroy=false;return result;
     }catch(error){
       try{await client.query('ROLLBACK');destroy=false;}catch{}
+      if(error instanceof ReviewedRouteSchemaUnavailable)return fail('ROUTE_COMMAND_UNAVAILABLE',503);
       if(['40001','40P01','23505'].includes(error?.code)&&n<2)continue;
       if(['40001','40P01','23505','55P03'].includes(error?.code))return fail('ROUTE_WRITE_CONFLICT');
       throw error;

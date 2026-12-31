@@ -72,6 +72,8 @@ export async function verifyRestrictedRouteRuntimeRole(client){
         AND pg_has_role(current_user,r.oid,'MEMBER')) AS unprivileged,
       NOT has_schema_privilege(current_user,current_schema(),'CREATE') AS no_create,
       NOT has_database_privilege(current_user,current_database(),'CREATE') AS no_database_create,
+      EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname=current_schema() AND NOT pg_has_role(current_user,n.nspowner,'MEMBER')) AS schema_not_owner,
+      EXISTS(SELECT 1 FROM pg_database d WHERE d.datname=current_database() AND NOT pg_has_role(current_user,d.datdba,'MEMBER')) AS database_not_owner,
       (SELECT count(*) FROM reviewed)::int AS tables,
       (SELECT count(*) FROM functions)::int AS functions,
       (SELECT count(*) FROM route_tables)::int AS routes,
@@ -87,7 +89,7 @@ export async function verifyRestrictedRouteRuntimeRole(client){
       has_table_privilege(current_user,'gps_history','DELETE') AS clear_allowed`,[REVIEWED_TABLES,REVIEWED_FUNCTIONS,ROUTE_TABLES]);
   const r=rows?.length===1?rows[0]:null;
   return !!r&&r.tables===REVIEWED_TABLES.length&&r.functions===REVIEWED_FUNCTIONS.length&&r.routes===ROUTE_TABLES.length&&
-    ['same_principal','unprivileged','no_create','no_database_create','table_not_owner','function_not_owner','route_dml_only','clear_allowed'].every(k=>r[k]===true);
+    ['same_principal','unprivileged','no_create','no_database_create','schema_not_owner','database_not_owner','table_not_owner','function_not_owner','route_dml_only','clear_allowed'].every(k=>r[k]===true);
  }catch{return false;}
 }
 

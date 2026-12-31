@@ -896,23 +896,23 @@ app.use((err,_req,res,_next)=>{
 
 async function bootstrap(){
   if(!process.env.DATABASE_URL)console.warn('DATABASE_URL is not set.');
-  const presence=await routeRuntime.inspect();
-  if(process.env.DATABASE_URL&&routeRuntime.legacyBootstrapAllowed(presence)){
+  if(process.env.DATABASE_URL)await routeRuntime.bootstrapLegacy(async client=>{
+    await lockKamagSchedule(client);
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
-    for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await q(statement);
-    await q(await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8'));
-    // One-way compatibility migration: import legacy schedule rows only when
-    // the canonical documents.schedules record does not already exist.
-    await scheduleTransaction(pool,async client=>{
-      await client.query(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
-        SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
-        FROM schedules
-        WHERE NOT EXISTS (SELECT 1 FROM kamag_schedule_tombstones WHERE kamag_schedule_tombstones.week_id=schedules.week_id)
-        ON CONFLICT(collection_name,doc_id) DO NOTHING`);
-      await validateKamagAgainstMain(client);
-    });
-    // Nie czyścimy historii GPS: starsze trasy pozostają dostępne w archiwum.
-  }
+    for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await client.query(statement);
+    const migration=await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8');
+    const lines=migration.trim().split('\n');
+    const begin=lines.findIndex(line=>line==='BEGIN;');
+    if(begin<0||lines.at(-1)!=='COMMIT;'||lines.slice(0,begin).some(line=>line.trim()&&!line.startsWith('--')))throw Error('LEGACY_SCHEMA_WRAPPER_UNVERIFIED');
+    await client.query(lines.filter((_,index)=>index!==begin&&index!==lines.length-1).join('\n'));
+    // One-way compatibility migration protected by the same transaction.
+    await client.query(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
+      SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
+      FROM schedules
+      WHERE NOT EXISTS (SELECT 1 FROM kamag_schedule_tombstones WHERE kamag_schedule_tombstones.week_id=schedules.week_id)
+      ON CONFLICT(collection_name,doc_id) DO NOTHING`);
+    await validateKamagAgainstMain(client);
+  });
   // The explicit operator migration CLI is never called by bootstrap.
   // Verify mode performs no legacy DDL or compatibility data import.
   await routeRuntime.initialize();

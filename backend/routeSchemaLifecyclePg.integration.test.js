@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {applyRouteSchema,ROUTE_MIGRATION_CONFIRM} from './migrateRouteSchema.js';
+import {createRouteRuntime} from './routeRuntime.js';
 import {readRouteSchemaPresence,verifyRouteDbTarget,verifyRestrictedRouteRuntimeRole,tryRouteSchemaShared,ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY} from './routeSchemaLifecycle.js';
 
 const safeDb=(()=>{
@@ -31,6 +32,7 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
  for(const path of ['./schema.sql','./migrations/181-employee-removal.sql'])await db.query(await readFile(new URL(path,import.meta.url),'utf8'));
  const operator=(await db.query('SELECT current_user::text AS name')).rows[0].name;
  const target={confirmation:ROUTE_MIGRATION_CONFIRM,database:'grafik_pracy_test',schema,operator};
+ const bootstrap=createRouteRuntime(db,{DATABASE_URL:local.toString(),ROUTE_DB_NAME:target.database,ROUTE_DB_SCHEMA:schema,ROUTE_COMMANDS_MODE:'off',APP_SCHEMA_BOOTSTRAP:'legacy'});
  const apply=async(options=target)=>{
    const c=await db.connect();try{return await applyRouteSchema(c,options);}finally{c.release();}
  };
@@ -46,7 +48,32 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
  assert.equal(await readRouteSchemaPresence(db),'partial');
  await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
  assert.equal(await readRouteSchemaPresence(db),'partial');
+ let calls=0;
+ const mustNotBootstrap=async()=>{calls++;};
+ assert.equal(await bootstrap.bootstrapLegacy(mustNotBootstrap),false);
+ assert.equal(calls,0);
  await db.query('DROP TABLE gps_trip_suppressions');
+
+ // Same actual startup helper: its callback executes only under the held
+ // shared transaction lock, and the callback's reads/work are on that client.
+ let entered,release;
+ const inside=new Promise(resolve=>{entered=resolve;});
+ const wait=new Promise(resolve=>{release=resolve;});
+ const booting=bootstrap.bootstrapLegacy(async client=>{
+  calls++;
+  assert.equal(await readRouteSchemaPresence(client),'absent');
+  await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+  entered();
+  await wait;
+  assert.equal(await readRouteSchemaPresence(client),'absent');
+ });
+ try{
+  await Promise.race([inside,booting.then(()=>{throw Error('baseline bootstrap callback did not enter');})]);
+  await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
+  assert.equal(await readRouteSchemaPresence(db),'absent');
+ }finally{release();await booting;}
+ assert.equal(await booting,true);
+ assert.equal(calls,1);
 
  // A shared operation lock and the exclusive migration lock cannot overlap.
  const holder=await db.connect();
@@ -58,6 +85,8 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
   await holder.query('ROLLBACK');
   await holder.query('BEGIN');
   await holder.query('SELECT pg_advisory_xact_lock($1::int,$2::int)',[ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY]);
+  assert.equal(await bootstrap.bootstrapLegacy(mustNotBootstrap),false);
+  assert.equal(calls,1);
   const reader=await db.connect();try{
    await reader.query('BEGIN');
    assert.equal(await tryRouteSchemaShared(reader),false);
@@ -83,6 +112,8 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
  assert.deepEqual(await apply(),{ok:true,applied:true});
  assert.equal(await readRouteSchemaPresence(db),'complete');
  assert.deepEqual(await apply(),{ok:true,applied:false});
+ assert.equal(await bootstrap.bootstrapLegacy(mustNotBootstrap),false);
+ assert.equal(calls,1);
  assert.equal(await verifyRestrictedRouteRuntimeRole(db),false); // migration principal is owner
  await pool.query('CREATE ROLE '+role+" LOGIN PASSWORD '"+password+"'");
  await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+role);
@@ -104,6 +135,45 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
  assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),false);
  await db.query('REVOKE CREATE ON SCHEMA '+schema+' FROM '+role);
  assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),true);
+ // Ownership itself can retain control even with CREATE revoked.
+ await db.query('ALTER SCHEMA '+schema+' OWNER TO '+role);
+ await db.query('REVOKE CREATE ON SCHEMA '+schema+' FROM '+role);
+ try{
+  assert.equal((await runtime.query("SELECT has_schema_privilege(current_user,current_schema(),'CREATE') AS allowed")).rows[0].allowed,false);
+  assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),false);
+ }finally{await db.query('ALTER SCHEMA '+schema+' OWNER TO '+operator);}
+ await db.query('GRANT USAGE ON SCHEMA '+schema+' TO '+role);
+ assert.equal(await verifyRestrictedRouteRuntimeRole(runtime),true);
+
+ // A dedicated empty local database allows owner denial proof without
+ // touching ownership or grants of the shared integration test database.
+ const ownedDb='route_owned_'+suffix;
+ await pool.query('CREATE DATABASE '+ownedDb+' OWNER '+role);
+ let ownerPool,ownerRuntime;
+ try{
+  const ownerUrl=new URL(local);ownerUrl.pathname='/'+ownedDb;
+  ownerPool=new pg.Pool({connectionString:ownerUrl.toString(),ssl:false});
+  await ownerPool.query('CREATE SCHEMA '+schema);
+  for(const path of ['./schema.sql','./migrations/181-employee-removal.sql'])await ownerPool.query(await readFile(new URL(path,import.meta.url),'utf8'));
+  const ownerClient=await ownerPool.connect();
+  try{assert.deepEqual(await applyRouteSchema(ownerClient,{...target,database:ownedDb}),{ok:true,applied:true});}finally{ownerClient.release();}
+  await ownerPool.query('GRANT USAGE ON SCHEMA '+schema+' TO '+role);
+  await ownerPool.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA '+schema+' TO '+role);
+  await ownerPool.query('REVOKE DELETE, TRUNCATE ON gps_trip_suppressions,gps_trip_suppression_commands,gps_trip_legacy_fences FROM '+role);
+  await ownerPool.query('REVOKE CREATE ON DATABASE '+ownedDb+' FROM '+role);
+  ownerUrl.username=role;ownerUrl.password=password;
+  ownerRuntime=new pg.Pool({connectionString:ownerUrl.toString(),ssl:false});
+  assert.equal((await ownerRuntime.query("SELECT has_database_privilege(current_user,current_database(),'CREATE') AS allowed")).rows[0].allowed,false);
+  assert.equal(await verifyRestrictedRouteRuntimeRole(ownerRuntime),false);
+  // Same actual login/grants, but transfer database ownership away in this
+  // disposable fixture. Role is then admissible again.
+  await ownerPool.query('ALTER DATABASE '+ownedDb+' OWNER TO '+operator);
+  assert.equal(await verifyRestrictedRouteRuntimeRole(ownerRuntime),true);
+ }finally{
+  if(ownerRuntime)await ownerRuntime.end();
+  if(ownerPool)await ownerPool.end();
+  await pool.query('DROP DATABASE '+ownedDb);
+ }
  // Ordinary GPS DML remains authorized despite journal deletion prohibition.
  assert.equal((await runtime.query('SELECT count(*)::int AS n FROM gps_history')).rows[0].n,0);
 });

@@ -36,6 +36,27 @@ export function createRouteRuntime(pool,env=process.env){
   }catch{return 'unknown';}
   finally{if(c){let destroy=false;try{await c.query('ROLLBACK');}catch{destroy=true;}c.release(destroy);}}
  };
+ // Legacy compatibility bootstrap and the explicit operator migration must
+ // never overlap. The shared xact lease covers absence recheck and all DDL/import.
+ const bootstrapLegacy=async work=>{
+  if(!valid||requested!=='off'||bootstrapMode!=='legacy')return false;
+  let c,admitted=false,destroy=false;
+  try{
+   c=await pool.connect();await c.query('BEGIN');
+   await c.query("SET LOCAL lock_timeout='1500ms'");await c.query("SET LOCAL statement_timeout='5000ms'");
+   const q=(sql,args)=>c.query(sql,args);
+   if(!await tryRouteSchemaShared(q)||!await verifyRouteDbTarget(q,target)||await readRouteSchemaPresence(q)!=='absent'){
+    await c.query('ROLLBACK');return false;
+   }
+   admitted=true;
+   await work(c);
+   await c.query('COMMIT');return true;
+  }catch(error){
+   if(c)try{await c.query('ROLLBACK');}catch{destroy=true;}
+   if(admitted)throw new Error('LEGACY_SCHEMA_BOOTSTRAP_FAILED');
+   return false;
+  }finally{if(c)c.release(destroy);}
+ };
  const initialize=async()=>{
   mode='unavailable';
   const presence=await inspect();
@@ -54,7 +75,7 @@ export function createRouteRuntime(pool,env=process.env){
   return mode;
  };
  return {
-  target,bootstrapMode,requested,inspect,initialize,
+  target,bootstrapMode,requested,inspect,initialize,bootstrapLegacy,
   legacyBootstrapAllowed:presence=>valid&&requested==='off'&&bootstrapMode==='legacy'&&presence==='absent',
   readMode:()=>mode==='off'?'legacy':['active','drain'].includes(mode)?'projected':null,
   commandMode:()=>mode,canClear:()=>mode==='active',

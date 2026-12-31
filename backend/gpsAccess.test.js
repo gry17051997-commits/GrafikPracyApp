@@ -39,15 +39,25 @@ test('3GF vehicle list is scoped to active locator assignments', async()=>{
 test('GPS trip list returns verified vehicle identity expected by 3GF', async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips,warehouseStops\}\)/);
-  assert.match(server,/app\.get\('\/api\/gps\/:vehicleId\/trips'[\s\S]*?Cache-Control/);
+  const adapter=await fs.readFile(new URL('./tripProjectedHttp.js',import.meta.url),'utf8');
+  const reads=await fs.readFile(new URL('./tripProjectedRead.js',import.meta.url),'utf8');
+  assert.match(server,/mountProjectedTripReadHttp\(app,\{auth,rate:gpsReadLimit,slot:withTripHistorySlot,/);
+  assert.match(adapter,/const base='\/api\/gps\/:vehicleId\/trips'/);
+  assert.match(adapter,/app\.get\(base,noStore,auth,rate,wrap\(false\)\)/);
+  assert.match(adapter,/Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate/);
+  assert.match(reads,/const base=\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,/);
+  assert.match(reads,/body:\{\.\.\.base,trips,warehouseStops\}/);
 });
 
 test('GPS trip details return vehicle identity for response isolation', async()=>{
   const fs=await import('node:fs/promises');
   const server=await fs.readFile(new URL('./server.js',import.meta.url),'utf8');
-  assert.match(server,/res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip\}\)/);
-  assert.match(server,/return res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trip,matchedSegments:/);
+  const adapter=await fs.readFile(new URL('./tripProjectedHttp.js',import.meta.url),'utf8');
+  const reads=await fs.readFile(new URL('./tripProjectedRead.js',import.meta.url),'utf8');
+  assert.match(server,/mountProjectedTripReadHttp\(app,\{auth,rate:gpsReadLimit,slot:withTripHistorySlot,/);
+  assert.match(adapter,/app\.get\(base\+'\/:tripId',noStore,auth,rate,wrap\(true\)\)/);
+  assert.match(reads,/body:\{\.\.\.base,trip\}/);
+  assert.match(adapter,/return res\.json\(\{\.\.\.b,matchedSegments:matched\.matchedSegments,matched:matched\.matched\}\)/);
 });
 
 test('legacy employee sessions without a verified staff link cannot read fleet GPS',()=>{

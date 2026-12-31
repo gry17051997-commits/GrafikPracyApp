@@ -109,17 +109,17 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     for(const [v,reg,active] of [[vehicle,'FIXTURE-ROUTE',true],[otherVehicle,'FIXTURE-OTHER',true],[inactive,'FIXTURE-INACTIVE',false]])await db.query('INSERT INTO vehicles(id,registration,active) VALUES($1,$2,$3)',[v,reg,active]);
     await db.query('INSERT INTO phones(id,name,device_token_hash) VALUES($1,$2,$3)',[phone,'fixture',hash(randomUUID())]);
     await db.query('INSERT INTO assignments(id,vehicle_id,phone_id,user_id) VALUES($1,$2,$3,$4)',[randomUUID(),vehicle,phone,actor.locator]);
-    const start=Date.now()-86400000;
+    const seedStart=Date.now()-86400000;
     const seed=async(v,base)=>{
       const point=async(id,s,lat,speed,driver='P')=>{
-        const at=new Date(start+s*1000).toISOString();
-        await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,accuracy,speed,observed_at,received_at,driver_key,driver_name,shift_date,shift_number,point_id) VALUES($1,$2,$3,$4,5,$5,$6,$6,$7,$7,$8,1,$9)',[base+id,v,lat,17.1,speed,at,driver,new Date(start).toISOString().slice(0,10),'fixture-'+(base+id)]);
+        const at=new Date(seedStart+s*1000).toISOString();
+        await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,accuracy,speed,observed_at,received_at,driver_key,driver_name,shift_date,shift_number,point_id) VALUES($1,$2,$3,$4,5,$5,$6,$6,$7,$7,$8,1,$9)',[base+id,v,lat,17.1,speed,at,driver,new Date(seedStart).toISOString().slice(0,10),'fixture-'+(base+id)]);
       };
       await point(10,-60,51.09,0,'M');
       await point(20,0,51.1,10);
       await point(21,60,51.106,10);
       for(const [i,s] of [0,100,200,300,400,500,600].entries())await point(22+i,70+s,51.106,0);
-      await db.query('INSERT INTO gps_current(vehicle_id,latitude,longitude,observed_at) VALUES($1,51.106,17.1,$2)',[v,new Date(start+670000).toISOString()]);
+      await db.query('INSERT INTO gps_current(vehicle_id,latitude,longitude,observed_at) VALUES($1,51.106,17.1,$2)',[v,new Date(seedStart+670000).toISOString()]);
     };
     await seed(vehicle,0);await seed(otherVehicle,100);
     await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,observed_at) VALUES(900,$1,51,17,NOW())',[inactive]);
@@ -134,6 +134,23 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     await checkUnusedAccountRemoval('baseline-unused');
   });
   const apply=async p=>db.query(await readFile(new URL('./migrations/'+p,import.meta.url),'utf8'));
+  await t.test('operator exclusive lease prevents legacy bootstrap and history fallback during actual process startup',async()=>{
+    await stop();
+    const before=await count(vehicle);
+    const holder=await db.connect();
+    try{
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(224,824756224)');
+      const health=await start();
+      assert.equal(health.routeCommandsMode,'unavailable');
+      await checkMe();
+      check(noStore(await list()),503,'GPS_TRIP_READ_UNAVAILABLE');
+      disabledClear(noStore(await clear()));
+      assert.equal(await count(vehicle),before);
+      const tables=await db.query("SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname LIKE 'gps_trip_%'");
+      assert.deepEqual(tables.rows,[]);
+    }finally{await holder.query('ROLLBACK');holder.release();}
+  });
   await t.test('partial schema cannot fall back to raw history even in off legacy mode',async()=>{
     await stop();
     await apply('224-trip-suppressions.sql');
