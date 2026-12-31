@@ -142,8 +142,25 @@ try:
     text=subprocess.run(['tesseract',str(file),'stdout','--psm','6'],capture_output=True,check=True).stdout.decode(errors='replace')
     ocr.append(text)
     if personal:
-     rows=re.findall(r'(?im)^\s*(?:Pon|Wto|Sro|Śro|Czw|Pia|Pią|Sob|Nie)\s*[·.:-]?\s*(\d{2})[.,](\d{2})\b',text)
-     dates.extend(f'{dt.date.fromisoformat(start).year}-{mo}-{day}' for day,mo in rows)
+     # The personal sheet has a narrow left weekday/date column. Whole-sheet OCR
+     # merges its wrapped text into the large time cell. Locate the actual blue
+     # own-shift divider from image pixels; OCR just the untouched left column.
+     rgb=img.convert('RGB');w,h=rgb.size;divider=None
+     for x in range(int(w*.10),int(w*.30)):
+      if sum(1 for y in range(h) if (lambda q:q[2]>150 and q[0]<100 and q[2]-q[1]>45)(rgb.getpixel((x,y))))>h*.04:
+       divider=x;break
+     assert divider is not None,('no own-shift column divider',width,i,name)
+     crop=io.BytesIO();rgb.crop((0,0,divider,h)).save(crop,format='PNG')
+     left=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=crop.getvalue(),capture_output=True,check=True).stdout.decode(errors='replace')
+     (OUT/f'{width}-{name}-weekday-ocr.txt').write_text(left)
+     rows=re.findall(r'(?im)^\s*(Pon|Wto|Sro|Śro|Czw|Pia|Pią|Pig|Sob|Nie)\s*[·.:-]?\s*\|?\s*(\d{2})[.,](\d{2})\b',left)
+     weekday={'pon':0,'wto':1,'sro':2,'śro':2,'czw':3,'pia':4,'pią':4,'pig':4,'sob':5,'nie':6}
+     page_dates=[f'{dt.date.fromisoformat(start).year}-{mo}-{day}' for _,day,mo in rows]
+     assert page_dates and all(dt.date.fromisoformat(day).weekday()==weekday[label.lower()] for (label,_,_),day in zip(rows,page_dates)),('weekday/date mismatch',width,i,name,left)
+     # The header's full ISO span is corroboration, never a substitute for rows.
+     header=re.search(r'(\d{4}-\d{2}-\d{2})\s*[–—-]\s*(\d{4}-\d{2}-\d{2})\s*[·.:-]?\s*(\d+)/\s*(\d+)',text)
+     assert header and header.group(1)==page_dates[0] and header.group(2)==page_dates[-1] and int(header.group(3))==len(pages)+1 and int(header.group(4))==expected_pages,('page header mismatch',width,i,name,text,left)
+     dates.extend(page_dates)
      assert not re.search(r'FOREIGN DEPOT|Maksymilian|Poza wybran|Wolna',text,re.I),('foreign or filtered content',width,i,text)
      # Image-derived legibility: OCR word bounding heights of own time and KAMAG headings.
      tsv=subprocess.run(['tesseract',str(file),'stdout','--psm','6','tsv'],capture_output=True,check=True).stdout.decode(errors='replace')
