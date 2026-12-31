@@ -1656,8 +1656,7 @@ test('GP 1.72 PR241 runs every E3 gate against the pinned official 1.71/74 and m
   const app = JSON.parse(await read('../app.json')).expo;
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-panels\.test\.mjs/);
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-view-model\.test\.mjs/);
-  assert.equal(app.version,'1.72');
-  assert.equal(app.android.versionCode,75);
+  // Historical mapping retained; current version and package tested by PR242 below.
   assert.equal(app.android.package,'pl.grafikpracy.app');
   const notes=await read('../RELEASE_NOTES_v1.72.md');
   assert.match(notes,/1\.71\/74/);
@@ -1675,9 +1674,91 @@ test('GP 1.72 PR241 runs every E3 gate against the pinned official 1.71/74 and m
   assert.match(release,/1\.72\) RELEASE_PR=241 ;;/);
   assert.ok(release.includes("          if [ \"${{ steps.app_version.outputs.value }}\" = \"1.72\" ]; then\n            test \"$LATEST_TAG\" = \"v1.71\"\n            test \"${{ steps.app_version.outputs.code }}\" = \"75\"\n            echo \"bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819  $RUNNER_TEMP/app-release.apk\" | sha256sum --check\n          fi"));
   assert.match(release,/if \[ "\$\{\{ steps\.app_version\.outputs\.value \}\}" = "1\.72" \]; then\s+test "\$LATEST_TAG" = "v1\.71"\s+test "\$\{\{ steps\.app_version\.outputs\.code \}\}" = "75"/);
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.72" \]; then\s+test "\$OLD_VERSION" = "1\.71"\s+test "\$OLD_CODE" = "74"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.72" \]; then\s+test "\$OLD_VERSION" = "1\.71"\s+test "\$OLD_CODE" = "74"\s+fi/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });
+
+test('official Android emulator uses the proven E3 runner, exact action, least-privilege KVM and preserves upgrade checks',async()=>{
+  const fs=await import('node:fs/promises');
+  const read=p=>fs.readFile(new URL(p,import.meta.url),'utf8');
+  const release=await read('../../.github/workflows/build-apk.yml');
+  const pr=await read('../../.github/workflows/pr-validation.yml');
+  const step=(source,name)=>{
+    const start=source.indexOf('      - name: '+name);
+    assert.ok(start>=0,name);
+    const stop=source.indexOf('\n      - name: ',start+1);
+    return source.slice(start,stop>=0?stop:undefined);
+  };
+  const officialKvm=step(release,'Enable KVM for official Android emulator');
+  const e3Kvm=step(pr,'Enable KVM for E3 Android emulator');
+  assert.match(release,/^    runs-on: ubuntu-24\.04$/m);
+  assert.match(pr,/runs-on: .*'ubuntu-24\.04'/);
+  assert.equal(officialKvm.slice(officialKvm.indexOf('        run: |')),e3Kvm.slice(e3Kvm.indexOf('        run: |')));
+  assert.match(officialKvm,/test -c \/dev\/kvm/);
+  assert.match(officialKvm,/sudo setfacl -m "u:\$\(id -un\):rw" \/dev\/kvm/);
+  assert.match(officialKvm,/test -r \/dev\/kvm && test -w \/dev\/kvm/);
+  assert.match(officialKvm,/emulator -accel-check/);
+  assert.doesNotMatch(officialKvm,/MODE="0666"|chmod|continue-on-error/);
+  const official=step(release,'Install latest release and upgrade to current version on Android emulator');
+  const e3=step(pr,'E3 Android emulator UI and persistence smoke');
+  const fingerprint=source=>source.match(/uses: reactivecircus\/android-emulator-runner@[a-f0-9]{40}/)?.[0];
+  assert.equal(fingerprint(official),'uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d');
+  assert.equal(fingerprint(e3),fingerprint(official));
+  const options=source=>source.slice(source.indexOf('        with:'),source.indexOf('          script:'));
+  assert.equal(options(official),options(e3));
+  assert.doesNotMatch(official,/ANDROID_I_WANT_MY_TCG|disable-linux-hw-accel: true|continue-on-error/);
+  assert.ok(release.indexOf(officialKvm)<release.indexOf(official));
+  assert.match(official,/adb shell cmd package list packages/);
+  assert.ok(official.includes('adb install "$RUNNER_TEMP/latest-grafik-pracy.apk"'));
+  assert.ok(official.includes('adb install -r "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"'));
+  assert.match(official,/adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=/);
+  assert.match(official,/adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=/);
+  assert.match(e3,/e3-android-smoke\.py/);
+  const script=await read('../scripts/e3-android-smoke.py');
+  assert.match(script,/Emulator network isolation verified/);
+  assert.match(script,/install_apk\(sys\.argv\[1\], "-g"\)/);
+  assert.match(script,/install_apk\(sys\.argv\[2\], "-r"\)/);
+  assert.match(script,/assert snapshot\(\) == expected, "In-place APK install or UI flow modified persisted schedule or preferences"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+});
+
+// PR242's workflow-only rehearsal passed on 1.71/74 -> 1.72/75; current gate exercises the new signed baseline before release.
+test('GP 1.73 PR242 runs every E3 gate against the pinned official 1.72/75 and maps exact release approval', async () => {
+  const fs = await import('node:fs/promises');
+  const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
+  const pr = await read('../../.github/workflows/pr-validation.yml');
+  const release = await read('../../.github/workflows/build-apk.yml');
+  const app = JSON.parse(await read('../app.json')).expo;
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-panels\.test\.mjs/);
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-view-model\.test\.mjs/);
+  assert.equal(app.version,'1.73');
+  assert.equal(app.android.versionCode,76);
+  assert.equal(app.android.package,'pl.grafikpracy.app');
+  const notes=await read('../RELEASE_NOTES_v1.73.md');
+  assert.match(notes,/1\.72\/75/);
+  assert.match(notes,/Ubuntu 24\.04 z akceleracją KVM/);
+  assert.match(notes,/Bez zmian funkcji aplikacji, API, danych, GPS ani migracji bazy/);
+  const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
+  assert.equal(conditions.length,8);
+  for (const line of conditions) assert.match(line,/github\.event\.pull_request\.number == 242/);
+  assert.match(conditions[0],/ubuntu-24\.04/);
+  const checksum='c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5';
+  assert.ok(pr.includes('242) tag=v1.72; checksum='+checksum+' ;;'));
+  assert.match(pr,/242\) OLD_VERSION=1\.72; OLD_CODE=75; NEW_VERSION=1\.73; NEW_CODE=76 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.match(release,/1\.73\) RELEASE_PR=242 ;;/);
+  assert.ok(release.includes("          if [ \"${{ steps.app_version.outputs.value }}\" = \"1.73\" ]; then\n            test \"$LATEST_TAG\" = \"v1.72\"\n            test \"${{ steps.app_version.outputs.code }}\" = \"76\"\n            echo \"c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5  $RUNNER_TEMP/app-release.apk\" | sha256sum --check\n          fi"));
+  assert.match(release,/if \[ "\$\{\{ steps\.app_version\.outputs\.value \}\}" = "1\.73" \]; then\s+test "\$LATEST_TAG" = "v1\.72"\s+test "\$\{\{ steps\.app_version\.outputs\.code \}\}" = "76"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.73" \]; then\s+test "\$OLD_VERSION" = "1\.72"\s+test "\$OLD_CODE" = "75"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
+  assert.match(release,/\.body == \$expected/);
+  assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
+  assert.match(pr,/if \[ "\$PR_NUMBER" = "242" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=76" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.73"; fi/);
+  assert.doesNotMatch(pr,/gh release create|gh release upload/);
+  assert.match(release,/gh release create "v\$VERSION"/);
+});
+
