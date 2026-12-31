@@ -17,7 +17,7 @@ function fixture(plan,layers,revision=1){
    layers:layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]}))
  }))};
 }
-function mounted(role='admin'){
+function mounted(role='admin',platform='android'){
  let cursor=0,mode='two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[];
  let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
  const scope={uid:'fixture',role,personKey:'P'};
@@ -29,7 +29,7 @@ function mounted(role='admin'){
   useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
   createElement(type,props,...children){return {type,props:props||{},children};}
  };
- const native={Platform:{OS:'android'},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
+ const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
  const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
@@ -260,4 +260,15 @@ test('actual parent retires range before pending STOP and API logout, failure re
  const pending=tree.logout();await new Promise(r=>setImmediate(r));assert.equal(h.input.stopCalls,2);assert.equal(h.input.apiCalls,1);assert.equal(before(),false);stale('two');
  blocked=h.render();assert.equal(blocked.panel,null);assert.equal(h.button(blocked,'2 tygodnie').props.disabled,true);
  api.resolve();await pending;tree=h.render();assert.equal(Boolean(tree.selector),false);assert.equal(tree.panel,null);assert.equal(before(),false);
+});
+
+test('web previews 14 days and full month without JPG, respects employee scope',async()=>{
+ for(const mode of ['two','month']){
+  const h=mounted('employee','web');h.mode(mode);
+  const tree=await h.ready(),text=h.textOf(tree);
+  assert.match(text,/Podgląd grafiku/);
+  assert.equal(text.match(/MAG A/g)?.length,mode==='two'?14:31);
+  assert.doesNotMatch(text,/MAG B|N · Pracownik B|Androidzie|Zapisz JPG|Szablon JPG/);
+  assert.equal(h.captures.length,0);
+ }
 });
