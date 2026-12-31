@@ -1725,3 +1725,25 @@ test('official Android emulator uses the proven E3 runner, exact action, least-p
   assert.match(script,/assert snapshot\(\) == expected, "In-place APK install or UI flow modified persisted schedule or preferences"/);
   assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
 });
+
+test('PR242 KVM rehearsal is test-only on pinned signed 1.71/74 to unchanged 1.72/75, requires every E3 gate',async()=>{
+  const fs=await import('node:fs/promises');
+  const read=p=>fs.readFile(new URL(p,import.meta.url),'utf8');
+  const pr=await read('../../.github/workflows/pr-validation.yml');
+  const release=await read('../../.github/workflows/build-apk.yml');
+  const app=JSON.parse(await read('../app.json')).expo;
+  assert.equal(app.version,'1.72');
+  assert.equal(app.android.versionCode,75);
+  const gates=pr.split('\n').filter(line=>/(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
+  assert.equal(gates.length,8);
+  for(const gate of gates)assert.match(gate,/github\.event\.pull_request\.number == 242/);
+  assert.match(gates[0],/ubuntu-24\.04/);
+  assert.match(pr,/242\) tag=v1\.71; checksum=bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819 ;;/);
+  assert.match(pr,/242\) OLD_VERSION=1\.71; OLD_CODE=74; NEW_VERSION=1\.72; NEW_CODE=75 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/if \[ "\$PR_NUMBER" = "242" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=75" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.72"; fi/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.doesNotMatch(pr,/gh release create|gh release upload/);
+  assert.match(release,/1\.72\) RELEASE_PR=241 ;;/);
+  assert.doesNotMatch(release,/RELEASE_PR=242/);
+});
