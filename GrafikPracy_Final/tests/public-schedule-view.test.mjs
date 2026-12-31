@@ -122,7 +122,7 @@ test('a document mounting hidden does no reads until one fresh visible resume',a
 test('hide invalidates in-flight work, labels only same-week rows stale and resumes fresh once',async()=>{
  const h=mounted();let tree=h.render();h.requests[0].resolve(payload(A));await h.tick();tree=h.render();
  h.auto();const former=h.requests[1];assert.equal(h.requests.length,2);
- h.visibility('hidden');tree=h.render();assert.equal(former.signal.aborted,true);
+ h.visibility('hidden');tree=h.render();assert.equal(former.signal?.aborted,true);
  assert.match(h.textOf(tree),/nieaktualne/i);assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);assert.doesNotMatch(h.textOf(tree),/\bWolne\b/);
  h.auto();h.auto();assert.equal(h.requests.length,2);
  former.resolve(payload(A,null));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
@@ -134,7 +134,7 @@ test('deadline covers response body, preserves stale same-week rows, allows one 
  const h=mounted();let tree=h.render();h.requests[0].resolve(payload(A));await h.tick();tree=h.render();h.auto();
  const obsolete=h.requests[1];let finishJson;
  obsolete.resolveResponse({ok:true,json:()=>new Promise(resolve=>{finishJson=resolve;})});await h.tick();assert.equal(typeof finishJson,'function');
- h.expire();await h.tick();tree=h.render();assert.equal(obsolete.signal.aborted,true);assert.match(h.textOf(tree),/SPRÓBUJ PONOWNIE|nieaktualne/);assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
+ h.expire();await h.tick();tree=h.render();assert.equal(obsolete.signal?.aborted,true);assert.match(h.textOf(tree),/SPRÓBUJ PONOWNIE|nieaktualne/);assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);
  const retryTree=tree;h.press(retryTree,'SPRÓBUJ PONOWNIE');h.press(retryTree,'SPRÓBUJ PONOWNIE');h.auto();assert.equal(h.requests.length,3);
  finishJson(payload(A,null));await h.tick();tree=h.render();assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);assert.match(h.textOf(tree),/nieaktualne/);
  h.requests[2].resolve(payload(A));await h.tick();tree=h.render();assert.doesNotMatch(h.textOf(tree),/nieaktualne|SPRÓBUJ PONOWNIE/);
@@ -144,13 +144,13 @@ test('rapid hidden, navigate A→B→A, resume and unmount retire every previous
  const h=mounted();let tree=h.render();const abandoned=h.requests[0];
  h.visibility('hidden');tree=h.render();h.press(tree,'Następny tydzień');tree=h.render();h.press(tree,'Poprzedni tydzień');tree=h.render();
  assert.equal(h.requests.length,1);assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
- h.visibility('visible');const newest=h.requests[1];assert.equal(newest.week,A);assert.equal(abandoned.signal.aborted,true);
- h.visibility('hidden');h.visibility('visible');assert.equal(h.requests.length,3);assert.equal(newest.signal.aborted,true);
+ h.visibility('visible');const newest=h.requests[1];assert.equal(newest.week,A);assert.equal(abandoned.signal?.aborted,true);
+ h.visibility('hidden');h.visibility('visible');assert.equal(h.requests.length,3);assert.equal(newest.signal?.aborted,true);
  abandoned.resolve(payload(A));newest.resolve(payload(A,null));await h.tick();tree=h.render();assert.doesNotMatch(h.textOf(tree),/FIXTURE|\bWolne\b/);
- const late=h.requests[2];h.unmount();assert.equal(late.signal.aborted,true);late.resolve(payload(A));await h.tick();assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);assert.equal(h.listeners.size,0);
+ const late=h.requests[2];h.unmount();assert.equal(late.signal?.aborted,true);late.resolve(payload(A));await h.tick();assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);assert.equal(h.listeners.size,0);
 });
 test('document-free host keeps ordinary viewer polling and cleanup',async()=>{
  const h=mounted({withDocument:false});let tree=h.render();assert.equal(h.requests.length,1);h.requests[0].resolve(payload(A));await h.tick();tree=h.render();
  assert.match(h.textOf(tree),/FIXTURE 2026-12-28/);h.auto();assert.equal(h.requests.length,2);h.unmount();
- assert.equal(h.requests[1].signal.aborted,true);assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);
+ assert.equal(h.requests[1].signal?.aborted,true);assert.equal(h.timers.size,0);assert.equal(h.deadlines.size,0);
 });

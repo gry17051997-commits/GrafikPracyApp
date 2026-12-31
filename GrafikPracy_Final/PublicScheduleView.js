@@ -19,6 +19,9 @@ const weekLabel=d=>{
 };
 const objectMap=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const optionalString=value=>value==null||typeof value==='string';
+const PUBLIC_POLL_MS=15000;
+const PUBLIC_READ_DEADLINE_MS=20000;
+const viewerVisible=()=>typeof document==='undefined'||document.visibilityState!=='hidden';
 function checkedSchedule(data,weekStart,weekId){
   // The public API returns both identities, including for a verified empty week.
   if(!objectMap(data)||data.weekId!==weekId||!objectMap(data.schedule)||data.schedule.weekId!==weekId||
@@ -46,7 +49,7 @@ export default function PublicScheduleView({personKey}) {
   const [weekStart,setWeekStart]=useState(()=>monday(new Date()));
   const [showAll,setShowAll]=useState(false);
   const [result,setResult]=useState(null);
-  const scopeRef=useRef(null),sequence=useRef(0),active=useRef(false);
+  const scopeRef=useRef(null),sequence=useRef(0),active=useRef(false),pendingRef=useRef(null);
   const weekId=iso(weekStart);
   // A→B→A gets a new identity, not merely the same week string.
   if(scopeRef.current?.weekId!==weekId)scopeRef.current={weekId};
@@ -58,28 +61,78 @@ export default function PublicScheduleView({personKey}) {
   const current=scoped?.phase==='current';
   const stale=!!payload&&!current;
   const load=useCallback(async()=>{
-    if(!active.current||scopeRef.current!==scope)return;
+    if(!active.current||scopeRef.current!==scope||!viewerVisible()||pendingRef.current?.scope===scope)return;
     const seq=++sequence.current;
-    const valid=()=>active.current&&scopeRef.current===scope&&sequence.current===seq;
+    const valid=()=>active.current&&scopeRef.current===scope&&sequence.current===seq&&viewerVisible();
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    let timer,rejectRead;
+    // The local deadline covers both the fetch and body parsing, even if an
+    // implementation ignores AbortSignal. Cancellation retires this epoch.
+    const interrupted=new Promise((_,reject)=>{
+      rejectRead=reject;
+      timer=setTimeout(()=>{
+        reject(new Error('Przekroczono czas pobierania grafiku.'));
+        controller?.abort();
+      },PUBLIC_READ_DEADLINE_MS);
+    });
+    const request={scope,cancel(){
+      clearTimeout(timer);
+      rejectRead(new Error('Odczyt przerwany.'));
+      controller?.abort();
+    }};
+    pendingRef.current=request;
     setResult(previous=>({scope,phase:'loading',payload:previous?.scope===scope?previous.payload:null,error:''}));
     try{
-      if(!API_BASE_URL)throw new Error('Brak konfiguracji centralnego API.');
-      const response=await fetch(API_BASE_URL+'/public/schedule?weekId='+encodeURIComponent(scope.weekId));
-      if(!valid())return;
-      const data=await response.json();
-      if(!valid())return;
-      if(!response.ok)throw new Error(typeof data?.error==='string'?data.error:'Nie udało się pobrać grafiku.');
-      const checked=checkedSchedule(data,weekStart,scope.weekId);
-      if(valid())setResult({scope,phase:'current',payload:checked,error:''});
+      const read=async()=>{
+        if(!API_BASE_URL)throw new Error('Brak konfiguracji centralnego API.');
+        const response=await fetch(API_BASE_URL+'/public/schedule?weekId='+encodeURIComponent(scope.weekId),controller?{signal:controller.signal}:undefined);
+        if(!valid())return null;
+        const data=await response.json();
+        if(!valid())return null;
+        if(!response.ok)throw new Error(typeof data?.error==='string'?data.error:'Nie udało się pobrać grafiku.');
+        return checkedSchedule(data,weekStart,scope.weekId);
+      };
+      const checked=await Promise.race([read(),interrupted]);
+      if(valid()&&checked)setResult({scope,phase:'current',payload:checked,error:''});
     }catch(e){
       if(valid())setResult(previous=>({scope,phase:'error',payload:previous?.scope===scope?previous.payload:null,
         error:typeof e?.message==='string'&&e.message?e.message:'Błąd połączenia z serwerem.'}));
+    }finally{
+      clearTimeout(timer);
+      if(pendingRef.current===request)pendingRef.current=null;
     }
   },[scope,weekStart]);
   useEffect(()=>{
-    active.current=true;load();
-    const timer=setInterval(load,15000);
-    return()=>{active.current=false;sequence.current++;clearInterval(timer);};
+    active.current=true;
+    const visibilityDocument=typeof document==='undefined'?null:document;
+    let timer=null,wasVisible=viewerVisible();
+    const stopPolling=()=>{if(timer!==null){clearInterval(timer);timer=null;}};
+    const retire=()=>{
+      sequence.current++;
+      const request=pendingRef.current;
+      if(request?.scope===scope){pendingRef.current=null;request.cancel();}
+    };
+    const pause=()=>{
+      stopPolling();retire();
+      setResult(previous=>({scope,phase:'paused',payload:previous?.scope===scope?previous.payload:null,error:''}));
+    };
+    const resume=()=>{
+      load();
+      timer=setInterval(load,PUBLIC_POLL_MS);
+    };
+    const visibilityChanged=()=>{
+      if(!active.current||scopeRef.current!==scope)return;
+      const visible=viewerVisible();
+      if(visible===wasVisible)return;
+      wasVisible=visible;
+      if(visible)resume();else pause();
+    };
+    if(wasVisible)resume();else pause();
+    visibilityDocument?.addEventListener?.('visibilitychange',visibilityChanged);
+    return()=>{
+      active.current=false;stopPolling();retire();
+      visibilityDocument?.removeEventListener?.('visibilitychange',visibilityChanged);
+    };
   },[load]);
   const people=useMemo(()=>{const merged={...DEFAULT_PEOPLE,...(payload?.people||{})};for(const [key,color] of Object.entries(payload?.personColors||{})){if(merged[key])merged[key]={...merged[key],color};}return merged;},[payload]);
   const shifts=payload?.schedule?.shifts||{};
@@ -107,7 +160,8 @@ export default function PublicScheduleView({personKey}) {
         <Text style={styles.toggleText}>{showAll?'Pokaż tylko mój grafik':'Pokaż grafik wszystkich pracowników'}</Text>
       </TouchableOpacity>
       {loading&&!payload?<View style={styles.center}><ActivityIndicator size="large" color="#69a2ff"/><Text accessibilityLiveRegion="polite" style={styles.muted}>Ładowanie grafiku…</Text></View>:null}
-      {stale?<Text accessibilityLiveRegion="polite" style={styles.stale}>Poprzednie dane tego tygodnia są nieaktualne. {loading?'Odświeżanie…':'Sprawdź połączenie i ponów odczyt.'}</Text>:null}
+      {scoped?.phase==='paused'&&!payload?<Text accessibilityLiveRegion="polite" style={styles.muted}>Odświeżanie wstrzymane do powrotu do widoku.</Text>:null}
+      {stale?<Text accessibilityLiveRegion="polite" style={styles.stale}>Poprzednie dane tego tygodnia są nieaktualne. {scoped?.phase==='paused'?'Odświeżanie po powrocie do widoku.':loading?'Odświeżanie…':'Sprawdź połączenie i ponów odczyt.'}</Text>:null}
       {error?<View style={styles.error}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text><TouchableOpacity accessibilityRole="button" onPress={load}><Text style={styles.retry}>SPRÓBUJ PONOWNIE</Text></TouchableOpacity></View>:null}
       {payload&&rows.map(({di,date,slots})=><View key={date} style={styles.day}>
         <View style={styles.dayHead}><Text style={styles.dayName}>{DAYS[di]}</Text><Text style={styles.dayDate}>{dateLabel(addDays(weekStart,di))}</Text></View>
