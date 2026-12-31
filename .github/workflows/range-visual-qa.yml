@@ -79,6 +79,25 @@ jobs:
           PY
           cd android
           ./gradlew assembleDebug --no-daemon --console=plain --max-workers=2
+      - name: Record synthetic APK provenance and hash
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = '789fb8607a8b79b879a5f16be659a22329150aaf'
+          cd range-visual-fixture-disposable
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          mkdir fixture-apk-evidence
+          cp "$APK" fixture-apk-evidence/app-debug.apk
+          printf 'source-base=%s\ncheckout=%s\npackage=com.example.gprangefixture\n' "$FIXTURE_SOURCE_BASE" "$(git rev-parse HEAD)" > fixture-apk-evidence/provenance.txt
+          sha256sum ScheduleRangePanel.js scheduleRange.mjs scheduleRangeCapture.mjs scheduleExportPresentation.mjs kamagViewModel.mjs kamagCalendar.mjs scheduleLayers.mjs App.js apiClient.js index.js app.json >> fixture-apk-evidence/provenance.txt
+          (cd fixture-apk-evidence && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-debug-fixture-apk
+          path: GrafikPracy_Final/range-visual-fixture-disposable/fixture-apk-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Python image and OCR dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/range-py"

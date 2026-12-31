@@ -60,13 +60,29 @@ def wait_label(value,limit=35):
  raise AssertionError('missing fixture UI '+value)
 def list_files():return set(shell('run-as',APP,'ls','files/visual-evidence',check=False).splitlines())
 def swipe(height,width):shell('input','swipe',str(width*5//8),str(height*8//10),str(width*5//8),str(height*3//10),'320')
+def scroll_to_page_header(height,width):
+ # Android UIAutomator returns only visible nodes, unlike the web DOM.
+ # The controls can fill an entire 320dp viewport before any schedule page.
+ deadline=time.monotonic()+70
+ for _ in range(12):
+  if time.monotonic()>=deadline:break
+  root=ui()
+  if label(root,'Nie można potwierdzić pełnego zakresu') or label(root,'Nie można potwierdzić grafiku wybranego zakresu'):
+   raise AssertionError('actual fixture schedule reports unavailable')
+  visible=label(root,'GRAFIK PRACY · Cały grafik')
+  if visible:return root,visible[0]
+  if label(root,'Ładowanie zakresu'):
+   time.sleep(.5);continue
+  swipe(height,width)
+ raise AssertionError('actual schedule page header not visible after bounded scroll')
 results=[]
 try:
  for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
   shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));launch_fixture();wait_label('CASE 0')
   for i,(start,count) in enumerate(CASES):
    _,button=wait_label('CASE '+str(i));tap(button);root,_=wait_label('FIXTURE case'+str(i));fixture_info=[n.attrib.get('text','') for n in label(root,'FIXTURE case'+str(i))][0]
-   wait_label('GRAFIK PRACY · Cały grafik');before=list_files();old=set(before);found=None
+   scroll_to_page_header(pxh,pxw);(OUT/f'{width}-case{i}-first-page-visible.png').write_bytes(adb('exec-out','screencap','-p'))
+   before=list_files();old=set(before);found=None
    for _ in range(45):
     root=ui();poss=[n for n in root.iter('node') if re.search(r'Zapisz (?:JPG zakresu|\d+ ponumerowanych plików JPG)',n.attrib.get('text','')+' '+n.attrib.get('content-desc',''))]
     if poss:
@@ -81,7 +97,8 @@ try:
     if matches:
      notice=matches[0].attrib.get('text','');break
     if label(root,'Nie potwierdzono zapisu kompletnego JPG'):break
-    time.sleep(.6)
+    # The result appears immediately below the save action; reveal it if needed.
+    swipe(pxh,pxw);time.sleep(.6)
    assert notice and 'Nie ukończono' not in notice,('capture unavailable/partial',width,i,notice)
    m=re.search(r'Zapisano (\d+) z (\d+) plików JPG',notice);assert m and m[1]==m[2],notice
    new=sorted(x for x in list_files()-old if x.startswith('case'+str(i)+'_Grafik_') and x.endswith('.jpg'));assert len(new)==int(m[1]),(notice,new)
