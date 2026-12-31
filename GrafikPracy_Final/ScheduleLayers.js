@@ -2,13 +2,13 @@ import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useStat
 import {AppState,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
-import {project,readLayer,makeLayerSnapshot,layerBadges} from './scheduleLayers.mjs';
+import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges} from './scheduleLayers.mjs';
 
 const Layers=createContext(null);
 const empty={};
 function useLayer(kind,scope,allowed,days,times){
   const {uid,admin,personKey,week}=scope;
-  const key=kind+'-overlay-v1:'+uid;
+  const key=kind+'-overlay-v1:'+uid,scopeKey=layerScopeKey(scope);
   const [enabled,setEnabled]=useState(null);
   const [data,setData]=useState(null);
   const [saveError,setSaveError]=useState(false);
@@ -27,9 +27,9 @@ function useLayer(kind,scope,allowed,days,times){
       setData(null);
       try{
         const rows=await readLayer(kind,{uid,admin,personKey,week},openKamagSession,openAvailabilitySession);
-        if(request===generation)setData({week,rows});
+        if(request===generation)setData({scopeKey,rows});
       }catch{
-        if(request===generation)setData({week,error:true});
+        if(request===generation)setData({scopeKey,error:true});
       }
     }
     refresh();
@@ -43,11 +43,9 @@ function useLayer(kind,scope,allowed,days,times){
     });
     return ()=>{generation++;clearInterval(timer);sub?.remove();};
   },[enabled,allowed,kind,uid,admin,personKey,week]);
-  const current=allowed&&enabled&&data?.week===week?data:null;
-  const marks=useMemo(()=>{
-    if(!current?.rows)return empty;
-    try{return project(week,days,times,current.rows);}catch{return null;}
-  },[current,week,days,times]);
+  const current=allowed&&enabled&&data?.scopeKey===scopeKey?data:null;
+  const presentation=useMemo(()=>current?.rows?layerPresentation(kind,scope,days,times,current.rows):{marks:empty,reason:null,intervals:[]},[current,kind,scopeKey,days,times]);
+  const {marks,reason,intervals}=presentation;
   function toggle(){
     if(!allowed||enabled===null)return;
     setData(null);
@@ -55,13 +53,14 @@ function useLayer(kind,scope,allowed,days,times){
     setEnabled(!enabled);
     AsyncStorage.setItem(key,enabled?'0':'1').catch(()=>setSaveError(true));
   }
-  const status=enabled&&(!marks||current?.error)?'Nie udało się potwierdzić danych':
+  const status=enabled&&reason?layerProjectionMessage(reason):enabled&&current?.error?'Nie udało się potwierdzić danych':
     enabled&&!current?'Pobieranie…':enabled&&!Object.keys(marks).length?'Brak oznaczeń w tygodniu':'';
-  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError};
+  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError,intervals};
 }
 
+const durationLabel=minutes=>Math.floor(minutes/60)+' h'+(minutes%60?' '+minutes%60+' min':'');
 function Control({layer,label,legend}){
-  const {kind,enabled,toggle,status,saveError}=layer;
+  const {kind,enabled,toggle,status,saveError,intervals}=layer;
   return <View style={styles.control}>
     <TouchableOpacity testID={kind+'-overlay-toggle'} accessibilityRole="switch"
       accessibilityLabel={label} accessibilityState={{checked:!!enabled,disabled:enabled===null}}
@@ -71,6 +70,16 @@ function Control({layer,label,legend}){
     </TouchableOpacity>
     <Text style={styles.hint}>{legend}</Text>
     {!!status&&<Text accessibilityLiveRegion="polite" style={styles.hint}>{status}</Text>}
+    {enabled&&kind==='kamag'&&intervals?.length>0&&<View testID="kamag-confirmed-intervals-dst" style={styles.intervalCard}>
+      <Text style={styles.title}>KAMAG · potwierdzone własne przedziały (tylko odczyt)</Text>
+      <Text style={styles.hint}>Przedziały z serwera, bez przypisywania do komórek grafiku i bez zmiany rozliczeń.</Text>
+      {intervals.map((row,i)=><View key={row.startDate+row.startTime+i} style={styles.intervalRow}>
+        <Text style={styles.title}>{row.kind==='D'?'D · dzienna':row.kind==='N'?'N · nocna':'Plan nietypowy'}</Text>
+        <Text style={styles.hint}>{row.startDate} {row.startTime} → {row.endDate} {row.endTime} (Europe/Warsaw)</Text>
+        {row.nominalWallMinutes!==null&&<Text style={styles.hint}>Nominalny plan zegarowy: {durationLabel(row.nominalWallMinutes)}</Text>}
+        <Text style={styles.hint}>Upływ czasu między godzinami planu: {durationLabel(row.elapsedMinutes)} (nie czas wykonania)</Text>
+      </View>)}
+    </View>}
     {saveError&&<Text style={styles.hint}>Nie udało się zapamiętać ustawienia.</Text>}
   </View>;
 }
@@ -119,6 +128,8 @@ const styles=StyleSheet.create({
   control:{borderTopColor:'#475569',borderTopWidth:1,paddingBottom:4},
   button:{minHeight:46,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:6},
   hint:{color:'#cbd5e1',fontSize:12},
+  intervalCard:{borderWidth:1,borderColor:'#9a6c22',backgroundColor:'#29231a',borderRadius:10,padding:8,marginTop:8,gap:5},
+  intervalRow:{borderTopWidth:1,borderColor:'#66522d',paddingTop:5,marginTop:4},
   badges:{alignSelf:'stretch',minWidth:0,gap:3,marginTop:4},
   label:{fontSize:11,fontWeight:'700',textAlign:'center',flexShrink:1,borderRadius:5,padding:3},
   kamag:{backgroundColor:'#fef3c7',color:'#78350f'},

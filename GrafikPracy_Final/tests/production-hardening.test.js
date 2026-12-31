@@ -1734,8 +1734,7 @@ test('GP 1.73 PR242 runs every E3 gate against the pinned official 1.72/75 and m
   const app = JSON.parse(await read('../app.json')).expo;
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-panels\.test\.mjs/);
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-view-model\.test\.mjs/);
-  assert.equal(app.version,'1.73');
-  assert.equal(app.android.versionCode,76);
+  // Historical mapping retained; current version and package tested by PR252 below.
   assert.equal(app.android.package,'pl.grafikpracy.app');
   const notes=await read('../RELEASE_NOTES_v1.73.md');
   assert.match(notes,/1\.72\/75/);
@@ -1753,11 +1752,48 @@ test('GP 1.73 PR242 runs every E3 gate against the pinned official 1.72/75 and m
   assert.match(release,/1\.73\) RELEASE_PR=242 ;;/);
   assert.ok(release.includes("          if [ \"${{ steps.app_version.outputs.value }}\" = \"1.73\" ]; then\n            test \"$LATEST_TAG\" = \"v1.72\"\n            test \"${{ steps.app_version.outputs.code }}\" = \"76\"\n            echo \"c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5  $RUNNER_TEMP/app-release.apk\" | sha256sum --check\n          fi"));
   assert.match(release,/if \[ "\$\{\{ steps\.app_version\.outputs\.value \}\}" = "1\.73" \]; then\s+test "\$LATEST_TAG" = "v1\.72"\s+test "\$\{\{ steps\.app_version\.outputs\.code \}\}" = "76"/);
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.73" \]; then\s+test "\$OLD_VERSION" = "1\.72"\s+test "\$OLD_CODE" = "75"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.73" \]; then\s+test "\$OLD_VERSION" = "1\.72"\s+test "\$OLD_CODE" = "75"\s+fi/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
   assert.match(pr,/if \[ "\$PR_NUMBER" = "242" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=76" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.73"; fi/);
+  assert.doesNotMatch(pr,/gh release create|gh release upload/);
+  assert.match(release,/gh release create "v\$VERSION"/);
+});
+
+
+test('GP 1.74 PR252 runs every E3 gate against the pinned official 1.73/76 and maps exact release approval', async () => {
+  const fs = await import('node:fs/promises');
+  const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
+  const pr = await read('../../.github/workflows/pr-validation.yml');
+  const release = await read('../../.github/workflows/build-apk.yml');
+  const app = JSON.parse(await read('../app.json')).expo;
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/schedule-layers\.test\.mjs/);
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/kamag-view-model\.test\.mjs/);
+  assert.equal(app.version,'1.74');
+  assert.equal(app.android.versionCode,77);
+  assert.equal(app.android.package,'pl.grafikpracy.app');
+  const notes=await read('../RELEASE_NOTES_v1.74.md');
+  assert.match(notes,/1\.73\/76/);
+  assert.match(notes,/zmianie czasu/);
+  assert.match(notes,/Bez zmian API, danych, rozliczeń, kolizji, GPS ani migracji bazy/);
+  const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
+  assert.equal(conditions.length,8);
+  for (const line of conditions) assert.match(line,/github\.event\.pull_request\.number == 252/);
+  assert.match(conditions[0],/ubuntu-24\.04/);
+  const checksum='93bdfe939d4400a0eee2a2c525c30cc4cf938866eacacfce8a6ba575d3f27444';
+  assert.ok(pr.includes('252) tag=v1.73; checksum='+checksum+' ;;'));
+  assert.match(pr,/252\) OLD_VERSION=1\.73; OLD_CODE=76; NEW_VERSION=1\.74; NEW_CODE=77 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.match(release,/1\.74\) RELEASE_PR=252 ;;/);
+  assert.ok(release.includes("          if [ \"${{ steps.app_version.outputs.value }}\" = \"1.74\" ]; then\n            test \"$LATEST_TAG\" = \"v1.73\"\n            test \"${{ steps.app_version.outputs.code }}\" = \"77\"\n            echo \"93bdfe939d4400a0eee2a2c525c30cc4cf938866eacacfce8a6ba575d3f27444  $RUNNER_TEMP/app-release.apk\" | sha256sum --check\n          fi"));
+  assert.match(release,/if \[ "\$\{\{ steps\.app_version\.outputs\.value \}\}" = "1\.74" \]; then\s+test "\$LATEST_TAG" = "v1\.73"\s+test "\$\{\{ steps\.app_version\.outputs\.code \}\}" = "77"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.74" \]; then\s+test "\$OLD_VERSION" = "1\.73"\s+test "\$OLD_CODE" = "76"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
+  assert.match(release,/\.body == \$expected/);
+  assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
+  assert.match(pr,/if \[ "\$PR_NUMBER" = "252" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=77" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.74"; fi/);
   assert.doesNotMatch(pr,/gh release create|gh release upload/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });

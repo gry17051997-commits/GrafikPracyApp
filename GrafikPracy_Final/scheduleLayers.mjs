@@ -1,4 +1,4 @@
-import {localIso,plusDays,validateKamag,warsawFields} from './kamagViewModel.mjs';
+import {localIso,plusDays,validateKamag,warsawFields,kamagPlanKind} from './kamagViewModel.mjs';
 import {validateAvailability} from './kamagCalendar.mjs';
 
 export function windows(rows,owner){
@@ -93,6 +93,37 @@ export function project(week,days,times,rows){
   return marks;
 }
 
+// Presentation only: keep the strict projection exception. A confirmed
+// private plan is still readable as its original interval without placing
+// it into an ambiguous main schedule cell or changing collision/pay logic.
+const dstReasons=new Set(['NONEXISTENT_LOCAL_TIME','AMBIGUOUS_LOCAL_TIME']);
+export function confirmedOwnKamagIntervals(scope,rows){
+ if(!scope?.admin||!scope.uid||!Array.isArray(rows))return [];
+ try{
+  const start=Date.parse(localIso(scope.week,'00:00')),end=Date.parse(localIso(plusDays(scope.week,7),'00:00'));
+  return rows.filter(r=>r?.person==='KAMAG'&&typeof r.ownerKey==='string'&&!!r.ownerKey.trim()&&(!scope.personKey||scope.personKey===r.ownerKey)&&
+   Number.isSafeInteger(r.start)&&Number.isSafeInteger(r.end)&&r.start%60000===0&&r.end%60000===0&&r.start<r.end&&r.start<end&&r.end>start)
+   .map(r=>{
+    const elapsedMinutes=(r.end-r.start)/60000;if(!Number.isSafeInteger(elapsedMinutes)||elapsedMinutes<=0||elapsedMinutes>1440)return null;
+    const startsAt=new Date(r.start).toISOString(),endsAt=new Date(r.end).toISOString();
+    const from=warsawFields(startsAt),to=warsawFields(endsAt),kind=kamagPlanKind(startsAt,endsAt);
+    return {startDate:from.date,startTime:from.time,endDate:to.date,endTime:to.time,kind:kind==='day'?'D':kind==='night'?'N':null,nominalWallMinutes:kind?720:null,elapsedMinutes};
+   }).filter(Boolean);
+ }catch{return [];}
+}
+export function layerPresentation(kind,scope,days,times,rows){
+ try{return {marks:project(scope.week,days,times,rows),reason:null,intervals:[]};}
+ catch(error){
+  const reason=dstReasons.has(error?.message)?error.message:'INVALID_LAYER_PROJECTION';
+  return {marks:null,reason,intervals:dstReasons.has(reason)&&kind==='kamag'?confirmedOwnKamagIntervals(scope,rows):[]};
+ }
+}
+export function layerProjectionMessage(reason){
+ if(!dstReasons.has(reason))return 'Nie udało się potwierdzić danych';
+ const description=reason==='NONEXISTENT_LOCAL_TIME'?'godzina w głównym grafiku nie istnieje':'godzina w głównym grafiku występuje dwa razy i jest dwuznaczna';
+ return 'Zmiana czasu (Europe/Warsaw): '+description+'. Nie rozmieszczono oznaczeń w komórkach. Eksport z tą włączoną warstwą jest zablokowany. Wyłączenie warstwy pomija ją w eksporcie; nie wyłącza blokady kolizji.';
+}
+
 // Scope and schedule geometry are part of the export contract; a view from a
 // previous identity/week or an unfinished refresh must never be exported.
 export const layerScopeKey=scope=>JSON.stringify([scope.uid??null,!!scope.admin,scope.personKey??null,scope.week]);
@@ -115,5 +146,5 @@ export function layerBadges(snapshot,day,slot,people,personFilter='all'){
   })));
 }
 export function layerBadgeText(badge){
- return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time;
+ return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':'');
 }
