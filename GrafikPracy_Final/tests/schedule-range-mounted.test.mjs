@@ -53,7 +53,7 @@ function mounted(role='admin'){
  return {render,ready,button,textOf,measure,tick,reads,captures,saved,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
- const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04 – 2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
+ const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
  h.button(tree,'Pracownik A').props.onPress();const selected=h.render();
  assert.match(h.textOf(selected),/MAG A/);assert.doesNotMatch(h.textOf(selected),/MAG B|N · Pracownik B/);
  assert.equal(h.reads.every(x=>x.scope.personKey==='P'&&x.scope.role==='admin'),true);
