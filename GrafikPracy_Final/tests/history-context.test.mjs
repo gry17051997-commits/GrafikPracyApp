@@ -441,6 +441,7 @@ test('mounted hidden410 closes detail neutrally; downgrade clears data as unavai
  const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
  const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN',message:'TRIP_HIDDEN'});await open;
  assert.equal(render().selected,null);assert.match(render().error,/nie jest już widoczna/);assert.deepEqual(render().trips,[trip]);
+ assert.equal(render().hasHistory,true);assert.match(render().historyError,/Odśwież historię/);assert.equal(render().exportRows,null);
  const downgrade=render().refreshTrips();gets.shift().resolve([]);await downgrade;
  assert.equal(render().hasHistory,false);assert.deepEqual(render().trips,[]);assert.equal(render().exportRows,null);
  assert.match(render().historyError,/starszy tryb historii/);assert.deepEqual(render().routeProjectionNotices,[]);
@@ -477,4 +478,26 @@ test('point PATCH wrapper rechecks captured authority after actual token read an
  await assert.rejects(waiting,/GPS_POINT_EDIT_STALE/);assert.equal(fetches,0);
  allowed=true;const current=patch('A','p1',{latitude:0},{authorize:()=>allowed});tokenResolve('fixture');
  assert.deepEqual(await current,{ok:true});assert.equal(fetches,1);
+});
+
+test('a current hidden410 retires pre-error list and export evidence, only new same-scope list can recover',async()=>{
+ const {render,gets,details}=await boot();
+ const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
+ const pending=render().refreshTrips(),old=gets.shift();
+ const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN'});await open;
+ assert.equal(render().exportRows,null);assert.match(render().historyError,/Odśwież historię/);
+ old.resolve(projectedList([trip],{pending:true}));await pending;
+ assert.equal(render().exportRows,null);assert.match(render().historyError,/Odśwież historię/);assert.deepEqual(render().routeProjectionNotices,[]);
+ const newTrip={...trip,id:'second'};
+ const fresh=render().refreshTrips();gets.shift().resolve(projectedList([newTrip]));await fresh;
+ assert.deepEqual(render().trips,[newTrip]);assert.deepEqual(render().exportRows,[newTrip]);assert.equal(render().historyError,'');
+});
+test('late hidden410 from another vehicle never retires fresh current list or export evidence',async()=>{
+ const {render,gets,details}=await boot();
+ const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
+ const open=render().openTrip(trip),old=details.shift();
+ render('B');const other={...trip,id:'other',vehicleId:'B'};
+ gets.shift().resolve(projectedList([other],{vehicleId:'B'}));await tick();
+ old.reject({status:410,code:'TRIP_HIDDEN'});await open;
+ assert.deepEqual(render('B').trips,[other]);assert.deepEqual(render('B').exportRows,[other]);assert.equal(render('B').historyError,'');
 });

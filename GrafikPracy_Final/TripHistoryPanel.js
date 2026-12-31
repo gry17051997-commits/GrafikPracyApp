@@ -159,6 +159,16 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError(projectionErrorMessage(e));
   };
+  const isHiddenDetail=e=>e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN';
+  const invalidateHiddenHistory=()=>{
+    // This exact current detail proves the cached list may be stale. Retire
+    // old list/detail/export callbacks before React renders, but do not infer
+    // an empty list from a detail error. Only a new same-scope list can refresh it.
+    authorizationEpochRef.current++;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    setRefreshing(false);closeDetail();setError('Trasa nie jest już widoczna w historii.');
+    setHistoryError('Widoczność trasy uległa zmianie. Odśwież historię, aby pobrać aktualną listę.');
+  };
   const deniedOrInvalid=e=>isAccessDenied(e)||isProjectionFailure(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
   const validateDetail=(value,tripId)=>{
     if(!value||String(value.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
@@ -271,7 +281,8 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(isProjectionFailure(e)&&isCurrentAuthorization()){invalidateProjection(e);return;}
       if(isCurrent()){
-        closeDetail();setError(e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'?'Trasa nie jest już widoczna w historii.':String(e?.message||'Nie udało się otworzyć trasy'));
+        if(isHiddenDetail(e)){invalidateHiddenHistory();return;}
+        closeDetail();setError(String(e?.message||'Nie udało się otworzyć trasy'));
       }
     }finally{if(isCurrent())setLoading(false);}
   };
@@ -382,7 +393,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(!isCurrent()||e?.code==='GPS_POINT_EDIT_STALE'||e?.message==='GPS_POINT_EDIT_STALE')return;
-      if(e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'){closeDetail();setError('Trasa nie jest już widoczna w historii.');return;}
+      if(isHiddenDetail(e)){invalidateHiddenHistory();return;}
       if(isProjectionFailure(e)){invalidateProjection(e);return;}
       if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));

@@ -528,3 +528,21 @@ test('actual Android retained Save callback cannot PATCH after hidden detail was
  await retained();assert.equal(h.patchCalls.length,1);
  assert.match(h.textOf(h.render()),/Wybrana trasa nie jest już widoczna/);
 });
+
+test('actual Android current detail hidden410 blocks retained CSV action until fresh visible list',async()=>{
+ const firstTrip=routeTrip('first',10),secondTrip={...routeTrip('second',11),startedAt:'2026-01-02T10:00:00Z',endedAt:'2026-01-02T10:10:00Z'};
+ const h=routePanelHarness('android',[firstTrip,secondTrip]);
+ const view=rows=>({vehicleId:'A',range:'recent',trips:rows,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false});
+ h.setListImplementation(()=>view([firstTrip,secondTrip]));
+ h.setDetailImplementation(()=>Promise.reject({status:410,code:'TRIP_HIDDEN'}));
+ h.render();await settle();let tree=h.render(),retained=h.button(tree,visibleExportButton).props.onPress;
+ await h.button(tree,'10.0 km').props.onPress();
+ await retained();assert.equal(h.fileExports.length,0);
+ tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ assert.match(h.textOf(tree),/Dane nieaktualne.*Odśwież historię/s);
+ assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów/);
+ h.setListImplementation(()=>view([secondTrip]));await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();
+ tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,false);
+ await h.button(tree,visibleExportButton).props.onPress();assert.equal(h.fileExports.length,1);
+ assert.match(h.fileExports[0].csv,/2026-01-02T10:00:00/);assert.doesNotMatch(h.fileExports[0].csv,/2026-01-01T10:00:00/);
+});
