@@ -154,3 +154,88 @@ test('export paths use shared confirmed layer snapshot and carry before each Mon
  const summary=s.slice(s.indexOf('const saveWeeklySummaryJpg ='),s.indexOf('const exportJpg ='));
  assert.doesNotMatch(summary,/requireConfirmedLayerExport/);
 });
+
+const dstWeeks=[
+ {week:'2027-03-22',startsAt:'2027-03-27T18:00:00+01:00',endsAt:'2027-03-28T06:00:00+02:00',reason:'NONEXISTENT_LOCAL_TIME',elapsed:660},
+ {week:'2027-10-25',startsAt:'2027-10-30T18:00:00+02:00',endsAt:'2027-10-31T06:00:00+01:00',reason:'AMBIGUOUS_LOCAL_TIME',elapsed:780}
+];
+const ownShift=(d)=>({id:'11111111-1111-4111-8111-111111111111',startsAt:d.startsAt,endsAt:d.endsAt,actualStartsAt:d.startsAt,actualEndsAt:d.endsAt,
+ shiftGrosz:98765,overtimeHourGrosz:1234,overtimeMinutes:0,revision:1,corrections:[]});
+const ownSnapshot=d=>({personKey:'A',rates:null,shifts:[ownShift(d)]});
+const dstScope=d=>({uid:'private-owner',admin:true,personKey:'A',week:d.week});
+test('2027 spring/fall 10h DST projection reason preserves only own confirmed plan interval, never marks or money',async()=>{
+ for(const d of dstWeeks){
+  const scope=dstScope(d),rows=await readLayer('kamag',scope,async()=>({read:async()=>ownSnapshot(d)}));
+  const result=layerModel.layerPresentation('kamag',scope,days,times,rows);
+  assert.equal(result.reason,d.reason);assert.equal(result.marks,null);
+  assert.deepEqual(result.intervals,[{startDate:d.startsAt.slice(0,10),startTime:'18:00',endDate:d.endsAt.slice(0,10),endTime:'06:00',kind:'N',nominalWallMinutes:720,elapsedMinutes:d.elapsed}]);
+  assert.doesNotMatch(JSON.stringify(result.intervals),/98765|1234|Grosz|ownerKey|private-owner|11111111/);
+  const text=layerModel.layerProjectionMessage(result.reason);assert.match(text,d.reason==='NONEXISTENT_LOCAL_TIME'?/nie istnieje/:/występuje dwa razy/);assert.match(text,/Eksport.*zablokowany.*Wyłączenie warstwy.*pomija.*nie wyłącza blokady kolizji/);
+  assert.deepEqual(layerModel.layerPresentation('availability',scope,days,times,rows).intervals,[]);
+  assert.deepEqual(layerModel.confirmedOwnKamagIntervals({...scope,admin:false},rows),[]);
+  assert.deepEqual(layerModel.confirmedOwnKamagIntervals({...scope,personKey:'B'},rows),[]);
+  assert.deepEqual(layerModel.confirmedOwnKamagIntervals(scope,[{...rows[0],start:rows[0].start+1000}]),[]);
+ }
+});
+test('ambiguous enabled overlay blocks export; disabling it omits the fallback and never alters marks or pay',async()=>{
+ for(const d of dstWeeks){
+  const scope=dstScope(d),rows=await readLayer('kamag',scope,async()=>({read:async()=>ownSnapshot(d)})),p=layerModel.layerPresentation('kamag',scope,days,times,rows);
+  const blocked=layerModel.makeLayerSnapshot(scope,days,times,[layer('kamag',true,p.marks,false),layer('availability',false,{})]);
+  assert.equal(layerModel.layerExportReady(blocked,scope,days,times),false);assert.deepEqual(blocked.projected,[]);
+  const omitted=layerModel.makeLayerSnapshot(scope,days,times,[layer('kamag',false,{},false),layer('availability',false,{})]);
+  assert.equal(layerModel.layerExportReady(omitted,scope,days,times),true);assert.deepEqual(omitted.projected,[]);
+  assert.doesNotMatch(JSON.stringify(blocked),/nominalWallMinutes|elapsedMinutes|98765/);
+  const invalid=layerModel.layerPresentation('kamag',scope,days,{...times,s1:'06:00',e1:'06:00'},rows);
+  assert.equal(invalid.reason,'INVALID_LAYER_PROJECTION');assert.deepEqual(invalid.intervals,[]);
+ }
+});
+test('2027 transition weeks 8h and 12h geometry still project exact rows; outgoing Sunday carry unchanged and +1 export explicit',async()=>{
+ const alternatives=[{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'},{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}];
+ for(const d of dstWeeks){
+  const scope=dstScope(d),rows=await readLayer('kamag',scope,async()=>({read:async()=>ownSnapshot(d)}));
+  for(const geometry of alternatives){
+   const result=layerModel.layerPresentation('kamag',scope,days,geometry,rows);
+   assert.equal(result.reason,null);assert.deepEqual(result.intervals,[]);assert.deepEqual(result.marks,project(scope.week,days,geometry,rows));assert.ok(Object.keys(result.marks).length>0);
+   assert.equal(layerModel.layerExportReady(layerModel.makeLayerSnapshot(scope,days,geometry,[layer('kamag',true,result.marks),layer('availability',false,{})]),scope,days,geometry),true);
+  }
+  const next=layerModel.project((d.week==='2027-03-22'?'2027-03-29':'2027-11-01'),days,alternatives[1],rows);
+  // A Saturday night interval has ended Sunday; it must not appear above next Monday.
+  assert.equal(next['0:carry'],undefined);
+ }
+ assert.equal(layerModel.layerBadgeText({kind:'kamag',label:'KAMAG',time:'23:00–04:00 +1'}),'KAMAG · 23:00–04:00 +1 (+1 = następny dzień)');
+ assert.equal(layerModel.layerBadgeText({kind:'kamag',label:'KAMAG',time:'06:00–07:00'}),'KAMAG · 06:00–07:00');
+ const carried=project('2027-03-29',days,alternatives[1],windows([{startsAt:'2027-03-28T18:00:00+02:00',endsAt:'2027-03-29T06:00:00+02:00',personKey:'A'}]));
+ assert.deepEqual(carried['0:carry'].map(row=>row.continuation),['28.03/29.03']);assert.equal(carried['0:0'],undefined);
+});
+test('actual ScheduleLayers mounted DST status/card, scoped snapshot blocked then off omits overlay',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const source=readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),code=require('@babel/core').transformSync(source,{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ for(const d of dstWeeks){
+  const cells=[],effects=[],snapshots=[];let cursor=0;
+  let props={scope:dstScope(d),days,times,people:{},onSnapshot:v=>snapshots.push(v)};
+  const equal=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+  const effect=(fn,deps)=>{const i=cursor++,old=cells[i];if(!equal(old?.deps,deps)){cells[i]={deps,effect:true};effects.push(()=>{old?.cleanup?.();cells[i].cleanup=fn()});}};
+  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
+   useMemo:fn=>fn(),useEffect:effect,useLayoutEffect:effect,createElement(type,props,...children){if(typeof type==='function')return type({...props,children});return {type,props:props||{},children}} ,Fragment:'Fragment'};
+  const storage={getItem:async k=>k.startsWith('kamag-')?'1':'0',setItem:async()=>{}};
+  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},AppState:{addEventListener:()=>({remove(){}})}},
+   './scheduleLayers.mjs':layerModel,'./apiClient':{openKamagSession:async()=>({read:async()=>ownSnapshot(d)})},'@react-native-async-storage/async-storage':storage};
+  const out={};new Function('exports','require','setInterval','clearInterval',code)(out,n=>modules[n],()=>1,()=>{});
+  const render=()=>{cursor=0;const tree=out.default(props);effects.splice(0).forEach(f=>f());return tree};
+  const textOf=n=>Array.isArray(n)?n.map(textOf).join(' '):n&&typeof n==='object'?textOf(n.children):typeof n==='string'||typeof n==='number'?String(n):'';
+  const flatten=n=>Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...n.children.flatMap(flatten)]:[];
+  const settle=async()=>{let tree;for(let i=0;i<5;i++){tree=render();await new Promise(r=>setImmediate(r));}return render();};
+  const tree=await settle(),text=textOf(tree).replace(/\s+/g,' ');assert.match(text,/Zmiana czasu.*Nie rozmieszczono oznaczeń/);assert.match(text,/KAMAG · potwierdzone własne przedziały/);
+  assert.match(text,new RegExp(d.startsAt.slice(0,10)+' 18:00'));assert.match(text,new RegExp(d.endsAt.slice(0,10)+' 06:00'));
+  assert.match(text,/N · nocna/);assert.match(text,/Nominalny plan zegarowy: 12 h/);assert.match(text,new RegExp('Upływ czasu między godzinami planu.*'+d.elapsed/60+' h'));
+  assert.doesNotMatch(text,/98765|1234|private-owner|11111111/);
+  const latest=JSON.parse(snapshots.filter(Boolean).at(-1));assert.equal(latest.ready,false);assert.deepEqual(latest.projected,[]);
+  const originalScope=props.scope;props={...props,scope:{...originalScope,uid:'other-owner',personKey:'B'}};
+  assert.doesNotMatch(textOf(render()),/potwierdzone własne przedziały|Nominalny plan zegarowy/);
+  assert.doesNotMatch(textOf(await settle()),/potwierdzone własne przedziały|Nominalny plan zegarowy/);
+  props={...props,scope:originalScope};const restored=await settle();assert.match(textOf(restored),/potwierdzone własne przedziały/);
+  const toggle=flatten(restored).find(n=>n.props.testID==='kamag-overlay-toggle');assert.ok(toggle);toggle.props.onPress();
+  const off=await settle();assert.doesNotMatch(textOf(off),/potwierdzone własne przedziały|Nominalny plan zegarowy/);assert.equal(JSON.parse(snapshots.filter(Boolean).at(-1)).ready,true);
+  for(const c of cells)if(c?.effect)c.cleanup?.();
+ }
+});
