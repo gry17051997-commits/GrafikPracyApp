@@ -11,7 +11,7 @@ export function createTripReadDb(Pool,connectionOptions,{
 }={}){
   const pool=new Pool({...connectionOptions,max:2,connectionTimeoutMillis:acquireMs,idleTimeoutMillis:10000});
   pool.on('error',()=>console.warn('GPS trip read pool: idle connection closed'));
-  const read=async(work,{repeatableRead=false}={})=>{
+  const read=async(work,{repeatableRead=false,routeSchemaBeforeSnapshot=false}={})=>{
     const deadline=performance.now()+budgetMs;
     const remaining=()=>Math.floor(deadline-performance.now());
     let lease;
@@ -39,6 +39,18 @@ export function createTripReadDb(Pool,connectionOptions,{
     };
     try{
       await execute(repeatableRead?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN READ ONLY');
+      // A SELECT (including SELECT set_config) can establish an RR snapshot.
+      // Route readers must take the schema barrier on users before any SELECT,
+      // then the callback tries the shared advisory lock without waiting.
+      // Operator migration takes exclusive advisory then users AX; either
+      // ordering cannot leave a newly acquired shared lock on a stale catalog.
+      if(routeSchemaBeforeSnapshot){
+        if(!repeatableRead)throw new TripReadUnavailable();
+        const serverTimeout=Math.floor(Math.min(statementMs,remaining()-500));
+        if(!Number.isSafeInteger(serverTimeout)||serverTimeout<=0)throw new TripReadUnavailable();
+        await execute("SET LOCAL statement_timeout = '"+serverTimeout+"ms'");
+        await execute('LOCK TABLE users IN ACCESS SHARE MODE');
+      }
       const query=async(text,values=[])=>{
         // SET LOCAL works even on transaction-pooling PostgreSQL connections.
         // Leave time for the server cancellation to reach the client.

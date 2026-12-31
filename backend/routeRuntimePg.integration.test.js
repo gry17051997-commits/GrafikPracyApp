@@ -233,8 +233,13 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     try{
       await holder.query('BEGIN');await holder.query('SELECT pg_advisory_xact_lock(224,824756224)');
       check(noStore(await capability()),503,'ROUTE_COMMAND_UNAVAILABLE');
+      for(const path of [await list(),await detail()]){
+        const locked=noStore(path);check(locked,503,'GPS_TRIP_READ_UNAVAILABLE');
+        assert.equal(locked.retry,'2');assert.deepEqual(locked.json,{error:'GPS_TRIP_READ_UNAVAILABLE',retryAfter:2});
+      }
     }finally{await holder.query('ROLLBACK');holder.release();}
     assert.deepEqual(check(await capability(),200),cap);
+    check(noStore(await list()),200);check(noStore(await detail()),200);
     const shown=check(noStore(await detail('locator')),200);
     assert.equal(shown.routeProjectionContract,'suppression-v1');assert.equal(Object.hasOwn(shown,'range'),false);
     assert.deepEqual(initial.trips.map(x=>x.id),['trip-20']);

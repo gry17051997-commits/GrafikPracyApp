@@ -76,7 +76,7 @@ export function createProjectedTripReads({tripReadDb,canReadGpsVehicle,runtime=n
         const trips=buildTrips(rows,{...options,includePoints:false}).filter(trip=>!projection.hidden.has(trip.id));
         const warehouseStops=buildWarehouseStops(rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
         return {status:200,body:{...base,trips,warehouseStops}};
-      },{repeatableRead:true});
+      },{repeatableRead:true,...(runtime?{routeSchemaBeforeSnapshot:true}:{})});
     }catch{
       // Do not leak driver error details, SQL, or management identifiers.
       return fail(503,'GPS_TRIP_READ_UNAVAILABLE');

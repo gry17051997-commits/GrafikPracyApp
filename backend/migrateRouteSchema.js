@@ -45,7 +45,10 @@ export async function applyRouteSchema(client,{confirmation,database,schema,oper
   if(!await verifyRouteDbTarget(client,{database,schema})||!await verifyRouteMigrationOperator(client,operator))throw unavailable();
   const {rows}=await client.query('SELECT pg_try_advisory_xact_lock($1::int,$2::int) AS locked',[ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY]);
   if(rows?.length!==1||rows[0].locked!==true)throw unavailable();
-  await client.query('LOCK TABLE users IN SHARE UPDATE EXCLUSIVE MODE');
+  // Pair with RR route readers' pre-snapshot ACCESS SHARE barrier.
+  // Exclusive advisory is already held; this maintenance-only table lock
+  // intentionally waits for admitted reads before installing the schema.
+  await client.query('LOCK TABLE users IN ACCESS EXCLUSIVE MODE');
   const present=await readRouteSchemaPresence(client);
   if(present==='complete'){
    if(!await verifiedRemovalSchema(client,'command-v1'))throw unavailable();

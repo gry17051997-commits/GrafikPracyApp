@@ -23,7 +23,11 @@ a production migration, deployment or release approval.
   disabled during the bridge and returns explicit 503 + Retry-After, never
   success/empty. Once any route schema is present, old raw read/clear cannot
   be selected. Projected reads revalidate the exact catalog in the same RR
-  transaction under shared advisory + ACCESS SHARE locks.
+  transaction under a pre-snapshot users ACCESS SHARE barrier, then shared
+  advisory + exact catalog locks. The operator migration takes exclusive
+  advisory then users ACCESS EXCLUSIVE; the reader's advisory attempt never
+  waits. A read cannot acquire a fresh advisory lease over a stale pre-install
+  RR snapshot. The operator table lock is intentional brief maintenance.
 - OFF + complete verified schema becomes drain. DRAIN: projected list/detail,
   current-admin own pending/status/gate/cancel/orphan recovery, no new
   preview/management/reserve/execute/full-history clear. ACTIVE: projected

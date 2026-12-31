@@ -193,3 +193,18 @@ test('explicit projected reads use repeatable read without changing legacy reads
   assert.equal(events.find(x=>x[0]==='query')[1].text,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   assert.deepEqual(events.at(-1),['release',false]);
 });
+
+test('route RR users barrier precedes every SELECT and fails closed before work',async()=>{
+ const {Pool,events}=fakePool();
+ const db=createTripReadDb(Pool,{});
+ await db.read(query=>query('SELECT 1'),{repeatableRead:true,routeSchemaBeforeSnapshot:true});
+ const sequence=events.filter(x=>x[0]==='query').map(x=>x[1].text);
+ assert.equal(sequence[0],'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+ assert.match(sequence[1],/^SET LOCAL statement_timeout = '[0-9]+ms'$/);
+ assert.deepEqual(sequence.slice(2),['LOCK TABLE users IN ACCESS SHARE MODE',"SELECT set_config('statement_timeout',$1,true)",'SELECT 1','COMMIT']);
+ assert.deepEqual(events.at(-1),['release',false]);
+ const failed=fakePool({failAt:'LOCK TABLE users IN ACCESS SHARE MODE',failError:Object.assign(new Error('lock wait timeout'),{code:'57014'})});
+ await assert.rejects(createTripReadDb(failed.Pool,{}).read(()=>assert.fail('work not admitted'),{repeatableRead:true,routeSchemaBeforeSnapshot:true}),TripReadUnavailable);
+ assert.ok(!failed.events.some(x=>x[0]==='query'&&x[1].text.startsWith('SELECT')));
+ assert.deepEqual(failed.events.at(-1),['release',true]);
+});
