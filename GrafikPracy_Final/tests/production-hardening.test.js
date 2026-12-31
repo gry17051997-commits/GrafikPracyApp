@@ -1072,7 +1072,7 @@ test('central GPS history contract exposes warehouse events and idempotent point
   const insert = await fs.readFile(new URL('../../backend/gpsHistoryInsert.js', import.meta.url), 'utf8');
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
   assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
-  assert.match(server, /warehouseStops\}\)/);
+  assert.match(server, /res\.json\(\{vehicleId:vehicle\.id,registration:vehicle\.registration,name:vehicle\.name,trips:trips\.filter\(trip=>!projection\.hidden\.has\(trip\.id\)\),warehouseStops,suppressionReviewRequired:projection\.reviewRequired,suppressionRevision:projection\.revision,/);
   assert.match(server, /historyInsert=await insertGpsHistoryPoint\(q,/);
   assert.match(server, /pointId,inserted:historyInsert\.inserted,duplicate:historyInsert\.duplicate/);
   assert.match(insert, /ON CONFLICT \(vehicle_id,point_id\) WHERE point_id IS NOT NULL DO NOTHING RETURNING id/);

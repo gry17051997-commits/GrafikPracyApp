@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-// Reviewed schema.sql + optional 189-unlinked-access.sql. Encode types and
+// Reviewed schema.sql + 224-trip-suppressions.sql + optional 189-unlinked-access.sql. Encode types and
 // nullability as well as names; nothing discovered dynamically is trusted.
 const columnInventory={
  users:'id:u! email:t! password_hash:t! display_name:t! person_key:t role:t! disabled:b! created_at:z! updated_at:z! deletion_eligible:b!',
@@ -19,7 +19,8 @@ const columnInventory={
  kamag_shifts:'owner_id:u! id:u! person_key:t! starts_at:z! ends_at:z! actual_starts_at:z actual_ends_at:z shift_grosz:i! overtime_hour_grosz:i! overtime_minutes:i! revision:i! cancelled_at:z',
  kamag_corrections:'owner_id:u! shift_id:u! id:u! delta_grosz:i! reason:t! created_at:z!',
  employee_availability:'owner_id:u! id:u! person_key:t! starts_at:z! ends_at:z! revision:i! cancelled_at:z',
- owner_read_grants:'owner_id:u! reader_id:u! binding_key:t!'
+ owner_read_grants:'owner_id:u! reader_id:u! binding_key:t!',
+ gps_trip_suppressions:'id:u! vehicle_id:u! trip_anchor_id:l! started_at:z! ended_at:z! evidence:j! membership_fingerprint:t! selection_fingerprint:t! source_snapshot_revision:t! group_source_revision:t! geofence_revision:t! generator_revision:t! created_by:u! created_at:z! restored_by:u restored_at:z revision:l!'
 };
 const types={uuid:'u',text:'t',boolean:'b','timestamp with time zone':'z','double precision':'f',bigint:'l',date:'d',smallint:'s',jsonb:'j',integer:'i'};
 // Reviewed FK shape and delete action: c=CASCADE, n=SET NULL, r=RESTRICT.
@@ -31,7 +32,9 @@ const knownForeignKeys=[
  'kamag_rates:owner_id>users:id:r','kamag_shifts:owner_id>users:id:r',
  'kamag_corrections:owner_id,shift_id>kamag_shifts:owner_id,id:r',
  'employee_availability:owner_id>users:id:r','owner_read_grants:owner_id>users:id:c',
- 'owner_read_grants:reader_id>users:id:c'
+ 'owner_read_grants:reader_id>users:id:c',
+ 'gps_trip_suppressions:vehicle_id>vehicles:id:r','gps_trip_suppressions:created_by>users:id:r',
+ 'gps_trip_suppressions:restored_by>users:id:r'
 ];
 // Only the reviewed provenance triggers are user-defined. Digests are of
 // the trimmed pg_proc.prosrc bodies in migration 181, not SQL pretty printing.
@@ -48,7 +51,7 @@ export async function verifiedRemovalSchema(client){
  // remains in effect; archive does not use this proof or these locks.
  await client.query(`LOCK TABLE vehicles,phones,assignments,gps_current,gps_history,schedules,sessions,
    documents,threegf_admin_pin_security,kamag_bindings,kamag_schedule_tombstones,kamag_rates,kamag_shifts,
-   kamag_corrections,employee_availability,owner_read_grants IN SHARE UPDATE EXCLUSIVE MODE`);
+   kamag_corrections,employee_availability,owner_read_grants,gps_trip_suppressions IN SHARE UPDATE EXCLUSIVE MODE`);
  const {rows:relations}=await client.query(`SELECT c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
    EXISTS(SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherited,
    EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid) AS rules
