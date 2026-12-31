@@ -19,9 +19,14 @@ export function canonicalCommand(scope,intent){
   if(intent?.kind==='hide'&&exact(intent,['kind','tripId','range','selectionRevision'])&&
     validTrip(intent.tripId)&&['recent','older'].includes(intent.range)&&isHash(intent.selectionRevision)){
     normalized={kind:'hide',tripId:intent.tripId,range:intent.range,selectionRevision:intent.selectionRevision};
-  }else if(intent?.kind==='restore'&&exact(intent,['kind','suppressionId','expectedRevision','tripId'])&&validTrip(intent.tripId)&&
+  }else if(intent?.kind==='restore'&&validTrip(intent.tripId)&&
     isUuid(intent.suppressionId)&&intent.suppressionId!==scope.commandId&&intent.expectedRevision==='1'){
-    normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1',tripId:intent.tripId};
+    if(exact(intent,['kind','suppressionId','expectedRevision','tripId'])){
+      normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1',tripId:intent.tripId};
+    }else if(exact(intent,['kind','suppressionId','expectedRevision','tripId','range','requestDigest'])&&
+      ['recent','older'].includes(intent.range)&&isHash(intent.requestDigest)){
+      normalized={kind:'restore',suppressionId:intent.suppressionId,expectedRevision:'1',tripId:intent.tripId,range:intent.range,requestDigest:intent.requestDigest};
+    }else return null;
   }else return null;
   return {intent:normalized,digest:digest([1,scope.commandId,scope.actorId,scope.vehicleId,normalized])};
 }
@@ -101,6 +106,14 @@ function checkedRow(row){
 }
 function summary(row){
  const intent=checkedRow(row);
+ if(intent.kind==='restore'&&Object.hasOwn(intent,'requestDigest')){
+  // Own opaque command recovery never serializes the original ledger ID,
+  // receipt digest, or stored intent. Old raw HTTP adapter remains HOLD.
+  const dto={id:row.id,state:row.state,kind:'restore',vehicleId:row.vehicle_id,tripId:intent.tripId,range:intent.range,expectedRevision:'1'};
+  if(row.state==='committed')dto.outcome={ok:true,vehicleId:row.vehicle_id,tripId:intent.tripId,revision:'2',restored:true};
+  else if(row.state!=='pending')dto.outcome={error:row.outcome.error};
+  return dto;
+ }
  return {id:row.id,state:row.state,kind:intent.kind,vehicleId:row.vehicle_id,
    ...(intent.kind==='hide'?{tripId:intent.tripId,range:intent.range}:{suppressionId:intent.suppressionId,expectedRevision:intent.expectedRevision,tripId:intent.tripId}),
    ...(row.state==='pending'?{}:{outcome:row.outcome})};
@@ -152,6 +165,65 @@ export async function reserveRouteCommand(pool,scope,intent,verify){
   return response(row);
  });
 }
+
+// Server-only authoritative reserve for the opaque restore adapter. The
+// verifier and keyed exact receipt digest are trusted collaborators, not
+// client values. No initial proof/preflight is accepted.
+export async function reserveOpaqueRestoreCommand(pool,scope,request,verify){
+ if(!validScope(scope)||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||
+   !exact(request,['tripId','range','requestDigest','expiry'])||!validTrip(request.tripId)||
+   !['recent','older'].includes(request.range)||!isHash(request.requestDigest)||
+   !Number.isSafeInteger(request.expiry)||request.expiry<1e12||request.expiry>=1e13||typeof verify!=='function')
+  return failure('ROUTE_RESTORE_CONTEXT_INVALID',400);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const prior=await readCommand(query,scope.commandId);
+  if(prior){
+   const expired=await checkActor(query,scope);if(expired)return expired;
+   if(!own(prior,scope))return failure('ROUTE_COMMAND_CONFLICT');
+   const i=checkedRow(prior);
+   return i.kind==='restore'&&i.requestDigest===request.requestDigest&&i.range===request.range&&i.tripId===request.tripId?
+     response(prior):failure('ROUTE_COMMAND_CONFLICT');
+  }
+  const pending=await pendingCommand(query,scope.vehicleId);
+  const staleActor=await checkActor(query,scope);if(staleActor)return staleActor;
+  if(pending)return failure('ROUTE_COMMAND_PENDING');
+  await query('SAVEPOINT opaque_restore_verify');
+  const proof=await verify(query);
+  await query('ROLLBACK TO SAVEPOINT opaque_restore_verify');
+  await query('RELEASE SAVEPOINT opaque_restore_verify');
+  const proofActor=await checkActor(query,scope);if(proofActor)return proofActor;
+  if(proof?.status!==200||!exact(proof.intent,['kind','suppressionId','expectedRevision','tripId'])||
+    proof.intent.kind!=='restore'||proof.intent.tripId!==request.tripId)
+   return failure('ROUTE_RESTORE_HANDLE_STALE');
+  const canonical=canonicalCommand(scope,{...proof.intent,range:request.range,requestDigest:request.requestDigest});
+  if(!canonical)return failure('ROUTE_RESTORE_HANDLE_STALE');
+  await query('SAVEPOINT opaque_restore_persist');
+  const discard=async result=>{
+   await query('ROLLBACK TO SAVEPOINT opaque_restore_persist');
+   await query('RELEASE SAVEPOINT opaque_restore_persist');
+   return result;
+  };
+  await advanceLegacyFence(query,scope.vehicleId);
+  const expired=await checkActor(query,scope);if(expired)return await discard(expired);
+  // DB clock and session authorization are checked in the actual INSERT,
+  // after fence/locks and the final actor recheck. An expired/rejected
+  // request rolls back the fence with the savepoint.
+  const row=(await query(`INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest)
+    SELECT $1,$2,$3,$4::jsonb,$5
+    WHERE clock_timestamp()<to_timestamp($6::double precision/1000)
+      AND EXISTS(SELECT 1 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$2
+        AND s.token_hash=$7 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled)
+    RETURNING *`,[scope.commandId,scope.actorId,scope.vehicleId,JSON.stringify(canonical.intent),canonical.digest,request.expiry,scope.tokenHash])).rows[0];
+  if(!row){
+   const auth=await checkActor(query,scope);
+   return await discard(auth??failure('ROUTE_RESTORE_HANDLE_STALE'));
+  }
+  await query('RELEASE SAVEPOINT opaque_restore_persist');
+  return response(row);
+ });
+}
+
 async function terminalize(query,row,state,outcome){
  const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp(),terminal_actor_id=$4,terminal_reason=$5
   WHERE id=$1 AND state='pending' RETURNING *`,[row.id,state,JSON.stringify(outcome),row.actor_id,'origin-command'])).rows[0];
