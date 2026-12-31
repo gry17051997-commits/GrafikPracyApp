@@ -44,12 +44,12 @@ function Page({page,model,register,measure,selection,showKamag}){
  </View>;
 }
 
-export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile}){
+export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile,forgetFolder}){
  const [anchor,setAnchor]=useState(initialAnchor),[preset,setPreset]=useState('print-modern');
  const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:'all');
  const [layerState,setLayerState]=useState(null),[state,setState]=useState(null);
  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[measurements,setMeasurements]=useState(null);
- const generation=useRef(0),viewGeneration=useRef(0),mounted=useRef(false),foreground=useRef(true),exporting=useRef(false),layerBusy=useRef(false);
+ const generation=useRef(0),preferenceGeneration=useRef(0),viewGeneration=useRef(0),mounted=useRef(false),foreground=useRef(true),exporting=useRef(false),layerBusy=useRef(false),pickerRef=useRef(null);
  const authRef=useRef(null),viewRef=useRef(null),measurementRef=useRef(null),sheetRef=useRef(null),pageRefs=useRef({});
  authRef.current={session,scopeKey:JSON.stringify(scope),authorizeParent};
  const scopeKey=authRef.current.scopeKey;
@@ -68,23 +68,21 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const selectMode=next=>{invalidate();onMode(next);};
  const layerKeys={kamag:'kamag-overlay-v1:'+scope.uid,availability:'availability-overlay-v1:'+scope.uid};
  const readLayers=async()=>{
-  setLayerState(null);invalidate();
-  // invalidate increments generation, so bind the actual request after it.
-  const readId=generation.current;
+  const readId=++preferenceGeneration.current;setLayerState(null);invalidate();
   try{
    const [k,a]=await Promise.all([scope.role==='admin'?AsyncStorage.getItem(layerKeys.kamag):Promise.resolve(null),AsyncStorage.getItem(layerKeys.availability)]);
-   if(!mounted.current||!parentCurrent()||generation.current!==readId)return;
+   if(!mounted.current||!parentCurrent()||preferenceGeneration.current!==readId)return;
    if(![null,'0','1'].includes(k)||![null,'0','1'].includes(a))throw new Error('LAYER_PREFERENCE');
    setLayerState({session,scopeKey,value:{kamag:scope.role==='admin'&&k==='1',availability:a==='1'}});
-  }catch{if(mounted.current&&parentCurrent()&&generation.current===readId)setLayerState({session,scopeKey,error:true});}
+  }catch{if(mounted.current&&parentCurrent()&&preferenceGeneration.current===readId)setLayerState({session,scopeKey,error:true});}
  };
- useEffect(()=>{mounted.current=true;foreground.current=true;readLayers();return()=>{mounted.current=false;generation.current++;viewGeneration.current++;};},[session,scopeKey]);
+ useEffect(()=>{mounted.current=true;foreground.current=true;readLayers();return()=>{mounted.current=false;preferenceGeneration.current++;generation.current++;viewGeneration.current++;pickerRef.current?.resume?.(false);pickerRef.current=null;};},[session,scopeKey]);
  const setLayer=async kind=>{
   if(!layers||!parentCurrent()||exporting.current||layerBusy.current)return;
-  layerBusy.current=true;invalidate();const id=generation.current,next={...layers,[kind]:!layers[kind]};
+  layerBusy.current=true;invalidate();const id=++preferenceGeneration.current,next={...layers,[kind]:!layers[kind]};
   setLayerState({session,scopeKey,value:next,pending:true});
   try{await AsyncStorage.setItem(layerKeys[kind],next[kind]?'1':'0');
-   if(mounted.current&&parentCurrent()&&generation.current===id)setLayerState({session,scopeKey,value:next});
+   if(mounted.current&&parentCurrent()&&preferenceGeneration.current===id)setLayerState({session,scopeKey,value:next});
   }catch{if(mounted.current&&parentCurrent()&&generation.current===id)setLayerState({session,scopeKey,error:true});}
   finally{layerBusy.current=false;}
  };
@@ -94,7 +92,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   const id=++generation.current;viewGeneration.current++;setMeasurements(null);setNotice('');
   const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&generation.current===id&&viewRef.current.dataKey===dataKey;
   setState({session,key:dataKey,loading:true});
-  try{const next=await read(current);if(current())setState({session,key:dataKey,data:next});}
+  try{const next=await read(current);if(current())setState({session,key:dataKey,data:next,confirmedAt:Date.now()});}
   catch{if(current())setState({session,key:dataKey,error:true});}
  };
  useEffect(()=>{
@@ -102,6 +100,10 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   load();
   const sub=AppState.addEventListener('change',value=>{
    foreground.current=value==='active';
+   // Android's SAF document picker is an expected external Activity only
+   // while this export explicitly owns it. Never authorize while backgrounded.
+   const picker=pickerRef.current;
+   if(picker&&exporting.current){if(foreground.current)picker.resume?.(true);return;}
    if(!foreground.current){invalidate();}else load();
   });
   return()=>{generation.current++;viewGeneration.current++;sub?.remove?.();};
@@ -128,14 +130,37 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   const captured=viewRef.current,geometry=JSON.stringify(measurementRef.current),epoch=viewGeneration.current;
   const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&viewGeneration.current===epoch&&viewRef.current.session===session&&
     viewRef.current.renderKey===captured.renderKey&&viewRef.current.data===captured.data&&JSON.stringify(measurementRef.current)===geometry;
+  const beforePicker=()=>{
+   if(!current()||pickerRef.current)return false;
+   pickerRef.current={resume:null};setNotice('Wybierz folder zapisu JPG. Po powrocie grafik zostanie ponownie sprawdzony.');return true;
+  };
+  const afterPicker=async()=>{
+   const operation=pickerRef.current;
+   if(!operation)return false;
+   if(AppState.currentState==='active')foreground.current=true;
+   else{
+    const returned=await new Promise(resolve=>{
+     let timer;
+     operation.resume=value=>{clearTimeout(timer);operation.resume=null;resolve(value);};
+     timer=setTimeout(()=>operation.resume?.(false),10000);
+     if(AppState.currentState==='active'){foreground.current=true;operation.resume?.(true);}
+    });
+    if(!returned){if(pickerRef.current===operation)pickerRef.current=null;return false;}
+   }
+   if(pickerRef.current!==operation)return false;
+   pickerRef.current=null;
+   // The caller must now re-read every week/roster/enabled layer before
+   // creating a file; returning foreground alone grants nothing.
+   return current();
+  };
   try{
    const result=await captureVerifiedScheduleRange({snapshot:data,pages,viewCurrent:current,fresh:()=>read(current),
     capture:page=>captureRef(page.ref,{format:'jpg',quality:0.95,result:'tmpfile',width:page.width,height:page.height}),
-    save:(uri,fileName,guard)=>saveFile(uri,'image/jpeg',fileName,{silent:true,...guard}),
+    save:(uri,fileName,guard)=>saveFile(uri,'image/jpeg',fileName,{silent:true,...guard,pickerLifecycle:{beforePicker,afterPicker}}),
     name:'Grafik_'+plan.start+'_'+lastDay(plan)+'_'+Date.now()});
    if(!mounted.current||!parentCurrent())return;
    setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików JPG.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego JPG. Odśwież grafik i spróbuj ponownie.');
-  }finally{exporting.current=false;if(mounted.current)setBusy(false);}
+  }finally{pickerRef.current?.resume?.(false);pickerRef.current=null;exporting.current=false;if(mounted.current)setBusy(false);}
  };
  return <ScrollView style={S.root} contentContainerStyle={S.content}>
   <Text style={S.title}>GRAFIK GŁÓWNY · PODGLĄD</Text>
@@ -144,16 +169,17 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   <Text style={S.title}>{plan.start} – {lastDay(plan)}</Text>
   <Text style={S.muted}>Podgląd tylko do odczytu. Edycja zmian pozostaje w widoku tygodniowym.</Text>
   {layers?<View style={S.row}>{scope.role==='admin'&&<Chip label={'KAMAG '+(layers.kamag?'WŁ.':'WYŁ.')} selected={layers.kamag} disabled={busy} onPress={()=>setLayer('kamag')}/>}<Chip label={'Niedostępność '+(layers.availability?'WŁ.':'WYŁ.')} selected={layers.availability} disabled={busy} onPress={()=>setLayer('availability')}/></View>:<><Text accessibilityLiveRegion="polite" style={S.muted}>{layerState?.error?'Nie potwierdzono ustawień warstw.':'Wczytywanie ustawień warstw…'}</Text>{layerState?.error&&<Chip label="Ponów ustawienia warstw" onPress={readLayers}/>}</>}
-  <Text style={S.muted}>Ukrycie warstwy nie wyłącza blokady kolizji. Pokazujemy potwierdzone przedziały z serwera.</Text>
+  <Text style={S.muted}>Ukrycie warstwy nie wyłącza blokady kolizji. Widok przedstawia ostatni ukończony odczyt serwera.</Text>
   <View style={S.row}><Chip label="Odśwież zakres" onPress={load} disabled={!layers||busy||dataState?.loading}/></View>
   {scope.role==='admin'&&data?.people&&<><Text style={S.muted}>Pokaż pracownika</Text><View style={S.row}><Chip label="Wszyscy" selected={filter==='all'} disabled={busy} onPress={()=>changeFilter('all')}/>{Object.entries(data.people).map(([key,p])=><Chip key={key} label={p.name+(p.archived?' (archiwalny)':'')} selected={filter===key} disabled={busy} onPress={()=>changeFilter(key)}/>)}</View></>}
   <Text style={S.muted}>Szablon JPG</Text><View style={S.row}>{Object.entries(SCHEDULE_PRINT_PRESETS).map(([key,p])=><Chip key={key} label={p.label} selected={preset===key} disabled={busy} onPress={()=>changePreset(key)}/>)}</View>
+  {!!dataState?.confirmedAt&&<Text style={S.muted}>Stan odczytu: {new Date(dataState.confirmedAt).toLocaleString('pl-PL')} · odśwież, aby sprawdzić zmiany.</Text>}
   {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
   {data&&!model&&<View><Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. JPG zablokowany.</Text>{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
   {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:SCHEDULE_PRINT_PRESETS[preset].background}}>
    {model.pages.map(page=><Page key={page.week} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.pageNumber]=node;}} measure={event=>updateMeasurement(renderKey,page.pageNumber,event)}/>)}
   </View>}
-  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{model&&!pages&&<Text style={S.muted}>Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.</Text>}</>}
+  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.</Text>}</>}
   {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
  </ScrollView>;
 }
