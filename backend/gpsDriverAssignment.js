@@ -164,21 +164,11 @@ export async function resolveGpsDriverAssignment(dbQuery,observedAt,{point=null,
     &&distanceMeters(point,handoverReference)<=MAX_STATIONARY_DRIFT_METERS;
 
   const lastAssigned=previous;
-  let selected=null;
-  if(lastAssigned){
-    if(stationaryAtSp3){
-      // A scheduled handover is confirmed only when two consecutive fixes show
-      // the vehicle remaining at SP3. A geofence pass-through is not sufficient.
-      selected=scheduled&&scheduled.driverKey!==lastAssigned.driverKey?scheduled:(upcoming||scheduled||lastAssigned);
-    }else{
-      // Do not change the driver merely because the clock crossed a shift boundary.
-      selected=lastAssigned;
-    }
-  }else{
-    // Initial attribution can use the active shift. An upcoming worker is only
-    // assigned early when the vehicle is already stationary at SP3.
-    selected=stationaryAtSp3?(scheduled||upcoming||previousAssignment(previousAssignedPoint)):(previousAssignment(previousAssignedPoint)||scheduled);
-  }
+  // At a confirmed stop, prefer the next shift throughout the 30-minute
+  // window. Comparing driver keys here would switch back on the next fix.
+  const selected=stationaryAtSp3
+    ? upcoming||scheduled||lastAssigned
+    : lastAssigned||scheduled;
 
   if(!selected)return emptyAssignment();
   const sameSchedule=!!lastAssigned&&selected.driverKey===lastAssigned.driverKey&&selected.dayKey===lastAssigned.shiftDate&&selected.number===lastAssigned.shiftNumber&&selected.startAtUtc===asMillis(lastAssigned.shiftStartedAt)&&selected.endAtUtc===asMillis(lastAssigned.shiftEndedAt);
