@@ -1681,3 +1681,47 @@ test('GP 1.72 PR241 runs every E3 gate against the pinned official 1.71/74 and m
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });
+
+test('official Android emulator uses the proven E3 runner, exact action, least-privilege KVM and preserves upgrade checks',async()=>{
+  const fs=await import('node:fs/promises');
+  const read=p=>fs.readFile(new URL(p,import.meta.url),'utf8');
+  const release=await read('../../.github/workflows/build-apk.yml');
+  const pr=await read('../../.github/workflows/pr-validation.yml');
+  const step=(source,name)=>{
+    const start=source.indexOf('      - name: '+name);
+    assert.ok(start>=0,name);
+    const stop=source.indexOf('\n      - name: ',start+1);
+    return source.slice(start,stop>=0?stop:undefined);
+  };
+  const officialKvm=step(release,'Enable KVM for official Android emulator');
+  const e3Kvm=step(pr,'Enable KVM for E3 Android emulator');
+  assert.match(release,/^    runs-on: ubuntu-24\.04$/m);
+  assert.match(pr,/runs-on: .*'ubuntu-24\.04'/);
+  assert.equal(officialKvm.slice(officialKvm.indexOf('        run: |')),e3Kvm.slice(e3Kvm.indexOf('        run: |')));
+  assert.match(officialKvm,/test -c \/dev\/kvm/);
+  assert.match(officialKvm,/sudo setfacl -m "u:\$\(id -un\):rw" \/dev\/kvm/);
+  assert.match(officialKvm,/test -r \/dev\/kvm && test -w \/dev\/kvm/);
+  assert.match(officialKvm,/emulator -accel-check/);
+  assert.doesNotMatch(officialKvm,/MODE="0666"|chmod|continue-on-error/);
+  const official=step(release,'Install latest release and upgrade to current version on Android emulator');
+  const e3=step(pr,'E3 Android emulator UI and persistence smoke');
+  const fingerprint=source=>source.match(/uses: reactivecircus\/android-emulator-runner@[a-f0-9]{40}/)?.[0];
+  assert.equal(fingerprint(official),'uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d');
+  assert.equal(fingerprint(e3),fingerprint(official));
+  const options=source=>source.slice(source.indexOf('        with:'),source.indexOf('          script:'));
+  assert.equal(options(official),options(e3));
+  assert.doesNotMatch(official,/ANDROID_I_WANT_MY_TCG|disable-linux-hw-accel: true|continue-on-error/);
+  assert.ok(release.indexOf(officialKvm)<release.indexOf(official));
+  assert.match(official,/adb shell cmd package list packages/);
+  assert.ok(official.includes('adb install "$RUNNER_TEMP/latest-grafik-pracy.apk"'));
+  assert.ok(official.includes('adb install -r "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"'));
+  assert.match(official,/adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=/);
+  assert.match(official,/adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=/);
+  assert.match(e3,/e3-android-smoke\.py/);
+  const script=await read('../scripts/e3-android-smoke.py');
+  assert.match(script,/Emulator network isolation verified/);
+  assert.match(script,/install_apk\(sys\.argv\[1\], "-g"\)/);
+  assert.match(script,/install_apk\(sys\.argv\[2\], "-r"\)/);
+  assert.match(script,/assert snapshot\(\) == expected, "In-place APK install or UI flow modified persisted schedule or preferences"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+});

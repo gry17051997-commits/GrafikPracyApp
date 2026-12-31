@@ -265,14 +265,8 @@ jobs:
           test -c /dev/kvm || { echo "::error::KVM character device missing"; exit 1; }
           ls -l /dev/kvm
           if ! test -r /dev/kvm || ! test -w /dev/kvm; then
-            if command -v setfacl >/dev/null; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-            else
-              echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-              sudo udevadm control --reload-rules
-              sudo udevadm trigger --name-match=kvm
-              sudo udevadm settle
-            fi
+            command -v setfacl >/dev/null || { echo "::error::setfacl required for least-privilege KVM access"; exit 1; }
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           ls -l /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm || { echo "::error::Runner lacks KVM read/write access"; exit 1; }

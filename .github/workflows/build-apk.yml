@@ -24,7 +24,7 @@ permissions:
 jobs:
   build-apk:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       EXPO_NO_DOCTOR: "1"
@@ -360,10 +360,27 @@ jobs:
           echo "$NEW_BADGING" | grep -q "versionName='$CURRENT_VERSION'"
           echo "Latest-release upgrade verified: $OLD_VERSION/$OLD_CODE -> $CURRENT_VERSION/$CURRENT_CODE"
 
+      - name: Enable KVM for official Android emulator
+        run: |
+          set -euo pipefail
+          id
+          test -c /dev/kvm || { echo "::error::KVM character device missing"; exit 1; }
+          ls -l /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            command -v setfacl >/dev/null || { echo "::error::setfacl required for least-privilege KVM access"; exit 1; }
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::Runner lacks KVM read/write access"; exit 1; }
+          if command -v emulator >/dev/null; then
+            emulator -accel-check
+          elif test -x "$ANDROID_HOME/emulator/emulator"; then
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          else
+            echo "Emulator binary not yet installed; KVM device access verified."
+          fi
       - name: Install latest release and upgrade to current version on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           target: google_apis
