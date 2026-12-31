@@ -66,9 +66,12 @@ export function renderSchedulePrintHtml(model){
 }
 // Caller supplies actual laid-out dimensions in the same units; no viewport
 // dependency and no scaling below the design width. Refuse rather than crop.
-export function planScheduleJpgCapture({width,height}={}){
- if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return {ok:false,reason:'INVALID_MEASUREMENT'};
+export function planScheduleJpgCapture({width,height,pixelRatio=1}={}){
+ if(!Number.isFinite(width)||!Number.isFinite(height)||!Number.isFinite(pixelRatio)||width<=0||height<=0||pixelRatio<=0)return {ok:false,reason:'INVALID_MEASUREMENT'};
+ // Android view-shot allocates the raw native view bitmap before scaling.
+ // Bound both the actual backing size and requested output, never crop.
+ const rawWidth=Math.ceil(width*pixelRatio),rawHeight=Math.ceil(height*pixelRatio);
  const targetWidth=1440,targetHeight=Math.ceil(height*targetWidth/width);
- if(targetHeight>3600||targetWidth*targetHeight>5184000)return {ok:false,reason:'PAGE_REQUIRED'};
+ if(rawWidth>4096||rawHeight>4096||rawWidth*rawHeight>5184000||targetHeight>3600||targetWidth*targetHeight>5184000)return {ok:false,reason:'PAGE_REQUIRED'};
  return {ok:true,width:targetWidth,height:targetHeight};
 }

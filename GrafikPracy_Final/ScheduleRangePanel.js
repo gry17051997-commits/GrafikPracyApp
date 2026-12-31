@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {AppState,Platform,ScrollView,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
+import {AppState,Platform,PixelRatio,ScrollView,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {captureRef} from 'react-native-view-shot';
 import {api,API_TOKEN_KEY} from './apiClient';
@@ -18,7 +18,7 @@ function Chip({label,onPress,selected=false,disabled=false}){
 const lastDay=plan=>plusDays(plan.end,-1);
 const monthMove=(date,step)=>{const [y,m]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,10);};
 const labelFor=(data,filter)=>filter==='all'?'Cały grafik':data?.people?.[filter]?.name||'Wybrany pracownik';
-const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height};};
+const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height,pixelRatio:PixelRatio.get()};};
 function Page({page,model,register,measure,selection,showKamag}){
  const c=SCHEDULE_PRINT_PRESETS[model.preset],modern=model.preset==='print-modern',planner=model.preset==='print-planner';
  const compact=planner?4:6;
@@ -162,7 +162,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
    setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików JPG.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego JPG. Odśwież grafik i spróbuj ponownie.');
   }finally{pickerRef.current?.resume?.(false);pickerRef.current=null;exporting.current=false;if(mounted.current)setBusy(false);}
  };
- return <ScrollView style={S.root} contentContainerStyle={S.content}>
+ return <ScrollView removeClippedSubviews={false} style={S.root} contentContainerStyle={S.content}>
   <Text style={S.title}>GRAFIK GŁÓWNY · PODGLĄD</Text>
   <ScheduleRangeSelector mode={mode} onMode={selectMode}/>
   <View style={S.row}><Chip label="‹ Poprzedni" onPress={()=>navigate(-1)} disabled={busy}/><Chip label="Następny ›" onPress={()=>navigate(1)} disabled={busy}/></View>
@@ -179,7 +179,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:SCHEDULE_PRINT_PRESETS[preset].background}}>
    {model.pages.map(page=><Page key={page.week} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.pageNumber]=node;}} measure={event=>updateMeasurement(renderKey,page.pageNumber,event)}/>)}
   </View>}
-  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.</Text>}</>}
+  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{measurement?.all&&model.pages.every(page=>measurement.pages[page.pageNumber])?'Co najmniej jedna strona przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
   {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
  </ScrollView>;
 }

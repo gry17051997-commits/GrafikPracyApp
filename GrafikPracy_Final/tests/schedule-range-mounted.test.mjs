@@ -19,7 +19,7 @@ function fixture(plan,layers,revision=1){
 }
 function mounted(role='admin'){
  let cursor=0,mode='two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[];
- let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null;
+ let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
  const scope={uid:'fixture',role,personKey:'P'};
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
  const react={
@@ -29,7 +29,7 @@ function mounted(role='admin'){
   useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
   createElement(type,props,...children){return {type,props:props||{},children};}
  };
- const native={Platform:{OS:'android'},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
+ const native={Platform:{OS:'android'},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
  const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
@@ -60,8 +60,8 @@ function mounted(role='admin'){
  const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
- const measure=(tree,wholeHeight=500)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width:320,height:i===0?wholeHeight:350}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p};
+ const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -135,4 +135,11 @@ test('failed layer preference write shows retry instead of permanent pending sta
  assert.match(h.textOf(tree),/Nie potwierdzono ustawień warstw/);assert.ok(h.button(tree,'Ponów ustawienia warstw'));
  await h.button(tree,'Ponów ustawienia warstw').props.onPress();await h.tick();tree=h.render();await h.tick();tree=h.render();
  assert.match(h.textOf(tree),/Niedostępność WŁ./);assert.doesNotMatch(h.textOf(tree),/Wczytywanie ustawień warstw/);
+});
+
+test('actual mounted capture measures native density; safe resized JPG alone is insufficient',async()=>{
+ const h=mounted();h.density(3);let tree=h.measure(await h.ready(),1500,800,400);
+ assert.ok(h.button(tree,'Zapisz 2 ponumerowanych plików JPG'));await h.button(tree,'Zapisz 2 ponumerowanych plików JPG').props.onPress();assert.equal(h.saved.length,2);
+ const blocked=mounted();blocked.density(3);tree=blocked.measure(await blocked.ready(),1500,800,1500);
+ assert.equal(blocked.button(tree,'Zapisz JPG zakresu').props.disabled,true);assert.match(blocked.textOf(tree),/przekracza bezpieczny rozmiar bitmapy/);assert.equal(blocked.captures.length,0);
 });

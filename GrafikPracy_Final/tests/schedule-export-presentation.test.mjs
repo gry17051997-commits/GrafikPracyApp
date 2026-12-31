@@ -36,3 +36,10 @@ test('capture measured dimensions respect fixed width, height/pixel cap or requi
 test('print accepts only models created by this module; a detached frozen clone is not provenance',()=>{
  const m=buildScheduleExportPresentation(fixture());assert.throws(()=>renderSchedulePrintHtml(Object.freeze({...m})),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
+
+test('native bitmap size is bounded before output scaling',()=>{
+ assert.equal(planScheduleJpgCapture({width:320,height:800,pixelRatio:4}).ok,true);
+ assert.deepEqual(planScheduleJpgCapture({width:800,height:1500,pixelRatio:3}),{ok:false,reason:'PAGE_REQUIRED'});
+ assert.deepEqual(planScheduleJpgCapture({width:320,height:800,pixelRatio:5}),{ok:false,reason:'PAGE_REQUIRED'});
+ assert.deepEqual(planScheduleJpgCapture({width:320,height:800,pixelRatio:NaN}),{ok:false,reason:'INVALID_MEASUREMENT'});
+});
