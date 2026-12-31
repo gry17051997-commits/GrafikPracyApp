@@ -7,6 +7,7 @@ import {tripGoogleMapsUrl} from '../tripGoogleMapsUrl.js';
 import * as tripActivityStatus from '../tripActivityStatus.mjs';
 import * as tripTimingEvidence from '../tripTimingEvidence.mjs';
 import * as visibleTripExport from '../visibleTripHistoryExport.mjs';
+import * as routeProjection from '../routeProjectionContract.mjs';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const source=readFileSync(new URL('../TripStops.js',import.meta.url),'utf8');
@@ -101,11 +102,11 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
       }};
     function thisRef(value){const index=cursor++;return hooks[index]??={current:value};}
     const modules={react,'react-native':{Platform:{OS:os}},'react-native-webview':{WebView:'WebView'},'expo-file-system/legacy':{},'./visibleTripHistoryExport.mjs':visibleTripExport,
-      './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
+      './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,'./routeProjectionContract.mjs':routeProjection,
       './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
       './tripHistoryFilters':{filterTripHistory:x=>x},'./driverStats':{buildDriverStats:()=>({})},
       './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>''},
-      './apiClient':{apiGetGpsTrip:async()=>({vehicleId:'A',trip})}};
+      './apiClient':{apiGetGpsTrip:async()=>({vehicleId:'A',trip}),assertCurrentRouteProjection:view=>view}};
     const panel=readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8');
     if(panel.includes("from './tripMapHtml'"))modules['./tripMapHtml']=await import('../tripMapHtml.js');
     const compiled=transformSync(panel,{babelrc:false,configFile:false,plugins:[
@@ -141,7 +142,8 @@ test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p
 // Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
 function routePanelHarness(os,fixtures){
   const cells=[],effects=[],links=[],fileExports=[];
-  let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,autoRefresh;
+  let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,detailImplementation,autoRefresh;
+  const storage=new Map(),guard=routeProjection.createRouteProjectionGuard({getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>{storage.set(k,v);}},'fixture-projection');
   const react={
     useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return cells[i]??={current:value};},
@@ -157,12 +159,23 @@ function routePanelHarness(os,fixtures){
   for(const name of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])reactNative[name]=name;
   const modules={react,'react-native':reactNative,'react-native-webview':{WebView:'WebView'},'expo-file-system/legacy':{},
     './visibleTripHistoryExport.mjs':{...visibleTripExport,saveVisibleTripHistoryFile:async options=>{fileExports.push(options.file);return exportImplementation?exportImplementation(options):{status:'saved'};}},
-    './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,
+    './tripActivityStatus.mjs':tripActivityStatus,'./tripTimingEvidence.mjs':tripTimingEvidence,'./routeProjectionContract.mjs':routeProjection,
     './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
     './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
     './apiClient':{
-      apiGetGpsTrips:async id=>{if(listImplementation)return listImplementation(id);if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
-      apiGetGpsTrip:async (id,tripId)=>({vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)}),
+      apiGetGpsTripHistoryView:async (id,options)=>{
+        if(denied)throw {status:403};const range=options.range==='older'?'older':'recent';
+        const response=listImplementation?await listImplementation(id,options):fixtures.filter(t=>t.vehicleId===id);
+        const raw=Array.isArray(response)?{vehicleId:id,trips:response}:response;
+        const projection=await guard(raw,{range});
+        return {...raw,range,...projection};
+      },
+      assertCurrentRouteProjection:guard.assertCurrent,
+      apiGetGpsTrip:async (id,tripId,options)=>{
+        const raw=detailImplementation?await detailImplementation(id,tripId,options):{vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)};
+        await guard(raw,{range:options?.range==='older'?'older':'recent',detail:true});
+        return options?.matched?raw:raw.trip;
+      },
       apiPatchGpsPoint:async()=>({ok:true})
     }};
   const transformed=transformSync(readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[
@@ -174,7 +187,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -467,4 +480,28 @@ for(const [reason,offset] of [['suspension',61000],['clock rollback',-61000]])te
   const pending=h.button(h.render(),visibleExportButton).props.onPress();assert.equal(guard(),true);
   try{Date.now=()=>now+offset;assert.equal(guard(),false);Date.now=real;assert.equal(guard(),false);}
   finally{Date.now=real;complete({status:'stale'});await pending;}
+});
+
+
+for(const os of ['web','android'])test(os+' actual mounted route projection notices, hidden detail and current visible CSV stay synchronized',async()=>{
+ const firstTrip=routeTrip('first',10),secondTrip={...routeTrip('second',11),startedAt:'2026-01-02T10:00:00Z',endedAt:'2026-01-02T10:10:00Z'};
+ const h=routePanelHarness(os,[firstTrip,secondTrip]);
+ const view=(rows,pending=false,review=false)=>({vehicleId:'A',range:'recent',trips:rows,routeProjectionContract:'suppression-v1',routeCommandPending:pending,routeReviewRequired:review});
+ h.setListImplementation(()=>view([firstTrip,secondTrip],true,true));
+ h.setDetailImplementation((id,tripId)=>({vehicleId:id,trip:[firstTrip,secondTrip].find(t=>t.id===tripId),routeProjectionContract:'suppression-v1',routeCommandPending:true,routeReviewRequired:true}));
+ h.render();await settle();
+ let tree=h.render(),text=h.textOf(tree);
+ assert.match(text,/Trwa zmiana historii tras/);assert.match(text,/Niejednoznaczne trasy pozostają widoczne/);
+ tree=await showRoute(h,10);const staleRoute=h.button(tree,routeButton).props.onPress;
+ h.setListImplementation(()=>view([secondTrip]));
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();text=h.textOf(tree);
+ assert.match(text,/Wybrana trasa nie jest już widoczna/);assert.doesNotMatch(text,/Trwa zmiana historii tras|Niejednoznaczne trasy pozostają widoczne/);
+ assert.equal(h.button(tree,routeButton),undefined);await staleRoute();assert.equal(h.links.length,0);
+ const save=h.button(tree,visibleExportButton);assert.ok(save);assert.equal(save.props.disabled,false);await save.props.onPress();
+ assert.equal(h.fileExports.length,1);assert.match(h.fileExports[0].csv,/2026-01-02T10:00:00/);assert.doesNotMatch(h.fileExports[0].csv,/2026-01-01T10:00:00/);
+ // A raw legacy response after verified projection becomes an unavailable
+ // history, never an empty-success or a stale export.
+ h.setListImplementation(()=>[]);await h.button(h.render(),'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();text=h.textOf(tree);
+ assert.match(text,/Historia niedostępna.*starszy tryb historii/s);assert.doesNotMatch(text,/Brak zapisanych przejazdów/);
+ assert.equal(h.button(tree,visibleExportButton)?.props.disabled,true);
 });

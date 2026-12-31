@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {activityClock,captureActivityEvidence} from '../tripActivityStatus.mjs';
+import {createRouteProjectionGuard,isProjectionFailure,projectionErrorMessage,projectionNotices} from '../routeProjectionContract.mjs';
 
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const source=read('apiClient.js');
 const begin=source.indexOf('function assertHistoryVehicle(');
 const listStart=source.indexOf('export async function apiGetGpsTrips(');
 const detailStart=source.indexOf('export async function apiGetGpsTrip(');
-const next=source.indexOf('\n',detailStart);
+const next=source.indexOf('export async function apiPatchGpsPoint',detailStart);
 const client=source.slice(begin<0?listStart:begin,next).replace(/^export /gm,'');
-const createClient=api=>new Function('api',client+'; return {apiGetGpsTrips,apiGetGpsTrip};')(api);
+const memoryStorage=()=>{const values=new Map();return {getItem:async k=>values.get(k)??null,setItem:async(k,v)=>{values.set(k,v);}};};
+const createClient=(api,storage=memoryStorage())=>new Function('api','routeProjectionGuard',client+'; return {apiGetGpsTrips,apiGetGpsTripHistoryView,apiGetGpsTrip};')(api,createRouteProjectionGuard(storage,'fixture-projection'));
 const trip={vehicleId:'A',id:'trip-1',points:[{id:'p1'}]};
 const list={vehicleId:'A',trips:[trip]};
 const detail={vehicleId:'A',trip,matched:false};
@@ -48,22 +50,27 @@ const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
 const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const savePointEdit='),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
- const {useRef,useState,useEffect,apiGetGpsTrips,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence}=hooks;
+ const {useRef,useState,useEffect,apiGetGpsTripHistoryView,assertCurrentRouteProjection,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence,isProjectionFailure,projectionErrorMessage,projectionNotices}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
  return vehicleId=>{
  ${body}
- return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
+ return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit,projection,routeProjectionNotices,exportRows:exportEvidenceRef.current?.rows??null};
  };`);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function boot(){
  const cells=[],gets=[],details=[],patches=[];
+ const guard=createRouteProjectionGuard(memoryStorage(),'fixture-projection');
  let i=0,timer;
  const app=compile({
-  activityClock,captureActivityEvidence,
+  activityClock,captureActivityEvidence,isProjectionFailure,projectionErrorMessage,projectionNotices,assertCurrentRouteProjection:guard.assertCurrent,
   useState(x){const k=i++;if(!(k in cells))cells[k]=x;return [cells[k],v=>cells[k]=v]},
   useRef(x){return cells[i++]??={current:x}},
   useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
-  apiGetGpsTrips:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,resolve,reject})),
+  apiGetGpsTripHistoryView:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,reject,resolve:value=>{
+   const range=options.range==='older'?'older':'recent';
+   const raw=Array.isArray(value)?{vehicleId,trips:value}:value;
+   Promise.resolve().then(async()=>resolve({...raw,range,...await guard(raw,{range})})).catch(reject);
+  }})),
   apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,resolve,reject})),
   apiPatchGpsPoint:(vehicleId,id,payload)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,resolve,reject}))
  });
@@ -346,4 +353,103 @@ test('recognized distance formatter never rounds a positive strict short movemen
  assert.equal(formatRecognizedDistance(49.9),'50 m');
  assert.equal(formatRecognizedDistance(1971.1),'1.97 km');
  assert.equal(formatRecognizedDistance(null),'brak danych');
+});
+
+
+const projectedList=(rows,{vehicleId='A',range='recent',pending=false,review=false,contract='suppression-v1'}={})=>({vehicleId,trips:rows,range,routeProjectionContract:contract,routeCommandPending:pending,routeReviewRequired:review});
+const projectedDetail={...detail,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false};
+test('reader adapter keeps old array caller, exact projected view and durable central downgrade guard',async()=>{
+ const storage=memoryStorage(),urls=[];
+ const current=projectedList([trip],{range:'older',pending:true,review:true});
+ const api=createClient(async(path,options)=>{urls.push({path,options});return current;},storage);
+ assert.deepEqual(await api.apiGetGpsTripHistoryView('A',{range:'older'}),current);
+ assert.deepEqual(await api.apiGetGpsTrips('A',{range:'older'}),[trip]);
+ assert.ok(urls.every(x=>x.path.endsWith('?range=older')&&x.options.cacheNoStore===true&&x.options.headers['Cache-Control']==='no-store'));
+ // New client/guard instance on the same persisted non-sensitive marker.
+ const restart=createClient(async()=>({vehicleId:'B',trips:[]}),storage);
+ await assert.rejects(restart.apiGetGpsTrips('B'),/HISTORY_PROJECTION_DOWNGRADE/);
+ const legacy=createClient(async()=>projectedList([],{vehicleId:'B',contract:'legacy-v1'}),storage);
+ await assert.rejects(legacy.apiGetGpsTripHistoryView('B'),/HISTORY_PROJECTION_DOWNGRADE/);
+ await assert.rejects(createClient(async()=>detail,storage).apiGetGpsTrip('A','trip-1'),/HISTORY_PROJECTION_DOWNGRADE/);
+ assert.deepEqual(await createClient(async()=>projectedDetail,storage).apiGetGpsTrip('A','trip-1',{matched:true}),projectedDetail);
+});
+test('projection metadata is literal, missing legacy is unverified, storage uncertainty never authorizes empty',async()=>{
+ const old=await createClient(async()=>list).apiGetGpsTripHistoryView('A');
+ assert.equal(old.routeProjectionContract,'unverified');assert.deepEqual(old.trips,[trip]);
+ const legacy=await createClient(async()=>projectedList([trip],{contract:'legacy-v1'})).apiGetGpsTripHistoryView('A');
+ assert.equal(legacy.routeProjectionContract,'legacy-v1');
+ for(const value of [
+  {...projectedList([]),range:'older'},{...projectedList([]),routeProjectionContract:'unknown'},
+  {...projectedList([]),routeCommandPending:'false'},{...projectedList([],{contract:'legacy-v1'}),routeReviewRequired:true},
+  {...list,routeCommandPending:false},{...list,range:'recent'}
+ ])await assert.rejects(createClient(async()=>value).apiGetGpsTripHistoryView('A'),/HISTORY_PROJECTION_INVALID/);
+ const readFailure={getItem:async()=>{throw Error('fixture');},setItem:async()=>{}};
+ await assert.rejects(createClient(async()=>({vehicleId:'A',trips:[]}),readFailure).apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
+ const writeFailure={getItem:async()=>null,setItem:async()=>{throw Error('fixture');}};
+ let response=projectedList([]);
+ const broken=createClient(async()=>response,writeFailure);
+ await assert.rejects(broken.apiGetGpsTripHistoryView('A'),/HISTORY_PROJECTION_STORAGE/);
+ response={vehicleId:'A',trips:[]};
+ await assert.rejects(broken.apiGetGpsTrips('A'),/HISTORY_PROJECTION_DOWNGRADE/);
+ const noReadback={getItem:async()=>null,setItem:async()=>{}};
+ await assert.rejects(createClient(async()=>projectedList([]),noReadback).apiGetGpsTrips('A'),/HISTORY_PROJECTION_STORAGE/);
+});
+test('legacy check cannot race a concurrent verified suppression marker',async()=>{
+ let release,first=true;const values=new Map();
+ const storage={getItem:key=>{if(first){first=false;return new Promise(r=>{release=r;});}return Promise.resolve(values.get(key)??null);},setItem:async(k,v)=>{values.set(k,v);}};
+ const guard=createRouteProjectionGuard(storage,'proof');
+ const legacy=guard({vehicleId:'A',trips:[]});
+ const verified=await guard(projectedList([]));
+ assert.equal(verified.routeProjectionContract,'suppression-v1');release(null);
+ await assert.rejects(legacy,/HISTORY_PROJECTION_DOWNGRADE/);
+ assert.throws(()=>guard.assertCurrent({routeProjectionContract:'unverified'}),/HISTORY_PROJECTION_DOWNGRADE/);
+});
+test('mounted reader (no role gate) shows neutral pending/review only for current fresh scope and exports current rows',async()=>{
+ const {render,gets}=await boot();
+ const op=render().refreshTrips();gets.shift().resolve(projectedList([trip],{pending:true,review:true}));await op;
+ const current=render();
+ assert.equal(current.projection.routeProjectionContract,'suppression-v1');
+ assert.equal(current.routeProjectionNotices.length,2);
+ assert.match(current.routeProjectionNotices[0],/Trwa zmiana historii tras/);
+ assert.match(current.routeProjectionNotices[1],/Niejednoznaczne trasy pozostają widoczne/);
+ assert.deepEqual(current.exportRows,[trip]);
+ const retry=render().refreshTrips();gets.shift().reject({status:503,message:'API_ERROR'});await retry;
+ const stale=render();assert.equal(stale.projection,null);assert.deepEqual(stale.routeProjectionNotices,[]);
+ assert.deepEqual(stale.trips,[trip]);assert.equal(stale.exportRows,null);assert.equal(stale.historyError,'API_ERROR');
+ const old=render().refreshTrips(),pending=gets.shift();
+ render('B');gets.shift().resolve(projectedList([{...trip,vehicleId:'B'}],{vehicleId:'B'}));await tick();
+ pending.resolve(projectedList([trip],{pending:true,review:true}));await old;
+ assert.deepEqual(render('B').routeProjectionNotices,[]);assert.equal(render('B').trips[0].vehicleId,'B');
+});
+test('mounted reader closes open and in-flight detail on verified same-range absence, cannot reopen stale row',async()=>{
+ const {render,gets,details}=await boot();
+ const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
+ const open=render().openTrip(trip);details.shift().resolve(projectedDetail);await open;
+ assert.equal(render().selected.id,trip.id);
+ const hidden=render().refreshTrips();gets.shift().resolve(projectedList([]));await hidden;
+ assert.equal(render().selected,null);assert.deepEqual(render().trips,[]);assert.deepEqual(render().exportRows,[]);
+ assert.match(render().error,/nie jest już widoczna/);
+ await render().openTrip(trip);assert.equal(details.length,0);
+ const visible=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await visible;
+ const pending=render().openTrip(trip),request=details.shift();
+ const removed=render().refreshTrips();gets.shift().resolve(projectedList([]));await removed;
+ request.resolve(projectedDetail);await pending;
+ assert.equal(render().selected,null);assert.equal(render().loading,false);
+});
+test('mounted hidden410 closes detail neutrally; downgrade clears data as unavailable, not empty history',async()=>{
+ const {render,gets,details}=await boot();
+ const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
+ const open=render().openTrip(trip);details.shift().reject({status:410,code:'TRIP_HIDDEN',message:'TRIP_HIDDEN'});await open;
+ assert.equal(render().selected,null);assert.match(render().error,/nie jest już widoczna/);assert.deepEqual(render().trips,[trip]);
+ const downgrade=render().refreshTrips();gets.shift().resolve([]);await downgrade;
+ assert.equal(render().hasHistory,false);assert.deepEqual(render().trips,[]);assert.equal(render().exportRows,null);
+ assert.match(render().historyError,/starszy tryb historii/);assert.deepEqual(render().routeProjectionNotices,[]);
+});
+
+test('projection persistence failure is sticky in memory and a later verified write can recover',async()=>{
+ let value=null,fail=true;
+ const guard=createRouteProjectionGuard({getItem:async()=>value,setItem(_key,next){if(fail)throw Error('fixture');value=next;return Promise.resolve();}},'proof');
+ await assert.rejects(guard(projectedList([])),/HISTORY_PROJECTION_STORAGE/);
+ await assert.rejects(guard(list),/HISTORY_PROJECTION_DOWNGRADE/);
+ fail=false;assert.equal((await guard(projectedList([]))).routeProjectionContract,'suppression-v1');assert.equal(value,'suppression-v1');
 });

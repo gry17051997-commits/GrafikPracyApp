@@ -98,7 +98,8 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
   const count=async(v)=>(await db.query('SELECT COUNT(*)::int AS n FROM gps_history WHERE vehicle_id=$1',[v])).rows[0].n;
   const commandRows=async()=>(await db.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands')).rows[0].n;
   const neutral=(body,...ids)=>{const wire=JSON.stringify(body);for(const id of ids)assert.ok(!wire.includes(id),wire);for(const key of ['suppressionId','tokenHash','requestDigest','actorId','proofRevision','membershipFingerprint','groupSourceRevision'])assert.ok(!wire.includes(key),wire);};
-  const checkMe=async()=>{const me=check(await request('admin','/me'),200);assert.equal(me.user.uid,actor.admin);};
+  const privateMe=r=>{assert.match(r.cache??'',/\bprivate\b/i);assert.match(r.cache??'',/\bno-store\b/i);return r;};
+  const checkMe=async()=>{const me=check(privateMe(await request('admin','/me')),200);assert.equal(me.user.uid,actor.admin);};
   const checkUnusedAccountRemoval=async(name)=>{
     const user=check(await request('admin','/users','POST',{email:name+'@fixture.invalid',password:'fixture-secret',displayName:name,role:'locator',personKey:''}),201).user;
     check(await request('admin','/users/'+user.uid,'PATCH',{disabled:true}),200);
@@ -132,6 +133,8 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     await seed(vehicle,0);await seed(otherVehicle,100);
     await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,observed_at) VALUES(900,$1,51,17,NOW())',[inactive]);
     await checkMe();
+    check(privateMe(await request(null,'/me')),401,'AUTH_REQUIRED');
+    check(privateMe(await request('unlinked','/me')),403,'ACCOUNT_APPROVAL_REQUIRED');
     const before=await count(vehicle);
     const legacy=check(noStore(await list()),200);
     assert.deepEqual(legacy.trips.map(x=>x.id),['trip-20']);

@@ -8,7 +8,8 @@ import {AppState, Linking, Modal, Platform, ScrollView, Text, TextInput, Touchab
 import {WebView} from 'react-native-webview';
 import * as FileSystem from 'expo-file-system/legacy';
 import {formatVisibleTripHistoryCsv,saveVisibleTripHistoryFile} from './visibleTripHistoryExport.mjs';
-import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
+import {apiGetGpsTripHistoryView,assertCurrentRouteProjection,apiGetGpsTrip,apiPatchGpsPoint} from './apiClient';
+import {isProjectionFailure,projectionErrorMessage,projectionNotices} from './routeProjectionContract.mjs';
 
 import {getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
@@ -95,6 +96,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const hasHistory=loadedKey===contextKey;
   const trips=hasHistory?tripRows:[];
   const [historyError,setHistoryError]=useState('');
+  const [projectionRow,setProjection]=useState(null);
+  const projection=hasHistory&&!historyError&&projectionRow?.contextKey===contextKey?projectionRow.view:null;
+  const routeProjectionNotices=projectionNotices(projection);
+  const visibleProjectionRef=useRef(null);
+  const requestedDetailIdRef=useRef(null);
   const loaderRef=useRef(null);
   const detailSequenceRef=useRef(0);
   const authorizationEpochRef=useRef(0);
@@ -128,7 +134,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [shiftFilter,setShiftFilter]=useState('all');
   const routeForTrip=trip=>getTripWarehouseRoute(trip,warehouseGeo);
   const closeDetail=()=>{
-    detailSequenceRef.current++;
+    detailSequenceRef.current++;requestedDetailIdRef.current=null;
     setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
     setEditError('');setMatchedSegments([]);setMatchingStatus('');setRouteLinkError('');
   };
@@ -138,10 +144,17 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
     exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    visibleProjectionRef.current=null;setProjection(null);
     setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
   };
-  const deniedOrInvalid=e=>isAccessDenied(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
+  const invalidateProjection=e=>{
+    authorizationEpochRef.current++;accessDeniedRef.current=false;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
+    setHistoryError(projectionErrorMessage(e));
+  };
+  const deniedOrInvalid=e=>isAccessDenied(e)||isProjectionFailure(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
   const validateDetail=(value,tripId)=>{
     if(!value||String(value.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
     if(String(value.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
@@ -154,6 +167,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
     exportEvidenceRef.current=null;exportRevisionRef.current++;
+    visibleProjectionRef.current=null;setProjection(null);
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
@@ -181,20 +195,35 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       const operation=(async()=>{
         try{
           const activityStarted=activityClock();
-          const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
+          const view=await apiGetGpsTripHistoryView(vehicleId,{range:historyRange});
           if(!isCurrent())return;
+          assertCurrentRouteProjection(view);
+          if(String(view?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
+          if(view.range!==historyRange||!['unverified','legacy-v1','suppression-v1'].includes(view.routeProjectionContract)||
+             typeof view.routeCommandPending!=='boolean'||typeof view.routeReviewRequired!=='boolean'||
+             (view.routeProjectionContract!=='suppression-v1'&&(view.routeCommandPending||view.routeReviewRequired)))throw new Error('HISTORY_PROJECTION_INVALID');
+          const rows=view.trips;
           if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
           if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
           const nextRows=rows.map(row=>captureActivityEvidence(row,activityStarted));
           if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
             exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
-          setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
+          const currentProjection={routeProjectionContract:view.routeProjectionContract,routeCommandPending:view.routeCommandPending,routeReviewRequired:view.routeReviewRequired};
+          if(currentProjection.routeProjectionContract==='suppression-v1'){
+            const ids=new Set(nextRows.map(row=>String(row.id??'')));
+            visibleProjectionRef.current={contextKey,ids};
+            if(requestedDetailIdRef.current&&!ids.has(requestedDetailIdRef.current)){
+              closeDetail();setError('Wybrana trasa nie jest już widoczna w aktualnej historii.');
+            }
+          }else visibleProjectionRef.current=null;
+          setProjection({contextKey,view:currentProjection});setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
           exportEvidenceRef.current=null;exportRevisionRef.current++;
           if(isAccessDenied(e)){invalidateAccess();return;}
-          if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
+          if(isProjectionFailure(e)){invalidateProjection(e);return;}
+          if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();}
           setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
         }finally{
           if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
@@ -213,8 +242,10 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const openTrip=async trip=>{
     const tripId=String(trip?.id??'');
     if(!tripId||!vehicleId||accessDeniedRef.current||contextKey!==currentKeyRef.current)return;
+    const currentProjection=visibleProjectionRef.current;
+    if(currentProjection?.contextKey===contextKey&&!currentProjection.ids.has(tripId)){closeDetail();setError('Wybrana trasa nie jest już widoczna w aktualnej historii.');return;}
     const contextId=tripContextRef.current;
-    closeDetail();
+    closeDetail();requestedDetailIdRef.current=tripId;
     const requestId=++detailSequenceRef.current,epoch=authorizationEpochRef.current;
     const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
@@ -224,6 +255,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       const activityStarted=activityClock();
       const result=await apiGetGpsTrip(vehicleId,tripId,{matched:true,range:historyRange});
       if(!isCurrent())return;
+      assertCurrentRouteProjection(result);
       if(String(result?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       const detail=validateDetail(result?.trip,tripId);
       setSelected({...captureActivityEvidence(detail,activityStarted),stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setDetailKey(contextKey);
@@ -232,8 +264,9 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
+      if(isProjectionFailure(e)&&isCurrentAuthorization()){invalidateProjection(e);return;}
       if(isCurrent()){
-        closeDetail();setError(String(e?.message||'Nie udało się otworzyć trasy'));
+        closeDetail();setError(e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'?'Trasa nie jest już widoczna w historii.':String(e?.message||'Nie udało się otworzyć trasy'));
       }
     }finally{if(isCurrent())setLoading(false);}
   };
@@ -326,7 +359,9 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(!isCurrent())return;
-      if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
+      if(e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'){closeDetail();setError('Trasa nie jest już widoczna w historii.');return;}
+      if(isProjectionFailure(e)){invalidateProjection(e);return;}
+      if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
     }
   };
@@ -363,6 +398,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     </TouchableOpacity>
     {error ? <Text style={[sub,{color:'#f0b35a'}]}>{error}</Text> : null}
     {historyError ? <Text style={[sub,{color:'#f0b35a'}]}>{hasHistory?'Dane nieaktualne. ':'Historia niedostępna. '}{historyError}</Text> : !hasHistory ? <Text style={sub}>Pobieranie historii…</Text> : null}
+    {routeProjectionNotices.map(notice=><Text key={notice} style={[sub,{color:'#f0b35a'}]}>{notice}</Text>)}
     {hasHistory ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.km===null?'brak danych':historyStats.km.toFixed(1)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Dystans tras ({historyStats.distanceCount}/{historyStats.count})</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>

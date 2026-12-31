@@ -36,6 +36,11 @@ app.use(['/api/gps/:vehicleId/trips','/api/gps/:vehicleId/route-commands'],(_req
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');res.set('Expires','0');next();
 });
+// Identity is private on success and all denial paths, including global admission.
+app.use('/api/me',(_req,res,next)=>{
+  res.set('Cache-Control','private, no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');res.set('Expires','0');next();
+});
 const admission=createAdmissionLimits(rateLimit);
 // Independent fixed budgets, before parsing or any database authentication.
 app.post('/api/gps',admission.gps);
