@@ -78,7 +78,7 @@ function settingsHarness(){
  const make=new Function(`
  const console={error:()=>{}};
  const ref=current=>({current});
- const exportSettingsRef=ref(null),exportSessionRef=ref(null),currentCloudUidRef=ref('fixture'),remoteSettingsRevisionRef=ref(null),
+ const rangeAuthRef=ref({fixture:true}),exportSettingsRef=ref(null),exportSessionRef=ref(null),currentCloudUidRef=ref('fixture'),remoteSettingsRevisionRef=ref(null),
   cloudSettingsDirtyRef=ref(false),settingsHydratedRef=ref(false),cloudSettingsApplyingRef=ref(false),cloudSettingsDirtyTrackingStartedRef=ref(false),
   cloudSettingsRevisionRef=ref(0),cloudSettingsSaveTimerRef=ref(null),cloudSettingsRetryAttemptRef=ref(0),cloudSettingsLocalKeyRef=ref(null),cloudSettingsReadRefreshRef=ref(null);
  let ready=true,cloudSettingsReady=false,cloudSettingsSnapshotTick=0,cloudSettingsRetryTick=0,
@@ -109,11 +109,11 @@ function settingsHarness(){
  const fail=()=>{subscriptions.at(-1).error(Error('429'));render()};
  const status=()=>({ready:cloudSettingsReady,dirty:cloudSettingsDirtyRef.current,revision:cloudSettingsRevisionRef.current,
   remote:remoteSettingsRevisionRef.current,floor:exportSessionRef.current?.floor,settingsConfirmation,exportProof:!!exportSettingsRef.current,
-  timers:jobs.filter(j=>!j.done).map(j=>j.delay),puts:puts.length,warehouse,viewPrefs});
+  timers:jobs.filter(j=>!j.done).map(j=>j.delay),puts:puts.length,warehouse,viewPrefs,rangeCurrent:rangeAuthRef.current!==null});
  const runTimer=async(delay)=>{const job=jobs.find(j=>!j.done&&(delay==null||j.delay===delay));if(job){job.done=true;await job.fn();render()}};
  const switchUser=(uid,role='admin')=>{cloudUser=uid?{uid}:null;cloudRole=role;currentCloudUidRef.current=uid;render()};
  render();
- return {poll,good,status,render,runTimer,fail,puts,subscriptions,switchUser,
+ return {poll,good,status,render,runTimer,fail,puts,subscriptions,switchUser,armRange:()=>{rangeAuthRef.current={fixture:true};},
   edit:v=>{warehouse=v;render()},pref:v=>{viewPrefs=v;render()},clone:()=>{conditions=[...conditions];render()},
   saveBehavior:v=>saveBehavior=v,freshBehavior:v=>freshBehavior=v,snap};
  `);
@@ -121,8 +121,8 @@ function settingsHarness(){
 }
 test('confirmed settings → absent snapshot → same revision recovery is not a local edit or write',()=>{
  const h=settingsHarness();h.poll(true,h.good(),1);assert.equal(h.status().ready,true);
- h.poll(false,null,undefined);let state=h.status();
- assert.equal(state.ready,false);assert.equal(state.dirty,false);assert.equal(state.floor,1);assert.equal(state.exportProof,false);
+ h.armRange();h.poll(false,null,undefined);let state=h.status();
+ assert.equal(state.ready,false);assert.equal(state.dirty,false);assert.equal(state.floor,1);assert.equal(state.exportProof,false);assert.equal(state.rangeCurrent,false);
  assert.doesNotMatch(state.settingsConfirmation,/Ustawienia lokalne/);assert.equal(state.puts,0);assert.deepEqual(state.timers,[]);
  h.poll(true,h.good(),1);state=h.status();
  assert.equal(state.ready,true);assert.equal(state.dirty,false);assert.equal(state.exportProof,true);assert.equal(state.settingsConfirmation,'');
@@ -147,8 +147,8 @@ test('real local edit stays pending across missing and recovered settings; CAS k
  assert.equal(h.status().remote,2);assert.deepEqual(h.status().timers,[250]);
  h.saveBehavior(()=>{throw Object.assign(Error('REVISION_CONFLICT'),{code:'REVISION_CONFLICT'})});
  await h.runTimer(250);assert.equal(h.puts.length,1);assert.equal(h.puts[0].opts.expectedRevision,2);
- assert.equal(h.status().ready,false);assert.equal(h.status().exportProof,false);assert.deepEqual(h.status().timers,[]);
- h.poll(true,h.good('REMOTE'),3);assert.equal(h.status().ready,true);assert.equal(h.status().warehouse,'REMOTE');
+ assert.equal(h.status().ready,false);assert.equal(h.status().exportProof,false);assert.deepEqual(h.status().timers,[4000]);
+ await h.runTimer(4000);h.poll(true,h.good('REMOTE'),3);assert.equal(h.status().ready,true);assert.equal(h.status().warehouse,'REMOTE');
  assert.doesNotMatch(h.status().settingsConfirmation,/Ustawienia lokalne/);assert.equal(h.puts.length,1);
 });
 test('429 retry stays pending until valid CAS response and irrelevant preference does not create writes',async()=>{
@@ -176,4 +176,15 @@ test('real edit made after a confirmed settings outage remains local and waits f
  assert.equal(h.status().dirty,true);assert.equal(h.status().ready,false);assert.equal(h.puts.length,0);
  h.poll(true,h.good(),7);assert.equal(h.status().dirty,true);assert.equal(h.status().warehouse,'LOCAL');
  assert.equal(h.status().remote,7);assert.deepEqual(h.status().timers,[250]);
+});
+
+test('initial missing settings and malformed write response never synthesize confirmation or auto-create defaults',async()=>{
+ const h=settingsHarness();h.poll(false,null,undefined);h.edit('UNCONFIRMED');
+ assert.equal(h.status().ready,false);assert.equal(h.status().dirty,false);assert.equal(h.puts.length,0);assert.deepEqual(h.status().timers,[]);
+ h.poll(true,h.good(),1);assert.equal(h.status().warehouse,'FIXTURE');
+ h.edit('LOCAL');h.saveBehavior(()=>({id:'main',revision:2,data:{hours:10}}));await h.runTimer(250);
+ assert.equal(h.status().ready,false);assert.equal(h.status().exportProof,false);assert.equal(h.puts.length,1);
+ assert.match(h.status().settingsConfirmation,/Nie potwierdzono zapisu/);assert.deepEqual(h.status().timers,[4000]);
+ await h.runTimer(4000);h.poll(true,h.good('REMOTE'),2);
+ assert.equal(h.status().ready,true);assert.equal(h.status().warehouse,'REMOTE');assert.equal(h.puts.length,1);
 });
