@@ -207,8 +207,10 @@ function AppContent() {
   const [rotation,setRotation] = useState('P');
   const [warehouse,setWarehouse] = useState('PNT B');
   const [weekStart,setWeekStart] = useState(monday(new Date()));
-  const [scheduleRangeMode,setScheduleRangeMode] = useState('weekly');
+  const [scheduleRangeSelection,setScheduleRangeSelection] = useState(null);
   const rangeAuthRef=useRef(null);
+  const rangeLogoutPendingRef=useRef(0);
+  const [rangeLogoutPending,setRangeLogoutPending]=useState(false);
   const [weekConfigs,setWeekConfigs] = useState({});
   const [autoGenerateWeeks,setAutoGenerateWeeks] = useState(false);
   const [allow24h,setAllow24h] = useState(false);
@@ -362,7 +364,7 @@ function AppContent() {
   const canViewKamag = personalAccess && cloudUser.role==='admin' && cloudRole==='admin';
   const canViewAvailability = personalAccess && cloudUser.role==='employee' && cloudRole==='employee' && !!cloudUser.personKey;
   const canViewMine=canViewKamag||canViewAvailability;
-  useEffect(()=>setScheduleRangeMode('weekly'),[cloudUser?.uid,cloudRole,guestMode,cloudUser?.personKey]);
+  useEffect(()=>setScheduleRangeSelection(null),[canViewMine,cloudUser?.uid,cloudRole,guestMode,cloudUser?.personKey]);
   useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
@@ -1544,6 +1546,10 @@ function AppContent() {
   };
 
   const cloudLogout = async () => {
+    // Retire only range read/export admission before awaiting the existing STOP/logout.
+    // Already admitted device writes are not retracted.
+    rangeLogoutPendingRef.current++;rangeAuthRef.current=null;
+    setRangeLogoutPending(true);setScheduleRangeSelection(null);
     try{
       await stopVehicleLocationTracking();
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
@@ -1557,6 +1563,7 @@ function AppContent() {
       setScheduleExportWarning('');
       setExportModal(false);setWeeks({});setWeekConfigs({});receiveLayerSnapshot(null);setMainBlock('');
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
+    finally{rangeLogoutPendingRef.current--;setRangeLogoutPending(rangeLogoutPendingRef.current>0);}
   };
 
   useEffect(() => {
@@ -2903,16 +2910,38 @@ function AppContent() {
   );
   const rangeSession=exportSessionRef.current;
   const rangeScope={uid:cloudUser?.uid||null,role:cloudRole,personKey:cloudUser?.personKey||null};
-  const rangeEligible=canViewMine&&!!rangeSession&&rangeSession.uid===rangeScope.uid&&ready&&cloudSettingsReady&&
+  const rangeScopeKey=JSON.stringify(rangeScope);
+  const rangeSessionReady=!!rangeSession&&rangeSession.uid===rangeScope.uid&&currentCloudUidRef.current===rangeScope.uid;
+  const rangeEligible=canViewMine&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&rangeSessionReady&&ready&&cloudSettingsReady&&
     !mainWriteBusy&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!scheduleConfirmation&&!offSaveLockRef.current;
-  rangeAuthRef.current={session:rangeSession,scope:JSON.stringify(rangeScope),eligible:rangeEligible,mode:scheduleRangeMode};
-  const rangeAuthorized=()=>rangeAuthRef.current?.eligible===true&&rangeAuthRef.current.mode===scheduleRangeMode&&
-    rangeAuthRef.current.session===rangeSession&&exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
-    rangeAuthRef.current.scope===JSON.stringify(rangeScope)&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
+  // A mode belongs to one exact authenticated scope and subscription session.
+  // Temporary synchronization can suspend it, never transfer it to a new session.
+  const scheduleRangeMode=canViewMine&&rangeSessionReady&&scheduleRangeSelection?.session===rangeSession&&scheduleRangeSelection.scope===rangeScopeKey
+    ?scheduleRangeSelection.mode:'weekly';
+  const rangeBlockedReason=rangeLogoutPending||rangeLogoutPendingRef.current?'Trwa wylogowywanie.':!rangeSessionReady?'Oczekiwanie na potwierdzenie sesji.':
+    !ready||!cloudSettingsReady?'Wczytywanie ustawień i grafiku z serwera.':
+    mainWriteBusy||mainWriteLockRef.current||offSaveLockRef.current?'Trwa zapis grafiku.':
+    cloudDirtyRef.current||cloudSettingsDirtyRef.current||scheduleConfirmation?'Grafik lub ustawienia oczekują potwierdzenia serwera.':'';
+  const previousRangeAuth=rangeAuthRef.current;
+  if(!previousRangeAuth||previousRangeAuth.session!==rangeSession||previousRangeAuth.scope!==rangeScopeKey||
+    previousRangeAuth.eligible!==rangeEligible||previousRangeAuth.mode!==scheduleRangeMode)
+    rangeAuthRef.current={session:rangeSession,scope:rangeScopeKey,eligible:rangeEligible,mode:scheduleRangeMode};
+  const rangeContext=rangeAuthRef.current;
+  const rangeAuthorized=()=>!rangeLogoutPendingRef.current&&rangeAuthRef.current===rangeContext&&rangeContext.eligible===true&&
+    exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
+    !mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
+  const selectScheduleRangeMode=next=>{
+    if(!canViewMine||rangeLogoutPendingRef.current||rangeAuthRef.current!==rangeContext||exportSessionRef.current!==rangeSession||
+      currentCloudUidRef.current!==rangeScope.uid||!['weekly','week','two','month'].includes(next))return;
+    if(next!=='weekly'&&!rangeAuthorized())return;
+    if(next===scheduleRangeMode&&(next!=='weekly'||scheduleRangeSelection===null))return;
+    rangeAuthRef.current=null;
+    setScheduleRangeSelection(next==='weekly'?null:{session:rangeSession,scope:rangeScopeKey,mode:next});
+  };
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
-      {rangeEligible&&<ScheduleRangeSelector mode="weekly" onMode={setScheduleRangeMode}/>}
+      {canViewMine&&<ScheduleRangeSelector mode="weekly" onMode={selectScheduleRangeMode} blockedReason={rangeEligible?'':rangeBlockedReason||'Oczekiwanie na potwierdzenie grafiku.'}/>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
         onPress={()=>setShowScheduleControls(value=>!value)}
@@ -4080,7 +4109,7 @@ const settings = (
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify(rangeScope)} mode={scheduleRangeMode} onMode={setScheduleRangeMode} initialAnchor={wkKey} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify(rangeScope)} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>

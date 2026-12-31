@@ -9,8 +9,15 @@ import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCa
 import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
 
 const modes=[['weekly','Tydzień · edycja'],['week','JPG tygodnia'],['two','2 tygodnie'],['month','Miesiąc']];
-export function ScheduleRangeSelector({mode,onMode}){
- return <View style={S.row}>{modes.map(([key,label])=><Chip key={key} label={label} selected={mode===key} onPress={()=>onMode(key)}/>)}</View>;
+export function ScheduleRangeSelector({mode,onMode,blockedReason=''}){
+ return <View style={{gap:6}}>
+  <Text style={S.title}>Widok grafiku</Text>
+  <View style={S.row}>{modes.map(([key,label])=>{
+   const disabled=key!=='weekly'&&!!blockedReason;
+   return <Chip key={key} label={label} selected={mode===key} disabled={disabled} onPress={()=>{if(!disabled)onMode(key);}}/>;
+  })}</View>
+  {!!blockedReason&&<Text accessibilityLiveRegion="polite" style={S.muted}>{blockedReason} Podgląd i JPG będą dostępne po potwierdzeniu danych. Widok tygodniowy pozostaje dostępny. Jeśli problem nie ustępuje, sprawdź połączenie z internetem i wróć do grafiku.</Text>}
+ </View>;
 }
 function Chip({label,onPress,selected=false,disabled=false}){
  return <TouchableOpacity accessibilityRole="button" accessibilityState={{selected,disabled}} disabled={disabled} onPress={onPress} style={[S.chip,selected&&S.selected,disabled&&S.disabled]}><Text style={S.chipText}>{label}</Text></TouchableOpacity>;
