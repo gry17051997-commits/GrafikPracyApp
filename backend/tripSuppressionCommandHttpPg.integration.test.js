@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {previewVerifiedRoute,reserveVerifiedRoute,executeVerifiedRoute} from './tripSuppressionCommandAdapter.js';
 import {findOwnPendingRouteCommand,getOwnRouteCommand,cancelRouteCommand,cancelOrphanRouteCommand,readCommandGate} from './tripSuppressionCommand.js';
 import {mountRouteCommandHttp} from './tripSuppressionCommandHttp.js';
+import {createOpaqueRouteOps} from './tripOpaqueCommandOps.js';
 import {verifiedRemovalSchema} from './employeeRemovalSchema.js';
 import {once} from 'node:events';
 const safeDb=(()=>{if(!process.env.GPS_TEST_DATABASE_URL)return null;const u=new URL(process.env.GPS_TEST_DATABASE_URL);return ['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&u.pathname==='/grafik_pracy_test'?u:null;})();
@@ -52,7 +53,8 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
     const c=await db.connect();try{await c.query('BEGIN');await c.query("SET LOCAL lock_timeout='1500ms'");await c.query('LOCK TABLE users IN SHARE UPDATE EXCLUSIVE MODE');return await verifiedRemovalSchema(c,'command-v1');}
     finally{await c.query('ROLLBACK');c.release();}
   };
-  const makeServer=async(pool)=>{
+  const key=randomBytes(32);let holdGate=null;
+  const makeServer=async(pool,secret=key,vid=vehicle)=>{
     const app=express();app.use(express.json({limit:'16kb'}));
     const auth=async(req,res,next)=>{
       const raw=req.headers.authorization;
@@ -63,14 +65,11 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
     const adminOnly=(req,res,next)=>req.user.role==='admin'?next():res.status(403).json({error:'ADMIN_REQUIRED'});
     const rate=(req,res,next)=>req.headers['x-fixture-rate']==='deny'?res.status(429).json({error:'RATE_LIMITED'}):next();
     let active=0;
-    const slot=handler=>async(req,res)=>{if(active>=2)return res.status(429).json({error:'RATE_LIMITED'});active++;try{await handler(req,res);}finally{active--;}};
-    mountRouteCommandHttp(app,{auth,admin:adminOnly,rate,slot,ready,ops:{
-      preview:(s,v)=>previewVerifiedRoute(pool,s,v),reserve:(s,v)=>reserveVerifiedRoute(pool,s,v),execute:s=>executeVerifiedRoute(pool,s),
-      cancel:s=>cancelRouteCommand(pool,s),pending:s=>findOwnPendingRouteCommand(pool,s),status:s=>getOwnRouteCommand(pool,s),orphan:s=>cancelOrphanRouteCommand(pool,s)
-    }});
+    const slot=handler=>async(req,res)=>{if(active>=2)return res.status(429).json({error:'RATE_LIMITED'});active++;try{if(req.headers['x-fixture-hold']==='yes'&&holdGate){holdGate.enter();await holdGate.wait;}await handler(req,res);}finally{active--;}};
+    mountRouteCommandHttp(app,{auth,admin:adminOnly,rate,slot,...createOpaqueRouteOps({pool,key:secret,ready})});
     const server=app.listen(0,'127.0.0.1');await once(server,'listening');
     t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
-    const base='http://127.0.0.1:'+server.address().port+'/api/gps/'+vehicle+'/route-commands';
+    const base='http://127.0.0.1:'+server.address().port+'/api/gps/'+vid+'/route-commands';
     return async(path,token,body,extra={})=>{
       const response=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
       assert.match(response.headers.get('cache-control')??'',/no-store/);
@@ -83,6 +82,19 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
   assert.equal((await a('/pending',employeeToken)).status,403);
   assert.equal((await a('/pending',adminToken,undefined,{'x-fixture-rate':'deny'})).status,429);
   assert.equal((await a('/pending?actorId='+foreign,adminToken)).status,400);
+  assert.equal((await a('/management?range=recent',null)).status,401);
+  assert.equal((await a('/management?range=recent',employeeToken)).status,403);
+  assert.equal((await a('/management?range=recent',adminToken,undefined,{'x-fixture-rate':'deny'})).status,429);
+  let holdEntered=0,allEntered,releaseHold;
+  const entered=new Promise(r=>allEntered=r),wait=new Promise(r=>releaseHold=r);
+  holdGate={wait,enter:()=>{if(++holdEntered===2)allEntered();}};
+  const h1=a('/management?range=recent',adminToken,undefined,{'x-fixture-hold':'yes'}),h2=a('/management?range=recent',adminToken,undefined,{'x-fixture-hold':'yes'});
+  await entered;
+  try{assert.deepEqual(await a('/management?range=recent',adminToken),{status:429,body:{error:'RATE_LIMITED'}});}
+  finally{releaseHold();}
+  assert.deepEqual(await h1,{status:200,body:{items:[]}});assert.deepEqual(await h2,{status:200,body:{items:[]}});holdGate=null;
+  const missing=await makeServer(db,null);
+  assert.deepEqual(await missing('/management?range=recent',adminToken),{status:503,body:{error:'ROUTE_COMMAND_UNAVAILABLE'}});
   const p=await a('/'+id+'/preview?tripId=trip-20&range=recent',adminToken);
   assert.equal(p.status,200,JSON.stringify(p));assert.equal(p.body.tripId,'trip-20');
   assert.doesNotMatch(JSON.stringify(p.body),/tokenHash|selectionRevision|membershipFingerprint|latitude/);
@@ -103,9 +115,62 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
   const executed=await b('/'+id+'/execute',secondToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'});
   assert.equal(executed.status,200,JSON.stringify(executed));assert.equal(executed.body.command.state,'committed');
   assert.deepEqual((await b('/'+id+'/execute',secondToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'})).body,executed.body);
-  const rid=randomUUID(),restore={kind:'restore',suppressionId:id,expectedRevision:'1',confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
-  assert.equal((await b('/'+rid+'/reserve',secondToken,restore)).status,200);
-  assert.equal((await b('/'+rid+'/execute',secondToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'})).body.command.outcome.revision,'2');
+  const rid=randomUUID(),rawRestore={kind:'restore',suppressionId:id,expectedRevision:'1',confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
+  assert.equal((await b('/'+rid+'/reserve',secondToken,rawRestore)).status,400);
+  // Raw historical compatibility is direct internal only. Strict mounted
+  // operations must refuse before any effect, not merely redact afterwards.
+  const legacy=randomUUID(),legacyScope={...scope(legacy,token2),confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
+  assert.equal((await reserveVerifiedRoute(db,legacyScope,{kind:'restore',suppressionId:id,expectedRevision:'1'})).status,200);
+  const oldGen=(await db.query('SELECT generation::text AS n FROM gps_trip_legacy_fences WHERE vehicle_id=$1',[vehicle])).rows[0].n;
+  const oldGate=await readCommandGate((sql,args)=>db.query(sql,args),vehicle);
+  const unavailable={status:503,body:{error:'ROUTE_COMMAND_UNAVAILABLE'}};
+  assert.deepEqual(await b('/'+legacy,secondToken),unavailable);
+  assert.deepEqual(await b('/pending',secondToken),unavailable);
+  assert.deepEqual(await b('/pending',foreignToken),{status:200,body:{pending:true,command:null}});
+  assert.deepEqual(await b('/'+legacy+'/execute',secondToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}),unavailable);
+  assert.deepEqual(await b('/'+legacy+'/cancel',secondToken,{confirmation:'CANCEL_ONE_ROUTE_COMMAND'}),unavailable);
+  await db.query("UPDATE users SET role='employee',person_key='P' WHERE id=$1",[admin]);
+  assert.deepEqual(await a('/orphan/cancel',foreignToken,{confirmation:'CANCEL_ORPHAN_ROUTE_COMMAND',expectedRevision:oldGate.revision}),unavailable);
+  await db.query("UPDATE users SET role='admin',person_key='' WHERE id=$1",[admin]);
+  assert.deepEqual(await readCommandGate((sql,args)=>db.query(sql,args),vehicle),oldGate);
+  assert.equal((await db.query('SELECT generation::text AS n FROM gps_trip_legacy_fences WHERE vehicle_id=$1',[vehicle])).rows[0].n,oldGen);
+  assert.deepEqual((await db.query('SELECT state,outcome FROM gps_trip_suppression_commands WHERE id=$1',[legacy])).rows[0],{state:'pending',outcome:null});
+  assert.equal((await db.query('SELECT revision::text AS n FROM gps_trip_suppressions WHERE id=$1',[id])).rows[0].n,'1');
+  assert.equal((await cancelRouteCommand(db,{...legacyScope,confirmation:'CANCEL_ONE_ROUTE_COMMAND'})).status,200);
+  const rotated=await makeServer(db,randomBytes(32));
+  const otherVehicle=randomUUID();await db.query('INSERT INTO vehicles(id,registration) VALUES($1,$2)',[otherVehicle,'FIXTURE-OPAQUE-OTHER']);
+  const other=await makeServer(db,key,otherVehicle);
+  const foreignSecond=randomUUID();await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day')",[hash(foreignSecond),foreign]);
+  const management=async()=>{
+    const result=await b('/management?range=recent',foreignToken);
+    assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.items.length,1);
+    const item=result.body.items[0];assert.deepEqual(Object.keys(item).sort(),['tripId','handle','expiresAt'].sort());
+    assert.equal(item.tripId,'trip-20');assert.ok(!JSON.stringify(result).includes(id));
+    return {kind:'restore',range:'recent',tripId:item.tripId,handle:item.handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
+  };
+  const restore=await management(),bad=randomUUID(),stale={status:409,body:{error:'ROUTE_RESTORE_HANDLE_STALE'}};
+  assert.deepEqual(await b('/'+bad+'/reserve',secondToken,restore),stale);
+  assert.deepEqual(await b('/'+bad+'/reserve',foreignSecond,restore),stale);
+  assert.deepEqual(await other('/'+bad+'/reserve',foreignToken,restore),stale);
+  assert.deepEqual(await rotated('/'+bad+'/reserve',foreignToken,restore),stale);
+  const first=await b('/'+rid+'/reserve',foreignToken,restore);assert.equal(first.status,200,JSON.stringify(first));
+  assert.deepEqual(first.body.command,{id:rid,state:'pending',kind:'restore',vehicleId:vehicle,tripId:'trip-20',range:'recent',expectedRevision:'1'});
+  const redacted=result=>{assert.ok(!JSON.stringify(result).includes(id));assert.doesNotMatch(JSON.stringify(result),/suppressionId|requestDigest|tokenHash/);};
+  redacted(first);
+  assert.deepEqual(await b('/'+rid+'/reserve',foreignToken,restore),first);
+  assert.deepEqual(await rotated('/'+rid+'/reserve',foreignToken,restore),{status:409,body:{error:'ROUTE_COMMAND_CONFLICT'}});
+  assert.deepEqual(await b('/'+rid+'/reserve',foreignSecond,restore),{status:409,body:{error:'ROUTE_COMMAND_CONFLICT'}});
+  assert.deepEqual(await rotated('/'+rid,foreignSecond),first);redacted(await rotated('/pending',foreignSecond));
+  assert.deepEqual(await a('/pending',secondToken),{status:200,body:{pending:true,command:null}});
+  assert.equal((await a('/'+rid,secondToken)).status,404);
+  const cancelled=await rotated('/'+rid+'/cancel',foreignSecond,{confirmation:'CANCEL_ONE_ROUTE_COMMAND'});
+  assert.equal(cancelled.body.command.state,'cancelled');redacted(cancelled);
+  const restore2=await management(),rid2=randomUUID(),r2=await b('/'+rid2+'/reserve',foreignToken,restore2);
+  assert.equal(r2.status,200,JSON.stringify(r2));redacted(r2);
+  const done=await rotated('/'+rid2+'/execute',foreignSecond,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'});
+  assert.equal(done.status,200,JSON.stringify(done));assert.deepEqual(done.body.command.outcome,{ok:true,vehicleId:vehicle,tripId:'trip-20',revision:'2',restored:true});redacted(done);
+  assert.deepEqual(await rotated('/'+rid2,foreignSecond),done);
+  assert.deepEqual(await b('/management?range=recent',foreignToken),{status:200,body:{items:[]}});
   const oid=randomUUID(),op=await b('/'+oid+'/preview?tripId=trip-20&range=recent',secondToken);
   assert.equal(op.status,200);assert.equal((await b('/'+oid+'/reserve',secondToken,{...reserve,proofRevision:op.body.proofRevision})).status,200);
   const gate=await readCommandGate((sql,args)=>db.query(sql,args),vehicle);

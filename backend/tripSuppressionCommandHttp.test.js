@@ -7,8 +7,8 @@ const proofRevision='a'.repeat(64),token='synthetic-token';
 function harness({ready=async()=>true,override={},omit}={}){
  const mounted=new Map(),calls=[],stages=[];
  const app=Object.fromEntries(['get','post'].map(m=>[m,(path,...f)=>mounted.set(m+path.split('/route-commands')[1],f)]));
- const ops=Object.fromEntries(['preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
-  calls.push([k,s,v]);return {status:200,body:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
+ const ops=Object.fromEntries(['management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
+  calls.push([k,s,v]);return {status:200,body:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
  }]));
  const config={auth:(req,res,next)=>{stages.push('auth');return req.authenticated===false?res.status(401).json({error:'AUTH_INVALID'}):next();},
  admin:(req,res,next)=>{stages.push('admin');return req.user.role==='admin'?next():res.status(403).json({error:'ADMIN_REQUIRED'});},
@@ -65,5 +65,31 @@ test('own status, neutral foreign pending, orphan CAS; exact operation only',asy
 test('unexpected/private response, exception and mismatched scope fail closed',async()=>{
  for(const pending of [async()=>{throw Error('private token');},async()=>({status:200,body:{pending:true,command:null,actorId:actor}}),async()=>({status:200,body:{pending:true,command:{id:command,state:'pending',kind:'hide',vehicleId:actor,tripId:'trip-20',range:'recent'}}})]){
   const r=await harness({override:{pending}}).run('get','/pending');assert.equal(r.status,503);assert.deepEqual(r.body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
+ }
+});
+
+test('opaque management and restore accept only literal redacted DTO; raw/mixed response fails closed',async()=>{
+ const expiry=1800000000000,handle='v1.'+expiry+'.'+'b'.repeat(64),item={tripId:'trip-20',handle,expiresAt:new Date(expiry).toISOString()};
+ const request={kind:'restore',range:'recent',tripId:'trip-20',handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
+ const pending={id:command,kind:'restore',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent',expectedRevision:'1'};
+ const committed={...pending,state:'committed',outcome:{ok:true,vehicleId:vehicle,tripId:'trip-20',revision:'2',restored:true}};
+ const h=harness({override:{management:async()=>({status:200,body:{items:[item]}}),reserve:async()=>({status:200,body:{command:pending}}),execute:async()=>({status:200,body:{command:committed}})}});
+ assert.deepEqual((await h.run('get','/management',{query:{range:'recent'}})).body,{items:[item]});
+ assert.deepEqual((await h.run('post','/:commandId/reserve',{body:request})).body,{command:pending});
+ assert.deepEqual((await h.run('post','/:commandId/execute',{body:{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}})).body,{command:committed});
+ for(const body of [{...request,suppressionId:actor},{...request,handle:'not-a-handle'},{kind:'restore',suppressionId:actor,expectedRevision:'1',confirmation:request.confirmation}]){
+  const before=h.calls.length;assert.equal((await h.run('post','/:commandId/reserve',{body})).status,400);assert.equal(h.calls.length,before);
+ }
+ for(const body of [{items:[{...item,id:actor}]},{items:[{...item,expiresAt:'2030-01-01T00:00:00.000Z'}]},{items:[item,item]},{items:[{...item,handle:actor}]}]){
+  assert.deepEqual((await harness({override:{management:async()=>({status:200,body})}}).run('get','/management',{query:{range:'recent'}})).body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
+ }
+ for(const c of [{...pending,suppressionId:actor},{...pending,requestDigest:proofRevision},{...committed,outcome:{...committed.outcome,id:actor}},
+   {...pending,state:'cancelled',outcome:{error:'ROUTE_PRIVATE_SECRET'}},{...pending,state:'rejected',outcome:{error:'ROUTE_COMMAND_CANCELLED'}}]){
+  const r=await harness({override:{status:async()=>({status:200,body:{command:c}})}}).run('get','/:commandId');
+  assert.equal(r.status,503);assert.deepEqual(r.body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
+ }
+ for(const body of [{error:'ROUTE_PRIVATE_SECRET'},{error:'ROUTE_RESTORE_HANDLE_STALE',suppressionId:actor}]){
+  const r=await harness({override:{reserve:async()=>({status:409,body})}}).run('post','/:commandId/reserve',{body:request});
+  assert.equal(r.status,503);assert.deepEqual(r.body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
  }
 });
