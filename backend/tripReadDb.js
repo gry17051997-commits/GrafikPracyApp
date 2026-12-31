@@ -11,7 +11,7 @@ export function createTripReadDb(Pool,connectionOptions,{
 }={}){
   const pool=new Pool({...connectionOptions,max:2,connectionTimeoutMillis:acquireMs,idleTimeoutMillis:10000});
   pool.on('error',()=>console.warn('GPS trip read pool: idle connection closed'));
-  const read=async(work)=>{
+  const read=async(work,{repeatableRead=false}={})=>{
     const deadline=performance.now()+budgetMs;
     const remaining=()=>Math.floor(deadline-performance.now());
     let lease;
@@ -38,7 +38,7 @@ export function createTripReadDb(Pool,connectionOptions,{
       return client.query({text,values,query_timeout:timeout});
     };
     try{
-      await execute('BEGIN READ ONLY');
+      await execute(repeatableRead?'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY':'BEGIN READ ONLY');
       const query=async(text,values=[])=>{
         // SET LOCAL works even on transaction-pooling PostgreSQL connections.
         // Leave time for the server cancellation to reach the client.

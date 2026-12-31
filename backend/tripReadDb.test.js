@@ -185,3 +185,11 @@ test('isolated PostgreSQL terminating only its own checked-out test backend does
     assert.equal((await db.read(query=>query('SELECT 1 AS ok'))).rows[0].ok,1);
   }finally{await killer.end();await db.close();}
 });
+
+test('explicit projected reads use repeatable read without changing legacy reads',async()=>{
+  const {Pool,events}=fakePool();
+  const db=createTripReadDb(Pool,{ssl:false});
+  await db.read(query=>query('SELECT 1'),{repeatableRead:true});
+  assert.equal(events.find(x=>x[0]==='query')[1].text,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.deepEqual(events.at(-1),['release',false]);
+});
