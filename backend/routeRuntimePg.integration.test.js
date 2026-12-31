@@ -94,6 +94,7 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
   const detail=(who='admin',v=vehicle,id='trip-20')=>request(who,'/gps/'+v+'/trips/'+id);
   const clear=(who='admin',v=vehicle,method='DELETE')=>request(who,'/gps/'+v+'/trips'+(method==='POST'?'/clear':''),method);
   const cmd=(who,path,body,v=vehicle)=>request(who,'/gps/'+v+'/route-commands'+path,body===undefined?'GET':'POST',body);
+  const capability=(who='admin',range='recent',v=vehicle)=>cmd(who,'/capability?range='+range,undefined,v);
   const count=async(v)=>(await db.query('SELECT COUNT(*)::int AS n FROM gps_history WHERE vehicle_id=$1',[v])).rows[0].n;
   const commandRows=async()=>(await db.query('SELECT COUNT(*)::int AS n FROM gps_trip_suppression_commands')).rows[0].n;
   const neutral=(body,...ids)=>{const wire=JSON.stringify(body);for(const id of ids)assert.ok(!wire.includes(id),wire);for(const key of ['suppressionId','tokenHash','requestDigest','actorId','proofRevision','membershipFingerprint','groupSourceRevision'])assert.ok(!wire.includes(key),wire);};
@@ -132,7 +133,10 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     await db.query('INSERT INTO gps_history(id,vehicle_id,latitude,longitude,observed_at) VALUES(900,$1,51,17,NOW())',[inactive]);
     await checkMe();
     const before=await count(vehicle);
-    assert.deepEqual(check(noStore(await list()),200).trips.map(x=>x.id),['trip-20']);
+    const legacy=check(noStore(await list()),200);
+    assert.deepEqual(legacy.trips.map(x=>x.id),['trip-20']);
+    assert.equal(legacy.routeProjectionContract,'legacy-v1');assert.equal(legacy.range,'recent');
+    check(noStore(await capability()),503,'ROUTE_COMMAND_UNAVAILABLE');
     assert.equal(check(await detail('locator'),200).trip.id,'trip-20');
     check(await detail('locator',otherVehicle,'trip-120'),403,'GPS_VEHICLE_FORBIDDEN');
     check(await list('unlinked'),403,'ACCOUNT_APPROVAL_REQUIRED');
@@ -152,6 +156,7 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
       assert.equal(health.routeCommandsMode,'unavailable');
       await checkMe();
       check(noStore(await list()),503,'GPS_TRIP_READ_UNAVAILABLE');
+      check(noStore(await capability()),503,'ROUTE_COMMAND_UNAVAILABLE');
       disabledClear(noStore(await clear()));
       assert.equal(await count(vehicle),before);
       const tables=await db.query("SELECT relname FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname LIKE 'gps_trip_%'");
@@ -165,6 +170,7 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     const health=await start();assertNoActive(health);assert.equal(health.routeCommandsMode,'unavailable');
     check(noStore(await list()),503,'GPS_TRIP_READ_UNAVAILABLE');
     check(noStore(await detail()),503,'GPS_TRIP_READ_UNAVAILABLE');
+    check(noStore(await capability()),503,'ROUTE_COMMAND_UNAVAILABLE');
     disabledClear(noStore(await clear()));assert.equal(await count(vehicle),before);
     await checkMe();
   });
@@ -213,14 +219,35 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
   await t.test('active actual middleware: pending fence, hide exact route, restore receipt redacted',async()=>{
     originalCount=await count(vehicle);
     const initial=check(noStore(await list('employee')),200);
+    assert.equal(initial.routeProjectionContract,'suppression-v1');assert.equal(initial.range,'recent');
+    const older=check(noStore(await list('employee',vehicle,'older')),200);
+    assert.equal(older.routeProjectionContract,'suppression-v1');assert.equal(older.range,'older');
+    const cap=check(noStore(await capability()),200);
+    assert.deepEqual(cap,{vehicleId:vehicle,range:'recent',contract:'opaque-v1',mode:'active',canMutate:true,canRecover:true,pending:false,gateRevision:'0'});
+    const foreignCap=check(noStore(await capability('foreign','older')),200);
+    assert.deepEqual(foreignCap,{...cap,range:'older'});neutral(foreignCap,actor.admin,actor.foreign);
+    for(const who of ['employee','locator'])check(noStore(await capability(who)),403,'ADMIN_REQUIRED');
+    check(noStore(await capability('admin','all')),400,'ROUTE_COMMAND_CONTEXT_INVALID');
+    check(noStore(await capability('admin','recent',inactive)),404,'VEHICLE_NOT_FOUND');
+    const holder=await db.connect();
+    try{
+      await holder.query('BEGIN');await holder.query('SELECT pg_advisory_xact_lock(224,824756224)');
+      check(noStore(await capability()),503,'ROUTE_COMMAND_UNAVAILABLE');
+    }finally{await holder.query('ROLLBACK');holder.release();}
+    assert.deepEqual(check(await capability(),200),cap);
+    const shown=check(noStore(await detail('locator')),200);
+    assert.equal(shown.routeProjectionContract,'suppression-v1');assert.equal(Object.hasOwn(shown,'range'),false);
     assert.deepEqual(initial.trips.map(x=>x.id),['trip-20']);
     check(await cmd('employee','/pending'),403,'ADMIN_REQUIRED');
     hideId=await hide('admin',vehicle,'trip-20');
     assert.equal(check(await list('locator'),200).routeCommandPending,true);
+    const pendingCap=check(noStore(await capability('foreign')),200);
+    assert.equal(pendingCap.pending,true);assert.ok(BigInt(pendingCap.gateRevision)>BigInt(cap.gateRevision));neutral(pendingCap,hideId,actor.admin);
+    assert.deepEqual(check(noStore(await capability('foreign','recent',otherVehicle)),200),{...cap,vehicleId:otherVehicle});
     const blocked=noStore(await clear());check(blocked,409,'ROUTE_COMMAND_PENDING');assert.equal(blocked.clear,null);assert.equal(await count(vehicle),originalCount);
     const foreignPending=check(await cmd('foreign','/pending'),200);assert.equal(foreignPending.pending,true);assert.equal(foreignPending.command,null);neutral(foreignPending,hideId,actor.admin);
     check(noStore(await cmd('admin','/'+hideId+'/execute',executeConfirm)),200);
-    const hidden=check(noStore(await list('employee')),200);assert.deepEqual(hidden.trips,[]);assert.equal(hidden.routeCommandPending,false);
+    const hidden=check(noStore(await list('employee')),200);assert.deepEqual(hidden.trips,[]);assert.equal(hidden.routeCommandPending,false);assert.equal(hidden.routeProjectionContract,'suppression-v1');assert.equal(hidden.range,'recent');
     check(noStore(await detail('locator')),410,'TRIP_HIDDEN');neutral(hidden,hideId);assert.equal(await count(vehicle),originalCount);
     const restore=await reserveRestore('foreign','trip-20');restoreId=restore.id;neutral(restore.receipt,hideId,actor.admin);
     assert.equal(check(await list('employee'),200).routeCommandPending,true);
@@ -230,6 +257,9 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     await stop();
     const health=await start({mode:'drain',bootstrap:'verify',url:runtime});
     assert.equal(health.routeCommandsMode,'drain');assert.equal(health.routeCommandsRevision,'opaque-v1');assert.equal(health.gpsHistoryClearRevision,null);
+    const cap=check(noStore(await capability('foreign')),200);
+    assert.equal(cap.mode,'drain');assert.equal(cap.canMutate,false);assert.equal(cap.canRecover,true);assert.equal(cap.pending,true);
+    neutral(cap,hideId,restoreId,actor.admin);
     const pending=check(noStore(await cmd('foreign','/pending')),200);assert.equal(pending.pending,true);assert.equal(pending.command.id,restoreId);neutral(pending,hideId);
     const status=check(noStore(await cmd('foreign','/'+restoreId)),200);assert.equal(status.command.state,'pending');neutral(status,hideId);
     check(noStore(await cmd('foreign','/'+restoreId+'/execute',executeConfirm)),503,'ROUTE_COMMAND_UNAVAILABLE');

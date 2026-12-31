@@ -133,6 +133,19 @@ export async function getRouteCommandGate(pool,scope,{reviewedSchema=false}={}){
   return {status:200,body:{pending:gate.pending,revision:gate.revision}};
  },{reviewedSchema});
 }
+// Scoped management capability is not inferred from global health. Admission,
+// current actor/session and exact active vehicle are checked in one transaction.
+export async function getRouteCommandCapability(pool,scope,input,{reviewedSchema=false,mode}={}){
+ if(!validScope(scope,false)||!exact(input,['range'])||!['recent','older'].includes(input.range))
+   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
+ if(!reviewedSchema||!['active','drain'].includes(mode))return failure('ROUTE_COMMAND_UNAVAILABLE',503);
+ return transaction(pool,async query=>{
+  const denied=await lockScope(query,scope);if(denied)return denied;
+  const gate=await readCommandGate(query,scope.vehicleId);
+  const expired=await checkActor(query,scope);if(expired)return expired;
+  return {status:200,body:{vehicleId:scope.vehicleId,range:input.range,contract:'opaque-v1',mode,canMutate:mode==='active',canRecover:true,pending:gate.pending,gateRevision:gate.revision}};
+ },{reviewedSchema});
+}
 export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{

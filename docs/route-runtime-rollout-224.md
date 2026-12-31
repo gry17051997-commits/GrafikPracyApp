@@ -33,8 +33,18 @@ a production migration, deployment or release approval.
   invalidates old handles/exact reserve receipt retries, but status/pending
   recovery remains key-independent. Never log the secret or raw handle.
 - Health exposes neutral mode/revision and legacy clear capability only when
-  active. Per-operation gates are authoritative even if a process advertised
-  a capability before a controlled schema transition.
+  active. It is not a management handshake. Current authorized admins call
+  `GET /api/gps/:vehicleId/route-commands/capability?range=recent|older`:
+  exact vehicle/range, `contract:opaque-v1`, active or drain mode,
+  `canMutate` (active only), `canRecover:true`, neutral pending and
+  gateRevision. The route schema/role and actor/session/vehicle are rechecked
+  in that operation's authoritative transaction; off/unknown/altered return
+  503. Ordinary authorized list/detail return only the neutral
+  routeProjectionContract (legacy-v1 or suppression-v1); list echoes the
+  actual normalized range. They never return management IDs or revisions.
+  After a terminal own receipt the client may retire the local command only
+  on a fresh matching suppression-v1 list with verified effect and no
+  pending/review ambiguity. Per-operation gates remain authoritative.
 
 ## Operator-only preparation (not executed here)
 

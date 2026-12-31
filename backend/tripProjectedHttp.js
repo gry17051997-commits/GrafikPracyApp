@@ -22,9 +22,11 @@ function validTrip(t,vehicle,detail){
   (t.activityStatus!=='recent_open'||Number.isSafeInteger(t.activityAsOf)&&Number.isSafeInteger(t.activityExpiresAt))&&
   (!detail||Array.isArray(t.points)&&t.points.length===t.pointCount&&t.points.every(p=>primitiveObject(p,pointKeys)));
 }
-const baseKeys=['vehicleId','registration','name','routeCommandPending','routeReviewRequired'];
+const baseKeys=['vehicleId','registration','name','routeCommandPending','routeReviewRequired','routeProjectionContract'];
 const validBase=(b,v)=>b.vehicleId===v&&typeof b.registration==='string'&&scalar(b.name)&&
- typeof b.routeCommandPending==='boolean'&&typeof b.routeReviewRequired==='boolean';
+ typeof b.routeCommandPending==='boolean'&&typeof b.routeReviewRequired==='boolean'&&
+ ['legacy-v1','suppression-v1'].includes(b.routeProjectionContract)&&
+ (b.routeProjectionContract!=='legacy-v1'||!b.routeCommandPending&&!b.routeReviewRequired);
 const readErrors={400:'INVALID_TRIP_ID',403:'GPS_VEHICLE_FORBIDDEN',410:'TRIP_HIDDEN'};
 const matchOk=m=>exact(m,['matchedSegments','matched'])&&typeof m.matched==='boolean'&&Array.isArray(m.matchedSegments)&&
  m.matched===(m.matchedSegments.length>0)&&m.matchedSegments.every(s=>Array.isArray(s)&&s.length>=2&&s.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)));
@@ -44,7 +46,7 @@ export function mountProjectedTripReadHttp(app,{auth,rate,slot,ready,reads,match
     if(exact(b,['error'])&&(status===404&&['VEHICLE_NOT_FOUND','TRIP_NOT_FOUND'].includes(b.error)||readErrors[status]===b.error))return fail(res,status,b.error);
     return retry(res);
    }
-   if(!exact(b,[...baseKeys,...(detail?['trip']:['trips','warehouseStops'])])||!validBase(b,v))return retry(res);
+   if(!exact(b,[...baseKeys,...(detail?['trip']:['range','trips','warehouseStops'])])||!validBase(b,v))return retry(res);
    if(detail){
     if(!validTrip(b.trip,v,true)||b.trip.id!==id)return retry(res);
     if(req.query?.matched==='1'){
@@ -52,7 +54,7 @@ export function mountProjectedTripReadHttp(app,{auth,rate,slot,ready,reads,match
       if(!matchOk(matched))return retry(res);
       return res.json({...b,matchedSegments:matched.matchedSegments,matched:matched.matched});
     }
-   }else if(!Array.isArray(b.trips)||!b.trips.every(t=>validTrip(t,v,false))||
+   }else if(b.range!==(req.query?.range==='older'?'older':'recent')||!Array.isArray(b.trips)||!b.trips.every(t=>validTrip(t,v,false))||
       !Array.isArray(b.warehouseStops)||!b.warehouseStops.every(s=>primitiveObject(s,warehouseKeys)&&s.vehicleId===v))return retry(res);
    return res.json(b);
   }catch{return retry(res);}

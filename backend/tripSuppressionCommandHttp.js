@@ -32,7 +32,7 @@ const errors={
  503:new Set(['ROUTE_COMMAND_UNAVAILABLE','ROUTE_RESTORE_UNAVAILABLE','ROUTE_WINDOW_UNVERIFIED'])
 };
 const selection=v=>exact(v,['tripId','range'])&&isTrip(v.tripId)&&isRange(v.range);
-const operations=['gate','management','preview','reserve','execute','cancel','pending','status','orphan'];
+const operations=['capability','gate','management','preview','reserve','execute','cancel','pending','status','orphan'];
 const fail=(res,status,error)=>{if(status===503)res.set('Retry-After','2');return res.status(status).json({error});};
 const noStore=(req,res,next)=>{res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');res.set('Pragma','no-cache');res.set('Expires','0');next();};
 
@@ -65,7 +65,12 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
      return fail(res,result.status,result.body.error);
     }
     const b=result.body;
-    if(operation==='gate'){
+    if(operation==='capability'){
+      if(!exact(b,['vehicleId','range','contract','mode','canMutate','canRecover','pending','gateRevision'])||
+        b.vehicleId!==vehicleId||b.range!==input.range||b.contract!=='opaque-v1'||!['active','drain'].includes(b.mode)||
+        b.canMutate!==(b.mode==='active')||b.canRecover!==true||typeof b.pending!=='boolean'||!isDecimal(b.gateRevision))
+        throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+    }else if(operation==='gate'){
       if(!exact(b,['pending','revision'])||typeof b.pending!=='boolean'||!isDecimal(b.revision))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
     }else if(operation==='management'){
       if(!exact(b,['items'])||!Array.isArray(b.items)||b.items.length>16||
@@ -105,6 +110,7 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
     return fail(res,503,'ROUTE_COMMAND_UNAVAILABLE');
   }
  }));
+ add('get','/capability','capability',v=>exact(v,['range'])&&isRange(v.range),(op,s,v)=>op(s,v));
  add('get','/gate','gate',v=>exact(v,[]),(op,s)=>op(s));
  add('get','/management','management',v=>exact(v,['range'])&&isRange(v.range),(op,s,v)=>op(s,v));
  add('get','/pending','pending',v=>exact(v,[]),(op,s)=>op(s));

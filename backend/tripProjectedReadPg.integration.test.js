@@ -84,7 +84,7 @@ test('projected reads retain one actual PostgreSQL RR snapshot and hide exact ro
   for(const output of [visible,pending,old,after]) {
     const serialized=JSON.stringify(output);
     assert.ok(!serialized.includes(scope.commandId));
-    assert.deepEqual(Object.keys(output.body).sort(),['name','registration','routeCommandPending','routeReviewRequired','trips','vehicleId','warehouseStops'].sort());
+    assert.deepEqual(Object.keys(output.body).sort(),['name','registration','routeCommandPending','routeReviewRequired','routeProjectionContract','range','trips','vehicleId','warehouseStops'].sort());
   }
   // Mutation of a member invalidates exact proof, so route remains visible.
   await otherDb.query('UPDATE gps_history SET accuracy=6 WHERE vehicle_id=$1 AND id=21',[vehicle]);

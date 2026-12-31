@@ -64,7 +64,8 @@ export function createProjectedTripReads({tripReadDb,canReadGpsVehicle,runtime=n
         }
         const options={vehicleId:vehicle.id,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true};
         // Explicit DTO: no command/ledger ID, hash, revision, or management data.
-        const base={vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,routeCommandPending:gate.pending,routeReviewRequired:projection.reviewRequired};
+        const base={vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,routeCommandPending:gate.pending,routeReviewRequired:projection.reviewRequired,
+          routeProjectionContract:legacy?'legacy-v1':'suppression-v1',...(detailTripId===null?{range:older?'older':'recent'}:{})};
         if(detailTripId!==null){
           if(projection.hidden.has(detailTripId))return fail(410,'TRIP_HIDDEN');
           const trip=buildTrips(rows,{...options,includePoints:true,detailTripId,maxDetailPoints:MAX_DETAIL})[0];

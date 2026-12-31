@@ -7,8 +7,8 @@ const proofRevision='a'.repeat(64),token='synthetic-token';
 function harness({ready=async()=>true,override={},omit}={}){
  const mounted=new Map(),calls=[],stages=[];
  const app=Object.fromEntries(['get','post'].map(m=>[m,(path,...f)=>mounted.set(m+path.split('/route-commands')[1],f)]));
- const ops=Object.fromEntries(['gate','management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
-  calls.push([k,s,v]);return {status:200,body:k==='gate'?{pending:true,revision:'2'}:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
+ const ops=Object.fromEntries(['capability','gate','management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
+  calls.push([k,s,v]);return {status:200,body:k==='capability'?{vehicleId:vehicle,range:v.range,contract:'opaque-v1',mode:'active',canMutate:true,canRecover:true,pending:true,gateRevision:'2'}:k==='gate'?{pending:true,revision:'2'}:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
  }]));
  const config={auth:(req,res,next)=>{stages.push('auth');return req.authenticated===false?res.status(401).json({error:'AUTH_INVALID'}):next();},
  admin:(req,res,next)=>{stages.push('admin');return req.user.role==='admin'?next():res.status(403).json({error:'ADMIN_REQUIRED'});},
@@ -93,4 +93,26 @@ test('opaque management and restore accept only literal redacted DTO; raw/mixed 
   const r=await harness({override:{reserve:async()=>({status:409,body})}}).run('post','/:commandId/reserve',{body:request});
   assert.equal(r.status,503);assert.deepEqual(r.body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
  }
+});
+
+test('scoped capability validates exact range, mode, admin gates and neutral DTO',async()=>{
+ const expected={vehicleId:vehicle,range:'older',contract:'opaque-v1',mode:'active',canMutate:true,canRecover:true,pending:true,gateRevision:'2'};
+ const h=harness(),good=await h.run('get','/capability',{query:{range:'older'}});
+ assert.equal(good.status,200);assert.deepEqual(good.body,expected);assert.match(good.headers['Cache-Control'],/no-store/);
+ assert.deepEqual(h.stages,['auth','admin','rate','slot']);
+ for(const query of [{},{range:'all'},{range:['recent','older']},{range:'older',actorId:actor}]){
+  const n=h.calls.length;assert.equal((await h.run('get','/capability',{query})).status,400);assert.equal(h.calls.length,n);
+ }
+ for(const [options,status] of [[{authenticated:false},401],[{user:{role:'employee'}},403],[{rateDenied:true},429],[{slotDenied:true},429]]){
+  const q=harness(),r=await q.run('get','/capability',{query:{range:'older'},...options});
+  assert.equal(r.status,status);assert.equal(q.calls.length,0);assert.match(r.headers['Cache-Control'],/no-store/);
+ }
+ for(const body of [{...expected,vehicleId:actor},{...expected,range:'recent'},{...expected,contract:'unknown'},{...expected,mode:'drain'},{...expected,canRecover:false},{...expected,gateRevision:'-1'},{...expected,commandId:command}]){
+  const q=harness({override:{capability:async()=>({status:200,body})}});
+  const r=await q.run('get','/capability',{query:{range:'older'}});
+  assert.equal(r.status,503);assert.deepEqual(r.body,{error:'ROUTE_COMMAND_UNAVAILABLE'});assert.equal(r.headers['Retry-After'],'2');
+ }
+ const drain={...expected,mode:'drain',canMutate:false};
+ const q=harness({override:{capability:async()=>({status:200,body:drain})}});
+ assert.deepEqual((await q.run('get','/capability',{query:{range:'older'}})).body,drain);
 });
