@@ -100,7 +100,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           script: |
-            bash -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final/range-visual-fixture-disposable"; APK=android/app/build/outputs/apk/debug/app-debug.apk; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" check_android.py'
+            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final/range-visual-fixture-disposable"; APK=android/app/build/outputs/apk/debug/app-debug.apk; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" check_android.py'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

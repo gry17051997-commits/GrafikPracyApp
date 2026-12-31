@@ -3,10 +3,51 @@ import datetime as dt, hashlib, io, json, pathlib, re, subprocess, time, xml.etr
 from PIL import Image,ImageStat
 APP='com.example.gprangefixture';OUT=pathlib.Path('range-native-evidence');OUT.mkdir(exist_ok=True)
 CASES=[('2027-01-04',7),('2027-01-04',14),('2027-02-01',28),('2028-02-01',29),('2027-04-01',30),('2027-05-01',31)]
-def adb(*a,timeout=60,check=True):return subprocess.run(['adb',*a],capture_output=True,check=check,timeout=timeout).stdout
+def adb_result(*a,timeout=20):return subprocess.run(['adb',*a],capture_output=True,check=False,timeout=timeout)
+def adb(*a,timeout=60,check=True):
+ r=adb_result(*a,timeout=timeout)
+ if check and r.returncode:raise RuntimeError(f'adb {a!r} rc={r.returncode}; stderr={r.stderr.decode(errors="replace")[-1200:]}; stdout={r.stdout.decode(errors="replace")[-1200:]}')
+ return r.stdout
 def shell(*a,**k):return adb('shell',*a,**k).decode(errors='replace')
+XML='/data/local/tmp/range-fixture-window.xml'
+def foreground():
+ output=shell('dumpsys','activity','activities',timeout=15,check=False)
+ return next((line.strip() for line in output.splitlines() if ('mResumedActivity:' in line or 'topResumedActivity=' in line) and APP in line),'')
 def ui():
- shell('uiautomator','dump','/sdcard/range-fixture-window.xml');return ET.fromstring(shell('cat','/sdcard/range-fixture-window.xml'))
+ # uiautomator can report exit 0 even if transition prevents writing its file.
+ # Remove stale output first, require parseable XML with fixture package nodes,
+ # and bounded retries. A crashed/wrong foreground app is never a success.
+ deadline=time.monotonic()+35;last='no attempt'
+ while time.monotonic()<deadline:
+  if not foreground():
+   last='fixture not foreground';time.sleep(.6);continue
+  try:
+   shell('rm','-f',XML,timeout=5)
+   dump=adb_result('shell','uiautomator','dump',XML,timeout=12)
+   read=adb_result('shell','cat',XML,timeout=5)
+   last=f'dump rc={dump.returncode} stdout={dump.stdout[-300:]!r} stderr={dump.stderr[-300:]!r}; cat rc={read.returncode} stderr={read.stderr[-300:]!r}'
+   if dump.returncode==0 and read.returncode==0:
+    root=ET.fromstring(read.stdout)
+    if root.tag=='hierarchy' and any(n.attrib.get('package')==APP for n in root.iter('node')) and foreground():return root
+    last+='; no fixture hierarchy'
+  except (ET.ParseError,subprocess.TimeoutExpired,RuntimeError) as error:last=f'{last}; {error!s}'
+  print('UI dump retry:',last,flush=True);time.sleep(.6)
+ raise AssertionError('fixture UI unavailable after bounded retries: '+last)
+def launch_fixture():
+ shell('am','force-stop',APP)
+ launched=shell('am','start','-W','-n',APP+'/.MainActivity',timeout=35)
+ print('Fixture activity launch:',launched,flush=True)
+ if 'Error:' in launched or 'Exception' in launched:raise AssertionError(launched)
+ deadline=time.monotonic()+30
+ while time.monotonic()<deadline:
+  if foreground():return
+  time.sleep(.5)
+ raise AssertionError('fixture never became foreground')
+def failure_evidence():
+ for name,args in [('foreground.txt',('shell','dumpsys','activity','activities')),('window.txt',('shell','dumpsys','window','windows')),('fixture-logcat.txt',('logcat','-d','-t','300','AndroidRuntime:E','ReactNativeJS:E','ReactNative:E','*:S')),('last-ui.xml',('shell','cat',XML)),('last-screen.png',('exec-out','screencap','-p'))]:
+  try:
+   r=adb_result(*args,timeout=12);(OUT/name).write_bytes(r.stdout if name.endswith('.png') else r.stdout+b'\n'+r.stderr)
+  except Exception as e:print('evidence failure',name,str(e),flush=True)
 def label(root,value):return [n for n in root.iter('node') if value in n.attrib.get('text','') or value in n.attrib.get('content-desc','')]
 def tap(n):
  b=list(map(int,re.findall(r'\d+',n.attrib['bounds'])));assert len(b)==4; shell('input','tap',str((b[0]+b[2])//2),str((b[1]+b[3])//2))
@@ -22,7 +63,7 @@ def swipe(height,width):shell('input','swipe',str(width*5//8),str(height*8//10),
 results=[]
 try:
  for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
-  shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));shell('am','force-stop',APP);shell('monkey','-p',APP,'1');wait_label('CASE 0')
+  shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));launch_fixture();wait_label('CASE 0')
   for i,(start,count) in enumerate(CASES):
    _,button=wait_label('CASE '+str(i));tap(button);root,_=wait_label('FIXTURE case'+str(i));fixture_info=[n.attrib.get('text','') for n in label(root,'FIXTURE case'+str(i))][0]
    wait_label('GRAFIK PRACY · Cały grafik');before=list_files();old=set(before);found=None
@@ -55,6 +96,8 @@ try:
     dates.update(re.findall(r'\d{4}-\d{2}-\d{2}',text));pages.append({'name':name,'width':img.width,'height':img.height,'bytes':len(b),'sha256':hashlib.sha256(b).hexdigest()})
    assert set(expected)<=dates,('OCR missing visible calendar dates',width,i,sorted(set(expected)-dates))
    results.append({'fixture':fixture_info,'widthDp':width,'case':i,'dates':count,'pages':pages,'displayPixels':[pxw,pxh],'densityDpi':density,'completeDatesViaOCR':True});(OUT/'manifest.json').write_text(json.dumps(results,indent=2));(OUT/f'{width}-case{i}-last-screen.png').write_bytes(adb('exec-out','screencap','-p'))
+except Exception:
+ failure_evidence();raise
 finally:
  shell('wm','size','reset',check=False);shell('wm','density','reset',check=False)
 print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results)}))
