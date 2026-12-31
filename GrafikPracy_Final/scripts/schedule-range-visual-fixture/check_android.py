@@ -10,10 +10,12 @@ def adb(*a,timeout=60,check=True):
  return r.stdout
 def shell(*a,**k):return adb('shell',*a,**k).decode(errors='replace')
 XML='/data/local/tmp/range-fixture-window.xml'
+launcher_anr_closed=False
 def foreground():
  output=shell('dumpsys','activity','activities',timeout=15,check=False)
  return next((line.strip() for line in output.splitlines() if ('mResumedActivity:' in line or 'topResumedActivity=' in line) and APP in line),'')
 def ui():
+ global launcher_anr_closed
  # uiautomator can report exit 0 even if transition prevents writing its file.
  # Remove stale output first, require parseable XML with fixture package nodes,
  # and bounded retries. A crashed/wrong foreground app is never a success.
@@ -28,7 +30,19 @@ def ui():
    last=f'dump rc={dump.returncode} stdout={dump.stdout[-300:]!r} stderr={dump.stderr[-300:]!r}; cat rc={read.returncode} stderr={read.stderr[-300:]!r}'
    if dump.returncode==0 and read.returncode==0:
     root=ET.fromstring(read.stdout)
-    if root.tag=='hierarchy' and any(n.attrib.get('package')==APP for n in root.iter('node')) and foreground():return root
+    nodes=list(root.iter('node'))
+    # Only the unrelated stock launcher ANR actually observed in failed evidence.
+    # Never dismiss an ANR from the fixture, System UI or an unknown process.
+    title=[n for n in nodes if n.attrib.get('package')=='android' and n.attrib.get('resource-id')=='android:id/alertTitle' and n.attrib.get('text')=="Pixel Launcher isn't responding"]
+    close=[n for n in nodes if n.attrib.get('package')=='android' and n.attrib.get('resource-id')=='android:id/aerr_close' and n.attrib.get('text')=='Close app' and n.attrib.get('enabled')=='true']
+    if root.tag=='hierarchy' and len(title)==len(close)==1 and not launcher_anr_closed and foreground():
+     (OUT/'launcher-anr.xml').write_bytes(read.stdout)
+     (OUT/'launcher-anr.png').write_bytes(adb('exec-out','screencap','-p'))
+     launcher_anr_closed=True
+     tap(close[0]);time.sleep(1)
+     if not foreground():shell('am','start','-W','-n',APP+'/.MainActivity',timeout=15)
+     continue
+    if root.tag=='hierarchy' and any(n.attrib.get('package')==APP for n in nodes) and foreground():return root
     last+='; no fixture hierarchy'
   except (ET.ParseError,subprocess.TimeoutExpired,RuntimeError) as error:last=f'{last}; {error!s}'
   print('UI dump retry:',last,flush=True);time.sleep(.6)
