@@ -9,7 +9,7 @@ const messages={
   KAMAG_COLLISION:'Ten przedział koliduje z inną zmianą. Zmień datę lub godziny.',
   KAMAG_BINDING_REQUIRED:'Najpierw potwierdź własne powiązanie z grafikiem głównym.',
   KAMAG_RATES_REQUIRED:'Najpierw zapisz własne stawki.',
-  KAMAG_MAIN_UNAVAILABLE:'Nie można potwierdzić głównego grafiku. Zapis jest zablokowany do aktualizacji danych.',
+  KAMAG_MAIN_UNAVAILABLE:'Serwer nie może potwierdzić głównego grafiku dla wybranego przedziału. Zmiana nie została zapisana. Wybierz inny termin lub uzupełnij główny grafik.',
   KAMAG_SETTLED:'Potwierdzona zmiana jest zablokowana. Wprowadź osobną korektę rozliczenia.',
   KAMAG_ACTUAL_REQUIRED:'Korekta jest możliwa po potwierdzeniu czasu faktycznego.',
   REVISION_CONFLICT:'Wpis zmienił się na serwerze. Odśwież dane i rozpocznij edycję ponownie.',
@@ -91,12 +91,12 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
   }
   function localAction(fn){try{fn();}catch(e){setError(errorText(e));}}
   function checkRevision(confirmed,id,revision){const row=confirmed.shifts.find(s=>s.id===id);if(!row||row.revision!==revision||row.cancelledAt)throw new Error('REVISION_CONFLICT');return row;}
-  function saveShift(){localAction(()=>{const payload=buildShiftPayload(draft);const input={...draft};perform(async(session,confirmed)=>{if(input.revision>0)checkRevision(confirmed,input.id,input.revision);await session.shift(input.id,payload);},()=>{setDraft(null);setDate(input.startDate);},data=>confirmsShift(data,input.id,payload));});}
+  function saveShift(){localAction(()=>{const payload=buildShiftPayload(draft);const input={...draft};perform(async(session,confirmed)=>{if(!confirmed.planRequestAllowed)throw new Error('KAMAG_MAIN_UNAVAILABLE');if(input.revision>0)checkRevision(confirmed,input.id,input.revision);await session.shift(input.id,payload);},()=>{setDraft(null);setDate(input.startDate);},data=>confirmsShift(data,input.id,payload));});}
   function saveRates(){localAction(()=>{const payload={shiftGrosz:parseMoney(rateDraft.shift),overtimeHourGrosz:parseMoney(rateDraft.hour)};perform(session=>session.rates(payload),()=>setRateDraft(null),data=>data.rates?.shiftGrosz===payload.shiftGrosz&&data.rates?.overtimeHourGrosz===payload.overtimeHourGrosz);});}
   function saveCorrection(){localAction(()=>{const deltaGrosz=parseMoney(correction.delta,{signed:true}),reason=correction.reason.trim();if(!deltaGrosz||!reason||reason.length>500)throw new Error('INVALID_CORRECTION');const input={...correction};perform(async(session,confirmed)=>{const shift=checkRevision(confirmed,input.shiftId,input.revision);if(!shift.actualStartsAt||!shift.actualEndsAt)throw new Error('INVALID_KAMAG_INPUT');await session.correction(input.shiftId,input.id,{deltaGrosz,reason});},()=>setCorrection(null),data=>data.shifts.find(s=>s.id===input.shiftId)?.corrections.some(c=>c.id===input.id&&c.deltaGrosz===deltaGrosz&&c.reason===reason));});}
   const view=snapshot?summarizeKamag(snapshot,date,period):null;
   const canEdit=!!snapshot?.personKey&&!!snapshot?.rates&&!busy;
-  const canWritePlan=canEdit&&snapshot?.mainShifts!==null;
+  const canWritePlan=canEdit&&snapshot?.planRequestAllowed===true;
   const bounds=periodBounds(date,period);
   const calendarRows=snapshot?[...(snapshot.mainShifts||[]).map(row=>({...row,source:'main'})),...snapshot.shifts.map(row=>({...row,source:'kamag'}))]:[];
   const dayRows=markDays(calendarRows)[date]||[];
@@ -116,7 +116,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         <Text style={S.heading}>Mój terminarz i rozliczenia</Text>
         <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} disabled={busy}/>
         <Text style={S.label}>Wybrany dzień: {date}</Text>
-        {dayRows.length===0?<Text style={S.muted}>Brak zapisanych wpisów tego dnia.</Text>:dayRows.map((row,i)=><Text key={row.id||i} style={S.body}>{row.source==='main'?'Grafik główny':row.cancelledAt?'KAMAG · anulowana':'KAMAG'}: {when(row.startsAt)} → {when(row.endsAt)}</Text>)}
+        {snapshot.mainShifts===null&&<Text style={S.muted}>Kalendarz pokazuje tylko potwierdzone wpisy KAMAG; główny grafik jest niedostępny.</Text>}{dayRows.length===0?<Text style={S.muted}>{snapshot.mainShifts===null?'Brak zapisanych wpisów KAMAG tego dnia.':'Brak zapisanych wpisów tego dnia.'}</Text>:dayRows.map((row,i)=><Text key={row.id||i} style={S.body}>{row.source==='main'?'Grafik główny':row.cancelledAt?'KAMAG · anulowana':'KAMAG'}: {when(row.startsAt)} → {when(row.endsAt)}</Text>)}
         <View style={S.row}>{[['week','Tydzień'],['month','Miesiąc'],['year','Rok']].map(([key,title])=><Button key={key} title={title} selected={period===key} onPress={()=>setPeriod(key)}/>)}</View>
         <View style={S.row}><Button title="Poprzedni okres" disabled={!!draft} onPress={()=>setDate(movePeriod(date,period,-1))}/><Button title="Dzisiaj" disabled={!!draft} onPress={()=>setDate(getToday())}/><Button title="Następny okres" disabled={!!draft} onPress={()=>setDate(movePeriod(date,period,1))}/></View>
         <Text style={S.label}>{bounds.start} – {bounds.last}</Text><Text style={S.muted}>Zmianę przypisujemy do dnia rozpoczęcia. Plan nie jest potwierdzeniem wypłaty ani czasu faktycznego.</Text>
@@ -125,7 +125,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         <Text style={S.muted}>Potwierdzone nadgodziny KAMAG: {timeText(view.kamag.overtimeMinutes)}. Czas faktyczny głównego grafiku nie jest tutaj oszacowany.</Text>
         <Button title="Dodaj zmianę KAMAG" disabled={!canWritePlan||!!draft} onPress={()=>openDraft(draftShift(null,date))}/>
         {!canEdit&&<Text style={S.muted}>Aby dodać zmianę, potrzebne jest potwierdzone powiązanie i stawki.</Text>}
-        {canEdit&&!canWritePlan&&<Text style={S.error}>Główny grafik niedostępny. Nowe zmiany i edycja planu są zablokowane.</Text>}
+        {canEdit&&!canWritePlan&&<Text style={S.error}>Nie można potwierdzić danych. Odśwież je przed edycją planu.</Text>}{canWritePlan&&snapshot.mainShifts===null&&<Text style={S.muted}>Główny grafik jest niekompletny. Możesz wskazać termin, ale tylko serwer potwierdzi zapis po sprawdzeniu kolizji i dostępności dla tego przedziału.</Text>}
       </View>
       {!!draft&&<View style={S.card} testID="kamag-shift-editor">
         <Text style={S.heading}>{draft.revision?'Edytuj zmianę KAMAG':'Nowa zmiana KAMAG'}</Text>
@@ -135,7 +135,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
         {advanced&&<><Text style={S.label}>Faktyczny czas (opcjonalny, wpisz po wykonaniu)</Text>
         {[["actualStartDate","Faktyczna data rozpoczęcia","RRRR-MM-DD"],["actualStartTime","Faktyczna godzina rozpoczęcia","GG:MM"],["actualEndDate","Faktyczna data zakończenia","RRRR-MM-DD"],["actualEndTime","Faktyczna godzina zakończenia","GG:MM"]].map(([k,label,ph])=><Input key={k} label={label} value={draft[k]} placeholder={ph} disabled={busy} onChangeText={v=>updateDraft(k,v)}/>)}
         <Input label="Potwierdzone nadgodziny (minuty)" value={draft.overtimeMinutes} numeric disabled={busy} onChangeText={v=>updateDraft('overtimeMinutes',v)}/><Text style={S.muted}>Nie doliczamy automatycznie nadgodzin. Potwierdź ich faktyczną liczbę samodzielnie.</Text></>}
-        <View style={S.row}><Button title="Zapisz zmianę KAMAG" disabled={!canWritePlan} onPress={saveShift}/><Button title="Anuluj edycję" disabled={busy} onPress={()=>setDraft(null)}/></View>
+        <View style={S.row}><Button title={snapshot?.mainShifts===null?"Sprawdź i zapisz zmianę KAMAG":"Zapisz zmianę KAMAG"} disabled={!canWritePlan} onPress={saveShift}/><Button title="Anuluj edycję" disabled={busy} onPress={()=>setDraft(null)}/></View>
       </View>}
       <Text style={S.heading}>Zmiany w okresie</Text>
       {view.rows.length===0&&<Text style={S.muted}>{view.main?'Brak zapisanych zmian w tym okresie.':'Brak wpisów KAMAG; główny grafik niedostępny.'}</Text>}
