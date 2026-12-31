@@ -5,7 +5,11 @@ const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const time=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 const text=(value,max=80)=>typeof value==='string'&&value.trim().length>0&&value.length<=max&&!/[\u0000-\u001f\u007f-\u009f]/.test(value);
-const revision=value=>Number.isSafeInteger(value)&&value>0;
+// The generic store exposes PostgreSQL BIGINT revisions as canonical decimal strings.
+const revisionNumber=value=>{
+ const n=typeof value==='number'?value:typeof value==='string'&&/^[1-9][0-9]{0,15}$/.test(value)?Number(value):null;
+ return Number.isSafeInteger(n)&&n>0?n:null;
+};
 const keyOf=value=>typeof value==='string'&&/^(?:P|M|L|E_[a-z0-9]+)$/.test(value);
 const roleOf=value=>['admin','employee','locator'].includes(value);
 const err=code=>new Error(code);
@@ -23,7 +27,8 @@ export function planScheduleRange(mode,anchor){
  return {mode,anchor:date,start,end,dayCount,weeks};
 }
 function checkedSettings(raw,defaults){
- if(raw?.exists!==true||raw.id!=='main'||!revision(raw.revision)||!plain(raw.data)||!plain(defaults))throw err('RANGE_SETTINGS');
+ const rev=revisionNumber(raw?.revision);
+ if(raw?.exists!==true||raw.id!=='main'||rev===null||!plain(raw.data)||!plain(defaults))throw err('RANGE_SETTINGS');
  const data=raw.data;
  if(data.customPeople!=null&&!plain(data.customPeople)||data.personColors!=null&&!plain(data.personColors))throw err('RANGE_SETTINGS');
  const people={};
@@ -33,10 +38,11 @@ function checkedSettings(raw,defaults){
   if(typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color))throw err('RANGE_SETTINGS');
   people[key]={name:person.name,color,archived:person.archived===true};
  }
- return {settingsRevision:raw.revision,people};
+ return {settingsRevision:rev,people};
 }
 function checkedWeek(raw,week,people){
- if(raw?.exists!==true||raw.id!==week||!revision(raw.revision)||!plain(raw.data)||raw.data.weekId!==week||
+ const rev=revisionNumber(raw?.revision);
+ if(raw?.exists!==true||raw.id!==week||rev===null||!plain(raw.data)||raw.data.weekId!==week||
    !plain(raw.data.shifts)||!plain(raw.data.config))throw err('RANGE_WEEK_UNAVAILABLE');
  const {shifts,config}=raw.data;
  if(![8,10,12].includes(config.hours)||!plain(config.times)||!['s1','e1','s2','e2'].every(k=>time(config.times[k]))||
@@ -61,7 +67,7 @@ function checkedWeek(raw,week,people){
   days.push(day);
  }
  if(Object.keys(shifts).some(key=>!expected.has(key)))throw err('RANGE_WEEK_UNAVAILABLE');
- return {week,revision:raw.revision,hours:config.hours,times,days,rosterReady:days.every(day=>day.shifts.every(shift=>shift.person===null||own(people,shift.person)))};
+ return {week,revision:rev,hours:config.hours,times,days,rosterReady:days.every(day=>day.shifts.every(shift=>shift.person===null||own(people,shift.person)))};
 }
 function layerRowsForDay(kind,rows,date,people,scope,kamagBinding){
  const start=Date.parse(localIso(date,'00:00')),end=Date.parse(localIso(plusDays(date,1),'00:00'));

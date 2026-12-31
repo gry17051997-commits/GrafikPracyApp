@@ -77,3 +77,28 @@ test('admin KAMAG binding is owner-scoped separate from /me key; missing actual 
  const blocked=await wrong.read({plan,layers:{kamag:true,availability:false}});assert.equal(blocked.ready,false);assert.ok(blocked.weeks.every(w=>!w.layerReady));
  assert.doesNotMatch(JSON.stringify(blocked),/38000|"kind":"kamag"/);
 });
+
+test('generic store canonical BIGINT settings and week revisions produce the identical numeric range proof',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const expected=await fixture().read({plan});let settingsReads=0;
+ const actual=await fixture({hook:path=>{
+  if(path==='/store/settings/main')return{exists:true,id:'main',revision:++settingsReads===1?'4':4,data:{customPeople:{},personColors:{P:'#123456'}}};
+  if(path.startsWith('/store/schedules/'))return weekDoc(path.split('/').at(-1),{revision:'7'});
+ }}).read({plan});
+ assert.deepEqual(actual,expected);assert.equal(actual.ready,true);assert.equal(actual.settingsRevision,4);
+ assert.ok(actual.weeks.every(week=>week.revision===7));
+ const changed=fixture({hook:path=>path==='/store/settings/main'?{exists:true,id:'main',revision:++settingsReads===3?'4':'5',data:{customPeople:{},personColors:{P:'#123456'}}}:undefined});
+ await assert.rejects(changed.read({plan}),/RANGE_SETTINGS_CHANGED/);
+});
+test('malformed or unsafe store revisions stay unavailable; canonical maximum safe integer stays exact',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ for(const revision of ['0','07','7.0','+7',' 7','7e0','9007199254740992',0,-1,true,null,[],{},7.5]){
+  await assert.rejects(fixture({hook:path=>path==='/store/settings/main'?{exists:true,id:'main',revision,data:{}}:undefined}).read({plan}),/RANGE_SETTINGS/);
+  const badWeek=await fixture({hook:path=>path.endsWith('2027-01-11')?weekDoc('2027-01-11',{revision}):undefined}).read({plan});
+  assert.equal(badWeek.ready,false);assert.equal(badWeek.weeks[1].status,'unavailable');assert.deepEqual(badWeek.weeks[1].days,[]);
+ }
+ const max='9007199254740991';
+ const good=await fixture({hook:path=>path==='/store/settings/main'?{exists:true,id:'main',revision:max,data:{}}:path.startsWith('/store/schedules/')?weekDoc(path.split('/').at(-1),{revision:max}):undefined}).read({plan});
+ assert.equal(good.ready,true);assert.equal(good.settingsRevision,Number.MAX_SAFE_INTEGER);
+ assert.ok(good.weeks.every(week=>week.revision===Number.MAX_SAFE_INTEGER));
+});
