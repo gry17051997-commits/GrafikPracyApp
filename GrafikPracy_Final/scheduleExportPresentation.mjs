@@ -1,0 +1,73 @@
+// Pure presentation only. Caller must independently prove current range, role,
+// selected layers, revisions and export admission through capture/save/share.
+// This module cannot authorize export, fetch data, change roster or infer slots.
+const fail=()=>{throw new Error('SCHEDULE_EXPORT_UNAVAILABLE');};
+const freeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){Object.freeze(o);for(const v of Object.values(o))freeze(v);}return o;};
+export const SCHEDULE_PRINT_PRESETS=freeze({
+ 'print-clear':{label:'Czytelny druk',background:'#ffffff',surface:'#f1f5f9',text:'#172033',muted:'#475569',line:'#cbd5e1',header:'#111827',headerText:'#ffffff',accent:'#334155'},
+ 'print-modern':{label:'Nowoczesny',background:'#151922',surface:'#222936',text:'#f8fafc',muted:'#cbd5e1',line:'#64748b',header:'#303745',headerText:'#ffffff',accent:'#94a3b8'},
+ 'print-planner':{label:'Planer wielotygodniowy',background:'#ffffff',surface:'#e8eef5',text:'#172033',muted:'#475569',line:'#94a3b8',header:'#1f2937',headerText:'#ffffff',accent:'#475569'},
+});
+const verifiedModels=new WeakSet();
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o??{},k);
+const isDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+const dateAdd=(v,n)=>{const d=new Date(v+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+const monday=v=>dateAdd(v,-((new Date(v+'T00:00:00Z').getUTCDay()+6)%7));
+const weekdays=['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'];
+const dayName=v=>weekdays[new Date(v+'T00:00:00Z').getUTCDay()];
+const lastOfMonth=v=>{const d=new Date(v+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1,1);return d.toISOString().slice(0,10);};
+const bounded=(s,max=160,empty=false)=>{if(typeof s!=='string'||s.length>max||/[\u0000-\u001f\u007f-\u009f]/.test(s)||(!empty&&!s.trim()))fail();return s;};
+const clock=s=>{if(typeof s!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))fail();return s;};
+const color=s=>typeof s==='string'&&/^#[a-fA-F0-9]{6}$/.test(s)?s:'#64748b';
+const exactDates=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+// A filtered layer must carry a server-verified person binding before a
+// person-specific renderer can include it. Current range DTO has no binding.
+// Do NOT infer identity from display label; explicitly hold in that case.
+export function buildScheduleExportPresentation(snapshot,{preset='print-clear',person='all',personLabel='Cały grafik'}={}){
+ const p=snapshot?.plan, weeks=snapshot?.weeks, selection=snapshot?.layerSelection;
+ if(!own(SCHEDULE_PRINT_PRESETS,preset)||snapshot?.ready!==true||!p||!Array.isArray(weeks)||!Array.isArray(p.weeks)||!selection||typeof selection.kamag!=='boolean'||typeof selection.availability!=='boolean'||!isDate(p.start)||!isDate(p.end)||!isDate(p.anchor)||!['week','two','month'].includes(p.mode)||!Number.isInteger(p.dayCount)||p.dayCount<1||p.dayCount>31||dateAdd(p.start,p.dayCount)!==p.end)fail();
+ if(p.mode==='week'&&(p.dayCount!==7||p.start!==monday(p.start))||p.mode==='two'&&(p.dayCount!==14||p.start!==monday(p.start))||p.mode==='month'&&(!p.start.endsWith('-01')||p.end!==lastOfMonth(p.start)))fail();
+ if(person!=='all'){bounded(person,128);bounded(personLabel,160);}else personLabel='Cały grafik';
+ const expected=[];for(let i=0;i<p.dayCount;i++){const day=dateAdd(p.start,i),week=monday(day);if(expected.at(-1)?.week!==week)expected.push({week,dates:[]});expected.at(-1).dates.push(day);}
+ if(expected.length!==weeks.length||expected.length!==p.weeks.length||expected.length>6)fail();
+ const pages=expected.map(({week,dates},i)=>{
+  const planWeek=p.weeks[i],w=weeks[i];if(planWeek?.week!==week||!exactDates(planWeek.dates,dates)||w?.week!==week||!exactDates(w.dates,dates)||w.status!=='confirmed'||w.layerReady!==true||!Number.isInteger(w.hours)||![8,10,12].includes(w.hours)||!Array.isArray(w.days)||w.days.length!==dates.length)fail();
+  const days=dates.map((date,j)=>{
+   const d=w.days[j];if(d?.date!==date||!Array.isArray(d.shifts)||d.shifts.length!==2||!Array.isArray(d.layers)||d.layers.length>100)fail();
+   const shifts=d.shifts.map((s,k)=>{
+    if(!s||s.shift!==k+1||!own(s,'person')||s.person!==null&&typeof s.person!=='string')fail();
+    const startTime=clock(s.startTime),endTime=clock(s.endTime);
+    if(s.person===null)return {shift:k+1,status:'free',name:'Wolna',time:null,warehouse:null,accent:null};
+    bounded(s.person,128);
+    if(person!=='all'&&s.person!==person)return {shift:k+1,status:'filtered',name:'Poza wybraną osobą',time:null,warehouse:null,accent:null};
+    return {shift:k+1,status:'occupied',name:bounded(s.name,160),time:`${startTime}–${endTime}${endTime<startTime?' +1':''}`,warehouse:bounded(s.warehouse,120,true),accent:color(s.color)};
+   });
+   if(person!=='all'&&d.layers.length)fail();
+   const layers=d.layers.map(l=>{
+    if(!l||!['kamag','availability'].includes(l.kind)||!selection[l.kind]||typeof l.continued!=='boolean')fail();
+    return {kind:l.kind,label:bounded(l.label,180),time:bounded(l.time,80),continued:l.continued};
+   });
+   return {date,dayName:dayName(date),shifts,layers};
+  });
+  return {week,start:dates[0],end:dates.at(-1),hours:w.hours,pageNumber:i+1,days};
+ });
+ const model=freeze({preset,personLabel,start:p.start,end:dateAdd(p.end,-1),dayCount:p.dayCount,pages});
+ verifiedModels.add(model);return model;
+}
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+// Pages are semantic week sections. The print engine may split an unusually
+// dense week, but must repeat the table header and never clip/scale to fit.
+export function renderSchedulePrintHtml(model){
+ if(!model||!own(SCHEDULE_PRINT_PRESETS,model.preset)||!Array.isArray(model.pages)||!verifiedModels.has(model))fail();
+ const c=SCHEDULE_PRINT_PRESETS[model.preset];
+ const sheet=model.pages.map(p=>`<section class="week-page"><header><p class="eyebrow">GRAFIK PRACY · ${esc(model.personLabel)}</p><h1>${esc(p.start)} — ${esc(p.end)}</h1><p class="sub">Zakres: ${esc(model.start)} — ${esc(model.end)} · System tygodnia: ${esc(p.hours)} h · Tydzień ${esc(p.pageNumber)} z ${esc(model.pages.length)}</p></header><table><thead><tr><th scope="col">Dzień</th><th scope="col">I zmiana</th><th scope="col">II zmiana</th></tr></thead><tbody>${p.days.map(d=>`<tr><th scope="row"><b>${esc(d.dayName)}</b><br><span>${esc(d.date)}</span></th>${d.shifts.map(s=>`<td class="shift ${esc(s.status)}"${s.status==='occupied'?` style="border-left:4px solid ${color(s.accent)}"`:''}><b>${esc(s.name)}</b>${s.time?`<br><strong class="time">${esc(s.time)}</strong>`:''}${s.warehouse?`<br><span>${esc(s.warehouse)}</span>`:''}</td>`).join('')}</tr>${d.layers.length?`<tr class="layer"><td colspan="3">${d.layers.map(l=>`<div><b>${l.kind==='kamag'?'KAMAG':'Niedostępność'}</b> · ${esc(l.label)} · ${esc(l.time)}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`:''}`).join('')}</tbody></table><footer>+1 = następny dzień · ${esc(model.personLabel)}</footer></section>`).join('');
+ return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:${c.text};background:${c.background};margin:0;line-height:1.35;font-size:12pt}.week-page{break-after:page;page-break-after:always;padding:10px 12px}.week-page:last-child{break-after:auto;page-break-after:auto}header{border-bottom:3px solid ${c.accent};padding-bottom:8px;margin-bottom:12px;break-after:avoid}.eyebrow{font-size:10pt;font-weight:bold;letter-spacing:1px;color:${c.muted};margin:0}h1{font-size:26pt;margin:4px 0}.sub,footer{font-size:10pt;color:${c.muted};margin:5px 0}table{width:100%;border-collapse:collapse;table-layout:fixed}thead{display:table-header-group}thead th{background:${c.header};color:${c.headerText};text-align:left;padding:9px 10px}thead th:first-child{width:26%}tbody th,td{font-size:11pt;text-align:left;vertical-align:top;padding:8px 10px;border:1px solid ${c.line};overflow-wrap:anywhere;white-space:normal}tbody th{background:${c.surface}}tbody tr{break-inside:avoid;page-break-inside:avoid}td b{font-size:12pt}td .time{font-size:11pt}span{color:${c.muted}}.layer td{background:${c.surface};font-size:10pt}.layer div{margin:2px 0;overflow-wrap:anywhere}.filtered,.free{color:${c.muted}}footer{margin-top:10px} @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${sheet}</body></html>`;
+}
+// Caller supplies actual laid-out dimensions in the same units; no viewport
+// dependency and no scaling below the design width. Refuse rather than crop.
+export function planScheduleJpgCapture({width,height}={}){
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return {ok:false,reason:'INVALID_MEASUREMENT'};
+ const targetWidth=1440,targetHeight=Math.ceil(height*targetWidth/width);
+ if(targetHeight>3600||targetWidth*targetHeight>5184000)return {ok:false,reason:'PAGE_REQUIRED'};
+ return {ok:true,width:targetWidth,height:targetHeight};
+}
