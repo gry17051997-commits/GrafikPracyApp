@@ -2,6 +2,7 @@
 // remains HOLD. Future reserve must call deriveOpaqueRestoreIntent *inside*
 // its SERIALIZABLE verified transaction, not trust a preflight result.
 import {createHmac,timingSafeEqual} from 'node:crypto';
+import {selectableRestoreRows} from './tripRestoreSummary.js';
 import {getSuppressionGeneratorRevision,readSuppressionContext} from './tripSuppressionPreview.js';
 import {withSuppressionWrite,fetchProjection,deriveReservedRestoreIntent} from './tripSuppressionWrite.js';
 import {readCommandGate,reserveOpaqueRestoreCommand} from './tripSuppressionCommand.js';
@@ -45,8 +46,9 @@ async function exactManagement(q,s,range){
  const rows=projection.management.filter(row=>projection.hidden.has(row.tripId));
  if(rows.some(row=>!uuid.test(row.id)||row.revision!=='1'||!validTrip(row.tripId))||
     new Set(rows.map(row=>row.tripId)).size!==rows.length||rows.length!==projection.hidden.size)return unavailable();
+ const selected=selectableRestoreRows(rows,projection.summaryByTripId);
  const after=await lockScope(q,s);if(after)return after;
- return {rows,projectionRevision:projection.revision,gateRevision:gate.revision};
+ return {...selected,reviewRequired:projection.reviewRequired||selected.unselectableCount>0,projectionRevision:projection.revision,gateRevision:gate.revision};
 }
 const mac=(key,s,range,row,context,expiry)=>createHmac('sha256',key).update(JSON.stringify([
  'route-restore-handle-v1',s.actorId,s.tokenHash,s.vehicleId,range,row.tripId,row.id,row.revision,
@@ -67,9 +69,9 @@ export async function issueOpaqueRestoreManagement(pool,scope,request,key,option
    if(c.status)return c;
    const expiry=await dbNow(q)+TTL;
    const denied=await lockScope(q,scope);if(denied)return denied;
-   return {status:200,body:{items:c.rows.map(row=>({
-    tripId:row.tripId,handle:token(key,scope,request.range,row,c,expiry),expiresAt:new Date(expiry).toISOString()
-   }))}};
+   return {status:200,body:{vehicleId:scope.vehicleId,range:request.range,items:c.rows.map(row=>({
+    tripId:row.tripId,handle:token(key,scope,request.range,row,c,expiry),expiresAt:new Date(expiry).toISOString(),summary:row.summary
+   })),reviewRequired:c.reviewRequired,unselectableCount:c.unselectableCount}};
   },options);
  }catch{return unavailable();}
 }

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {restoreSummaryFromExact} from './tripRestoreSummary.js';
 import {requireReviewedRouteSchema,ReviewedRouteSchemaUnavailable} from './tripSchemaAdmission.js';
 import {confirmTripSelection,classifySuppression} from './tripSuppressionPolicy.js';
 import {deriveSuppressionPreview,readSuppressionPreviewSnapshot,readSuppressionContext,validSuppressionPreviewRequest} from './tripSuppressionPreview.js';
@@ -9,7 +10,7 @@ const hex=/^[0-9a-f]{64}$/;
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail=(error,status=409)=>({status,body:{error}});
 const limit=16;
-const activeLedger=async(query,vehicleId)=>(await query(`SELECT * FROM gps_trip_suppressions WHERE vehicle_id=$1 AND restored_at IS NULL
+const activeLedger=async(query,vehicleId,{restoreSummary=false}={})=>(await query(`SELECT *${restoreSummary?",started_at=date_trunc('milliseconds',started_at) AS restore_start_ms_exact,ended_at=date_trunc('milliseconds',ended_at) AS restore_end_ms_exact":''} FROM gps_trip_suppressions WHERE vehicle_id=$1 AND restored_at IS NULL
   ORDER BY id LIMIT ${limit+1}`,[vehicleId])).rows;
 // The application never deletes audit rows; every insert and each restore
 // advances this per-vehicle generation, including when active state returns empty.
@@ -107,12 +108,13 @@ export async function withSuppressionWrite(pool,work,{reviewedSchema}={}){
   return fail('ROUTE_WRITE_CONFLICT');
 }
 export async function fetchProjection(query,vehicleId,range,generatorRevision,visibleRows,{writer=false}={}){
-  const ledger=await activeLedger(query,vehicleId);
+  const ledger=await activeLedger(query,vehicleId,{restoreSummary:writer});
+  const summaryByTripId=new Map();
   const generation=await ledgerGeneration(query,vehicleId);
-  if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([generation,[],[],false])};
+  if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],summaryByTripId,revision:hash([generation,[],[],false])};
   const management=ledger.map(row=>({id:row.id,tripId:'trip-'+row.trip_anchor_id,revision:String(row.revision),startedAt:row.started_at,endedAt:row.ended_at}));
   const revision=projection=>hash([generation,ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
-  const uncertain={hidden:new Set(),reviewRequired:true,management};
+  const uncertain={hidden:new Set(),reviewRequired:true,management,summaryByTripId};
   if(ledger.length>limit)return {...uncertain,revision:revision(uncertain)};
   const source=await readSuppressionContext({query,vehicleId,writer});
   if(source.error||!Array.isArray(visibleRows))return {...uncertain,revision:revision(uncertain)};
@@ -126,9 +128,12 @@ export async function fetchProjection(query,vehicleId,range,generatorRevision,vi
     if(scope==='REVIEW'){projection.reviewRequired=true;continue;}
     const tripId='trip-'+row.trip_anchor_id;
     const result=await deriveTargetSuppression(query,source,visibleRows,{vehicleId,tripId,range,generatorRevision},visibleEvidence);
-    if(matchesSuppression(source,row,result))projection.hidden.add(tripId);else projection.reviewRequired=true;
+    if(matchesSuppression(source,row,result)){
+      projection.hidden.add(tripId);
+      if(writer)summaryByTripId.set(tripId,restoreSummaryFromExact(row,result.internal.snapshot));
+    }else projection.reviewRequired=true;
   }
-  return {...projection,management,revision:revision(projection)};
+  return {...projection,management,summaryByTripId,revision:revision(projection)};
 }
 const millis=value=>value instanceof Date?value.getTime():Date.parse(value);
 function projectionScope(source,row,range){

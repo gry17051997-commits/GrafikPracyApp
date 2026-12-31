@@ -186,6 +186,42 @@ test('combined test-only projected reads, opaque commands and fenced legacy clea
   assert.ok(!JSON.stringify(restored).includes(commandId));
   assert.deepEqual(check(await list(),200).trips,initial.trips);assert.deepEqual(check(await detail(vehicle,'trip-20'),200).trip,shown.trip);
   assert.equal(await count(vehicle),before);
+  // Two exact hidden routes in one current vehicle/range: human summaries
+  // correspond to the same previously verified ordinary route groups, with
+  // warehouse labels/distance but no private source/actor/command identifiers.
+  const firstHidden=await hide(vehicle,'trip-20');
+  check(await cmd(vehicle,'/'+firstHidden+'/execute',adminToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}),200);
+  const secondHidden=await hide(vehicle,'trip-40');
+  check(await cmd(vehicle,'/'+secondHidden+'/execute',adminToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}),200);
+  check(await cmd(vehicle,'/management?range=recent',employeeToken),403,'ADMIN_REQUIRED');
+  check(await cmd(vehicle,'/management?range=recent',locatorToken),403,'ADMIN_REQUIRED');
+  const multi=check(await cmd(vehicle,'/management?range=recent',foreignToken),200);
+  assert.deepEqual(Object.keys(multi).sort(),['vehicleId','range','items','reviewRequired','unselectableCount'].sort());
+  assert.equal(multi.vehicleId,vehicle);assert.equal(multi.range,'recent');assert.equal(multi.reviewRequired,false);assert.equal(multi.unselectableCount,0);
+  assert.deepEqual(multi.items.map(i=>i.tripId),['trip-20','trip-40']);
+  for(const entry of multi.items){
+    const original=initial.trips.find(t=>t.id===entry.tripId);
+    assert.deepEqual(Object.keys(entry).sort(),['tripId','handle','expiresAt','summary'].sort());
+    assert.deepEqual(entry.summary,{startedAt:original.startedAt,endedAt:original.endedAt,startWarehouse:original.startWarehouse,endWarehouse:original.endWarehouse,distanceMeters:Math.round(original.distanceMetersExact)});
+  }
+  assert.equal(multi.items[1].summary.startWarehouse,'PNT A');assert.equal(multi.items[1].summary.endWarehouse,'PNT B');
+  const wire=JSON.stringify(multi);
+  for(const privateValue of [firstHidden,secondHidden,admin,foreign,adminToken,foreignToken])assert.ok(!wire.includes(privateValue));
+  for(const privateKey of ['latitude','longitude','points','driverKey','driverName','evidence','membershipFingerprint','suppressionId','createdBy'])assert.ok(!wire.includes(privateKey));
+  assert.deepEqual(check(await cmd(otherVehicle,'/management?range=recent',foreignToken),200),{vehicleId:otherVehicle,range:'recent',items:[],reviewRequired:false,unselectableCount:0});
+  assert.deepEqual(check(await cmd(vehicle,'/management?range=older',foreignToken),200),{vehicleId:vehicle,range:'older',items:[],reviewRequired:false,unselectableCount:0});
+  assert.deepEqual(check(await list(vehicle,employeeToken),200).trips,[]);
+  const selected=multi.items[1],restoreSelected=randomUUID();
+  check(await cmd(vehicle,'/'+restoreSelected+'/reserve',foreignToken,{kind:'restore',range:'recent',tripId:selected.tripId,handle:selected.handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'}),200);
+  check(await cmd(vehicle,'/'+restoreSelected+'/execute',foreignToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}),200);
+  assert.deepEqual(check(await list(vehicle,employeeToken),200).trips.map(x=>x.id),['trip-40']);
+  const oldFirst=multi.items[0];
+  check(await cmd(vehicle,'/'+randomUUID()+'/reserve',foreignToken,{kind:'restore',range:'recent',tripId:oldFirst.tripId,handle:oldFirst.handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'}),409,'ROUTE_RESTORE_HANDLE_STALE');
+  const currentFirst=check(await cmd(vehicle,'/management?range=recent',foreignToken),200).items[0],restoreFirst=randomUUID();
+  assert.equal(currentFirst.tripId,'trip-20');
+  check(await cmd(vehicle,'/'+restoreFirst+'/reserve',foreignToken,{kind:'restore',range:'recent',tripId:currentFirst.tripId,handle:currentFirst.handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'}),200);
+  check(await cmd(vehicle,'/'+restoreFirst+'/execute',foreignToken,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}),200);
+  assert.deepEqual(check(await list(),200).trips,initial.trips);assert.equal(await count(vehicle),before);
   // Full-history clear only on separate synthetic vehicle, after terminal.
   const second=await hide(otherVehicle,'trip-210');
   check(await request(otherVehicle,'/trips/clear',adminToken,'POST'),409,'ROUTE_COMMAND_PENDING');

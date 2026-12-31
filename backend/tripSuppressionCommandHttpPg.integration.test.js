@@ -92,7 +92,7 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
   await entered;
   try{assert.deepEqual(await a('/management?range=recent',adminToken),{status:429,body:{error:'RATE_LIMITED'}});}
   finally{releaseHold();}
-  assert.deepEqual(await h1,{status:200,body:{items:[]}});assert.deepEqual(await h2,{status:200,body:{items:[]}});holdGate=null;
+  assert.deepEqual(await h1,{status:200,body:{vehicleId:vehicle,range:'recent',items:[],reviewRequired:false,unselectableCount:0}});assert.deepEqual(await h2,{status:200,body:{vehicleId:vehicle,range:'recent',items:[],reviewRequired:false,unselectableCount:0}});holdGate=null;
   const missing=await makeServer(db,null);
   assert.deepEqual(await missing('/management?range=recent',adminToken),{status:503,body:{error:'ROUTE_COMMAND_UNAVAILABLE'}});
   const p=await a('/'+id+'/preview?tripId=trip-20&range=recent',adminToken);
@@ -144,7 +144,8 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
   const management=async()=>{
     const result=await b('/management?range=recent',foreignToken);
     assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.body.items.length,1);
-    const item=result.body.items[0];assert.deepEqual(Object.keys(item).sort(),['tripId','handle','expiresAt'].sort());
+    const item=result.body.items[0];assert.deepEqual(Object.keys(item).sort(),['tripId','handle','expiresAt','summary'].sort());
+    assert.equal(result.body.vehicleId,vehicle);assert.equal(result.body.range,'recent');assert.equal(result.body.reviewRequired,false);assert.equal(result.body.unselectableCount,0);
     assert.equal(item.tripId,'trip-20');assert.ok(!JSON.stringify(result).includes(id));
     return {kind:'restore',range:'recent',tripId:item.tripId,handle:item.handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
   };
@@ -170,7 +171,7 @@ test('real localhost Express + isolated PG HTTP reservation/recovery and neutral
   const done=await rotated('/'+rid2+'/execute',foreignSecond,{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'});
   assert.equal(done.status,200,JSON.stringify(done));assert.deepEqual(done.body.command.outcome,{ok:true,vehicleId:vehicle,tripId:'trip-20',revision:'2',restored:true});redacted(done);
   assert.deepEqual(await rotated('/'+rid2,foreignSecond),done);
-  assert.deepEqual(await b('/management?range=recent',foreignToken),{status:200,body:{items:[]}});
+  assert.deepEqual(await b('/management?range=recent',foreignToken),{status:200,body:{vehicleId:vehicle,range:'recent',items:[],reviewRequired:false,unselectableCount:0}});
   const oid=randomUUID(),op=await b('/'+oid+'/preview?tripId=trip-20&range=recent',secondToken);
   assert.equal(op.status,200);assert.equal((await b('/'+oid+'/reserve',secondToken,{...reserve,proofRevision:op.body.proofRevision})).status,200);
   const gate=await readCommandGate((sql,args)=>db.query(sql,args),vehicle);

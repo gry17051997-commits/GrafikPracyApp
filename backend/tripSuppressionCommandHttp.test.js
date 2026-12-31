@@ -8,7 +8,7 @@ function harness({ready=async()=>true,override={},omit}={}){
  const mounted=new Map(),calls=[],stages=[];
  const app=Object.fromEntries(['get','post'].map(m=>[m,(path,...f)=>mounted.set(m+path.split('/route-commands')[1],f)]));
  const ops=Object.fromEntries(['capability','gate','management','preview','reserve','execute','cancel','status','pending','orphan'].map(k=>[k,async(s,v)=>{
-  calls.push([k,s,v]);return {status:200,body:k==='capability'?{vehicleId:vehicle,range:v.range,contract:'opaque-v1',mode:'active',canMutate:true,canRecover:true,pending:true,gateRevision:'2'}:k==='gate'?{pending:true,revision:'2'}:k==='management'?{items:[]}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
+  calls.push([k,s,v]);return {status:200,body:k==='capability'?{vehicleId:vehicle,range:v.range,contract:'opaque-v1',mode:'active',canMutate:true,canRecover:true,pending:true,gateRevision:'2'}:k==='gate'?{pending:true,revision:'2'}:k==='management'?{vehicleId:vehicle,range:v.range,items:[],reviewRequired:false,unselectableCount:0}:k==='pending'?{pending:true,command:null}:k==='orphan'?{pending:false,revision:'2',cancelled:true}:{command:{id:command,kind:'hide',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent'}}};
  }]));
  const config={auth:(req,res,next)=>{stages.push('auth');return req.authenticated===false?res.status(401).json({error:'AUTH_INVALID'}):next();},
  admin:(req,res,next)=>{stages.push('admin');return req.user.role==='admin'?next():res.status(403).json({error:'ADMIN_REQUIRED'});},
@@ -70,18 +70,30 @@ test('unexpected/private response, exception and mismatched scope fail closed',a
 });
 
 test('opaque management and restore accept only literal redacted DTO; raw/mixed response fails closed',async()=>{
- const expiry=1800000000000,handle='v1.'+expiry+'.'+'b'.repeat(64),item={tripId:'trip-20',handle,expiresAt:new Date(expiry).toISOString()};
+ const expiry=1800000000000,handle='v1.'+expiry+'.'+'b'.repeat(64),summary={startedAt:'2026-01-01T10:00:00.000Z',endedAt:'2026-01-01T11:00:00.000Z',startWarehouse:'PNT A',endWarehouse:null,distanceMeters:1200},item={tripId:'trip-20',handle,expiresAt:new Date(expiry).toISOString(),summary};
+ const managementBody={vehicleId:vehicle,range:'recent',items:[item],reviewRequired:false,unselectableCount:0};
  const request={kind:'restore',range:'recent',tripId:'trip-20',handle,confirmation:'RESERVE_ONE_ROUTE_COMMAND'};
  const pending={id:command,kind:'restore',state:'pending',vehicleId:vehicle,tripId:'trip-20',range:'recent',expectedRevision:'1'};
  const committed={...pending,state:'committed',outcome:{ok:true,vehicleId:vehicle,tripId:'trip-20',revision:'2',restored:true}};
- const h=harness({override:{management:async()=>({status:200,body:{items:[item]}}),reserve:async()=>({status:200,body:{command:pending}}),execute:async()=>({status:200,body:{command:committed}})}});
- assert.deepEqual((await h.run('get','/management',{query:{range:'recent'}})).body,{items:[item]});
+ const h=harness({override:{management:async()=>({status:200,body:managementBody}),reserve:async()=>({status:200,body:{command:pending}}),execute:async()=>({status:200,body:{command:committed}})}});
+ assert.deepEqual((await h.run('get','/management',{query:{range:'recent'}})).body,managementBody);
  assert.deepEqual((await h.run('post','/:commandId/reserve',{body:request})).body,{command:pending});
  assert.deepEqual((await h.run('post','/:commandId/execute',{body:{confirmation:'EXECUTE_ONE_ROUTE_COMMAND'}})).body,{command:committed});
- for(const body of [{...request,suppressionId:actor},{...request,handle:'not-a-handle'},{kind:'restore',suppressionId:actor,expectedRevision:'1',confirmation:request.confirmation}]){
+ for(const body of [{...request,summary},{...request,suppressionId:actor},{...request,handle:'not-a-handle'},{kind:'restore',suppressionId:actor,expectedRevision:'1',confirmation:request.confirmation}]){
   const before=h.calls.length;assert.equal((await h.run('post','/:commandId/reserve',{body})).status,400);assert.equal(h.calls.length,before);
  }
- for(const body of [{items:[{...item,id:actor}]},{items:[{...item,expiresAt:'2030-01-01T00:00:00.000Z'}]},{items:[item,item]},{items:[{...item,handle:actor}]}]){
+ const unavailable={...managementBody,items:[],reviewRequired:true,unselectableCount:2};
+ assert.deepEqual((await harness({override:{management:async()=>({status:200,body:unavailable})}}).run('get','/management',{query:{range:'recent'}})).body,unavailable);
+ for(const body of [
+   {...managementBody,vehicleId:actor},{...managementBody,range:'older'},{...managementBody,unselectableCount:17},
+   {...managementBody,unselectableCount:1,reviewRequired:false},{...managementBody,items:[{...item,id:actor}]},
+   {...managementBody,items:[{...item,expiresAt:'2030-01-01T00:00:00.000Z'}]},{...managementBody,items:[item,item]},
+   {...managementBody,items:[{...item,handle:actor}]},{...managementBody,items:[{...item,summary:{...summary,driverKey:'P'}}]},
+   {...managementBody,items:[{...item,summary:{...summary,startWarehouse:' control '}}]},
+   {...managementBody,items:[{...item,summary:{...summary,distanceMeters:1.5}}]},
+   {...managementBody,items:[{...item,summary:{...summary,endedAt:'2020-01-01T00:00:00.000Z'}}]},
+   {...managementBody,items:[item,{...item,tripId:'trip-21',handle:'v1.'+expiry+'.'+'c'.repeat(64)}]}
+ ]){
   assert.deepEqual((await harness({override:{management:async()=>({status:200,body})}}).run('get','/management',{query:{range:'recent'}})).body,{error:'ROUTE_COMMAND_UNAVAILABLE'});
  }
  for(const c of [{...pending,suppressionId:actor},{...pending,requestDigest:proofRevision},{...committed,outcome:{...committed.outcome,id:actor}},

@@ -47,7 +47,8 @@ test('opaque restore management on isolated PG: exact anchor, actor/session/vehi
   const count=async table=>(await db.query('SELECT COUNT(*)::int AS n FROM '+table)).rows[0].n;
   const before=await count('gps_history');
   const issue=(scope=foreignScope,range='recent',k=key)=>issueOpaqueRestoreManagement(otherDb,scope,{range},k);
-  assert.deepEqual(await issue(),{status:200,body:{items:[]}});
+  const empty=(reviewRequired=false,unselectableCount=0)=>({status:200,body:{vehicleId:vehicle,range:'recent',items:[],reviewRequired,unselectableCount}});
+  assert.deepEqual(await issue(),empty());
   const proof=await previewVerifiedRoute(db,scope,{tripId:'trip-20',range:'recent'});
   assert.equal(proof.status,200,JSON.stringify(proof));
   const reserved=await reserveVerifiedRoute(db,{...scope,confirmation:'RESERVE_ONE_ROUTE_COMMAND'},{kind:'hide',tripId:'trip-20',range:'recent',proofRevision:proof.body.proofRevision});
@@ -56,9 +57,13 @@ test('opaque restore management on isolated PG: exact anchor, actor/session/vehi
   assert.equal((await executeVerifiedRoute(db,{...scope,confirmation:'EXECUTE_ONE_ROUTE_COMMAND'})).status,200);
   const management=await issue();
   assert.equal(management.status,200,JSON.stringify(management));assert.equal(management.body.items.length,1);
-  assert.deepEqual(Object.keys(management.body),['items']);
+  assert.deepEqual(Object.keys(management.body).sort(),['vehicleId','range','items','reviewRequired','unselectableCount'].sort());
+  assert.equal(management.body.vehicleId,vehicle);assert.equal(management.body.range,'recent');assert.equal(management.body.reviewRequired,false);assert.equal(management.body.unselectableCount,0);
   const item=management.body.items[0];
-  assert.deepEqual(Object.keys(item).sort(),['expiresAt','handle','tripId'].sort());
+  assert.deepEqual(Object.keys(item).sort(),['expiresAt','handle','tripId','summary'].sort());
+  assert.deepEqual(Object.keys(item.summary).sort(),['startedAt','endedAt','startWarehouse','endWarehouse','distanceMeters'].sort());
+  assert.equal(item.summary.startedAt,proof.body.startedAt);assert.equal(item.summary.endedAt,proof.body.endedAt);
+  assert.equal(item.summary.startWarehouse,null);assert.equal(item.summary.endWarehouse,null);assert.ok(item.summary.distanceMeters>=500);
   assert.equal(item.tripId,'trip-20');
   assert.match(item.handle,/^v1\.[0-9]{13}\.[0-9a-f]{64}$/);
   assert.doesNotMatch(JSON.stringify(management.body),new RegExp(scope.commandId+'|'+scope.actorId+'|'+scope.tokenHash));
@@ -87,8 +92,14 @@ test('opaque restore management on isolated PG: exact anchor, actor/session/vehi
     return sql.startsWith('SELECT floor(extract(epoch FROM clock_timestamp())')?{rows:[{now:String(Date.parse(item.expiresAt))}]}:actual;
   },foreignScope,request,key));
   assert.deepEqual(expired,stale);
+  // Ledger timestamps must exactly match the proof, not merely the driver's
+  // millisecond-truncated Date. A nonselectable exact hidden item carries no ID/handle.
+  await db.query("UPDATE gps_trip_suppressions SET started_at=started_at+INTERVAL '1 microsecond' WHERE id=$1",[scope.commandId]);
+  assert.deepEqual(await issue(),empty(true,1));assert.deepEqual(await resolve(),stale);
+  await db.query("UPDATE gps_trip_suppressions SET started_at=started_at-INTERVAL '1 microsecond' WHERE id=$1",[scope.commandId]);
+  assert.equal((await issue()).body.items.length,1);
   await db.query('UPDATE gps_history SET accuracy=6 WHERE vehicle_id=$1 AND id=21',[vehicle]);
-  assert.deepEqual(await issue(),{status:200,body:{items:[]}});
+  assert.deepEqual(await issue(),empty(true,0));
   assert.deepEqual(await resolve(),stale);
   await db.query('UPDATE gps_history SET accuracy=5 WHERE vehicle_id=$1 AND id=21',[vehicle]);
   const renewed=await issue();assert.equal(renewed.body.items.length,1);
@@ -101,7 +112,7 @@ test('opaque restore management on isolated PG: exact anchor, actor/session/vehi
   assert.equal((await reserveVerifiedRoute(db,{...rid,confirmation:'RESERVE_ONE_ROUTE_COMMAND'},{kind:'restore',suppressionId:scope.commandId,expectedRevision:'1'})).status,200);
   assert.equal((await executeVerifiedRoute(db,{...rid,confirmation:'EXECUTE_ONE_ROUTE_COMMAND'})).status,200);
   assert.deepEqual(await resolve(foreignScope,restoreReq),stale);
-  assert.deepEqual(await issue(),{status:200,body:{items:[]}});
+  assert.deepEqual(await issue(),empty());
   assert.equal(await count('gps_history'),before);assert.equal(await count('gps_current'),1);
   assert.equal(await count('gps_trip_suppressions'),1);
   await db.query('DELETE FROM sessions WHERE token_hash=$1',[hash(foreignToken)]);

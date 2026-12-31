@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {validRestoreSummary,restoreSummaryIdentity,compareRestoreItems} from './tripRestoreSummary.js';
 
 // Internal test mount only. Production server/bootstrap is deliberately not
 // connected here: reviewed migration and catalog readiness are mandatory.
@@ -73,9 +74,13 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
     }else if(operation==='gate'){
       if(!exact(b,['pending','revision'])||typeof b.pending!=='boolean'||!isDecimal(b.revision))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
     }else if(operation==='management'){
-      if(!exact(b,['items'])||!Array.isArray(b.items)||b.items.length>16||
-        b.items.some(i=>!exact(i,['tripId','handle','expiresAt'])||!isTrip(i.tripId)||!validExpiry(i.handle,i.expiresAt))||
-        new Set(b.items.map(i=>i.tripId)).size!==b.items.length||new Set(b.items.map(i=>i.handle)).size!==b.items.length)
+      if(!exact(b,['vehicleId','range','items','reviewRequired','unselectableCount'])||b.vehicleId!==vehicleId||b.range!==input.range||
+        typeof b.reviewRequired!=='boolean'||!Number.isSafeInteger(b.unselectableCount)||b.unselectableCount<0||b.unselectableCount>16||
+        b.unselectableCount>0&&!b.reviewRequired||!Array.isArray(b.items)||b.items.length+b.unselectableCount>16||
+        b.items.some(i=>!exact(i,['tripId','handle','expiresAt','summary'])||!isTrip(i.tripId)||!validExpiry(i.handle,i.expiresAt)||!validRestoreSummary(i.summary))||
+        new Set(b.items.map(i=>i.tripId)).size!==b.items.length||new Set(b.items.map(i=>i.handle)).size!==b.items.length||
+        new Set(b.items.map(i=>restoreSummaryIdentity(i.summary))).size!==b.items.length||
+        b.items.some((i,index)=>index>0&&compareRestoreItems(b.items[index-1],i)>0))
         throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
     }else if(operation==='preview'){
       if(!exact(b,['ok','eligibility','mutationEnabled','vehicleId','tripId','range','startedAt','endedAt','pointCount','activityStatus','snapshotAt','proofRevision','expiresAt'])||

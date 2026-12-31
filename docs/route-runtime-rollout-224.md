@@ -36,6 +36,19 @@ a production migration, deployment or release approval.
   invalid/missing key yields drain after schema/role verification. Rotation
   invalidates old handles/exact reserve receipt retries, but status/pending
   recovery remains key-independent. Never log the secret or raw handle.
+- Active current-admin restore management is scoped to the exact vehicle/range.
+  Its literal response contains vehicleId, range, items, reviewRequired,
+  unselectableCount. Each selectable item contains only the existing public
+  tripId, opaque handle/expiry, and summary (canonical UTC start/end,
+  nullable bounded warehouse labels, nullable rounded distance meters).
+  The summary comes from the already exact verified group, checked against
+  ledger timestamps including sub-millisecond equality; no extra raw reads,
+  coordinates, driver data, evidence or ledger/command IDs. Missing/invalid
+  required times and identical human summaries are nonselectable and counted
+  without an identifier or handle. Ambiguous source is neutral review; no
+  invented label/distance. Reserve recomputes the same selectable set;
+  never submit summary data as intent. Header/role/gate/key/expiry remain
+  authoritative as before.
 - Health exposes neutral mode/revision and legacy clear capability only when
   active. It is not a management handshake. Current authorized admins call
   `GET /api/gps/:vehicleId/route-commands/capability?range=recent|older`:
