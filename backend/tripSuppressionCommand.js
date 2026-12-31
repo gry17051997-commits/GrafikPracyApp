@@ -296,22 +296,28 @@ export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={})
      origin.role==='admin'&&!origin.disabled)return failure('ROUTE_ORPHAN_NOT_CONFIRMED');
   const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
   if(!vehicle)return failure('VEHICLE_NOT_FOUND',404);
-  const pending=(await query(opaqueOnly?"SELECT id,actor_id, (CASE WHEN intent->>'kind'='hide' THEN false WHEN intent->>'kind'='restore' AND jsonb_typeof(intent->'requestDigest')='string' AND intent->>'requestDigest' ~ '^[0-9a-f]{64} FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE":"SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
-  const gate=await readCommandGate(query,scope.vehicleId);
-  const expired=await checkActor(query,scope);if(expired)return expired;
-  if(!pending||pending.id!==initial.id||pending.actor_id!==initial.actor_id||!gate.pending||gate.revision!==scope.expectedRevision)
-   return failure('ROUTE_COMMAND_GATE_STALE');
-  if(opaqueOnly&&pending.legacy_raw!==false)return rawUnavailable();
-  const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp(),
-    terminal_actor_id=$4,terminal_reason=$5 WHERE id=$1 AND state='pending' RETURNING state`,
-    [pending.id,'cancelled',JSON.stringify({error:'ROUTE_COMMAND_CANCELLED'}),scope.actorId,'orphan-inactive'])).rows[0];
-  if(changed?.state!=='cancelled')throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
-  const next=await readCommandGate(query,scope.vehicleId);
-  if(next.pending||BigInt(next.revision)!==BigInt(gate.revision)+1n)throw Error('ROUTE_COMMAND_GATE_UNVERIFIED');
-  return {status:200,body:{...next,cancelled:true}};
- });
-}
- AND intent->>'range' IN ('recent','older') AND (SELECT count(*) FROM jsonb_object_keys(intent))=6 THEN false ELSE true END) AS legacy_raw FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE":"SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
+  const pending=(await query(opaqueOnly?`SELECT id,actor_id, (CASE
+    WHEN intent->>'kind'='hide' AND (SELECT count(*) FROM jsonb_object_keys(intent))=4
+      AND intent ?& ARRAY['kind','tripId','range','selectionRevision']
+      AND jsonb_typeof(intent->'kind')='string' AND jsonb_typeof(intent->'tripId')='string'
+      AND jsonb_typeof(intent->'range')='string' AND jsonb_typeof(intent->'selectionRevision')='string'
+      AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
+      AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
+      AND intent->>'range' IN ('recent','older') AND intent->>'selectionRevision' ~ '^[0-9a-f]{64}$'
+      THEN false
+    WHEN intent->>'kind'='restore' AND (SELECT count(*) FROM jsonb_object_keys(intent))=6
+      AND intent ?& ARRAY['kind','suppressionId','expectedRevision','tripId','range','requestDigest']
+      AND jsonb_typeof(intent->'kind')='string' AND jsonb_typeof(intent->'suppressionId')='string'
+      AND jsonb_typeof(intent->'expectedRevision')='string' AND jsonb_typeof(intent->'tripId')='string'
+      AND jsonb_typeof(intent->'range')='string' AND jsonb_typeof(intent->'requestDigest')='string'
+      AND intent->>'suppressionId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      AND intent->>'suppressionId' <> id::text AND intent->>'expectedRevision'='1'
+      AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
+      AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
+      AND intent->>'range' IN ('recent','older') AND intent->>'requestDigest' ~ '^[0-9a-f]{64}$'
+      THEN false ELSE true END) AS legacy_raw
+    FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE`:
+    "SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
   const gate=await readCommandGate(query,scope.vehicleId);
   const expired=await checkActor(query,scope);if(expired)return expired;
   if(!pending||pending.id!==initial.id||pending.actor_id!==initial.actor_id||!gate.pending||gate.revision!==scope.expectedRevision)
