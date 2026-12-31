@@ -188,7 +188,8 @@ function rangeParentHarness(){
   ready:true,cloudSettingsReady:true,mainWriteBusy:false,scheduleConfirmation:'',settingsConfirmation:'',
   rangeAuthRef:ref(null),exportSessionRef:ref({uid:'fixture'}),currentCloudUidRef:ref('fixture'),mainWriteLockRef:ref(false),cloudDirtyRef:ref(false),cloudSettingsDirtyRef:ref(false),offSaveLockRef:ref(false),
   rangeLogoutPending:false,rangeLogoutPendingRef:ref(0),setRangeLogoutPending:value=>{input.rangeLogoutPending=value;},
-  stopVehicleLocationTracking:async()=>{},apiLogout:async()=>{},AsyncStorage:{setItem:async()=>{}},setRememberLogin:noop,
+  stopCalls:0,apiCalls:0,stopImpl:async()=>{},apiImpl:async()=>{},
+  stopVehicleLocationTracking:()=>{input.stopCalls++;return input.stopImpl();},apiLogout:()=>{input.apiCalls++;return input.apiImpl();},AsyncStorage:{setItem:async()=>{}},setRememberLogin:noop,
   setCloudUser:value=>{input.cloudUser=value;input.currentCloudUidRef.current=value?.uid||null;},setCloudRole:value=>{input.cloudRole=value;},setCloudReady:noop,
   setScheduleConfirmation:noop,setSettingsConfirmation:noop,setScheduleExportWarning:noop,setExportModal:noop,setWeeks:noop,setWeekConfigs:noop,receiveLayerSnapshot:noop,setMainBlock:noop,setCloudError:noop,
   scheduleRangeSelection:null,setScheduleRangeSelection:value=>{input.scheduleRangeSelection=value;},legacyMode:'weekly',setScheduleRangeMode:value=>{input.legacyMode=value;},
@@ -246,8 +247,8 @@ test('actual parent retires range before pending STOP and API logout, failure re
  const deferred=()=>{let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j;});return {promise,resolve,reject};};
  const h=rangeParentHarness();let tree=h.render();h.button(tree,'2 tygodnie').props.onPress();tree=h.render();
  assert.equal(tree.panel.props.mode,'two');const old=tree.authorize,oldSelect=tree.panel.props.onMode;
- const stop=deferred();h.input.stopVehicleLocationTracking=()=>stop.promise;
- const failed=tree.logout();assert.equal(old(),false);oldSelect('month');
+ const stop=deferred();h.input.stopImpl=()=>stop.promise;
+ const failed=tree.logout();assert.equal(h.input.stopCalls,1);assert.equal(h.input.apiCalls,0);assert.equal(old(),false);oldSelect('month');
  let blocked=h.render();assert.equal(blocked.eligible,false);assert.equal(blocked.panel,null);
  assert.equal(h.button(blocked,'JPG tygodnia').props.disabled,true);
  stop.reject(Error('fixture STOP failure'));await failed;
@@ -255,8 +256,8 @@ test('actual parent retires range before pending STOP and API logout, failure re
  oldSelect('month');assert.equal(h.render().panel,null);
  h.button(tree,'Miesiąc').props.onPress();tree=h.render();assert.equal(tree.panel.props.mode,'month');
  const before=tree.authorize,stale=tree.panel.props.onMode;
- const api=deferred();h.input.stopVehicleLocationTracking=async()=>{};h.input.apiLogout=()=>api.promise;
- const pending=tree.logout();await new Promise(r=>setImmediate(r));assert.equal(before(),false);stale('two');
+ const api=deferred();h.input.stopImpl=async()=>{};h.input.apiImpl=()=>api.promise;
+ const pending=tree.logout();await new Promise(r=>setImmediate(r));assert.equal(h.input.stopCalls,2);assert.equal(h.input.apiCalls,1);assert.equal(before(),false);stale('two');
  blocked=h.render();assert.equal(blocked.panel,null);assert.equal(h.button(blocked,'2 tygodnie').props.disabled,true);
  api.resolve();await pending;tree=h.render();assert.equal(Boolean(tree.selector),false);assert.equal(tree.panel,null);assert.equal(before(),false);
 });
