@@ -4,7 +4,7 @@ import {buildScheduleExportPresentation,renderSchedulePrintHtml,planScheduleJpgC
 const date=(s,i)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)};
 function fixture(start='2027-01-04',count=14,mode='two'){
  const weeks=[];for(let i=0;i<count;i++){const day=date(start,i);const dow=(new Date(day+'T00:00:00Z').getUTCDay()+6)%7;const week=date(day,-dow);let w=weeks.at(-1);if(w?.week!==week){w={week,status:'confirmed',revision:7,hours:weeks.length%2?12:10,dates:[],days:[],layerReady:true};weeks.push(w)}
- w.dates.push(day);w.days.push({date:day,shifts:[{shift:1,person:'P',name:'Żaneta Testowa-Długa',color:'#123456',archived:false,warehouse:'Magazyn <test>',startTime:'06:00',endTime:'16:00'},{shift:2,person:null,name:null,color:null,archived:false,warehouse:'',startTime:'16:00',endTime:'02:00'}],layers:[{kind:'availability',label:'N · Pracownik testowy',time:'07:00–08:00',continued:false}]})}
+ w.dates.push(day);w.days.push({date:day,shifts:[{shift:1,person:'P',name:'Żaneta Testowa-Długa',color:'#123456',archived:false,warehouse:'Magazyn <test>',startTime:'06:00',endTime:'16:00'},{shift:2,person:null,name:null,color:null,archived:false,warehouse:'',startTime:'16:00',endTime:'02:00'}],layers:[{kind:'availability',ownerKey:'P',label:'N · Pracownik testowy',time:'07:00–08:00',continued:false}]})}
  return {plan:{mode,anchor:start,start,end:date(start,count),dayCount:count,weeks:weeks.map(w=>({week:w.week,dates:w.dates.slice()}))},settingsRevision:1,layerSelection:{kamag:false,availability:true},ready:true,weeks};
 }
 test('new explicit print presets preserve all 14 dates, per-week hours and deterministic content',()=>{
@@ -18,13 +18,16 @@ test('unavailable/malformed/incomplete range or layer does not render a partial 
 });
 test('selected person is explicitly filtered, no foreign details or mistaken free label',()=>{
  const f=fixture();f.weeks[0].days[0].shifts[1]={...f.weeks[0].days[0].shifts[1],person:'R',name:'OTHER_PRIVATE',color:'#abcdef',warehouse:'OTHER_WAREHOUSE'};
- // A neutral day-layer label cannot be safely person-filtered without a person binding; caller must pre-filter layers.
+ // Missing bindings fail closed; verified other-person layer is filtered.
+ const original=f.weeks[0].days[0].layers[0];delete original.ownerKey;
  assert.throws(()=>buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
+ original.ownerKey='P';f.weeks[0].days[0].layers.push({kind:'availability',ownerKey:'R',label:'OTHER_LAYER',time:'09:00–10:00',continued:false});
+ const filtered=buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa'});assert.equal(filtered.pages[0].days[0].layers.length,1);assert.doesNotMatch(JSON.stringify(filtered),/OTHER_LAYER|ownerKey/);
  f.layerSelection.availability=false;for(const w of f.weeks)for(const d of w.days)d.layers=[];
  const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa'});assert.equal(m.pages[0].days[0].shifts[1].status,'filtered');assert.doesNotMatch(JSON.stringify(m),/OTHER_PRIVATE|OTHER_WAREHOUSE/);
 });
 test('print HTML has full dates, repeated headers, page breaks, escaped labels and no raw data',()=>{
- const f=fixture();f.weeks[0].days[0].layers=[{kind:'availability',label:'N · <script>alert(1)</script>',time:'18:00–06:00',continued:true}];const m=buildScheduleExportPresentation(f,{preset:'print-clear'}),html=renderSchedulePrintHtml(m);assert.match(html,/@page\{size:A4 landscape/);assert.equal((html.match(/<section class="week-page"/g)||[]).length,2);assert.equal((html.match(/<thead>/g)||[]).length,2);assert.match(html,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|OTHER_PRIVATE/);assert.match(html,/kontynuacja/);assert.match(html,/2027-01-04/);assert.match(html,/Magazyn &lt;test&gt;/);
+ const f=fixture();f.weeks[0].days[0].layers=[{kind:'availability',ownerKey:'P',label:'N · <script>alert(1)</script>',time:'18:00–06:00',continued:true}];const m=buildScheduleExportPresentation(f,{preset:'print-clear'}),html=renderSchedulePrintHtml(m);assert.match(html,/@page\{size:A4 landscape/);assert.equal((html.match(/<section class="week-page"/g)||[]).length,2);assert.equal((html.match(/<thead>/g)||[]).length,2);assert.match(html,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|OTHER_PRIVATE/);assert.match(html,/kontynuacja/);assert.match(html,/2027-01-04/);assert.match(html,/Magazyn &lt;test&gt;/);
 });
 test('capture measured dimensions respect fixed width, height/pixel cap or require paging without clipping',()=>{
  assert.deepEqual(planScheduleJpgCapture({width:480,height:900}),{ok:true,width:1440,height:2700});assert.equal(planScheduleJpgCapture({width:480,height:1500}).ok,false);assert.equal(planScheduleJpgCapture({width:0,height:800}).ok,false);assert.equal(planScheduleJpgCapture({width:480,height:Infinity}).ok,false);

@@ -71,8 +71,8 @@ function layerRowsForDay(kind,rows,date,people,scope){
   const a=Math.max(start,row.start),b=Math.min(end,row.end);if(!(a<b))continue;
   const from=warsawFields(a),to=warsawFields(b);
   const label=kind==='kamag'?row.person:'N · '+(people[row.person]?.name??'Niedostępność');
-  if(kind==='kamag'&&!['KAMAG','KAMAG · fakt'].includes(label))throw err('RANGE_LAYER_SCOPE');
-  output.push({kind,label,time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:row.start<start});
+  if(kind==='kamag'&&(!keyOf(row.ownerKey)||!own(people,row.ownerKey)||!['KAMAG','KAMAG · fakt'].includes(label)))throw err('RANGE_LAYER_SCOPE');
+  output.push({kind,ownerKey:kind==='kamag'?row.ownerKey:row.person,label,time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:row.start<start});
  }
  return output;
 }
@@ -133,6 +133,6 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
  const finalSettings=checkedSettings(await get('/store/settings/main'),defaultPeople);
  if(JSON.stringify(finalSettings)!==JSON.stringify(settings))throw err('RANGE_SETTINGS_CHANGED');
  await me();await current();
- return {plan:canonical,settingsRevision:settings.settingsRevision,layerSelection:{kamag:layers.kamag,availability:layers.availability},
+ return {plan:canonical,settingsRevision:settings.settingsRevision,people:settings.people,layerSelection:{kamag:layers.kamag,availability:layers.availability},
    ready:weeks.every(week=>week.status==='confirmed'&&week.layerReady&&week.rosterReady),weeks};
 }

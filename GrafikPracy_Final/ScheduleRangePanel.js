@@ -1,0 +1,160 @@
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {AppState,Platform,ScrollView,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {captureRef} from 'react-native-view-shot';
+import {api,API_TOKEN_KEY} from './apiClient';
+import {plusDays} from './kamagViewModel.mjs';
+import {planScheduleRange,readScheduleRange} from './scheduleRange.mjs';
+import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture} from './scheduleExportPresentation.mjs';
+import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
+
+const modes=[['weekly','Tydzień · edycja'],['week','JPG tygodnia'],['two','2 tygodnie'],['month','Miesiąc']];
+export function ScheduleRangeSelector({mode,onMode}){
+ return <View style={S.row}>{modes.map(([key,label])=><Chip key={key} label={label} selected={mode===key} onPress={()=>onMode(key)}/>)}</View>;
+}
+function Chip({label,onPress,selected=false,disabled=false}){
+ return <TouchableOpacity accessibilityRole="button" accessibilityState={{selected,disabled}} disabled={disabled} onPress={onPress} style={[S.chip,selected&&S.selected,disabled&&S.disabled]}><Text style={S.chipText}>{label}</Text></TouchableOpacity>;
+}
+const lastDay=plan=>plusDays(plan.end,-1);
+const monthMove=(date,step)=>{const [y,m]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,10);};
+const labelFor=(data,filter)=>filter==='all'?'Cały grafik':data?.people?.[filter]?.name||'Wybrany pracownik';
+const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height};};
+function Page({page,model,register,measure,selection,showKamag}){
+ const c=SCHEDULE_PRINT_PRESETS[model.preset],modern=model.preset==='print-modern',planner=model.preset==='print-planner';
+ const compact=planner?4:6;
+ return <View collapsable={false} ref={register} onLayout={measure} style={{padding:planner?8:12,backgroundColor:c.background,borderColor:c.line,borderWidth:1,borderRadius:modern?12:0,marginBottom:8}}>
+  <View style={{backgroundColor:c.header,padding:planner?8:12,borderRadius:modern?10:0}}>
+   <Text style={{color:c.headerText,fontSize:13,fontWeight:'800'}}>GRAFIK PRACY · {model.personLabel}</Text>
+   <Text style={{color:c.headerText,fontSize:planner?16:19,fontWeight:'900'}}>{page.start} – {page.end}</Text>
+   <Text style={{color:c.headerText,fontSize:12}}>System {page.hours} h · tydzień {page.pageNumber} z {model.pages.length}</Text>
+   <Text style={{color:c.headerText,fontSize:11}}>Zakres {model.start} – {model.end}</Text>
+  </View>
+  <View style={[S.row,{marginTop:8}]}>{['I zmiana','II zmiana'].map(label=><View key={label} style={{flex:1,minWidth:0,padding:6,backgroundColor:c.surface}}><Text style={{color:c.text,fontWeight:'800',fontSize:12}}>{label}</Text></View>)}</View>
+  {page.days.map(day=><View key={day.date} style={{paddingVertical:compact,borderBottomWidth:1,borderColor:c.line}}>
+   <Text style={{color:c.text,fontWeight:'800',fontSize:13,marginBottom:4}}>{day.dayName} · {day.date}</Text>
+   <View style={{flexDirection:'row',gap:6}}>{day.shifts.map(slot=><View key={slot.shift} style={{flex:1,minWidth:0,padding:compact,backgroundColor:c.surface,borderRadius:modern?6:0,borderWidth:modern?0:1,borderColor:c.line,borderLeftWidth:slot.accent?4:1,borderLeftColor:slot.accent||c.line}}>
+    <Text style={{color:slot.status==='occupied'?c.text:c.muted,fontSize:planner?12:14,fontWeight:'800'}}>{slot.name}</Text>
+    {!!slot.time&&<Text style={{color:c.text,fontSize:12,fontWeight:'700'}}>{slot.time}</Text>}
+    {!!slot.warehouse&&<Text style={{color:c.muted,fontSize:11}}>{slot.warehouse}</Text>}
+   </View>)}</View>
+   {day.layers.map((line,i)=><Text key={i} style={{color:c.text,backgroundColor:c.surface,fontSize:11,padding:4,marginTop:3}}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}
+  </View>)}
+  <Text style={{color:c.muted,fontSize:11,marginTop:7}}>+1 = następny dzień · {model.personLabel}</Text>
+  <Text style={{color:c.muted,fontSize:11}}>{showKamag?(selection.kamag?'KAMAG: włączona · ':'KAMAG: wyłączona · '):''}{selection.availability?'Niedostępność: włączona':'Niedostępność: wyłączona'}</Text>
+ </View>;
+}
+
+export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile}){
+ const [anchor,setAnchor]=useState(initialAnchor),[preset,setPreset]=useState('print-modern');
+ const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:'all');
+ const [layerState,setLayerState]=useState(null),[state,setState]=useState(null);
+ const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[measurements,setMeasurements]=useState(null);
+ const generation=useRef(0),viewGeneration=useRef(0),mounted=useRef(false),foreground=useRef(true),exporting=useRef(false),layerBusy=useRef(false);
+ const authRef=useRef(null),viewRef=useRef(null),measurementRef=useRef(null),sheetRef=useRef(null),pageRefs=useRef({});
+ authRef.current={session,scopeKey:JSON.stringify(scope),authorizeParent};
+ const scopeKey=authRef.current.scopeKey;
+ const parentCurrent=()=>authRef.current.session===session&&authRef.current.scopeKey===scopeKey&&authRef.current.authorizeParent()===true;
+ const plan=useMemo(()=>planScheduleRange(mode,anchor),[mode,anchor]);
+ const layers=layerState?.session===session&&layerState?.scopeKey===scopeKey&&!layerState.pending&&!layerState.error?layerState.value:null;
+ const dataKey=layers?JSON.stringify([scopeKey,plan,layers]):null;
+ const dataState=state?.session===session&&state?.key===dataKey?state:null;
+ const data=dataState?.data??null;
+ const model=useMemo(()=>{if(!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter]);
+ const renderKey=model?JSON.stringify([dataKey,preset,filter,viewGeneration.current]):null;
+ const measurement=measurements?.key===renderKey?measurements:null;
+ measurementRef.current=measurement;
+ viewRef.current={session,dataKey,renderKey,data,model,filter,preset,scopeKey};
+ const invalidate=()=>{generation.current++;viewGeneration.current++;setState(null);setMeasurements(null);setNotice('');};
+ const selectMode=next=>{invalidate();onMode(next);};
+ const layerKeys={kamag:'kamag-overlay-v1:'+scope.uid,availability:'availability-overlay-v1:'+scope.uid};
+ const readLayers=async()=>{
+  setLayerState(null);invalidate();
+  // invalidate increments generation, so bind the actual request after it.
+  const readId=generation.current;
+  try{
+   const [k,a]=await Promise.all([scope.role==='admin'?AsyncStorage.getItem(layerKeys.kamag):Promise.resolve(null),AsyncStorage.getItem(layerKeys.availability)]);
+   if(!mounted.current||!parentCurrent()||generation.current!==readId)return;
+   if(![null,'0','1'].includes(k)||![null,'0','1'].includes(a))throw new Error('LAYER_PREFERENCE');
+   setLayerState({session,scopeKey,value:{kamag:scope.role==='admin'&&k==='1',availability:a==='1'}});
+  }catch{if(mounted.current&&parentCurrent()&&generation.current===readId)setLayerState({session,scopeKey,error:true});}
+ };
+ useEffect(()=>{mounted.current=true;foreground.current=true;readLayers();return()=>{mounted.current=false;generation.current++;viewGeneration.current++;};},[session,scopeKey]);
+ const setLayer=async kind=>{
+  if(!layers||!parentCurrent()||exporting.current||layerBusy.current)return;
+  layerBusy.current=true;invalidate();const id=generation.current,next={...layers,[kind]:!layers[kind]};
+  setLayerState({session,scopeKey,value:next,pending:true});
+  try{await AsyncStorage.setItem(layerKeys[kind],next[kind]?'1':'0');
+   if(mounted.current&&parentCurrent()&&generation.current===id)setLayerState({session,scopeKey,value:next});
+  }catch{if(mounted.current&&parentCurrent()&&generation.current===id)setLayerState({session,scopeKey,error:true});}
+  finally{layerBusy.current=false;}
+ };
+ const read=async isCurrent=>readScheduleRange({plan,scope,layers,defaultPeople,readToken:()=>AsyncStorage.getItem(API_TOKEN_KEY),request:api,isCurrent});
+ const load=async()=>{
+  if(!layers||!parentCurrent()||!foreground.current||(Platform.OS==='android'&&AppState.currentState!=='active'))return;
+  const id=++generation.current;viewGeneration.current++;setMeasurements(null);setNotice('');
+  const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&generation.current===id&&viewRef.current.dataKey===dataKey;
+  setState({session,key:dataKey,loading:true});
+  try{const next=await read(current);if(current())setState({session,key:dataKey,data:next});}
+  catch{if(current())setState({session,key:dataKey,error:true});}
+ };
+ useEffect(()=>{
+  if(!dataKey)return;
+  load();
+  const sub=AppState.addEventListener('change',value=>{
+   foreground.current=value==='active';
+   if(!foreground.current){invalidate();}else load();
+  });
+  return()=>{generation.current++;viewGeneration.current++;sub?.remove?.();};
+ },[session,dataKey]);
+ const changeFilter=next=>{if(exporting.current)return;viewGeneration.current++;setMeasurements(null);setNotice('');setFilter(next);};
+ const changePreset=next=>{if(exporting.current)return;viewGeneration.current++;setMeasurements(null);setNotice('');setPreset(next);};
+ const navigate=step=>{if(exporting.current)return;invalidate();setAnchor(old=>mode==='month'?monthMove(old,step):plusDays(old,(mode==='week'?7:14)*step));};
+ const updateMeasurement=(key,page,event)=>{
+  if(viewRef.current?.renderKey!==key)return;
+  const value=safeMeasure(event);
+  setMeasurements(prev=>({...(prev?.key===key?prev:{key,pages:{}}),...(page==='all'?{all:value}:{pages:{...(prev?.key===key?prev.pages:{}),[page]:value}})}));
+ };
+ const capturePages=()=>{
+  if(!model||!measurement?.all||!sheetRef.current)return null;
+  const full=planScheduleJpgCapture(measurement.all);
+  if(full.ok)return [{ref:sheetRef.current,...full}];
+  const pages=model.pages.map(p=>({ref:pageRefs.current[p.pageNumber],...planScheduleJpgCapture(measurement.pages[p.pageNumber])}));
+  return pages.every(p=>p.ref&&p.ok)?pages:null;
+ };
+ const pages=capturePages(),saveEnabled=Platform.OS==='android'&&!!pages&&!busy&&!!model&&parentCurrent();
+ const save=async()=>{
+  if(exporting.current||!saveEnabled)return;
+  exporting.current=true;setBusy(true);setNotice('');
+  const captured=viewRef.current,geometry=JSON.stringify(measurementRef.current),epoch=viewGeneration.current;
+  const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&viewGeneration.current===epoch&&viewRef.current.session===session&&
+    viewRef.current.renderKey===captured.renderKey&&viewRef.current.data===captured.data&&JSON.stringify(measurementRef.current)===geometry;
+  try{
+   const result=await captureVerifiedScheduleRange({snapshot:data,pages,viewCurrent:current,fresh:()=>read(current),
+    capture:page=>captureRef(page.ref,{format:'jpg',quality:0.95,result:'tmpfile',width:page.width,height:page.height}),
+    save:(uri,fileName,guard)=>saveFile(uri,'image/jpeg',fileName,{silent:true,...guard}),
+    name:'Grafik_'+plan.start+'_'+lastDay(plan)+'_'+Date.now()});
+   if(!mounted.current||!parentCurrent())return;
+   setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików JPG.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego JPG. Odśwież grafik i spróbuj ponownie.');
+  }finally{exporting.current=false;if(mounted.current)setBusy(false);}
+ };
+ return <ScrollView style={S.root} contentContainerStyle={S.content}>
+  <Text style={S.title}>GRAFIK GŁÓWNY · PODGLĄD</Text>
+  <ScheduleRangeSelector mode={mode} onMode={selectMode}/>
+  <View style={S.row}><Chip label="‹ Poprzedni" onPress={()=>navigate(-1)} disabled={busy}/><Chip label="Następny ›" onPress={()=>navigate(1)} disabled={busy}/></View>
+  <Text style={S.title}>{plan.start} – {lastDay(plan)}</Text>
+  <Text style={S.muted}>Podgląd tylko do odczytu. Edycja zmian pozostaje w widoku tygodniowym.</Text>
+  {layers?<View style={S.row}>{scope.role==='admin'&&<Chip label={'KAMAG '+(layers.kamag?'WŁ.':'WYŁ.')} selected={layers.kamag} disabled={busy} onPress={()=>setLayer('kamag')}/>}<Chip label={'Niedostępność '+(layers.availability?'WŁ.':'WYŁ.')} selected={layers.availability} disabled={busy} onPress={()=>setLayer('availability')}/></View>:<><Text accessibilityLiveRegion="polite" style={S.muted}>{layerState?.error?'Nie potwierdzono ustawień warstw.':'Wczytywanie ustawień warstw…'}</Text>{layerState?.error&&<Chip label="Ponów ustawienia warstw" onPress={readLayers}/>}</>}
+  <Text style={S.muted}>Ukrycie warstwy nie wyłącza blokady kolizji. Pokazujemy potwierdzone przedziały z serwera.</Text>
+  <View style={S.row}><Chip label="Odśwież zakres" onPress={load} disabled={!layers||busy||dataState?.loading}/></View>
+  {scope.role==='admin'&&data?.people&&<><Text style={S.muted}>Pokaż pracownika</Text><View style={S.row}><Chip label="Wszyscy" selected={filter==='all'} disabled={busy} onPress={()=>changeFilter('all')}/>{Object.entries(data.people).map(([key,p])=><Chip key={key} label={p.name+(p.archived?' (archiwalny)':'')} selected={filter===key} disabled={busy} onPress={()=>changeFilter(key)}/>)}</View></>}
+  <Text style={S.muted}>Szablon JPG</Text><View style={S.row}>{Object.entries(SCHEDULE_PRINT_PRESETS).map(([key,p])=><Chip key={key} label={p.label} selected={preset===key} disabled={busy} onPress={()=>changePreset(key)}/>)}</View>
+  {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
+  {data&&!model&&<View><Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. JPG zablokowany.</Text>{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
+  {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:SCHEDULE_PRINT_PRESETS[preset].background}}>
+   {model.pages.map(page=><Page key={page.week} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.pageNumber]=node;}} measure={event=>updateMeasurement(renderKey,page.pageNumber,event)}/>)}
+  </View>}
+  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{model&&!pages&&<Text style={S.muted}>Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.</Text>}</>}
+  {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
+ </ScrollView>;
+}
+const S=StyleSheet.create({root:{flex:1},content:{padding:12,paddingBottom:130,gap:9},row:{flexDirection:'row',flexWrap:'wrap',gap:6},chip:{minHeight:44,justifyContent:'center',paddingHorizontal:12,paddingVertical:8,backgroundColor:'#303745',borderRadius:9,maxWidth:'100%'},chipText:{color:'#fff',fontWeight:'800',fontSize:13},selected:{backgroundColor:'#3478f6'},disabled:{opacity:0.45},title:{color:'#f8fafc',fontWeight:'900',fontSize:17},muted:{color:'#cbd5e1',fontSize:12},error:{color:'#ffadad',fontWeight:'700',fontSize:13},partial:{padding:10,borderWidth:1,borderColor:'#64748b',marginTop:8,borderRadius:8},partialDay:{paddingVertical:6,borderBottomWidth:1,borderColor:'#374254'}});

@@ -21,8 +21,8 @@ const clock=s=>{if(typeof s!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))fai
 const color=s=>typeof s==='string'&&/^#[a-fA-F0-9]{6}$/.test(s)?s:'#64748b';
 const exactDates=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
 // A filtered layer must carry a server-verified person binding before a
-// person-specific renderer can include it. Current range DTO has no binding.
-// Do NOT infer identity from display label; explicitly hold in that case.
+// person-specific renderer can include it. The verified range DTO has ownerKey.
+// Do NOT infer identity from display label; reject a missing binding.
 export function buildScheduleExportPresentation(snapshot,{preset='print-clear',person='all',personLabel='Cały grafik'}={}){
  const p=snapshot?.plan, weeks=snapshot?.weeks, selection=snapshot?.layerSelection;
  if(!own(SCHEDULE_PRINT_PRESETS,preset)||snapshot?.ready!==true||!p||!Array.isArray(weeks)||!Array.isArray(p.weeks)||!selection||typeof selection.kamag!=='boolean'||typeof selection.availability!=='boolean'||!isDate(p.start)||!isDate(p.end)||!isDate(p.anchor)||!['week','two','month'].includes(p.mode)||!Number.isInteger(p.dayCount)||p.dayCount<1||p.dayCount>31||dateAdd(p.start,p.dayCount)!==p.end)fail();
@@ -42,10 +42,11 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
     if(person!=='all'&&s.person!==person)return {shift:k+1,status:'filtered',name:'Poza wybraną osobą',time:null,warehouse:null,accent:null};
     return {shift:k+1,status:'occupied',name:bounded(s.name,160),time:`${startTime}–${endTime}${endTime<startTime?' +1':''}`,warehouse:bounded(s.warehouse,120,true),accent:color(s.color)};
    });
-   if(person!=='all'&&d.layers.length)fail();
-   const layers=d.layers.map(l=>{
-    if(!l||!['kamag','availability'].includes(l.kind)||!selection[l.kind]||typeof l.continued!=='boolean')fail();
-    return {kind:l.kind,label:bounded(l.label,180),time:bounded(l.time,80),continued:l.continued};
+   const layers=d.layers.flatMap(l=>{
+    if(!l||!['kamag','availability'].includes(l.kind)||!selection[l.kind]||typeof l.continued!=='boolean'||typeof l.ownerKey!=='string'||!l.ownerKey)fail();
+    bounded(l.ownerKey,128);
+    if(person!=='all'&&l.ownerKey!==person)return [];
+    return [{kind:l.kind,label:bounded(l.label,180),time:bounded(l.time,80),continued:l.continued}];
    });
    return {date,dayName:dayName(date),shifts,layers};
   });

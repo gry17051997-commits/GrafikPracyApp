@@ -29,7 +29,7 @@ function mounted(role='admin'){
   useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
   createElement(type,props,...children){return {type,props:props||{},children};}
  };
- const native={Platform:{OS:'android'},StyleSheet:{create:x=>x},AppState:{addEventListener:()=>({remove(){}})}};
+ const native={Platform:{OS:'android'},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:()=>({remove(){}})}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
  const storage={getItem:async key=>key.startsWith('availability')?'1':null,setItem:async()=>{}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
@@ -77,4 +77,9 @@ test('range capture requires every page before saving and reports partial explic
  assert.equal(result.status,'partial');assert.equal(result.saved,1);assert.equal(result.total,2);assert.deepEqual(calls.slice(0,2),['capture1','capture2']);
  result=await captureVerifiedScheduleRange({snapshot,pages:[1,2],viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>{if(n===2)throw new Error('test');return 'fixture://'+n;},save:async()=>{throw new Error('must not save');},name:'Grafik_2027-01'});
  assert.equal(result.status,'capture-error');assert.equal(result.saved,0);
+});
+
+test('measured large range uses complete numbered week files, no cropped single image',async()=>{
+ const h=mounted();let tree=h.measure(await h.ready(),1800);const button=h.button(tree,'Zapisz 2 ponumerowanych plików JPG');assert.ok(button);assert.equal(button.props.disabled,false);
+ await button.props.onPress();assert.equal(h.saved.length,2);assert.ok(h.saved[0].includes('01-z-02'));assert.ok(h.saved[1].includes('02-z-02'));assert.equal(h.captures.length,2);
 });
