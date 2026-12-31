@@ -4,7 +4,7 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {getSuppressionGeneratorRevision,readSuppressionContext} from './tripSuppressionPreview.js';
 import {withSuppressionWrite,fetchProjection,deriveReservedRestoreIntent} from './tripSuppressionWrite.js';
-import {readCommandGate} from './tripSuppressionCommand.js';
+import {readCommandGate,reserveOpaqueRestoreCommand} from './tripSuppressionCommand.js';
 const TTL=120000;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
@@ -92,5 +92,23 @@ export async function deriveOpaqueRestoreIntent(query,scope,request,key){
   if(await dbNow(query)>=candidate.expiry)return stale();
   const denied=await lockScope(query,scope);if(denied)return denied;
   return {status:200,intent:result.intent};
+ }catch{return unavailable();}
+}
+
+// Trusted adapter for this isolated reserve-only slice. Same exact request
+// and session produce the same keyed receipt digest; no raw handle/token
+// is stored. New sessions recover durable own commands via status/pending.
+export async function reserveOpaqueRestore(pool,scope,request,key){
+ if(!validScope(scope)||!uuid.test(scope?.commandId??'')||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||
+    !exact(request,['range','tripId','handle'])||!validRange(request.range)||!validTrip(request.tripId))
+  return issueFail(400,'ROUTE_RESTORE_CONTEXT_INVALID');
+ if(!validKey(key))return unavailable();
+ const candidate=parsed(request.handle);if(!candidate)return stale();
+ const requestDigest=createHmac('sha256',key).update(JSON.stringify([
+  'route-opaque-reserve-v1',scope.actorId,scope.tokenHash,scope.vehicleId,scope.commandId,request.range,request.tripId,request.handle
+ ])).digest('hex');
+ try{
+  return await reserveOpaqueRestoreCommand(pool,scope,{tripId:request.tripId,range:request.range,requestDigest,expiry:candidate.expiry},
+    q=>deriveOpaqueRestoreIntent(q,scope,request,key));
  }catch{return unavailable();}
 }
