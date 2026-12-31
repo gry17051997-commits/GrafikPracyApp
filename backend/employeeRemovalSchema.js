@@ -42,10 +42,12 @@ const knownTriggers={
 };
 // Explicitly reviewed additional inventory for the unmounted internal route command mode.
 const routeColumns={
+ gps_trip_legacy_fences:'vehicle_id:u! generation:l!',
  gps_trip_suppressions:'id:u! vehicle_id:u! trip_anchor_id:l! started_at:z! ended_at:z! evidence:j! membership_fingerprint:t! selection_fingerprint:t! source_snapshot_revision:t! group_source_revision:t! geofence_revision:t! generator_revision:t! created_by:u! created_at:z! restored_by:u restored_at:z revision:l!',
  gps_trip_suppression_commands:'id:u! actor_id:u! vehicle_id:u! intent:j! command_digest:t! state:t! outcome:j created_at:z! terminal_at:z terminal_actor_id:u terminal_reason:t'
 };
 const routeForeignKeys=[
+ 'gps_trip_legacy_fences:vehicle_id>vehicles:id:c',
  'gps_trip_suppressions:vehicle_id>vehicles:id:r','gps_trip_suppressions:created_by>users:id:r','gps_trip_suppressions:restored_by>users:id:r',
  'gps_trip_suppression_commands:actor_id>users:id:r','gps_trip_suppression_commands:vehicle_id>vehicles:id:r','gps_trip_suppression_commands:terminal_actor_id>users:id:r'
 ];
@@ -63,11 +65,12 @@ export async function verifiedRouteDefaults(client){
  const {rows}=await client.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression
  FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum
  WHERE c.relnamespace=current_schema()::regnamespace
- AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible'))`);
+ AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands','gps_trip_legacy_fences') OR (c.relname='users' AND a.attname='deletion_eligible'))`);
  return Array.isArray(rows)&&sameSet(rows.map(r=>r.relname+':'+r.attname+':'+r.expression),routeDefaults);
 }
 // Exact PostgreSQL 16 deparse of reviewed route checks; no grouping normalization.
 const routeChecks=[
+ ['gps_trip_legacy_fences','gps_trip_legacy_fences_generation_check','generation > 0'],
  [
   "gps_trip_suppressions",
   "gps_trip_suppressions_trip_anchor_id_check",
@@ -159,7 +162,7 @@ export async function verifiedRouteChecks(client){
  k.convalidated,k.conislocal,k.connoinherit,k.coninhcount,k.condeferrable,k.condeferred
  FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid
  WHERE k.contype='c' AND c.relnamespace=current_schema()::regnamespace
- AND c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands')`);
+ AND c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands','gps_trip_legacy_fences')`);
  if(!Array.isArray(rows)||rows.some(r=>r.convalidated!==true||r.conislocal!==true||r.connoinherit!==false||
  Number(r.coninhcount)!==0||r.condeferrable!==false||r.condeferred!==false))return false;
  return sameSet(rows.map(r=>JSON.stringify([r.relname,r.conname,r.expression])),routeChecks.map(r=>JSON.stringify(r)));
@@ -175,7 +178,7 @@ export async function verifiedRemovalSchema(client,mode='baseline'){
  // remains in effect; archive does not use this proof or these locks.
  await client.query(`LOCK TABLE vehicles,phones,assignments,gps_current,gps_history,schedules,sessions,
    documents,threegf_admin_pin_security,kamag_bindings,kamag_schedule_tombstones,kamag_rates,kamag_shifts,
-   kamag_corrections,employee_availability,owner_read_grants${routeMode?',gps_trip_suppressions,gps_trip_suppression_commands':''} IN SHARE UPDATE EXCLUSIVE MODE`);
+   kamag_corrections,employee_availability,owner_read_grants${routeMode?',gps_trip_suppressions,gps_trip_suppression_commands,gps_trip_legacy_fences':''} IN SHARE UPDATE EXCLUSIVE MODE`);
  const {rows:relations}=await client.query(`SELECT c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
    EXISTS(SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherited,
    EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid) AS rules
@@ -196,6 +199,13 @@ export async function verifiedRemovalSchema(client,mode='baseline'){
    if(!sameSet(shape,expected))return false;
  }
  if(routeMode&&(!await verifiedRouteDefaults(client)||!await verifiedRouteChecks(client)))return false;
+ if(routeMode){
+   const {rows}=await client.query(`SELECT k.contype,k.convalidated,k.condeferrable,k.condeferred,
+      ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS x(attnum,ord)
+        JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=x.attnum ORDER BY x.ord) AS cols
+      FROM pg_constraint k WHERE k.conrelid='gps_trip_legacy_fences'::regclass AND k.contype IN ('p','u','x')`);
+   if(rows.length!==1||rows[0].contype!=='p'||rows[0].convalidated!==true||rows[0].condeferrable||rows[0].condeferred||!sameSet(rows[0].cols,['vehicle_id']))return false;
+ }
  const {rows:foreignKeys}=await client.query(`SELECT f.relname AS source,t.relname AS target,
    f.relnamespace=current_schema()::regnamespace AND t.relnamespace=current_schema()::regnamespace AS local,
    ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS x(attnum,ord)
