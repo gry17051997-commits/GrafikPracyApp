@@ -33,7 +33,8 @@ function checkedSchedule(data,weekStart,weekId){
       throw new Error('Nie można potwierdzić grafiku wybranego tygodnia.');
   }
   const config=data.schedule.config;
-  if(!optionalString(config.warehouse)||(config.times!=null&&(!objectMap(config.times)||
+  if((config.hours!=null&&![8,10,12,'8','10','12'].includes(config.hours))||
+    !optionalString(config.warehouse)||(config.times!=null&&(!objectMap(config.times)||
     ['s1','e1','s2','e2'].some(key=>!optionalString(config.times[key]))))||
     Object.values(data.people).some(person=>!objectMap(person)||typeof person.name!=='string')||
     Object.values(data.personColors).some(color=>typeof color!=='string'))
@@ -85,10 +86,9 @@ export default function PublicScheduleView({personKey}) {
   const config=payload?.schedule?.config||{};
   const times=config.times||((Number(config.hours)||10)===12?{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'});
   const selected=people[personKey]||DEFAULT_PEOPLE[personKey];
-  const visibleKeys=showAll?Object.keys(people).filter(k=>!people[k]?.archived):[personKey];
   const rows=Array.from({length:7},(_,di)=>{
     const date=iso(addDays(weekStart,di));
-    const slots=[1,2].map(slot=>shifts['shift_'+date+'_'+slot]).filter(s=>s&&s.person&&visibleKeys.includes(s.person));
+    const slots=[1,2].map(slot=>shifts['shift_'+date+'_'+slot]).filter(s=>s&&s.person&&(showAll||s.person===personKey));
     return {di,date,slots};
   });
   return <SafeAreaView style={styles.safe}>
@@ -112,11 +112,11 @@ export default function PublicScheduleView({personKey}) {
       {payload&&rows.map(({di,date,slots})=><View key={date} style={styles.day}>
         <View style={styles.dayHead}><Text style={styles.dayName}>{DAYS[di]}</Text><Text style={styles.dayDate}>{dateLabel(addDays(weekStart,di))}</Text></View>
         {slots.length?slots.map((shift,index)=>{
-          const person=people[shift.person]||{name:shift.person,color:'#64748b'};
+          const person=Object.prototype.hasOwnProperty.call(people,shift.person)?people[shift.person]:{name:'Pracownik spoza bieżącej listy',color:'#64748b'};
           const start=shift.startTime||(shift.shift===1?times.s1:times.s2);
           const end=shift.endTime||(shift.shift===1?times.e1:times.e2);
           return <View key={shift.id||shift.shift||index} style={[styles.shift,{borderLeftColor:person.color||'#64748b'}]}>
-            <View style={{flex:1}}><Text style={styles.person}>{showAll?person.name:'Zmiana '+(shift.shift||index+1)}</Text><Text style={styles.details}>{start||'--:--'} – {end||'--:--'} · {shift.warehouse||config.warehouse||'Magazyn nieokreślony'}</Text></View>
+            <View style={{flex:1}}><Text style={styles.person}>{showAll?person.name+(person.archived===true?' (archiwalny)':''):'Zmiana '+(shift.shift||index+1)}</Text><Text style={styles.details}>{start||'--:--'} – {end||'--:--'} · {shift.warehouse||config.warehouse||'Magazyn nieokreślony'}</Text></View>
             {showAll?<Text style={[styles.shiftTag,{color:person.color||'#fff'}]}>ZMIANA {shift.shift||index+1}</Text>:null}
           </View>;
         }):<View style={styles.off}><Text style={styles.offText}>{stale?'Brak potwierdzenia aktualnej zmiany':showAll?'Brak obsadzonych zmian':'Wolne'}</Text></View>}
