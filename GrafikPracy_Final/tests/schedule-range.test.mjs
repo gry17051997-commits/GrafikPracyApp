@@ -16,17 +16,17 @@ function weekDoc(week,overrides={}){
  return {exists:true,id:week,revision:7,data:{weekId:week,config:cfg,shifts},...overrides};
 }
 function fixture(opts={}){
- const calls=[];let current=true,token=stamp;const handle={calls,stop:()=>current=false,rotate:()=>token='different'};
+ const calls=[];const currentScope=opts.scope||scope;let current=true,token=stamp;const handle={calls,stop:()=>current=false,rotate:()=>token='different'};
  const request=async(path,options)=>{
   calls.push(path);
   assert.equal(options.expectedToken,stamp);assert.equal(options.authorize(),true);assert.equal(options.method,'GET');
   if(opts.hook){const value=await opts.hook(path,handle);if(value!==undefined)return value;}
-  if(path==='/me')return{user:{...scope,disabled:false}};
+  if(path==='/me')return{user:{...currentScope,disabled:false}};
   if(path==='/store/settings/main')return{exists:true,id:'main',revision:4,data:{customPeople:{},personColors:{P:'#123456'}}};
   if(path.startsWith('/store/schedules/'))return weekDoc(path.split('/').at(-1));
   throw new Error('unexpected path '+path);
  };
- return {...handle,read:({plan,layers={kamag:false,availability:false}})=>mod().then(m=>m.readScheduleRange({plan,scope,layers,defaultPeople,readToken:async()=>token,isCurrent:()=>current,request}))};
+ return {...handle,read:({plan,layers={kamag:false,availability:false}})=>mod().then(m=>m.readScheduleRange({plan,scope:currentScope,layers,defaultPeople,readToken:async()=>token,isCurrent:()=>current,request}))};
 }
 test('range week, 2 weeks and calendar month incl year/leap/partial Monday boundaries',async()=>{
  const {planScheduleRange}=await mod();
@@ -62,4 +62,18 @@ test('enabled layer must be explicitly confirmed, no private reason or rate proj
  const result=await h.read({plan,layers:{kamag:false,availability:true}});assert.equal(result.ready,true);
  assert.match(JSON.stringify(result),/N · Pracownik testowy/);assert.doesNotMatch(JSON.stringify(result),/PRIVATE|98765/);
  const broken=fixture({hook:path=>path.startsWith('/kamag/unavailability?')?{unavailable:null}:undefined});const unavailable=await broken.read({plan,layers:{kamag:false,availability:true}});assert.equal(unavailable.ready,false);
+});
+
+test('admin KAMAG binding is owner-scoped separate from /me key; missing actual binding rejects rows',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-04T05:00:00Z',endsAt:'2027-01-04T17:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
+ for(const personKey of [null,'M','P']){
+  const linked=fixture({scope:{...scope,personKey},hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:undefined});
+  const result=await linked.read({plan,layers:{kamag:true,availability:false}});assert.equal(result.ready,true);assert.match(JSON.stringify(result),/"kind":"kamag","ownerKey":"P"/);assert.doesNotMatch(JSON.stringify(result),/38000|overtimeHourGrosz/);
+ }
+ const noBinding=fixture({scope:{...scope,personKey:null},hook:path=>path==='/kamag'?{personKey:null,rates:null,shifts:[],mainShifts:[]}:undefined});
+ assert.equal((await noBinding.read({plan,layers:{kamag:true,availability:false}})).ready,true);
+ const wrong=fixture({scope:{...scope,personKey:null},hook:path=>path==='/kamag'?{personKey:null,rates:null,shifts:[row],mainShifts:[]}:undefined});
+ const blocked=await wrong.read({plan,layers:{kamag:true,availability:false}});assert.equal(blocked.ready,false);assert.ok(blocked.weeks.every(w=>!w.layerReady));
+ assert.doesNotMatch(JSON.stringify(blocked),/38000|"kind":"kamag"/);
 });

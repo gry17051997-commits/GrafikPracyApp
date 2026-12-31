@@ -63,11 +63,11 @@ function checkedWeek(raw,week,people){
  if(Object.keys(shifts).some(key=>!expected.has(key)))throw err('RANGE_WEEK_UNAVAILABLE');
  return {week,revision:raw.revision,hours:config.hours,times,days,rosterReady:days.every(day=>day.shifts.every(shift=>shift.person===null||own(people,shift.person)))};
 }
-function layerRowsForDay(kind,rows,date,people,scope){
+function layerRowsForDay(kind,rows,date,people,scope,kamagBinding){
  const start=Date.parse(localIso(date,'00:00')),end=Date.parse(localIso(plusDays(date,1),'00:00'));
  const output=[];
  for(const row of rows){
-  if(kind==='kamag'&&(!scope.admin||(scope.personKey&&row.ownerKey!==scope.personKey))||kind==='availability'&&!scope.admin&&row.person!==scope.personKey)throw err('RANGE_LAYER_SCOPE');
+  if(kind==='kamag'&&(!scope.admin||!keyOf(kamagBinding)||row.ownerKey!==kamagBinding)||kind==='availability'&&!scope.admin&&row.person!==scope.personKey)throw err('RANGE_LAYER_SCOPE');
   const a=Math.max(start,row.start),b=Math.min(end,row.end);if(!(a<b))continue;
   const from=warsawFields(a),to=warsawFields(b);
   const label=kind==='kamag'?row.person:'N · '+(people[row.person]?.name??'Niedostępność');
@@ -106,7 +106,14 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
  const settings=checkedSettings(await get('/store/settings/main'),defaultPeople);
  const cache=new Map();
  const cached=path=>{if(!cache.has(path))cache.set(path,get(path));return cache.get(path);};
- const openAdmin=async()=>({read:()=>cached('/kamag'),unavailability:week=>cached('/kamag/unavailability?weekId='+encodeURIComponent(week))});
+ let kamagBinding=null;
+ // KAMAG uses a separate owner-scoped binding, not /me.personKey. The same
+ // authenticated /kamag response and readLayer supply the actual owner key.
+ const openAdmin=async()=>({read:async()=>{
+  const data=await cached('/kamag');
+  if(data?.personKey!==null&&!keyOf(data?.personKey))throw err('RANGE_LAYER_SCOPE');
+  kamagBinding=data.personKey;return data;
+ },unavailability:week=>cached('/kamag/unavailability?weekId='+encodeURIComponent(week))});
  const openEmployee=async()=>({read:range=>cached('/availability?from='+encodeURIComponent(range.from)+'&to='+encodeURIComponent(range.to))});
  const weeks=[];
  for(const part of canonical.weeks){
@@ -120,6 +127,7 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
    if(!layers[kind])continue;
    try{
     const rows=await readLayer(kind,layerScope,openAdmin,openEmployee);
+    if(kind==='kamag'&&rows.some(row=>!keyOf(kamagBinding)||row.ownerKey!==kamagBinding||!own(settings.people,row.ownerKey)))throw err('RANGE_LAYER_SCOPE');
     if(kind==='availability'&&rows.some(row=>!own(settings.people,row.person)))throw err('RANGE_LAYER_UNAVAILABLE');
     const presentation=layerPresentation(kind,layerScope,checked.days,checked.times,rows);
     if(!presentation.marks)throw err(presentation.reason||'RANGE_LAYER_UNAVAILABLE');
@@ -127,7 +135,7 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
    }catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;layerReady=false;}
   }
   const days=checked.days.filter(d=>part.dates.includes(d.date)).map(day=>({...day,
-   layers:ranges.flatMap(([kind,rows])=>layerRowsForDay(kind,rows,day.date,settings.people,layerScope))}));
+   layers:ranges.flatMap(([kind,rows])=>layerRowsForDay(kind,rows,day.date,settings.people,layerScope,kamagBinding))}));
   weeks.push({week:part.week,status:'confirmed',revision:checked.revision,hours:checked.hours,dates:part.dates,days,layerReady,rosterReady:checked.rosterReady});
  }
  const finalSettings=checkedSettings(await get('/store/settings/main'),defaultPeople);
