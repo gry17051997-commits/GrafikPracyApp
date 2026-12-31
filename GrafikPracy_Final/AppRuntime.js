@@ -209,6 +209,8 @@ function AppContent() {
   const [weekStart,setWeekStart] = useState(monday(new Date()));
   const [scheduleRangeSelection,setScheduleRangeSelection] = useState(null);
   const rangeAuthRef=useRef(null);
+  const rangeLogoutPendingRef=useRef(0);
+  const [rangeLogoutPending,setRangeLogoutPending]=useState(false);
   const [weekConfigs,setWeekConfigs] = useState({});
   const [autoGenerateWeeks,setAutoGenerateWeeks] = useState(false);
   const [allow24h,setAllow24h] = useState(false);
@@ -1544,6 +1546,10 @@ function AppContent() {
   };
 
   const cloudLogout = async () => {
+    // Retire only range read/export admission before awaiting the existing STOP/logout.
+    // Already admitted device writes are not retracted.
+    rangeLogoutPendingRef.current++;rangeAuthRef.current=null;
+    setRangeLogoutPending(true);setScheduleRangeSelection(null);
     try{
       await stopVehicleLocationTracking();
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
@@ -1557,6 +1563,7 @@ function AppContent() {
       setScheduleExportWarning('');
       setExportModal(false);setWeeks({});setWeekConfigs({});receiveLayerSnapshot(null);setMainBlock('');
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
+    finally{rangeLogoutPendingRef.current--;setRangeLogoutPending(rangeLogoutPendingRef.current>0);}
   };
 
   useEffect(() => {
@@ -2905,13 +2912,13 @@ function AppContent() {
   const rangeScope={uid:cloudUser?.uid||null,role:cloudRole,personKey:cloudUser?.personKey||null};
   const rangeScopeKey=JSON.stringify(rangeScope);
   const rangeSessionReady=!!rangeSession&&rangeSession.uid===rangeScope.uid&&currentCloudUidRef.current===rangeScope.uid;
-  const rangeEligible=canViewMine&&rangeSessionReady&&ready&&cloudSettingsReady&&
+  const rangeEligible=canViewMine&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&rangeSessionReady&&ready&&cloudSettingsReady&&
     !mainWriteBusy&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!scheduleConfirmation&&!offSaveLockRef.current;
   // A mode belongs to one exact authenticated scope and subscription session.
   // Temporary synchronization can suspend it, never transfer it to a new session.
   const scheduleRangeMode=canViewMine&&rangeSessionReady&&scheduleRangeSelection?.session===rangeSession&&scheduleRangeSelection.scope===rangeScopeKey
     ?scheduleRangeSelection.mode:'weekly';
-  const rangeBlockedReason=!rangeSessionReady?'Oczekiwanie na potwierdzenie sesji.':
+  const rangeBlockedReason=rangeLogoutPending||rangeLogoutPendingRef.current?'Trwa wylogowywanie.':!rangeSessionReady?'Oczekiwanie na potwierdzenie sesji.':
     !ready||!cloudSettingsReady?'Wczytywanie ustawień i grafiku z serwera.':
     mainWriteBusy||mainWriteLockRef.current||offSaveLockRef.current?'Trwa zapis grafiku.':
     cloudDirtyRef.current||cloudSettingsDirtyRef.current||scheduleConfirmation?'Grafik lub ustawienia oczekują potwierdzenia serwera.':'';
@@ -2920,11 +2927,11 @@ function AppContent() {
     previousRangeAuth.eligible!==rangeEligible||previousRangeAuth.mode!==scheduleRangeMode)
     rangeAuthRef.current={session:rangeSession,scope:rangeScopeKey,eligible:rangeEligible,mode:scheduleRangeMode};
   const rangeContext=rangeAuthRef.current;
-  const rangeAuthorized=()=>rangeAuthRef.current===rangeContext&&rangeContext.eligible===true&&
+  const rangeAuthorized=()=>!rangeLogoutPendingRef.current&&rangeAuthRef.current===rangeContext&&rangeContext.eligible===true&&
     exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
     !mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
   const selectScheduleRangeMode=next=>{
-    if(!canViewMine||rangeAuthRef.current!==rangeContext||exportSessionRef.current!==rangeSession||
+    if(!canViewMine||rangeLogoutPendingRef.current||rangeAuthRef.current!==rangeContext||exportSessionRef.current!==rangeSession||
       currentCloudUidRef.current!==rangeScope.uid||!['weekly','week','two','month'].includes(next))return;
     if(next!=='weekly'&&!rangeAuthorized())return;
     if(next===scheduleRangeMode&&(next!=='weekly'||scheduleRangeSelection===null))return;
