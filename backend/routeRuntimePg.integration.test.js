@@ -8,7 +8,9 @@ import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 
 // This test starts the actual central API, never a production endpoint. It
-// requires the isolated CI/local service and creates a unique schema and role.
+// requires the isolated CI/local service and creates a unique database, schema and role.
+// Advisory locks are database-wide, so a separate DB avoids interfering with
+// parallel synthetic suites that use grafik_pracy_test.
 const safeDb=(()=>{
   if(!process.env.GPS_TEST_DATABASE_URL)return null;
   try{
@@ -23,10 +25,10 @@ const cancelConfirm={confirmation:'CANCEL_ONE_ROUTE_COMMAND'};
 
 test('actual server route runtime: off bridge, partial, role, active and keyless drain', {skip:!safeDb,timeout:120000},async t=>{
   const {default:pg}=await import('pg');
-  const owner=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
+  const control=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
   const suffix=randomUUID().replaceAll('-','');
-  const schema='route_runtime_'+suffix,role='route_role_'+suffix,password=randomBytes(24).toString('hex');
-  let child=null,db=null,roleCreated=false,schemaCreated=false;
+  const database='route_test_'+suffix,schema='route_runtime_'+suffix,role='route_role_'+suffix,password=randomBytes(24).toString('hex');
+  let child=null,db=null,owner=null,roleCreated=false,databaseCreated=false;
   async function stop(){
     const running=child;child=null;
     if(!running||running.exitCode!==null||running.signalCode!==null)return;
@@ -37,14 +39,19 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     }
   }
   t.after(async()=>{
-    await stop();
-    if(db)await db.end();
-    if(schemaCreated)await owner.query('DROP SCHEMA '+schema+' CASCADE');
-    if(roleCreated)await owner.query('DROP ROLE '+role);
-    await owner.end();
+    try{
+      await stop();
+      if(db)await db.end();
+      if(owner)await owner.end();
+      if(databaseCreated)await control.query('DROP DATABASE '+database);
+      if(roleCreated)await control.query('DROP ROLE '+role);
+    }finally{await control.end();}
   });
-  await owner.query('CREATE SCHEMA '+schema);schemaCreated=true;
-  const local=new URL(safeDb);
+  await control.query('CREATE DATABASE '+database+' TEMPLATE template0');databaseCreated=true;
+  const isolated=new URL(safeDb);isolated.pathname='/'+database;
+  owner=new pg.Pool({connectionString:isolated.toString(),ssl:false});
+  await owner.query('CREATE SCHEMA '+schema);
+  const local=new URL(isolated);
   local.searchParams.set('sslmode','disable');
   local.searchParams.set('options','-c search_path='+schema);
   db=new pg.Pool({connectionString:local.toString(),ssl:false});
@@ -59,7 +66,7 @@ test('actual server route runtime: off bridge, partial, role, active and keyless
     let serverLog='';
     child=spawn(process.execPath,['server.js'],{cwd:new URL('.',import.meta.url),env:{
       PATH:process.env.PATH,DATABASE_URL:url.toString(),PORT:String(port),TZ:'UTC',
-      ROUTE_COMMANDS_MODE:mode,APP_SCHEMA_BOOTSTRAP:bootstrap,ROUTE_DB_SCHEMA:schema,ROUTE_DB_NAME:'grafik_pracy_test',
+      ROUTE_COMMANDS_MODE:mode,APP_SCHEMA_BOOTSTRAP:bootstrap,ROUTE_DB_SCHEMA:schema,ROUTE_DB_NAME:database,
       ...(hmacKey===undefined?{}:{ROUTE_HANDLE_HMAC_KEY_B64:hmacKey})
     }});
     child.stdout.on('data',v=>serverLog+=v);child.stderr.on('data',v=>serverLog+=v);

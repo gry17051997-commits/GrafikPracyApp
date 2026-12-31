@@ -15,23 +15,26 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
  const {default:pg}=await import('pg');
  const pool=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
  const suffix=randomUUID().replaceAll('-','');
- const schema='route_lifecycle_'+suffix,role='route_runtime_'+suffix,event='route_rollback_'+suffix;
+ const schema='route_lifecycle_'+suffix,role='route_runtime_'+suffix,event='route_rollback_'+suffix,fixtureDb='route_fixture_'+suffix;
  const password=randomBytes(24).toString('hex');
- const local=new URL(safeDb);local.searchParams.set('sslmode','disable');local.searchParams.set('options','-c search_path='+schema);
- await pool.query('CREATE SCHEMA '+schema);
- const db=new pg.Pool({connectionString:local.toString(),ssl:false});
- let runtime;
+ const local=new URL(safeDb);local.pathname='/'+fixtureDb;local.searchParams.set('sslmode','disable');local.searchParams.set('options','-c search_path='+schema);
+ let runtime,db,created=false;
  t.after(async()=>{
-  if(runtime)await runtime.end();
-  await db.end();
-  await pool.query('DROP EVENT TRIGGER IF EXISTS '+event);
-  await pool.query('DROP SCHEMA '+schema+' CASCADE');
-  await pool.query('DROP ROLE IF EXISTS '+role);
-  await pool.end();
+  try{
+   if(runtime)await runtime.end();
+   if(db)await db.end();
+   if(created)await pool.query('DROP DATABASE '+fixtureDb);
+   await pool.query('DROP ROLE IF EXISTS '+role);
+  }finally{await pool.end();}
  });
+ // PostgreSQL advisory keys are database-wide; every lock/DDL fixture uses its
+ // own fresh test database, so other test workers' schemas cannot interfere.
+ await pool.query('CREATE DATABASE '+fixtureDb);created=true;
+ db=new pg.Pool({connectionString:local.toString(),ssl:false});
+ await db.query('CREATE SCHEMA '+schema);
  for(const path of ['./schema.sql','./migrations/181-employee-removal.sql'])await db.query(await readFile(new URL(path,import.meta.url),'utf8'));
  const operator=(await db.query('SELECT current_user::text AS name')).rows[0].name;
- const target={confirmation:ROUTE_MIGRATION_CONFIRM,database:'grafik_pracy_test',schema,operator};
+ const target={confirmation:ROUTE_MIGRATION_CONFIRM,database:fixtureDb,schema,operator};
  const bootstrap=createRouteRuntime(db,{DATABASE_URL:local.toString(),ROUTE_DB_NAME:target.database,ROUTE_DB_SCHEMA:schema,ROUTE_COMMANDS_MODE:'off',APP_SCHEMA_BOOTSTRAP:'legacy'});
  const apply=async(options=target)=>{
    const c=await db.connect();try{return await applyRouteSchema(c,options);}finally{c.release();}
@@ -89,6 +92,9 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
   assert.equal(calls,1);
   const reader=await db.connect();try{
    await reader.query('BEGIN');
+   await reader.query('SET LOCAL search_path=public');
+   assert.equal((await reader.query('SELECT current_schema() AS name')).rows[0].name,'public');
+   // Different schema, same database: the key must still conflict.
    assert.equal(await tryRouteSchemaShared(reader),false);
    await reader.query('ROLLBACK');
   }finally{reader.release();}
@@ -104,11 +110,11 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
      EXISTS(SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity='${schema}.gps_trip_suppression_commands')
   THEN RAISE EXCEPTION 'FIXTURE_ATOMIC_ROLLBACK'; END IF;
  END; $f$;`);
- await pool.query('CREATE EVENT TRIGGER '+event+' ON ddl_command_end WHEN TAG IN (\'CREATE TABLE\') EXECUTE FUNCTION '+schema+'.force_route_rollback()');
+ await db.query('CREATE EVENT TRIGGER '+event+' ON ddl_command_end WHEN TAG IN (\'CREATE TABLE\') EXECUTE FUNCTION '+schema+'.force_route_rollback()');
  try{
   await assert.rejects(apply(),/ROUTE_SCHEMA_MIGRATION_UNAVAILABLE/);
   assert.equal(await readRouteSchemaPresence(db),'absent');
- }finally{await pool.query('DROP EVENT TRIGGER '+event);await db.query('DROP FUNCTION force_route_rollback()');}
+ }finally{await db.query('DROP EVENT TRIGGER '+event);await db.query('DROP FUNCTION force_route_rollback()');}
  assert.deepEqual(await apply(),{ok:true,applied:true});
  assert.equal(await readRouteSchemaPresence(db),'complete');
  assert.deepEqual(await apply(),{ok:true,applied:false});
@@ -154,6 +160,18 @@ test('route schema lifecycle: explicit atomic migration, advisory coordination, 
   const ownerUrl=new URL(local);ownerUrl.pathname='/'+ownedDb;
   ownerPool=new pg.Pool({connectionString:ownerUrl.toString(),ssl:false});
   await ownerPool.query('CREATE SCHEMA '+schema);
+  // Same key, different disposable database: no cross-worker contention.
+  const exclusive=await db.connect();
+  const otherDb=await ownerPool.connect();
+  try{
+   await exclusive.query('BEGIN');
+   await exclusive.query('SELECT pg_advisory_xact_lock($1::int,$2::int)',[ROUTE_SCHEMA_LOCK_NAMESPACE,ROUTE_SCHEMA_LOCK_KEY]);
+   await otherDb.query('BEGIN');
+   assert.equal(await tryRouteSchemaShared(otherDb),true);
+  }finally{
+   try{await otherDb.query('ROLLBACK');}finally{otherDb.release();}
+   try{await exclusive.query('ROLLBACK');}finally{exclusive.release();}
+  }
   for(const path of ['./schema.sql','./migrations/181-employee-removal.sql'])await ownerPool.query(await readFile(new URL(path,import.meta.url),'utf8'));
   const ownerClient=await ownerPool.connect();
   try{assert.deepEqual(await applyRouteSchema(ownerClient,{...target,database:ownedDb}),{ok:true,applied:true});}finally{ownerClient.release();}
