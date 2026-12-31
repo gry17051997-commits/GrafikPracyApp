@@ -2,12 +2,13 @@
 // and preserve existing rate/admission/no-store behavior. No public import.
 import {readCommandGate} from './tripSuppressionCommand.js';
 import {advanceLegacyFence} from './tripLegacyFence.js';
+import {requireReviewedRouteSchema} from './tripSchemaAdmission.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex=/^[0-9a-f]{64}$/;
 const fail=(status,error)=>({status,body:{error}});
 const actor=async(q,s)=>(await q(`SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1
  AND s.token_hash=$2 AND s.expires_at>clock_timestamp() AND u.role='admin' AND NOT u.disabled FOR SHARE OF u,s`,[s.actorId,s.tokenHash])).rows[0];
-export async function clearLegacyRouteHistory(pool,scope){
+export async function clearLegacyRouteHistory(pool,scope,{reviewedSchema=false}={}){
  if(!uuid.test(scope?.actorId??'')||!uuid.test(scope?.vehicleId??'')||!hex.test(scope?.tokenHash??'')||!['POST','DELETE'].includes(scope?.method))
    return fail(400,'ROUTE_COMMAND_CONTEXT_INVALID');
  let c,destroy=true;
@@ -16,6 +17,7 @@ export async function clearLegacyRouteHistory(pool,scope){
   await c.query('BEGIN ISOLATION LEVEL READ COMMITTED');
   await c.query("SET LOCAL lock_timeout='1500ms'");
   await c.query("SET LOCAL statement_timeout='5000ms'");
+  if(reviewedSchema)await requireReviewedRouteSchema(c);
   const q=(sql,args)=>c.query(sql,args);
   const rollback=async result=>{await q('ROLLBACK');destroy=false;return result;};
   if(!await actor(q,scope))return await rollback(fail(403,'ADMIN_REQUIRED'));
@@ -35,3 +37,7 @@ export async function clearLegacyRouteHistory(pool,scope){
   return fail(503,'ROUTE_COMMAND_UNAVAILABLE');
  }finally{if(c)c.release(destroy);}
 }
+
+// Trusted test-only binding; direct legacy fixture calls retain the optional
+// old mode. Future runtime wiring must use the reviewed binding.
+export const createReviewedLegacyClear=pool=>scope=>clearLegacyRouteHistory(pool,scope,{reviewedSchema:true});

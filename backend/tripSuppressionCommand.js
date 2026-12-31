@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {advanceLegacyFence} from './tripLegacyFence.js';
+import {requireReviewedRouteSchema,ReviewedRouteSchemaUnavailable} from './tripSchemaAdmission.js';
 
 // Internal storage protocol only. No HTTP entry point or route executor is
 // mounted until the trusted, token-independent source proof is integrated.
@@ -64,17 +65,19 @@ async function lockScope(query,scope){
  const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
  return vehicle?null:failure('VEHICLE_NOT_FOUND',404);
 }
-async function transaction(pool,work){
+async function transaction(pool,work,{reviewedSchema=false}={}){
  for(let attempt=0;attempt<3;attempt++){
   const client=await pool.connect();let destroy=true;
   try{
    await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
    await client.query("SET LOCAL lock_timeout='1500ms'");
    await client.query("SET LOCAL statement_timeout='5000ms'");
+   if(reviewedSchema)await requireReviewedRouteSchema(client);
    const result=await work((sql,params)=>client.query(sql,params));
    await client.query('COMMIT');destroy=false;return result;
   }catch(error){
    try{await client.query('ROLLBACK');destroy=false;}catch{}
+   if(error instanceof ReviewedRouteSchemaUnavailable)return failure('ROUTE_COMMAND_UNAVAILABLE',503);
    if(['40001','40P01','23505'].includes(error?.code)&&attempt<2)continue;
    if(['40001','40P01','23505','55P03'].includes(error?.code))return failure('ROUTE_COMMAND_WRITE_CONFLICT');
    throw error;
@@ -121,7 +124,7 @@ function summary(row){
 const response=row=>({status:200,body:{command:summary(row)}});
 const rawRestore=intent=>intent.kind==='restore'&&!Object.hasOwn(intent,'requestDigest');
 const rawUnavailable=()=>failure('ROUTE_COMMAND_UNAVAILABLE',503);
-export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false}={}){
+export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
@@ -129,9 +132,9 @@ export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false}={
   const expired=await checkActor(query,scope);if(expired)return expired;
   if(opaqueOnly&&own(row,scope)&&rawRestore(checkedRow(row)))return rawUnavailable();
   return {status:200,body:{pending:!!row,command:own(row,scope)?summary(row):null}};
- });
+ },{reviewedSchema});
 }
-export async function getOwnRouteCommand(pool,scope,{opaqueOnly=false}={}){
+export async function getOwnRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
@@ -139,12 +142,12 @@ export async function getOwnRouteCommand(pool,scope,{opaqueOnly=false}={}){
   const expired=await checkActor(query,scope);if(expired)return expired;
   if(opaqueOnly&&own(row,scope)&&rawRestore(checkedRow(row)))return rawUnavailable();
   return own(row,scope)?response(row):failure('ROUTE_COMMAND_NOT_FOUND',404);
- });
+ },{reviewedSchema});
 }
 // The verifier is an internal server collaborator. It must return the exact
 // canonical trusted intent derived from source proof, never a request echo.
 // This seam is deliberately not exposed via HTTP before that integration.
-export async function reserveRouteCommand(pool,scope,intent,verify){
+export async function reserveRouteCommand(pool,scope,intent,verify,{reviewedSchema=false}={}){
  const canonical=canonicalCommand(scope,intent);
  if(!validScope(scope)||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||!canonical||typeof verify!=='function')
   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
@@ -167,13 +170,13 @@ export async function reserveRouteCommand(pool,scope,intent,verify){
   const row=(await query(`INSERT INTO gps_trip_suppression_commands(id,actor_id,vehicle_id,intent,command_digest)
     VALUES($1,$2,$3,$4::jsonb,$5) RETURNING *`,[scope.commandId,scope.actorId,scope.vehicleId,JSON.stringify(confirmed.intent),confirmed.digest])).rows[0];
   return response(row);
- });
+ },{reviewedSchema});
 }
 
 // Server-only authoritative reserve for the opaque restore adapter. The
 // verifier and keyed exact receipt digest are trusted collaborators, not
 // client values. No initial proof/preflight is accepted.
-export async function reserveOpaqueRestoreCommand(pool,scope,request,verify){
+export async function reserveOpaqueRestoreCommand(pool,scope,request,verify,{reviewedSchema=false}={}){
  if(!validScope(scope)||scope.confirmation!=='RESERVE_ONE_ROUTE_COMMAND'||
    !exact(request,['tripId','range','requestDigest','expiry'])||!validTrip(request.tripId)||
    !['recent','older'].includes(request.range)||!isHash(request.requestDigest)||
@@ -225,7 +228,7 @@ export async function reserveOpaqueRestoreCommand(pool,scope,request,verify){
   }
   await query('RELEASE SAVEPOINT opaque_restore_persist');
   return response(row);
- });
+ },{reviewedSchema});
 }
 
 async function terminalize(query,row,state,outcome){
@@ -234,7 +237,7 @@ async function terminalize(query,row,state,outcome){
  if(!changed)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
  return response(changed);
 }
-export async function cancelRouteCommand(pool,scope,{opaqueOnly=false}={}){
+export async function cancelRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope)||scope.confirmation!=='CANCEL_ONE_ROUTE_COMMAND')return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
@@ -246,12 +249,12 @@ export async function cancelRouteCommand(pool,scope,{opaqueOnly=false}={}){
   if(row.state!=='pending')return response(row);
   const expired=await lockScope(query,scope);if(expired)return expired;
   return terminalize(query,row,'cancelled',{error:'ROUTE_COMMAND_CANCELLED'});
- });
+ },{reviewedSchema});
 }
 // The route executor must use the supplied transaction query only. Uncertain,
 // malformed or transient results roll back every effect; known rejection
 // rolls back effects to the savepoint before writing an immutable tombstone.
-export async function executeRouteCommand(pool,scope,execute,{opaqueOnly=false}={}){
+export async function executeRouteCommand(pool,scope,execute,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!validScope(scope)||scope.confirmation!=='EXECUTE_ONE_ROUTE_COMMAND'||typeof execute!=='function')
   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
@@ -270,11 +273,11 @@ export async function executeRouteCommand(pool,scope,execute,{opaqueOnly=false}=
   // A session which expires while source proof is read cannot commit.
   const expired=await lockScope(query,scope);if(expired)throw Error('ROUTE_COMMAND_AUTH_CHANGED');
   return terminalize(query,row,terminal.state,terminal.outcome);
- });
+ },{reviewedSchema});
 }
 
 /** Internal orphan fence. No foreign command ID or private intent is accepted/read/returned. */
-export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={}){
+export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false,reviewedSchema=false}={}){
  if(!exact(scope,['actorId','vehicleId','tokenHash','confirmation','expectedRevision'])||!validScope(scope,false)||
   scope.confirmation!=='CANCEL_ORPHAN_ROUTE_COMMAND'||typeof scope.expectedRevision!=='string'||!/^(0|[1-9][0-9]*)$/.test(scope.expectedRevision))
   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
@@ -344,5 +347,5 @@ export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={})
   const next=await readCommandGate(query,scope.vehicleId);
   if(next.pending||BigInt(next.revision)!==BigInt(gate.revision)+1n)throw Error('ROUTE_COMMAND_GATE_UNVERIFIED');
   return {status:200,body:{...next,cancelled:true}};
- });
+ },{reviewedSchema});
 }

@@ -4,7 +4,7 @@ import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {createTripReadDb} from './tripReadDb.js';
 import {createProjectedTripReads} from './tripProjectedRead.js';
-import {clearLegacyRouteHistory} from './tripLegacyClear.js';
+import {createReviewedLegacyClear} from './tripLegacyClear.js';
 import {mountProjectedTripReadHttp,mountLegacyTripClearHttp} from './tripProjectedHttp.js';
 import {mountRouteCommandHttp} from './tripSuppressionCommandHttp.js';
 import {createOpaqueRouteOps} from './tripOpaqueCommandOps.js';
@@ -110,7 +110,7 @@ test('combined test-only projected reads, opaque commands and fenced legacy clea
   const matches=[];
   const matcher=async(points,context)=>{matches.push({points,context});return {matched:true,matchedSegments:[points.map(p=>[p.latitude,p.longitude])]};};
   mountProjectedTripReadHttp(app,{auth,rate,slot,ready,reads,matcher});
-  mountLegacyTripClearHttp(app,{auth,admin:adminOnly,rate,slot,ready,clear:s=>clearLegacyRouteHistory(db,s)});
+  mountLegacyTripClearHttp(app,{auth,admin:adminOnly,rate,slot,ready,clear:createReviewedLegacyClear(db)});
   mountRouteCommandHttp(app,{auth,admin:adminOnly,rate,slot,...createOpaqueRouteOps({pool:otherDb,key:randomBytes(32),ready})});
   const server=app.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
