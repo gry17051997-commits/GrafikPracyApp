@@ -119,7 +119,12 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const selected=detailKey===contextKey?selectedRow:null;
   const [pointRow, setSelectedPoint] = useState(null);
   const selectedPoint=selected?pointRow:null;
-  const [editRow,setEditPoint]=useState(null);
+  const [editRow,setEditRow]=useState(null);
+  const editRowRef=useRef(null);
+  const setEditPoint=value=>{
+    const next=typeof value==='function'?value(editRowRef.current):value;
+    editRowRef.current=next;setEditRow(next);
+  };
   const editPoint=selected?editRow:null;
   const [editError,setEditError]=useState('');
   const [loading, setLoading] = useState(false);
@@ -341,14 +346,32 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
+  const routeSelectionRef=useRef(selected);
+  routeSelectionRef.current=selected;
+  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
+  const routeEpoch=authorizationEpochRef.current;
+  const isCurrentRoute=()=>!!selected&&routeSelectionRef.current===selected&&
+    routeSequence===detailSequenceRef.current&&routeContext===tripContextRef.current&&
+    routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
+    contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
+  // Bind the Save callback to the render that owns this exact detail/edit.
+  // Closing a hidden or superseded detail revokes it synchronously, including
+  // handlers retained before React rerenders and requests awaiting token I/O.
+  const isCurrentSave=()=>{
+    if(!isCurrentRoute()||!editPoint||editRowRef.current!==editPoint||
+       requestedDetailIdRef.current!==String(selected.id??'')||
+       !selected.points?.some(point=>String(point.id)===String(editPoint.id)))return false;
+    const visible=visibleProjectionRef.current;
+    return !visible||visible.contextKey===contextKey&&visible.ids.has(String(selected.id??''));
+  };
   const savePointEdit=async()=>{
-    if(!selected||!editPoint||accessDeniedRef.current||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
-    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id,epoch=authorizationEpochRef.current;
+    if(!isCurrentSave())return;
+    const contextId=routeContext,requestId=routeSequence,tripId=selected.id,epoch=routeEpoch;
     const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     try{
       setEditError('');
-      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
+      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)},{authorize:isCurrentSave});
       if(!isCurrent())return;
       const activityStarted=activityClock();
       const detail=validateDetail(await apiGetGpsTrip(vehicleId,tripId,{range:historyRange}),tripId);
@@ -358,7 +381,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       await refreshTrips();
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
-      if(!isCurrent())return;
+      if(!isCurrent()||e?.code==='GPS_POINT_EDIT_STALE'||e?.message==='GPS_POINT_EDIT_STALE')return;
       if(e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'){closeDetail();setError('Trasa nie jest już widoczna w historii.');return;}
       if(isProjectionFailure(e)){invalidateProjection(e);return;}
       if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
@@ -366,14 +389,6 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }
   };
   const historyStats = aggregateTripTiming(filteredTrips);
-  const routeSelectionRef=useRef(selected);
-  routeSelectionRef.current=selected;
-  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
-  const routeEpoch=authorizationEpochRef.current;
-  const isCurrentRoute=()=>!!selected&&routeSelectionRef.current===selected&&
-    routeSequence===detailSequenceRef.current&&routeContext===tripContextRef.current&&
-    routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
-    contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
   const googleRouteUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points):null;
   const openTripInGoogleMaps=async()=>{
     if(!googleRouteUrl||!isCurrentRoute())return;

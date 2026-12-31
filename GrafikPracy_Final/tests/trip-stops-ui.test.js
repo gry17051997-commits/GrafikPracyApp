@@ -141,7 +141,7 @@ test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p
 
 // Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
 function routePanelHarness(os,fixtures){
-  const cells=[],effects=[],links=[],fileExports=[];
+  const cells=[],effects=[],links=[],fileExports=[],patchCalls=[];
   let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,detailImplementation,autoRefresh;
   const storage=new Map(),guard=routeProjection.createRouteProjectionGuard({getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>{storage.set(k,v);}},'fixture-projection');
   const react={
@@ -176,7 +176,7 @@ function routePanelHarness(os,fixtures){
         await guard(raw,{range:options?.range==='older'?'older':'recent',detail:true});
         return options?.matched?raw:raw.trip;
       },
-      apiPatchGpsPoint:async()=>({ok:true})
+      apiPatchGpsPoint:async(id,pointId,payload,options)=>{patchCalls.push({id,pointId,payload});if(options?.authorize&&options.authorize()!==true)throw Object.assign(Error('GPS_POINT_EDIT_STALE'),{code:'GPS_POINT_EDIT_STALE'});return {ok:true};}
     }};
   const transformed=transformSync(readFileSync(new URL('../TripHistoryPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[
     require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')
@@ -187,7 +187,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,patchCalls,findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -504,4 +504,27 @@ for(const os of ['web','android'])test(os+' actual mounted route projection noti
  h.setListImplementation(()=>[]);await h.button(h.render(),'ODŚWIEŻ HISTORIĘ').props.onPress();tree=h.render();text=h.textOf(tree);
  assert.match(text,/Historia niedostępna.*starszy tryb historii/s);assert.doesNotMatch(text,/Brak zapisanych przejazdów/);
  assert.equal(h.button(tree,visibleExportButton)?.props.disabled,true);
+});
+
+
+test('actual Android retained Save callback cannot PATCH after hidden detail was synchronously retired',async()=>{
+ const route=routeTrip('first',10);route.points=route.points.map((point,index)=>({...point,id:'point-'+index}));
+ const h=routePanelHarness('android',[route]);
+ const view=rows=>({vehicleId:'A',range:'recent',trips:rows,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false});
+ h.setListImplementation(()=>view([route]));
+ h.setDetailImplementation((id,tripId)=>({vehicleId:id,trip:route,routeProjectionContract:'suppression-v1',routeCommandPending:false,routeReviewRequired:false}));
+ h.render();await settle();let tree=await showRoute(h,10);
+ const openEdit=()=>{
+  const map=h.findNode(tree,'WebView');assert.ok(map);
+  map.props.onMessage({nativeEvent:{data:JSON.stringify({type:'gpsPoint',point:route.points[0]})}});
+  tree=h.render();h.button(tree,'EDYTUJ BŁĘDNY POMIAR').props.onPress();tree=h.render();
+  return h.button(tree,'ZAPISZ KOREKTĘ').props.onPress;
+ };
+ const current=openEdit();await current();assert.equal(h.patchCalls.length,1);
+ tree=h.render();const retained=openEdit();
+ h.setListImplementation(()=>view([]));
+ await h.button(tree,'ODŚWIEŻ HISTORIĘ').props.onPress();
+ // No render between response-driven closeDetail and invocation of old handler.
+ await retained();assert.equal(h.patchCalls.length,1);
+ assert.match(h.textOf(h.render()),/Wybrana trasa nie jest już widoczna/);
 });

@@ -161,7 +161,7 @@ export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recen
  routeProjectionGuard.assertCurrent(await routeProjectionGuard(data,{range:range==='older'?'older':'recent',detail:true}));
  return matched?data:data.trip;
 }
-export async function apiPatchGpsPoint(vehicleId,pointId,payload){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload});}
+export async function apiPatchGpsPoint(vehicleId,pointId,payload,{authorize}={}){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload,authorize,authorizationErrorCode:'GPS_POINT_EDIT_STALE'});}
 
 // Bind private work requests to the authenticated session that opened MOJE. Do
 // not persist KAMAG data, tokens, or request queues separately.

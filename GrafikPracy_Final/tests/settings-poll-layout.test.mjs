@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import * as actualOwner from '../ownerRead.mjs';
+import * as actualProjection from '../routeProjectionContract.mjs';
 const require=createRequire(import.meta.url);
 const {transformSync}=require('@babel/core');
 const compile=name=>transformSync(readFileSync(new URL('../'+name,import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[
@@ -33,7 +34,7 @@ function mount({realTransport=false,fontScale=1,width=360}={}){
   };
   const storage={getItem:async()=>readTokenImpl?readTokenImpl():token};
   const actualApi={};
-  new Function('exports','require','process','fetch',apiCode)(actualApi,name=>name==='@react-native-async-storage/async-storage'?storage:undefined,{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},async(url,options)=>{
+  new Function('exports','require','process','fetch',apiCode)(actualApi,name=>name==='@react-native-async-storage/async-storage'?storage:name==='./routeProjectionContract.mjs'?actualProjection:undefined,{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},async(url,options)=>{
     const path=new URL(url).pathname.replace(/^\/api/,'');
     const data=await mockApi(path,options);return {ok:true,json:async()=>data};
   });

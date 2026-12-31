@@ -48,7 +48,7 @@ test('valid detail preserves matched and unwrapped shapes',async()=>{
 
 const panel=read('TripHistoryPanel.js');
 const first=panel.indexOf('  const [tripRows')>=0?panel.indexOf('  const [tripRows'):panel.indexOf('  const [trips');
-const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const savePointEdit='),panel.indexOf('  const historyStats'));
+const body=panel.slice(first,panel.indexOf('  const openedInitialTrip'))+panel.slice(panel.indexOf('  const routeSelectionRef=useRef(selected)'),panel.indexOf('  const historyStats'));
 const compile=new Function('hooks',`
  const {useRef,useState,useEffect,apiGetGpsTripHistoryView,assertCurrentRouteProjection,apiGetGpsTrip,apiPatchGpsPoint,setInterval,clearInterval,activityClock,captureActivityEvidence,isProjectionFailure,projectionErrorMessage,projectionNotices}=hooks;
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
@@ -452,4 +452,29 @@ test('projection persistence failure is sticky in memory and a later verified wr
  await assert.rejects(guard(projectedList([])),/HISTORY_PROJECTION_STORAGE/);
  await assert.rejects(guard(list),/HISTORY_PROJECTION_DOWNGRADE/);
  fail=false;assert.equal((await guard(projectedList([]))).routeProjectionContract,'suppression-v1');assert.equal(value,'suppression-v1');
+});
+
+test('retained Save handler from a now-hidden projected route cannot dispatch a point edit before rerender',async()=>{
+ const {render,gets,details,patches}=await boot();
+ const establish=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await establish;
+ const open=render().openTrip(trip);details.shift().resolve(projectedDetail);await open;
+ render().setEditPoint({id:'p1',latitude:'0',longitude:'0',speedKmh:'',accuracy:''});
+ const staleSave=render().savePointEdit;
+ const hidden=render().refreshTrips();gets.shift().resolve(projectedList([]));await hidden;
+ await staleSave();assert.equal(patches.length,0);
+ assert.equal(render().selected,null);
+});
+test('point PATCH wrapper rechecks captured authority after actual token read and before fetch',async()=>{
+ const patchStart=source.indexOf('export async function apiPatchGpsPoint(');
+ const patchCode=source.slice(patchStart,source.indexOf('\n',patchStart)).replace(/^export /gm,'');
+ let tokenResolve,allowed=true,fetches=0;
+ const actual=new Function('fetch','AsyncStorage','API_BASE_URL','API_TOKEN_KEY',apiBody+'; return api;')(
+  async()=>{fetches++;return {ok:true,json:async()=>({ok:true})};},
+  {getItem:()=>new Promise(r=>{tokenResolve=r;})},'https://fixture.invalid/api','fixture');
+ const patch=new Function('api',patchCode+';return apiPatchGpsPoint;')(actual);
+ const waiting=patch('A','p1',{latitude:0},{authorize:()=>allowed});
+ assert.equal(typeof tokenResolve,'function');allowed=false;tokenResolve('fixture');
+ await assert.rejects(waiting,/GPS_POINT_EDIT_STALE/);assert.equal(fetches,0);
+ allowed=true;const current=patch('A','p1',{latitude:0},{authorize:()=>allowed});tokenResolve('fixture');
+ assert.deepEqual(await current,{ok:true});assert.equal(fetches,1);
 });
