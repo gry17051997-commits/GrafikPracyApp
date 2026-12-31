@@ -40,25 +40,54 @@ const knownTriggers={
  'sessions:session_deletion_provenance':['mark_account_used',23,'user_id','b3380c91cfd9e6f0b9d22d76361e08cc127d6a379723edf8a5779f84b85112eb'],
  'assignments:assignment_deletion_provenance':['mark_account_used',23,'user_id','b3380c91cfd9e6f0b9d22d76361e08cc127d6a379723edf8a5779f84b85112eb']
 };
+// Explicitly reviewed additional inventory for the unmounted internal route command mode.
+const routeColumns={
+ gps_trip_suppressions:'id:u! vehicle_id:u! trip_anchor_id:l! started_at:z! ended_at:z! evidence:j! membership_fingerprint:t! selection_fingerprint:t! source_snapshot_revision:t! group_source_revision:t! geofence_revision:t! generator_revision:t! created_by:u! created_at:z! restored_by:u restored_at:z revision:l!',
+ gps_trip_suppression_commands:'id:u! actor_id:u! vehicle_id:u! intent:j! command_digest:t! state:t! outcome:j created_at:z! terminal_at:z'
+};
+const routeForeignKeys=[
+ 'gps_trip_suppressions:vehicle_id>vehicles:id:r','gps_trip_suppressions:created_by>users:id:r','gps_trip_suppressions:restored_by>users:id:r',
+ 'gps_trip_suppression_commands:actor_id>users:id:r','gps_trip_suppression_commands:vehicle_id>vehicles:id:r'
+];
+const routeTriggers={
+ 'gps_trip_suppression_commands:gps_trip_suppression_commands_immutable':['prevent_route_command_mutation',27,'','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51'],
+ 'gps_trip_suppression_commands:gps_trip_suppression_commands_no_truncate':['prevent_route_command_mutation',34,'','5dfbd4153826eb94dfca103abb944a71213f91af057eb850d60cd7c833ac8b51']
+};
 const sameSet=(actual,expected)=>actual.length===expected.length&&actual.every(x=>expected.includes(x))&&new Set(actual).size===actual.length;
 
-export async function verifiedRemovalSchema(client){
+// Explicit command mode also proves provenance and every default on the new
+// route tables. Absent defaults are checked by exact set equality.
+const routeDefaults=['users:deletion_eligible:false','gps_trip_suppressions:created_at:now()','gps_trip_suppressions:revision:1',
+ "gps_trip_suppression_commands:state:'pending'::text",'gps_trip_suppression_commands:created_at:clock_timestamp()'];
+export async function verifiedRouteDefaults(client){
+ const {rows}=await client.query(`SELECT c.relname,a.attname,pg_get_expr(d.adbin,d.adrelid) AS expression
+ FROM pg_attrdef d JOIN pg_class c ON c.oid=d.adrelid JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=d.adnum
+ WHERE c.relnamespace=current_schema()::regnamespace
+ AND (c.relname IN ('gps_trip_suppressions','gps_trip_suppression_commands') OR (c.relname='users' AND a.attname='deletion_eligible'))`);
+ return Array.isArray(rows)&&sameSet(rows.map(r=>r.relname+':'+r.attname+':'+r.expression),routeDefaults);
+}
+export async function verifiedRemovalSchema(client,mode='baseline'){
+ if(!['baseline','command-v1'].includes(mode))return false;
+ const routeMode=mode==='command-v1';
+ const expectedColumns=routeMode?{...columnInventory,...routeColumns}:columnInventory;
+ const foreignInventory=routeMode?[...knownForeignKeys,...routeForeignKeys]:knownForeignKeys;
+ const triggerInventory=routeMode?{...knownTriggers,...routeTriggers}:knownTriggers;
  // Stabilize catalog objects during the operation. This lock conflicts with
  // table DDL but permits ordinary concurrent DML. Existing bounded lock timeout
  // remains in effect; archive does not use this proof or these locks.
  await client.query(`LOCK TABLE vehicles,phones,assignments,gps_current,gps_history,schedules,sessions,
    documents,threegf_admin_pin_security,kamag_bindings,kamag_schedule_tombstones,kamag_rates,kamag_shifts,
-   kamag_corrections,employee_availability,owner_read_grants IN SHARE UPDATE EXCLUSIVE MODE`);
+   kamag_corrections,employee_availability,owner_read_grants${routeMode?',gps_trip_suppressions,gps_trip_suppression_commands':''} IN SHARE UPDATE EXCLUSIVE MODE`);
  const {rows:relations}=await client.query(`SELECT c.relname,c.relkind,c.relrowsecurity,c.relforcerowsecurity,
    EXISTS(SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherited,
    EXISTS(SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid) AS rules
    FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind IN ('r','p','f')`);
- if(!sameSet(relations.map(r=>r.relname),Object.keys(columnInventory))||
+ if(!sameSet(relations.map(r=>r.relname),Object.keys(expectedColumns))||
     relations.some(r=>r.relkind!=='r'||r.relrowsecurity||r.relforcerowsecurity||r.inherited||r.rules))return false;
  const {rows:columns}=await client.query(`SELECT c.relname,a.attname,format_type(a.atttypid,a.atttypmod) AS type,
    a.attnotnull,a.attgenerated,a.attidentity FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
    WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped`);
- for(const [table,inventory] of Object.entries(columnInventory)){
+ for(const [table,inventory] of Object.entries(expectedColumns)){
    const actual=columns.filter(c=>c.relname===table);
    if(actual.some(c=>!types[c.type]||c.attgenerated||c.attidentity))return false;
    const shape=actual.map(c=>c.attname+':'+types[c.type]+(c.attnotnull?'!':''));
@@ -68,6 +97,7 @@ export async function verifiedRemovalSchema(client){
    if(table==='users'&&shape.includes('unlinked_access_approved:b!'))expected.push('unlinked_access_approved:b!');
    if(!sameSet(shape,expected))return false;
  }
+ if(routeMode&&!await verifiedRouteDefaults(client))return false;
  const {rows:foreignKeys}=await client.query(`SELECT f.relname AS source,t.relname AS target,
    f.relnamespace=current_schema()::regnamespace AND t.relnamespace=current_schema()::regnamespace AS local,
    ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS x(attnum,ord)
@@ -79,7 +109,7 @@ export async function verifiedRemovalSchema(client){
    WHERE k.contype='f' AND (f.relnamespace=current_schema()::regnamespace OR t.relnamespace=current_schema()::regnamespace)`);
  if(foreignKeys.some(f=>!f.local||f.confupdtype!=='a'||f.confmatchtype!=='s'||f.confdelsetcols!=null||
     f.condeferrable||f.condeferred||!f.convalidated)||
-    !sameSet(foreignKeys.map(f=>f.source+':'+f.source_columns.join(',')+'>'+f.target+':'+f.target_columns.join(',')+':'+f.confdeltype),knownForeignKeys))return false;
+    !sameSet(foreignKeys.map(f=>f.source+':'+f.source_columns.join(',')+'>'+f.target+':'+f.target_columns.join(',')+':'+f.confdeltype),foreignInventory))return false;
  const {rows:triggers}=await client.query(`SELECT c.relname,t.tgname,t.tgenabled,t.tgisinternal,t.tgconstraint::text,
    t.tgtype,t.tgnargs,t.tgqual IS NULL AS unqualified,
    ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::smallint[]) WITH ORDINALITY AS x(attnum,ord)
@@ -93,9 +123,9 @@ export async function verifiedRemovalSchema(client){
  // event/action/body/namespace and be enabled in normal mode.
  if(triggers.some(t=>t.tgenabled!=='O'||(t.tgisinternal&&t.tgconstraint==='0')))return false;
  const custom=triggers.filter(t=>!t.tgisinternal);
- if(!sameSet(custom.map(t=>t.relname+':'+t.tgname),Object.keys(knownTriggers)))return false;
+ if(!sameSet(custom.map(t=>t.relname+':'+t.tgname),Object.keys(triggerInventory)))return false;
  for(const t of custom){
-   const expected=knownTriggers[t.relname+':'+t.tgname];
+   const expected=triggerInventory[t.relname+':'+t.tgname];
    if(t.tgconstraint!=='0'||Number(t.tgnargs)!==0||!t.unqualified||!t.local||t.lanname!=='plpgsql'||
       t.prosecdef||t.proconfig!=null||Number(t.pronargs)!==0||!t.trigger_return)return false;
    const signature=[t.proname,Number(t.tgtype),t.columns.join(','),createHash('sha256').update(t.prosrc.trim()).digest('hex')];
