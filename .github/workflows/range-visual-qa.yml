@@ -26,6 +26,18 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - name: Verify pinned stacked base and reviewed runtime blobs
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = 'a8ee05b12a494d258c5e03d409e3aa36409d1778'
+          test "$(git hash-object 'ScheduleRangePanel.js')" = '336dbe1b0948a61ebd601ddaca6d7ddc4eecba30'
+          test "$(git hash-object 'scheduleRange.mjs')" = '25c9e52cc2f35cccf3df4e7d828121ff86f71caa'
+          test "$(git hash-object 'scheduleRangeCapture.mjs')" = '19099bf87f1e8576cdc51685d14ec9acf50fd75e'
+          test "$(git hash-object 'scheduleExportPresentation.mjs')" = '2ab96400831280ffc60b0c36b6f3af2ae0c08879'
+          test "$(git hash-object 'kamagViewModel.mjs')" = '7224a0feb7ae13c313486b7a18ce66ea734fcc06'
+          test "$(git hash-object 'kamagCalendar.mjs')" = 'b8578af71731b973e64ecc642af88971e2f3f795'
+          test "$(git hash-object 'scheduleLayers.mjs')" = 'cc11c98256beb10ee1347e44c2394f4eec66abf6'
       - run: npm ci --ignore-scripts
       - name: Prepare disposable synthetic web fixture and export
         run: |
@@ -65,6 +77,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Verify pinned stacked base and reviewed runtime blobs
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = 'a8ee05b12a494d258c5e03d409e3aa36409d1778'
+          test "$(git hash-object 'ScheduleRangePanel.js')" = '336dbe1b0948a61ebd601ddaca6d7ddc4eecba30'
+          test "$(git hash-object 'scheduleRange.mjs')" = '25c9e52cc2f35cccf3df4e7d828121ff86f71caa'
+          test "$(git hash-object 'scheduleRangeCapture.mjs')" = '19099bf87f1e8576cdc51685d14ec9acf50fd75e'
+          test "$(git hash-object 'scheduleExportPresentation.mjs')" = '2ab96400831280ffc60b0c36b6f3af2ae0c08879'
+          test "$(git hash-object 'kamagViewModel.mjs')" = '7224a0feb7ae13c313486b7a18ce66ea734fcc06'
+          test "$(git hash-object 'kamagCalendar.mjs')" = 'b8578af71731b973e64ecc642af88971e2f3f795'
+          test "$(git hash-object 'scheduleLayers.mjs')" = 'cc11c98256beb10ee1347e44c2394f4eec66abf6'
       - run: npm ci --ignore-scripts
       - name: Prepare isolated synthetic Android fixture
         run: |
@@ -83,7 +107,7 @@ jobs:
         env:
           FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          test "$FIXTURE_SOURCE_BASE" = '44d2b838b0c5cd267be56a20726d7feb4a6cfe4b'
+          test "$FIXTURE_SOURCE_BASE" = 'a8ee05b12a494d258c5e03d409e3aa36409d1778'
           cd range-visual-fixture-disposable
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
