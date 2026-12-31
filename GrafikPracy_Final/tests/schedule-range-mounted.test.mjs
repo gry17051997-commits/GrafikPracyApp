@@ -173,17 +173,24 @@ function rangeParentHarness(){
  const end=source.indexOf(':schedule)',begin);
  assert.ok(access.includes('const canViewMine=')&&block.includes('const rangeAuthorized=')&&selector&&begin>20&&end>begin);
  const branch=source.slice(begin,end);
+ const logoutStart=source.indexOf('  const cloudLogout = async () => {');
+ const logout=source.slice(logoutStart,source.indexOf('\n  };',logoutStart)+5);
+ assert.ok(logout.includes('await stopVehicleLocationTracking()')&&logout.includes('await apiLogout()'));
  const compiled=babel.transformSync(
-  'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React}=input;'+
+  'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,rangeLogoutPending,rangeLogoutPendingRef,setRangeLogoutPending,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React,stopVehicleLocationTracking,apiLogout,AsyncStorage,setRememberLogin,setCloudUser,setCloudRole,setCloudReady,setScheduleConfirmation,setSettingsConfirmation,setScheduleExportWarning,setExportModal,setWeeks,setWeekConfigs,receiveLayerSnapshot,setMainBlock,setCloudError}=input;'+
   (block.includes('const scheduleRangeMode=')?'':'const scheduleRangeMode=legacyMode;')+
-  "const wkKey='2027-01-04',DEFAULT_PEOPLE={},saveFileToDevice=()=>{},forgetRangeExportFolder=()=>{};"+
-  access+block+'return {eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
+  "const wkKey='2027-01-04',DEFAULT_PEOPLE={},saveFileToDevice=()=>{},forgetRangeExportFolder=()=>{},REMEMBER_LOGIN_KEY='fixture';"+
+  access+block+logout+'return {logout:cloudLogout,eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
   {babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
  const renderParent=new Function(compiled+';return render;')();
- const h=mounted(),ref=current=>({current});
+ const h=mounted(),ref=current=>({current}),noop=()=>{};
  const input={CENTRAL_API_ENABLED:true,cloudReady:true,cloudUser:{uid:'fixture',role:'admin',personKey:'P'},cloudRole:'admin',guestMode:false,
   ready:true,cloudSettingsReady:true,mainWriteBusy:false,scheduleConfirmation:'',settingsConfirmation:'',
   rangeAuthRef:ref(null),exportSessionRef:ref({uid:'fixture'}),currentCloudUidRef:ref('fixture'),mainWriteLockRef:ref(false),cloudDirtyRef:ref(false),cloudSettingsDirtyRef:ref(false),offSaveLockRef:ref(false),
+  rangeLogoutPending:false,rangeLogoutPendingRef:ref(0),setRangeLogoutPending:value=>{input.rangeLogoutPending=value;},
+  stopVehicleLocationTracking:async()=>{},apiLogout:async()=>{},AsyncStorage:{setItem:async()=>{}},setRememberLogin:noop,
+  setCloudUser:value=>{input.cloudUser=value;input.currentCloudUidRef.current=value?.uid||null;},setCloudRole:value=>{input.cloudRole=value;},setCloudReady:noop,
+  setScheduleConfirmation:noop,setSettingsConfirmation:noop,setScheduleExportWarning:noop,setExportModal:noop,setWeeks:noop,setWeekConfigs:noop,receiveLayerSnapshot:noop,setMainBlock:noop,setCloudError:noop,
   scheduleRangeSelection:null,setScheduleRangeSelection:value=>{input.scheduleRangeSelection=value;},legacyMode:'weekly',setScheduleRangeMode:value=>{input.legacyMode=value;},
   ScheduleRangeSelector:h.selector,ScheduleRangePanel:'ScheduleRangePanel',React:{createElement:(type,props,...children)=>({type,props:props||{},children})}};
  const render=()=>renderParent(input);
@@ -233,4 +240,23 @@ test('actual parent retains period only for same session, blocks stale panel and
  h.button(tree,'Miesiąc').props.onPress();tree=h.render();assert.equal(tree.panel.props.mode,'month');
  h.input.mainWriteBusy=true;blocked=h.render();h.button(blocked,'Tydzień · edycja').props.onPress();
  h.input.mainWriteBusy=false;assert.equal(h.render().panel,null);
+});
+
+test('actual parent retires range before pending STOP and API logout, failure restores only a fresh weekly context',async()=>{
+ const deferred=()=>{let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j;});return {promise,resolve,reject};};
+ const h=rangeParentHarness();let tree=h.render();h.button(tree,'2 tygodnie').props.onPress();tree=h.render();
+ assert.equal(tree.panel.props.mode,'two');const old=tree.authorize,oldSelect=tree.panel.props.onMode;
+ const stop=deferred();h.input.stopVehicleLocationTracking=()=>stop.promise;
+ const failed=tree.logout();assert.equal(old(),false);oldSelect('month');
+ let blocked=h.render();assert.equal(blocked.eligible,false);assert.equal(blocked.panel,null);
+ assert.equal(h.button(blocked,'JPG tygodnia').props.disabled,true);
+ stop.reject(Error('fixture STOP failure'));await failed;
+ tree=h.render();assert.equal(tree.eligible,true);assert.equal(tree.panel,null);assert.equal(old(),false);
+ oldSelect('month');assert.equal(h.render().panel,null);
+ h.button(tree,'Miesiąc').props.onPress();tree=h.render();assert.equal(tree.panel.props.mode,'month');
+ const before=tree.authorize,stale=tree.panel.props.onMode;
+ const api=deferred();h.input.stopVehicleLocationTracking=async()=>{};h.input.apiLogout=()=>api.promise;
+ const pending=tree.logout();await new Promise(r=>setImmediate(r));assert.equal(before(),false);stale('two');
+ blocked=h.render();assert.equal(blocked.panel,null);assert.equal(h.button(blocked,'2 tygodnie').props.disabled,true);
+ api.resolve();await pending;tree=h.render();assert.equal(Boolean(tree.selector),false);assert.equal(tree.panel,null);assert.equal(before(),false);
 });
