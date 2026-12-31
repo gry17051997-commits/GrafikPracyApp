@@ -80,6 +80,11 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
   }
   const check=(r,status,error)=>{assert.equal(r.status,status,JSON.stringify(r.json));if(error)assert.equal(r.json.error,error);return r.json;};
   const save=(actor,id,body)=>api(actor,'/kamag/shifts/'+id,'PUT',body);
+  const winterDay=d=>planned(iso(d,'05:00'),iso(d,'17:00'));
+  const winterNight=(d,next)=>planned(iso(d,'17:00'),iso(next,'05:00'));
+  // Older releases permitted arbitrary shifts. Seed a legacy fixture directly
+  // only where the test specifically needs that historical interval.
+  const insertLegacyPlan=async(id,a,b)=>db.query('INSERT INTO kamag_shifts(owner_id,id,person_key,starts_at,ends_at,shift_grosz,overtime_hour_grosz) VALUES($1,$2,$3,$4,$5,45000,5000)',[ids.admin,id,'P',a,b]);
   const putMain=(week,body)=>api('admin','/schedules/'+week,'PUT',{payload:body});
   const putStore=(collection,id,payload)=>api('admin','/store/'+collection+'/'+id+'?merge=false','PUT',{payload});
   const deletePlan=(actor,id,expectedRevision)=>api(actor,'/kamag/shifts/'+id,'DELETE',{expectedRevision});
@@ -122,8 +127,8 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
   await t.test('main-first collision, exact adjacency, snapshot, idempotency, privacy',async()=>{
     check(await putMain(week,schedule(week,{[slotKey(day)]:slot('P','08:00','18:00')})),200);
     const r=check(await api('admin','/kamag'),200);assert.equal(r.mainShifts[0].startsAt,'2027-01-04T07:00:00.000Z');assert.equal(r.mainShifts[0].shiftGrosz,30000);
-    check(await save('admin',randomUUID(),planned(iso(day,'16:59'),iso(day,'18:00'))),409,'KAMAG_COLLISION');
-    const id=ids.plan=randomUUID(),body=planned(iso(day,'17:00'),iso(day,'20:00'));
+    check(await save('admin',randomUUID(),winterDay(day)),409,'KAMAG_COLLISION');
+    const id=ids.plan=randomUUID(),body=winterNight(day,'2027-01-05');
     let shift=check(await save('admin',id,body),200).shift;
     assert.equal(shift.revision,1);assert.equal(shift.shiftGrosz,38000);
     assert.equal(check(await save('admin',id,body),200).shift.revision,1);
@@ -144,7 +149,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await api('emp','/kamag'),403,'KAMAG_FORBIDDEN');
     check(await api('admin','/kamag/binding','PUT',{personKey:'L'}),409,'KAMAG_BINDING_CONFLICT');
     const neutral=check(await api('admin','/kamag/unavailability?weekId='+week),200);
-    assert.deepEqual(neutral.unavailable,[{personKey:'P',startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-04T21:00:00.000Z'}]);
+    assert.deepEqual(neutral.unavailable,[{personKey:'P',startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-05T05:00:00.000Z'}]);
     check(await api('emp','/kamag/unavailability?weekId='+week),403);
     check(await api('admin','/store/kamag_shifts'),400);
     const pub=check(await api(null,'/public/schedule?weekId='+week),200);
@@ -167,7 +172,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     assert.match(result.cache,/no-store/);
     assert.deepEqual(check(result,200),{
       main:[{date:day,warehouse:'FIXTURE',shift:1,startsAt:'2027-01-04T07:00:00.000Z',endsAt:'2027-01-04T17:00:00.000Z'}],
-      kamag:[{startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-04T20:00:00.000Z',
+      kamag:[{startsAt:'2027-01-04T17:00:00.000Z',endsAt:'2027-01-05T05:00:00.000Z',
         actualStartsAt:'2027-01-04T17:00:00.000Z',actualEndsAt:'2027-01-04T21:00:00.000Z'}]
     });
     check(await api('emp','/kamag'),403);
@@ -197,7 +202,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
       main:[{date:sunday,warehouse:'FIXTURE',shift:2,startsAt:'2027-01-10T21:00:00.000Z',endsAt:'2027-01-11T05:00:00.000Z'}],kamag:[]});
     check(await putMain(week,base),200);
     const id=randomUUID();
-    check(await save('admin',id,planned(iso(sunday,'21:00'),iso(monday,'01:00'))),200);
+    check(await save('admin',id,winterNight(sunday,monday)),200);
     const night=check(await api('emp',read),200);
     assert.equal(night.main.length,0);
     assert.equal(night.kamag.length,1);
@@ -214,7 +219,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     }));
     check(await api('admin',grant,'PUT'),200);
     check(await change('08:00','18:00','A'),200);
-    const id=randomUUID(),plan=planned(iso(day2,'06:00'),iso(day2,'09:00'));
+    const id=randomUUID(),plan=winterDay(day2);
     check(await save('admin',id,plan),200);
     const first=check(await api('emp',read),200);
     assert.equal(first.main[0].warehouse,'A');
@@ -223,14 +228,14 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await save('admin',id,{...plan,expectedRevision:1,actualStartsAt:iso(day2,'06:15'),actualEndsAt:iso(day2,'09:15')}),200);
     assert.deepEqual(check(await api('emp',read),200),{
       main:[{date:monday,warehouse:'B',shift:1,startsAt:'2028-01-17T09:00:00.000Z',endsAt:'2028-01-17T19:00:00.000Z'}],
-      kamag:[{startsAt:'2028-01-18T06:00:00.000Z',endsAt:'2028-01-18T09:00:00.000Z',
+      kamag:[{startsAt:'2028-01-18T05:00:00.000Z',endsAt:'2028-01-18T17:00:00.000Z',
         actualStartsAt:'2028-01-18T06:15:00.000Z',actualEndsAt:'2028-01-18T09:15:00.000Z'}]
     });
     check(await api('admin',grant,'DELETE'),200);
   });
   await t.test('KAMAG-first: every effective main writer rejects collision; rollback intact',async()=>{
     const w='2027-01-11',d=w,id=randomUUID();
-    check(await save('admin',id,planned(iso(d,'08:00'),iso(d,'10:00'))),200);
+    check(await save('admin',id,winterDay(d)),200);
     const conflict=schedule(w,{[slotKey(d)]:slot('P','09:00','13:00')});
     check(await putMain(w,conflict),409,'KAMAG_COLLISION');
     assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
@@ -244,7 +249,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     assert.deepEqual(check(await api('admin','/store/settings/main'),200).data,beforeDebt.data);
     check(await putStore('schedules',w,conflict),409,'KAMAG_COLLISION');
     check(await api('admin','/store/schedules','POST',{payload:conflict}),409,'KAMAG_MAIN_UNAVAILABLE');
-    const non=schedule(w,{[slotKey(d,1)]:slot('M','09:00','13:00'),[slotKey(d,2)]:slot('P','16:00','20:00')});
+    const non=schedule(w,{[slotKey(d,1)]:slot('M','09:00','13:00'),[slotKey(d,2)]:slot('P','18:00','20:00')});
     check(await putMain(w,non),200);
     check(await api('admin','/store/schedules/'+w,'PUT',{payload:{shifts:conflict.shifts}}),409,'KAMAG_COLLISION');
     const old=check(await api('admin','/schedules/'+w),200).schedule;
@@ -259,7 +264,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     const w='2027-01-18',d=w;
     check(await putStore('settings','main',{hours:10}),200);
     check(await putMain(w,schedule(w,{[slotKey(d)]:{person:'P',warehouse:'FIXTURE'}},{})),200);
-    check(await save('admin',randomUUID(),planned(iso(d,'15:00'),iso(d,'16:00'))),200);
+    await insertLegacyPlan(randomUUID(),iso(d,'15:00'),iso(d,'16:00'));
     check(await putStore('settings','main',{hours:12}),409,'KAMAG_COLLISION');
     assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,10);
     // Remove explicit conflicting plan via an independent fixture date, switch hours then test delete fallback.
@@ -267,7 +272,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await putMain(w,schedule(w,{[slotKey(d)]:slot('P','06:00','16:00')},{hours:10})),200);
     check(await putStore('settings','main',{hours:12}),200);
     check(await putMain(w2,schedule(w2,{[slotKey(d2,2)]:{person:'P',warehouse:'FIXTURE'}},{})),200);
-    check(await save('admin',randomUUID(),planned(iso(d2,'15:00'),iso(d2,'16:00'))),200);
+    await insertLegacyPlan(randomUUID(),iso(d2,'15:00'),iso(d2,'16:00'));
     check(await api('admin','/store/settings/main','DELETE'),409,'KAMAG_COLLISION');
     assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,12);
     // stale legacy week ignored when a canonical shifts map exists
@@ -277,7 +282,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
   await t.test('concurrent opposite writes exactly one commits (absent row and different dates)',async()=>{
     for(const w of ['2027-02-01','2027-02-08','2027-02-15']){
       const id=randomUUID();
-      const p=planned(iso(w,'08:00'),iso(w,'10:00'));
+      const p=winterDay(w);
       const main=schedule(w,{[slotKey(w)]:slot('P','09:00','13:00')});
       const outcomes=await Promise.all([save('admin',id,p),putMain(w,main)]);
       assert.deepEqual(outcomes.map(x=>x.status).sort(),[200,409],JSON.stringify(outcomes));
@@ -290,14 +295,14 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
   await t.test('cross-midnight and week boundary; explicit offsets and idempotent cancel',async()=>{
     const w='2027-03-01',previous='2027-02-22',sunday='2027-02-28';
     let id=randomUUID();
-    check(await save('admin',id,planned(iso(sunday,'23:00'),iso(w,'01:00'))),200);
+    check(await save('admin',id,winterNight(sunday,w)),200);
     check(await putMain(previous,schedule(previous,{[slotKey(sunday,2)]:slot('P','23:30','01:30')})),409,'KAMAG_COLLISION');
     check(await putMain(w,schedule(w,{[slotKey(w)]:slot('P','01:00','03:00')})),409,'KAMAG_COLLISION');
-    check(await putMain(w,schedule(w,{[slotKey(w)]:slot('P','02:00','03:00')})),200);
+    check(await putMain(w,schedule(w,{[slotKey(w)]:slot('P','06:00','07:00')})),200);
     check(await save('admin',randomUUID(),planned('2027-03-02T03:00','2027-03-02T04:00')),400,'INVALID_KAMAG_INPUT');
     check(await deletePlan('admin',id,1),200);
     check(await deletePlan('admin',id,1),200);
-    check(await save('admin',id,planned(iso(sunday,'23:00'),iso(w,'01:00'))),409,'REVISION_CONFLICT');
+    check(await save('admin',id,winterNight(sunday,w)),409,'REVISION_CONFLICT');
   });
   await t.test('atomic OFF recovery patch rolls back ledger and schedule together, retries once, protects stale settings',async()=>{
     const w='2027-04-12',d=w,replacementId=randomUUID();
@@ -424,7 +429,7 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     await db.query('INSERT INTO schedules(week_id,payload) VALUES($1,$2)',[w,body]);
     check(await putMain(w,body),200);
     check(await api('admin','/store/schedules/'+w,'DELETE'),200);
-    check(await save('admin',randomUUID(),planned(iso(w,'08:00'),iso(w,'10:00'))),200);
+    check(await save('admin',randomUUID(),winterDay(w)),200);
     await stop();await start();
     assert.equal(check(await api('admin','/schedules/'+w),200).schedule,null);
     check(await api('admin','/users/'+ids.emp,'PATCH',{personKey:'P'}),409,'KAMAG_BINDING_CONFLICT');
@@ -445,15 +450,51 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     assert.equal(before.personKey,'P');assert.ok(before.rates);
     assert.equal(before.mainUnavailable,true);assert.equal(before.mainShifts,null);
     const uncertainId=randomUUID(),collisionId=randomUUID(),okId=randomUUID();
-    check(await save('admin',uncertainId,planned(iso(ambiguous,'08:00'),iso(ambiguous,'10:00'))),409,'KAMAG_MAIN_UNAVAILABLE');
-    check(await save('admin',collisionId,planned(iso(known,'08:00'),iso(known,'10:00'))),409,'KAMAG_COLLISION');
-    check(await save('admin',okId,planned(iso(free,'08:00'),iso(free,'10:00'))),200);
-    check(await save('admin',randomUUID(),planned(iso(free,'09:00'),iso(free,'11:00'))),409,'KAMAG_COLLISION');
+    check(await save('admin',uncertainId,winterDay(ambiguous)),409,'KAMAG_MAIN_UNAVAILABLE');
+    check(await save('admin',collisionId,winterDay(known)),409,'KAMAG_COLLISION');
+    check(await save('admin',okId,winterDay(free)),200);
+    check(await save('admin',randomUUID(),winterDay(free)),409,'KAMAG_COLLISION');
     const after=check(await api('admin','/kamag'),200);
     assert.equal(after.mainUnavailable,true);assert.equal(after.mainShifts,null);
     assert.equal(after.shifts.length,before.shifts.length+1);
-    assert.equal(after.shifts.find(s=>s.id===okId).startsAt,'2029-01-22T08:00:00.000Z');
+    assert.equal(after.shifts.find(s=>s.id===okId).startsAt,'2029-01-22T05:00:00.000Z');
     assert.ok(!after.shifts.some(s=>[uncertainId,collisionId].includes(s.id)));
+  });
+
+  await t.test('KAMAG planned D/N only; DST and legacy actual-only remain compatible',async()=>{
+    const arbitrary=randomUUID();
+    check(await save('admin',arbitrary,planned('2030-01-07T08:00:00+01:00','2030-01-07T20:00:00+01:00')),400,'INVALID_KAMAG_PLAN');
+    assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM kamag_shifts WHERE id=$1',[arbitrary])).rows[0].n,0);
+    for(const [a,b,hours] of [
+      ['2027-03-27T18:00+01:00','2027-03-28T06:00+02:00',11],
+      ['2027-10-30T18:00+02:00','2027-10-31T06:00+01:00',13],
+      ['2029-12-31T18:00+01:00','2030-01-01T06:00+01:00',12]
+    ]){
+      const id=randomUUID(),body=planned(a,b);
+      const shift=check(await save('admin',id,body),200).shift;
+      assert.equal((Date.parse(shift.endsAt)-Date.parse(shift.startsAt))/3600000,hours);
+      assert.equal(shift.overtimeMinutes,0);assert.equal(shift.shiftGrosz,45000);
+      assert.deepEqual(check(await save('admin',id,body),200).shift,shift);
+      check(await save('admin',randomUUID(),body),409,'KAMAG_COLLISION');
+    }
+    const currentId=randomUUID(),current=planned('2030-01-07T06:00+01:00','2030-01-07T18:00+01:00');
+    check(await save('admin',currentId,current),200);
+    check(await save('admin',currentId,planned('2030-01-07T07:00+01:00','2030-01-07T19:00+01:00',1)),400,'INVALID_KAMAG_PLAN');
+    const changed=check(await save('admin',currentId,planned('2030-01-07T18:00+01:00','2030-01-08T06:00+01:00',1)),200).shift;
+    assert.equal(changed.revision,2);
+    const legacyId=randomUUID(),legacy=planned('2030-01-14T08:00+01:00','2030-01-14T10:00+01:00');
+    await insertLegacyPlan(legacyId,legacy.startsAt,legacy.endsAt);
+    check(await save('admin',legacyId,planned('2030-01-14T06:00+01:00','2030-01-14T18:00+01:00',1)),409,'KAMAG_LEGACY_PLAN_LOCKED');
+    const settled=check(await save('admin',legacyId,{...legacy,expectedRevision:1,actualStartsAt:'2030-01-14T08:15+01:00',actualEndsAt:'2030-01-14T10:15+01:00',overtimeMinutes:15}),200).shift;
+    assert.equal(settled.startsAt,'2030-01-14T07:00:00.000Z');assert.equal(settled.endsAt,'2030-01-14T09:00:00.000Z');
+    assert.equal(settled.actualStartsAt,'2030-01-14T07:15:00.000Z');assert.equal(settled.overtimeMinutes,15);
+    check(await api('admin','/kamag/shifts/'+legacyId+'/corrections/'+randomUUID(),'PUT',{deltaGrosz:100,reason:'fixture'}),200);
+    check(await deletePlan('admin',legacyId,2),409,'KAMAG_SETTLED');
+    const cancelId=randomUUID();await insertLegacyPlan(cancelId,'2030-01-21T08:00+01:00','2030-01-21T10:00+01:00');
+    check(await deletePlan('admin',cancelId,1),200);
+    const all=check(await api('admin','/kamag'),200).shifts;
+    assert.ok(all.find(s=>s.id===cancelId).cancelledAt);
+    assert.equal(all.find(s=>s.id===legacyId).startsAt,'2030-01-14T07:00:00.000Z');
   });
 
 });

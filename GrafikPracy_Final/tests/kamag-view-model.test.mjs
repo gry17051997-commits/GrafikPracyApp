@@ -2,19 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs/promises';
-import {localIso,warsawFields,plusDays,buildShiftPayload,draftShift,createId,parseMoney,periodBounds,summarizeKamag,validateKamag} from '../kamagViewModel.mjs';
+import {localIso,warsawFields,plusDays,buildShiftPayload,draftShift,createId,parseMoney,periodBounds,summarizeKamag,validateKamag,kamagPlanKind,selectKamagPlan,moveKamagDraftDate} from '../kamagViewModel.mjs';
 const shift={id:'12345678-1234-1234-1234-123456789abc',startsAt:'2026-12-27T21:00:00Z',endsAt:'2026-12-28T05:00:00Z',actualStartsAt:'2026-12-27T21:00:00Z',actualEndsAt:'2026-12-28T06:30:00Z',revision:2,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:90,cancelledAt:null,corrections:[{id:'abcdefab-1234-1234-1234-123456789abc',deltaGrosz:-1000,reason:'Korekta',createdAt:'2026-12-28T07:00:00Z'}]};
 const data={personKey:'P',rates:{shiftGrosz:40000,overtimeHourGrosz:3300},shifts:[shift],mainShifts:[{startsAt:'2026-12-26T05:00:00Z',endsAt:'2026-12-26T15:00:00Z',hours:10,shiftGrosz:30000}]};
 test('Warsaw independent from runtime TZ, cross midnight and both DST edges',()=>{
   assert.equal(localIso('2026-12-27','22:00'),'2026-12-27T21:00:00.000Z');assert.deepEqual(warsawFields('2026-06-01T04:30:00Z'),{date:'2026-06-01',time:'06:30'});
   assert.throws(()=>localIso('2026-03-29','02:30'),/NONEXISTENT/);assert.throws(()=>localIso('2026-10-25','02:30'),/AMBIGUOUS/);assert.throws(()=>localIso('2026-02-29','12:00'),/INVALID_DATE/);assert.throws(()=>localIso('2026-12-27','24:00'),/INVALID_TIME/);
 });
-test('manual copy with stable opaque ID resets actual settlement and preserves overnight interval',()=>{
-  const d=draftShift(shift,'2026-12-31',{copy:true});assert.notEqual(d.id,shift.id);assert.equal(d.endDate,'2027-01-01');assert.equal(d.actualStartDate,'');assert.equal(d.overtimeMinutes,'0');assert.equal(buildShiftPayload(d).expectedRevision,0);assert.equal(buildShiftPayload(d).actualStartsAt,null);assert.notEqual(createId(),createId());
+test('copy resets settlement and revision; irregular source requires explicit D/N; standard night preserves its type',()=>{
+  const copy=draftShift(shift,'2026-12-31',{copy:true});assert.notEqual(copy.id,shift.id);assert.equal(copy.planKind,null);
+  assert.throws(()=>buildShiftPayload(copy),/INVALID_KAMAG_PLAN/);
+  const d=selectKamagPlan(copy,'night');assert.equal(d.endDate,'2027-01-01');assert.equal(d.actualStartDate,'');assert.equal(d.overtimeMinutes,'0');assert.equal(buildShiftPayload(d).expectedRevision,0);assert.equal(buildShiftPayload(d).actualStartsAt,null);assert.notEqual(createId(),createId());
+  const standard={...shift,startsAt:'2026-12-27T17:00:00Z',endsAt:'2026-12-28T05:00:00Z'};
+  const copied=draftShift(standard,'2026-12-31',{copy:true});assert.equal(copied.planKind,'night');assert.equal(copied.endDate,'2027-01-01');assert.equal(copied.revision,0);assert.equal(copied.actualStartDate,'');
 });
 test('explicit overtime only, actual fields all or none and no inference >8h',()=>{
   const d=draftShift(shift);assert.equal(buildShiftPayload({...d,overtimeMinutes:'0'}).overtimeMinutes,0);assert.equal(buildShiftPayload(d).overtimeMinutes,90);
-  assert.throws(()=>buildShiftPayload({...d,actualEndDate:''}),/INCOMPLETE_ACTUAL/);assert.throws(()=>buildShiftPayload({...d,overtimeMinutes:'700'}),/INVALID_OVERTIME/);assert.throws(()=>buildShiftPayload({...d,endDate:d.startDate,endTime:'01:00'}),/INVALID_INTERVAL/);
+  assert.throws(()=>buildShiftPayload({...d,actualEndDate:''}),/INCOMPLETE_ACTUAL/);assert.throws(()=>buildShiftPayload({...d,overtimeMinutes:'700'}),/INVALID_OVERTIME/);assert.throws(()=>buildShiftPayload({...d,endDate:d.startDate,endTime:'01:00'}),/KAMAG_LEGACY_PLAN_LOCKED/);
 });
 test('grosz integer parsing rejects invalid, fractional precision and accidental negative rates',()=>{
   assert.equal(parseMoney('380,00'),38000);assert.equal(parseMoney('-10,01',{signed:true}),-1001);assert.throws(()=>parseMoney('-1'));assert.throws(()=>parseMoney('1.001'));assert.throws(()=>parseMoney('1e3'));
@@ -82,4 +86,19 @@ test('explicit server-unavailable plan permits a server adjudication request, ne
    {...data,personKey:null,mainShifts:null,mainUnavailable:true},
    {...data,rates:null,mainShifts:null,mainUnavailable:true}
  ]) assert.equal(validateKamag(dto).planRequestAllowed,false);
+});
+
+test('fixed planner uses Warsaw D/N wall times, year/decade and DST night duration without inferred overtime',()=>{
+  const base=draftShift(null,'2027-01-10');assert.equal(base.planKind,null);assert.throws(()=>buildShiftPayload(base),/INVALID_KAMAG_PLAN/);
+  const day=selectKamagPlan(base,'day');assert.deepEqual(buildShiftPayload(day),{startsAt:'2027-01-10T05:00:00.000Z',endsAt:'2027-01-10T17:00:00.000Z',actualStartsAt:null,actualEndsAt:null,overtimeMinutes:0,expectedRevision:0});
+  assert.throws(()=>buildShiftPayload({...day,endTime:'19:00'}),/INVALID_KAMAG_PLAN/);
+  const night=selectKamagPlan(base,'night');
+  for(const [date,hours,endDate] of [['2027-03-27',11,'2027-03-28'],['2027-10-30',13,'2027-10-31'],['2029-12-31',12,'2030-01-01']]){
+    const moved=moveKamagDraftDate(night,date),payload=buildShiftPayload(moved);
+    assert.equal(moved.endDate,endDate);assert.equal(kamagPlanKind(payload.startsAt,payload.endsAt),'night');
+    assert.equal((Date.parse(payload.endsAt)-Date.parse(payload.startsAt))/3600000,hours);assert.equal(payload.overtimeMinutes,0);
+  }
+  const legacy=draftShift(shift);assert.equal(legacy.planKind,'legacy');
+  assert.equal(moveKamagDraftDate(legacy,'2026-12-31'),legacy);assert.throws(()=>selectKamagPlan(legacy,'day'),/INVALID_KAMAG_PLAN/);
+  const result=buildShiftPayload(legacy);assert.equal(result.startsAt,shift.startsAt);assert.equal(result.endsAt,shift.endsAt);
 });
