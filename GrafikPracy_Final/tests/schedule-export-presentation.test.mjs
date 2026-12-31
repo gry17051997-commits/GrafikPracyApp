@@ -56,3 +56,16 @@ test('measured oversized week chunks split into exact contiguous whole-month cov
  assert.equal(all.length,31);assert.equal(splitScheduleExportPages(model,all,all.map(p=>p.chunkId)),all);
  assert.throws(()=>splitScheduleExportPages(model,split.slice(1),[]),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
+
+test('personal fridge print suppresses unrelated tiles and repeats the name only as page heading',()=>{
+ const f=fixture();f.weeks[0].days[0].shifts[1]={...f.weeks[0].days[0].shifts[1],person:'R',name:'OTHER_PRIVATE',warehouse:'OTHER_WAREHOUSE'};
+ f.layerSelection.kamag=true;
+ f.weeks[0].days[0].layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–00:00 +1',continued:false,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
+ const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa',preset:'print-modern'});
+ assert.equal(m.personal,true);assert.equal(initialScheduleExportPages(m).length,1);
+ const html=renderSchedulePrintHtml(m);
+ assert.equal((html.match(/Żaneta Testowa-Długa/g)||[]).length,1);
+ assert.doesNotMatch(html,/Poza wybraną osobą|OTHER_PRIVATE|OTHER_WAREHOUSE|>Wolna</);
+ assert.match(html,/KAMAG N/);assert.match(html,/2027-01-04 18:00/);assert.match(html,/2027-01-05 06:00/);
+ assert.equal(m.pages.flatMap(p=>p.days).length,14);
+});

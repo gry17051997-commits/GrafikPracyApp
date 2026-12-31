@@ -102,3 +102,13 @@ test('malformed or unsafe store revisions stay unavailable; canonical maximum sa
  assert.equal(good.ready,true);assert.equal(good.settingsRevision,Number.MAX_SAFE_INTEGER);
  assert.ok(good.weeks.every(week=>week.revision===Number.MAX_SAFE_INTEGER));
 });
+
+test('verified overnight KAMAG retains original Warsaw endpoints on both dated segments',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-04T17:00:00Z',endsAt:'2027-01-05T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
+ const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:undefined}).read({plan,layers:{kamag:true,availability:false}});
+ assert.equal(result.ready,true);const [first,next]=result.weeks[0].days;
+ const interval={startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'};
+ assert.deepEqual(first.layers[0].interval,interval);assert.deepEqual(next.layers[0].interval,interval);assert.equal(next.layers[0].continued,true);
+ assert.doesNotMatch(JSON.stringify(result),/12345678|38000|overtimeHourGrosz/);
+});

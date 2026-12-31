@@ -66,7 +66,7 @@ function mounted(role='admin',platform='android'){
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
  h.button(tree,'Pracownik A').props.onPress();const selected=h.render();
- assert.match(h.textOf(selected),/MAG A/);assert.doesNotMatch(h.textOf(selected),/MAG B|N · Pracownik B/);
+ assert.match(h.textOf(selected),/MAG A/);assert.match(h.textOf(selected),/06:00–16:00/);assert.doesNotMatch(h.textOf(selected),/MAG B|N · Pracownik B|Poza wybraną osobą|Wolna/);
  assert.equal(h.reads.every(x=>x.scope.personKey==='P'&&x.scope.role==='admin'),true);
  const ready=h.measure(selected);assert.equal(h.button(ready,'Zapisz JPG zakresu').props.disabled,false);
  await h.button(ready,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);assert.equal(h.captures.length,1);
