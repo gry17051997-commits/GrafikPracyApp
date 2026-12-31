@@ -1071,8 +1071,10 @@ test('central GPS history contract exposes warehouse events and idempotent point
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
   const insert = await fs.readFile(new URL('../../backend/gpsHistoryInsert.js', import.meta.url), 'utf8');
   const schema = await fs.readFile(new URL('../../backend/schema.sql', import.meta.url), 'utf8');
-  assert.match(server, /buildWarehouseStops\(r\.rows,\{warehouseGeo\}\)/);
-  assert.match(server, /warehouseStops\}\)/);
+  const projected = await fs.readFile(new URL('../../backend/tripProjectedRead.js', import.meta.url), 'utf8');
+  assert.match(server, /mountProjectedTripReadHttp\(app/);
+  assert.match(projected, /buildWarehouseStops\(rows,\{warehouseGeo\}\)/);
+  assert.match(projected, /body:\{\.\.\.base,trips,warehouseStops\}/);
   assert.match(server, /historyInsert=await insertGpsHistoryPoint\(q,/);
   assert.match(server, /pointId,inserted:historyInsert\.inserted,duplicate:historyInsert\.duplicate/);
   assert.match(insert, /ON CONFLICT \(vehicle_id,point_id\) WHERE point_id IS NOT NULL DO NOTHING RETURNING id/);
@@ -1107,25 +1109,25 @@ test('central API validates the document collection allowlist on deletion', asyn
 test('GPS trip detail uses bounded shared history and a capped single route response', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  const start = server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
-  const end = server.indexOf("app.get('/api/gps/:vehicleId/history'", start);
-  const route = server.slice(start,end);
-  assert.ok(route.includes('tripId.match'));
-  assert.ok(route.includes('readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query)'));
-  assert.ok(route.includes('detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS'));
-  assert.ok(route.includes("error:'GPS_TRIP_DETAIL_TOO_LARGE'"));
-  assert.ok(server.includes('const MAX_TRIP_DETAIL_POINTS=40000'));
-  assert.ok(route.includes('auth,gpsReadLimit,withTripHistorySlot'));
-  assert.ok(!route.includes('LIMIT 300000'));
+  const read = await fs.readFile(new URL('../../backend/tripProjectedRead.js', import.meta.url), 'utf8');
+  const http = await fs.readFile(new URL('../../backend/tripProjectedHttp.js', import.meta.url), 'utf8');
+  assert.ok(server.includes('mountProjectedTripReadHttp(app,{auth,rate:gpsReadLimit,slot:withTripHistorySlot'));
+  assert.ok(read.includes('readTripHistoryRows(query,vehicle.id,{older,tripAnchorId})'));
+  assert.ok(read.includes('detailTripId,maxDetailPoints:MAX_DETAIL'));
+  assert.ok(read.includes("error:'GPS_TRIP_DETAIL_TOO_LARGE'"));
+  assert.ok(read.includes('const MAX_DETAIL=40000'));
+  assert.ok(http.includes('GPS_TRIP_DETAIL_TOO_LARGE'));
+  assert.ok(!read.includes('LIMIT 300000'));
 });
 
 test('GPS trip history and archive queries use bounded retention windows and practical point limits', async () => {
   const fs = await import('node:fs/promises');
   const server = await fs.readFile(new URL('../../backend/server.js', import.meta.url), 'utf8');
-  assert.ok(server.includes("FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'"));
-  assert.ok(server.includes("observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END"));
-  assert.ok(server.includes("observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days'"));
-  assert.ok(server.includes('ORDER BY observed_at DESC,id DESC LIMIT 120000'));
+  const read = await fs.readFile(new URL('../../backend/tripProjectedRead.js', import.meta.url), 'utf8');
+  assert.ok(read.includes("FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'"));
+  assert.ok(read.includes("observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END"));
+  assert.ok(read.includes("observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days'"));
+  assert.ok(read.includes('ORDER BY observed_at DESC,id DESC LIMIT 120000'));
   assert.ok(server.includes('const MAX_ACTIVE_TRIP_READS=2'));
   assert.ok(server.includes("observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000"));
 });

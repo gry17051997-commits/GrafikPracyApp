@@ -41,15 +41,15 @@ test('vehicle deletion reports missing and referenced vehicles safely', async ()
 
 test('GPS trip detail uses the shared bounded snapshot and materializes only the selected route', async () => {
   const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
-  const start=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
-  const end=server.indexOf("app.get('/api/gps/:vehicleId/history'",start);
-  const route=server.slice(start,end);
-  assert.ok(route.includes('tripId.match'));
-  assert.match(route,/readTripHistoryRows\(vehicle.id,\{tripAnchorId:match\[1\]\},query\)/);
-  assert.match(route,/detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS/);
-  assert.match(route,/trip.pointsOmitted.*status\(413\)/);
-  assert.match(server,/const MAX_TRIP_DETAIL_POINTS=40000/);
-  assert.match(server,/WITH history_window AS/);
-  assert.match(server,/ORDER BY observed_at DESC,id DESC LIMIT 120000/);
-  assert.doesNotMatch(route,/LIMIT 300000/);
+  const read=await readFile(new URL('./tripProjectedRead.js',import.meta.url),'utf8');
+  const http=await readFile(new URL('./tripProjectedHttp.js',import.meta.url),'utf8');
+  assert.match(server,/mountProjectedTripReadHttp\(app,\{auth,rate:gpsReadLimit,slot:withTripHistorySlot/);
+  assert.match(read,/readTripHistoryRows\(query,vehicle.id,\{older,tripAnchorId\}\)/);
+  assert.match(read,/detailTripId,maxDetailPoints:MAX_DETAIL/);
+  assert.match(read,/trip.pointsOmitted.*status:413/);
+  assert.match(read,/const MAX_DETAIL=40000/);
+  assert.match(read,/WITH history_window AS/);
+  assert.match(read,/ORDER BY observed_at DESC,id DESC LIMIT 120000/);
+  assert.match(http,/GPS_TRIP_DETAIL_TOO_LARGE/);
+  assert.doesNotMatch(read,/LIMIT 300000/);
 });

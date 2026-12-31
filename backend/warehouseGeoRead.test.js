@@ -14,11 +14,11 @@ test('history fails explicitly when the warehouse-zone query fails, ingestion ke
 });
 test('list and detail handlers require successful warehouse configuration read',async()=>{
  const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
- const list=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips',"),server.indexOf('const clearGpsTripHistory='));
- const detail=server.slice(server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId',"),server.indexOf("app.get('/api/gps/:vehicleId/history',"));
- for(const source of [list,detail]){
-  assert.match(source,/tripReadDb\.read\(async\(query\)=>/);
-  assert.match(source,/getWarehouseGeo\(\{strict:true\},query\)/);
- }
+ const read=await readFile(new URL('./tripProjectedRead.js',import.meta.url),'utf8');
+ assert.match(read,/tripReadDb\.read\(async query=>/);
+ assert.match(read,/readWarehouseGeo\(query,\{strict:true\}\)/);
+ assert.match(read,/readSuppressionContext\(\{query,vehicleId:vehicle.id\}\)/);
+ assert.match(read,/if\(source.error\)return fail\(503/);
+ assert.match(read,/repeatableRead:true/);
  assert.match(server,/getWarehouseGeo\(options,query=q\)\{return readWarehouseGeo\(query,options\);\}/);
 });

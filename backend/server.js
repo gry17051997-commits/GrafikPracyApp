@@ -4,6 +4,12 @@ import {KamagError} from './kamagPolicy.js';
 import {lockKamagSchedule,scheduleTransaction,validateKamagAgainstMain,validateKamagProfileTransition,recordScheduleDeletion,mainAffecting,mountKamagRoutes,validRecoverySlot,readRecoveryState,applyAtomicRecovery,protectAtomicRecovery} from './kamagStore.js';
 import {readWarehouseGeo} from './warehouseGeoRead.js';
 import {createTripReadDb,TripReadUnavailable} from './tripReadDb.js';
+import {createRouteRuntime} from './routeRuntime.js';
+import {createProjectedTripReads} from './tripProjectedRead.js';
+import {mountProjectedTripReadHttp,mountLegacyTripClearHttp} from './tripProjectedHttp.js';
+import {mountRouteCommandHttp} from './tripSuppressionCommandHttp.js';
+import {createOpaqueRouteOps} from './tripOpaqueCommandOps.js';
+import {createReviewedLegacyClear} from './tripLegacyClear.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {createAdmissionLimits} from './apiAdmission.js';
@@ -24,6 +30,17 @@ import pg from 'pg';
 const {Pool}=pg;
 const app=express();
 app.use(cors());
+// Route history/command errors are private even when the global admission
+// middleware rejects a request before the route-specific handler.
+app.use(['/api/gps/:vehicleId/trips','/api/gps/:vehicleId/route-commands'],(_req,res,next)=>{
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');res.set('Expires','0');next();
+});
+// Identity is private on success and all denial paths, including global admission.
+app.use('/api/me',(_req,res,next)=>{
+  res.set('Cache-Control','private, no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');res.set('Expires','0');next();
+});
 const admission=createAdmissionLimits(rateLimit);
 // Independent fixed budgets, before parsing or any database authentication.
 app.post('/api/gps',admission.gps);
@@ -38,6 +55,7 @@ const tripReadDb=createTripReadDb(Pool,{
   connectionString:process.env.DATABASE_URL,
   ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false
 });
+const routeRuntime=createRouteRuntime(pool);
 const PORT=Number(process.env.PORT||8787);
 const SESSION_DAYS=30;
 const STORE_COLLECTIONS=new Set(['chatMessages','proposals','schedules','settings','warehouseZones','whatsappReports','audit']);
@@ -109,6 +127,8 @@ function createUserRateLimiter({windowMs,max}) {
   };
 }
 const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
+const routeWriteLimit = createUserRateLimiter({windowMs:60_000,max:20});
+const routeCommandRate=(req,res,next)=>(req.method==='GET'?gpsReadLimit:routeWriteLimit)(req,res,next);
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
 const accountRemovalLimit = createUserRateLimiter({windowMs:60_000,max:20});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
@@ -137,8 +157,9 @@ function assertCollectionName(v){
 }
 
 app.get('/api/health',async(_req,res)=>{
-  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,gpsHistoryClear:['POST /api/gps/:vehicleId/trips/clear','DELETE /api/gps/:vehicleId/trips'],gpsHistoryClearRevision:'v1'});}
-  catch(e){res.status(503).json({ok:false,error:e.message});}
+  res.set('Cache-Control','no-store');
+  try{await q('SELECT 1');res.json({ok:true,backend:'central-api',firestore:false,...routeRuntime.capability()});}
+  catch{res.status(503).json({ok:false,error:'API_UNAVAILABLE'});}
 });
 
 app.post('/api/auth/register',async(req,res)=>{
@@ -368,7 +389,9 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
 });
 app.post('/api/users/:uid/permanent-delete',auth,admin,accountRemovalLimit,async(req,res)=>{
   try{
-    const result=await permanentRemoveAccount({pool,uid:req.params.uid,actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),confirmation:req.body?.confirmation});
+    const routeAdmission=routeRuntime.accountAdmission();
+    if(!routeAdmission)return res.status(503).json({error:'USER_DELETE_UNAVAILABLE'});
+    const result=await permanentRemoveAccount({pool,uid:req.params.uid,actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),confirmation:req.body?.confirmation,routeAdmission});
     if(result.error)return res.status(result.status).json({error:result.error,...(result.categories?{categories:result.categories}:{})});
     res.json({ok:true});
   }catch(error){console.error('User permanent removal unavailable',error.code||'unexpected');res.status(503).json({error:'USER_DELETE_UNAVAILABLE'});}
@@ -548,20 +571,6 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
 
 // Both endpoints use the same bounded history window and deterministic order.
 // Detail resolves the anchor and rows in one PostgreSQL statement/snapshot.
-const MAX_TRIP_DETAIL_POINTS=40000;
-const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null},query)=>{
-  const windowQuery=tripAnchorId===null
-    ? 'SELECT $2::boolean AS older'
-    : "SELECT observed_at < NOW()-INTERVAL '30 days' AS older FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'";
-  return query(`WITH history_window AS (${windowQuery})
-    SELECT h.* FROM history_window w CROSS JOIN LATERAL (
-      SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at
-      FROM gps_history WHERE vehicle_id=$1
-      AND observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END
-      AND observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days' ELSE 'infinity'::timestamptz END
-      ORDER BY observed_at DESC,id DESC LIMIT 120000
-    ) h`,[vehicleId,tripAnchorId===null?older:tripAnchorId]);
-};
 // Bound work per server instance, including map matching. Rejections are retryable,
 // and errors release a slot without depending on client disconnect timing.
 const MAX_ACTIVE_TRIP_READS=2;
@@ -579,68 +588,16 @@ const withTripHistorySlot=handler=>async(req,res)=>{
     return res.status(503).json({error:'GPS_TRIP_READ_UNAVAILABLE',retryAfter:2});
   }finally{activeTripReads--;}
 };
-app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
-  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.set('Pragma','no-cache');
-  res.set('Expires','0');
-  const data=await tripReadDb.read(async(query)=>{
-    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-    const vehicle=vehicleResult.rows[0];
-    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
-    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
-    const older=req.query.range==='older';
-    const r=await readTripHistoryRows(vehicle.id,{older},query);
-    const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    return {vehicle,r,warehouseGeo};
-  });
-  if(data.error)return res.status(data.status).json({error:data.error});
-  const {vehicle,r,warehouseGeo}=data;
-  const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
-  const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true});
-  const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
-  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
-}));
-const clearGpsTripHistory=async(req,res)=>{
-  const vehicleId=String(req.params.vehicleId||'');
-  const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
-  if(!vehicle.rows[0])return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  const result=await q('DELETE FROM gps_history WHERE vehicle_id=$1',[vehicleId]);
-  console.info('GPS trip history cleared',{vehicleId,deletedCount:result.rowCount||0,method:req.method});
-  res.set('X-GPS-History-Clear','v1');
-  res.json({ok:true,deletedCount:result.rowCount||0,vehicleId,method:req.method});
-};
-app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
-app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
-
-app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
-  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.set('Pragma','no-cache');
-  res.set('Expires','0');
-  const tripId=String(req.params.tripId||'');
-  const data=await tripReadDb.read(async(query)=>{
-    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-    const vehicle=vehicleResult.rows[0];
-    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
-    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
-    const match=tripId.match(/^trip-(\d+)$/);
-    if(!match)return {status:400,error:'INVALID_TRIP_ID'};
-    const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query);
-    if(!r.rows.length)return {status:404,error:'TRIP_NOT_FOUND'};
-    const warehouseGeo=await getWarehouseGeo({strict:true},query);
-    return {vehicle,r,warehouseGeo};
-  });
-  if(data.error)return res.status(data.status).json({error:data.error});
-  const {vehicle,r,warehouseGeo}=data;
-  const {buildTrips}=await import('./tripHistory.js');
-  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true})[0];
-  if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
-  if(trip.pointsOmitted)return res.status(413).json({error:'GPS_TRIP_DETAIL_TOO_LARGE',pointCount:trip.pointCount,maxPoints:MAX_TRIP_DETAIL_POINTS});
-  if(req.query.matched==='1'){
-    const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId});
-    return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
-  }
-  res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
-}));
+// Mounted exactly once; there is no alternate raw clear path. Off mode
+// permits legacy GET only after the same RR transaction proves all route
+// schema absent. Drain retains projection and key-independent recovery.
+const runtimeTripReads=createProjectedTripReads({tripReadDb,canReadGpsVehicle,runtime:routeRuntime});
+mountProjectedTripReadHttp(app,{auth,rate:gpsReadLimit,slot:withTripHistorySlot,
+ ready:async()=>!!routeRuntime.readMode(),reads:runtimeTripReads,matcher:matchGpsPoints});
+mountLegacyTripClearHttp(app,{auth,admin,rate:routeWriteLimit,slot:withTripHistorySlot,
+ ready:async()=>routeRuntime.canClear(),clear:createReviewedLegacyClear(pool,routeRuntime.target)});
+mountRouteCommandHttp(app,{auth,admin,rate:routeCommandRate,slot:withTripHistorySlot,
+ ...createOpaqueRouteOps({pool,key:routeRuntime.key(),ready:async()=>['active','drain'].includes(routeRuntime.commandMode()),mode:routeRuntime.commandMode,target:routeRuntime.target})});
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000",[req.params.vehicleId]);
@@ -944,22 +901,26 @@ app.use((err,_req,res,_next)=>{
 
 async function bootstrap(){
   if(!process.env.DATABASE_URL)console.warn('DATABASE_URL is not set.');
-  if(process.env.DATABASE_URL){
+  if(process.env.DATABASE_URL)await routeRuntime.bootstrapLegacy(async client=>{
+    await lockKamagSchedule(client);
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
-    for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await q(statement);
-    await q(await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8'));
-    // One-way compatibility migration: import legacy schedule rows only when
-    // the canonical documents.schedules record does not already exist.
-    await scheduleTransaction(pool,async client=>{
-      await client.query(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
-        SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
-        FROM schedules
-        WHERE NOT EXISTS (SELECT 1 FROM kamag_schedule_tombstones WHERE kamag_schedule_tombstones.week_id=schedules.week_id)
-        ON CONFLICT(collection_name,doc_id) DO NOTHING`);
-      await validateKamagAgainstMain(client);
-    });
-    // Nie czyścimy historii GPS: starsze trasy pozostają dostępne w archiwum.
-  }
+    for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await client.query(statement);
+    const migration=await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8');
+    const lines=migration.trim().split('\n');
+    const begin=lines.findIndex(line=>line==='BEGIN;');
+    if(begin<0||lines.at(-1)!=='COMMIT;'||lines.slice(0,begin).some(line=>line.trim()&&!line.startsWith('--')))throw Error('LEGACY_SCHEMA_WRAPPER_UNVERIFIED');
+    await client.query(lines.filter((_,index)=>index!==begin&&index!==lines.length-1).join('\n'));
+    // One-way compatibility migration protected by the same transaction.
+    await client.query(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
+      SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
+      FROM schedules
+      WHERE NOT EXISTS (SELECT 1 FROM kamag_schedule_tombstones WHERE kamag_schedule_tombstones.week_id=schedules.week_id)
+      ON CONFLICT(collection_name,doc_id) DO NOTHING`);
+    await validateKamagAgainstMain(client);
+  });
+  // The explicit operator migration CLI is never called by bootstrap.
+  // Verify mode performs no legacy DDL or compatibility data import.
+  await routeRuntime.initialize();
   app.listen(PORT,()=>console.log('Grafik Pracy central API listening on '+PORT));
 }
 bootstrap().catch(error=>{console.error('API bootstrap failed',error);process.exit(1);});

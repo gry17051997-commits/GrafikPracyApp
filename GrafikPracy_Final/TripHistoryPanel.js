@@ -8,7 +8,8 @@ import {AppState, Linking, Modal, Platform, ScrollView, Text, TextInput, Touchab
 import {WebView} from 'react-native-webview';
 import * as FileSystem from 'expo-file-system/legacy';
 import {formatVisibleTripHistoryCsv,saveVisibleTripHistoryFile} from './visibleTripHistoryExport.mjs';
-import {apiGetGpsTrips, apiGetGpsTrip, apiPatchGpsPoint} from './apiClient';
+import {apiGetGpsTripHistoryView,assertCurrentRouteProjection,acceptHiddenRouteProjection,apiGetGpsTrip,apiPatchGpsPoint} from './apiClient';
+import {isProjectionFailure,isAuthoritativeHiddenRouteError,projectionErrorMessage,projectionNotices} from './routeProjectionContract.mjs';
 
 import {getTripWarehouseRoute, getWarehouseLocations} from './warehouseLocations';
 
@@ -92,9 +93,20 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const currentKeyRef=useRef(contextKey);
   currentKeyRef.current=contextKey;
   const [loadedKey,setLoadedKey]=useState(contextKey);
-  const hasHistory=loadedKey===contextKey;
+  const [historyErrorRow,setHistoryError]=useState('');
+  const [projectionRow,setProjection]=useState(null);
+  let cachedProjectionError=null;
+  if(loadedKey===contextKey&&projectionRow?.contextKey===contextKey){
+    try{assertCurrentRouteProjection(projectionRow.view);}catch(e){cachedProjectionError=e;}
+  }
+  const hasHistory=loadedKey===contextKey&&!cachedProjectionError;
   const trips=hasHistory?tripRows:[];
-  const [historyError,setHistoryError]=useState('');
+  const historyError=historyErrorRow||(cachedProjectionError?projectionErrorMessage(cachedProjectionError):'');
+  const projection=hasHistory&&!historyError&&projectionRow?.contextKey===contextKey?projectionRow.view:null;
+  const routeProjectionNotices=projectionNotices(projection);
+  const visibleProjectionRef=useRef(null);
+  const requestedDetailIdRef=useRef(null);
+  const detailProjectionRef=useRef(null);
   const loaderRef=useRef(null);
   const detailSequenceRef=useRef(0);
   const authorizationEpochRef=useRef(0);
@@ -110,10 +122,16 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   useEffect(()=>{exportAliveRef.current=true;return()=>{exportAliveRef.current=false;};},[]);
   const [selectedRow, setSelected] = useState(null);
   const [detailKey,setDetailKey]=useState(contextKey);
-  const selected=detailKey===contextKey?selectedRow:null;
+  let selected=detailKey===contextKey?selectedRow:null;
+  if(selected){try{assertCurrentRouteProjection(detailProjectionRef.current);}catch{selected=null;}}
   const [pointRow, setSelectedPoint] = useState(null);
   const selectedPoint=selected?pointRow:null;
-  const [editRow,setEditPoint]=useState(null);
+  const [editRow,setEditRow]=useState(null);
+  const editRowRef=useRef(null);
+  const setEditPoint=value=>{
+    const next=typeof value==='function'?value(editRowRef.current):value;
+    editRowRef.current=next;setEditRow(next);
+  };
   const editPoint=selected?editRow:null;
   const [editError,setEditError]=useState('');
   const [loading, setLoading] = useState(false);
@@ -128,7 +146,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [shiftFilter,setShiftFilter]=useState('all');
   const routeForTrip=trip=>getTripWarehouseRoute(trip,warehouseGeo);
   const closeDetail=()=>{
-    detailSequenceRef.current++;
+    detailSequenceRef.current++;requestedDetailIdRef.current=null;detailProjectionRef.current=null;
     setLoading(false);setSelected(null);setSelectedPoint(null);setEditPoint(null);
     setEditError('');setMatchedSegments([]);setMatchingStatus('');setRouteLinkError('');
   };
@@ -138,10 +156,48 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
     exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    visibleProjectionRef.current=null;setProjection(null);
     setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
   };
-  const deniedOrInvalid=e=>isAccessDenied(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
+  const invalidateProjection=e=>{
+    authorizationEpochRef.current++;accessDeniedRef.current=false;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
+    setHistoryError(projectionErrorMessage(e));
+  };
+  const isHiddenDetail=e=>isAuthoritativeHiddenRouteError(e);
+  const isMalformedHidden=e=>e?.status===410&&(e.code??e.message)==='TRIP_HIDDEN'&&!isHiddenDetail(e);
+  const invalidateHiddenHistory=async e=>{
+    // A genuine current hidden response is authoritative suppression proof,
+    // even when the previous list was legacy. Memory becomes sticky before
+    // storage I/O; no cached export survives while proof is being persisted.
+    const recording=acceptHiddenRouteProjection(e);
+    const epoch=++authorizationEpochRef.current;
+    const context=tripContextRef.current;
+    exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+    setRefreshing(false);closeDetail();setError('Trasa nie jest już widoczna w historii.');
+    setHistoryError('Widoczność trasy uległa zmianie. Odśwież historię, aby pobrać aktualną listę.');
+    try{await recording;}catch(error){
+      if(epoch===authorizationEpochRef.current&&context===tripContextRef.current&&contextKey===currentKeyRef.current)
+        setHistoryError(projectionErrorMessage(error));
+    }
+  };
+  const acceptVerifiedDetailProjection=result=>{
+    const verified={routeProjectionContract:result?.routeProjectionContract??'unverified'};
+    assertCurrentRouteProjection(verified);
+    detailProjectionRef.current=verified;
+    if(verified.routeProjectionContract==='suppression-v1'&&visibleProjectionRef.current?.contextKey!==contextKey){
+      // A detail is exact, but a prior legacy list is not. Retire only the
+      // list/export generation; the verified selected detail may still open.
+      authorizationEpochRef.current++;
+      exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
+      visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);
+      setRefreshing(false);setLoading(false);
+      setHistoryError('Potwierdzono nowy tryb historii. Odśwież historię, aby pobrać aktualną listę.');
+    }
+  };
+  const deniedOrInvalid=e=>isAccessDenied(e)||isProjectionFailure(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
   const validateDetail=(value,tripId)=>{
     if(!value||String(value.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
     if(String(value.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');
@@ -154,6 +210,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
     exportEvidenceRef.current=null;exportRevisionRef.current++;
+    visibleProjectionRef.current=null;setProjection(null);
     setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
@@ -181,20 +238,35 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       const operation=(async()=>{
         try{
           const activityStarted=activityClock();
-          const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
+          const view=await apiGetGpsTripHistoryView(vehicleId,{range:historyRange});
           if(!isCurrent())return;
+          assertCurrentRouteProjection(view);
+          if(String(view?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
+          if(view.range!==historyRange||!['unverified','legacy-v1','suppression-v1'].includes(view.routeProjectionContract)||
+             typeof view.routeCommandPending!=='boolean'||typeof view.routeReviewRequired!=='boolean'||
+             (view.routeProjectionContract!=='suppression-v1'&&(view.routeCommandPending||view.routeReviewRequired)))throw new Error('HISTORY_PROJECTION_INVALID');
+          const rows=view.trips;
           if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
           if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
           const nextRows=rows.map(row=>captureActivityEvidence(row,activityStarted));
+          const currentProjection={routeProjectionContract:view.routeProjectionContract,routeCommandPending:view.routeCommandPending,routeReviewRequired:view.routeReviewRequired};
           if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
-            exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
-          setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
+            exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted,projection:currentProjection};
+          if(currentProjection.routeProjectionContract==='suppression-v1'){
+            const ids=new Set(nextRows.map(row=>String(row.id??'')));
+            visibleProjectionRef.current={contextKey,ids};
+            if(requestedDetailIdRef.current&&!ids.has(requestedDetailIdRef.current)){
+              closeDetail();setError('Wybrana trasa nie jest już widoczna w aktualnej historii.');
+            }
+          }else visibleProjectionRef.current=null;
+          setProjection({contextKey,view:currentProjection});setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
           exportEvidenceRef.current=null;exportRevisionRef.current++;
           if(isAccessDenied(e)){invalidateAccess();return;}
-          if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
+          if(isProjectionFailure(e)){invalidateProjection(e);return;}
+          if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();}
           setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
         }finally{
           if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
@@ -213,8 +285,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const openTrip=async trip=>{
     const tripId=String(trip?.id??'');
     if(!tripId||!vehicleId||accessDeniedRef.current||contextKey!==currentKeyRef.current)return;
+    if(projectionRow?.contextKey===contextKey){try{assertCurrentRouteProjection(projectionRow.view);}catch(e){invalidateProjection(e);return;}}
+    const currentProjection=visibleProjectionRef.current;
+    if(currentProjection?.contextKey===contextKey&&!currentProjection.ids.has(tripId)){closeDetail();setError('Wybrana trasa nie jest już widoczna w aktualnej historii.');return;}
     const contextId=tripContextRef.current;
-    closeDetail();
+    closeDetail();requestedDetailIdRef.current=tripId;
     const requestId=++detailSequenceRef.current,epoch=authorizationEpochRef.current;
     const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
@@ -224,15 +299,20 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       const activityStarted=activityClock();
       const result=await apiGetGpsTrip(vehicleId,tripId,{matched:true,range:historyRange});
       if(!isCurrent())return;
+      assertCurrentRouteProjection(result);
       if(String(result?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');
       const detail=validateDetail(result?.trip,tripId);
+      acceptVerifiedDetailProjection(result);
       setSelected({...captureActivityEvidence(detail,activityStarted),stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setDetailKey(contextKey);
       const segments=result?.matched===true&&Array.isArray(result?.matchedSegments)?result.matchedSegments:[];
       setMatchedSegments(segments);
       setMatchingStatus(result?.matched?'Ślad dopasowany do przebiegu dróg':'Pokazano oczyszczony ślad GPS, dopasowanie drogowe niedostępne');
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
+      if(isProjectionFailure(e)&&isCurrentAuthorization()){invalidateProjection(e);return;}
       if(isCurrent()){
+        if(isHiddenDetail(e)){await invalidateHiddenHistory(e);return;}
+        if(isMalformedHidden(e)){invalidateProjection(new Error('HISTORY_PROJECTION_INVALID'));return;}
         closeDetail();setError(String(e?.message||'Nie udało się otworzyć trasy'));
       }
     }finally{if(isCurrent())setLoading(false);}
@@ -269,6 +349,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     if(!exportEvidence||exportEvidenceRef.current!==exportEvidence||exportEvidence.contextKey!==currentKeyRef.current||
        exportEvidence.contextId!==tripContextRef.current||exportEvidence.epoch!==authorizationEpochRef.current||
        exportEvidence.revision!==exportRevisionRef.current||exportEvidence.rows!==tripRows)return false;
+    try{assertCurrentRouteProjection(exportEvidence.projection);}catch{return false;}
     if(!exportEvidenceFresh(exportEvidence.started)){exportEvidenceRef.current=null;return false;}
     return true;
   };
@@ -308,37 +389,53 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
+  const routeSelectionRef=useRef(selected);
+  routeSelectionRef.current=selected;
+  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
+  const routeEpoch=authorizationEpochRef.current;
+  const isCurrentRoute=()=>{
+    if(!selected||routeSelectionRef.current!==selected||routeSequence!==detailSequenceRef.current||
+       routeContext!==tripContextRef.current||routeEpoch!==authorizationEpochRef.current||
+       accessDeniedRef.current||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId))return false;
+    try{assertCurrentRouteProjection(detailProjectionRef.current);return true;}catch{return false;}
+  };
+  // Bind the Save callback to the render that owns this exact detail/edit.
+  // Closing a hidden or superseded detail revokes it synchronously, including
+  // handlers retained before React rerenders and requests awaiting token I/O.
+  const isCurrentSave=()=>{
+    if(!isCurrentRoute()||!editPoint||editRowRef.current!==editPoint||
+       requestedDetailIdRef.current!==String(selected.id??'')||
+       !selected.points?.some(point=>String(point.id)===String(editPoint.id)))return false;
+    const visible=visibleProjectionRef.current;
+    return !visible||visible.contextKey===contextKey&&visible.ids.has(String(selected.id??''));
+  };
   const savePointEdit=async()=>{
-    if(!selected||!editPoint||accessDeniedRef.current||contextKey!==currentKeyRef.current||String(selected.vehicleId??'')!==String(vehicleId)||!selected.points?.some(point=>String(point.id)===String(editPoint.id)))return;
-    const contextId=tripContextRef.current,requestId=detailSequenceRef.current,tripId=selected.id,epoch=authorizationEpochRef.current;
+    if(!isCurrentSave())return;
+    const contextId=routeContext,requestId=routeSequence,tripId=selected.id,epoch=routeEpoch;
     const isCurrentAuthorization=()=>contextId===tripContextRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     const isCurrent=()=>contextId===tripContextRef.current&&requestId===detailSequenceRef.current&&contextKey===currentKeyRef.current&&epoch===authorizationEpochRef.current;
     try{
       setEditError('');
-      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)});
+      await apiPatchGpsPoint(vehicleId,editPoint.id,{latitude:Number(editPoint.latitude),longitude:Number(editPoint.longitude),speedKmh:editPoint.speedKmh===''?null:Number(editPoint.speedKmh),accuracy:editPoint.accuracy===''?null:Number(editPoint.accuracy)},{authorize:isCurrentSave});
       if(!isCurrent())return;
       const activityStarted=activityClock();
-      const detail=validateDetail(await apiGetGpsTrip(vehicleId,tripId,{range:historyRange}),tripId);
+      const result=await apiGetGpsTrip(vehicleId,tripId,{range:historyRange,withProjection:true});
       if(!isCurrent())return;
+      const detail=validateDetail(result?.trip,tripId);acceptVerifiedDetailProjection(result);
       setSelected({...captureActivityEvidence(detail,activityStarted),stops:validTripStops(detail.stops),stopListAvailable:Array.isArray(detail.stops)});setSelectedPoint(null);setEditPoint(null);
       setMatchedSegments([]);setMatchingStatus('Pokazano oczyszczony ślad GPS');
       await refreshTrips();
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
-      if(!isCurrent())return;
-      if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
+      if(!isCurrent()||e?.code==='GPS_POINT_EDIT_STALE'||e?.message==='GPS_POINT_EDIT_STALE')return;
+      if(isHiddenDetail(e)){await invalidateHiddenHistory(e);return;}
+      if(isMalformedHidden(e)){invalidateProjection(new Error('HISTORY_PROJECTION_INVALID'));return;}
+      if(isProjectionFailure(e)){invalidateProjection(e);return;}
+      if(deniedOrInvalid(e)){visibleProjectionRef.current=null;setProjection(null);setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
     }
   };
   const historyStats = aggregateTripTiming(filteredTrips);
-  const routeSelectionRef=useRef(selected);
-  routeSelectionRef.current=selected;
-  const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
-  const routeEpoch=authorizationEpochRef.current;
-  const isCurrentRoute=()=>!!selected&&routeSelectionRef.current===selected&&
-    routeSequence===detailSequenceRef.current&&routeContext===tripContextRef.current&&
-    routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
-    contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
   const googleRouteUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points):null;
   const openTripInGoogleMaps=async()=>{
     if(!googleRouteUrl||!isCurrentRoute())return;
@@ -363,6 +460,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     </TouchableOpacity>
     {error ? <Text style={[sub,{color:'#f0b35a'}]}>{error}</Text> : null}
     {historyError ? <Text style={[sub,{color:'#f0b35a'}]}>{hasHistory?'Dane nieaktualne. ':'Historia niedostępna. '}{historyError}</Text> : !hasHistory ? <Text style={sub}>Pobieranie historii…</Text> : null}
+    {routeProjectionNotices.map(notice=><Text key={notice} style={[sub,{color:'#f0b35a'}]}>{notice}</Text>)}
     {hasHistory ? <View style={{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14,marginBottom:12}}>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.km===null?'brak danych':historyStats.km.toFixed(1)}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Dystans tras ({historyStats.distanceCount}/{historyStats.count})</Text></View>
       <View style={{flexGrow:1,minWidth:'28%',backgroundColor:'#202a38',borderRadius:12,padding:12}}><Text style={{color:'#fff',fontSize:22,fontWeight:'900'}}>{historyStats.count}</Text><Text style={{color:'#aeb8c8',fontSize:12}}>Trasy</Text></View>

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { TripReadUnavailable } from './tripReadDb.js';
+import {createProjectedTripReads} from './tripProjectedRead.js';
+import {mountProjectedTripReadHttp} from './tripProjectedHttp.js';
 
 const listPath='/api/gps/:vehicleId/trips',detailPath=listPath+'/:tripId';
 const day=86400000,now=Date.UTC(2026,11,26,20);
@@ -13,15 +15,18 @@ function movingRows(firstId,length,time,vehicle='v',driver='P'){
 }
 async function harness(){
   const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
-  // Execute the actual route registrations, shared query and admission wrapper.
-  const listStart=server.indexOf('const MAX_TRIP_DETAIL_POINTS=');
-  const listEnd=server.indexOf('const clearGpsTripHistory=',listStart);
-  const detailStart=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
-  const detailEnd=server.indexOf("app.get('/api/gps/:vehicleId/history'",detailStart);
-  assert.ok(listStart>=0&&listEnd>listStart&&detailStart>listEnd&&detailEnd>detailStart);
+  // Execute actual shared slot and the production-bound projected HTTP
+  // adapter in provably absent legacy mode, preserving old windows/IDs.
+  const slotStart=server.indexOf('const MAX_ACTIVE_TRIP_READS=');
+  const slotEnd=server.indexOf('// Mounted exactly once;',slotStart);
+  assert.ok(slotStart>=0&&slotEnd>slotStart);
   const routes=new Map(),historyQueries=[];
   const state={permitted:true,rows:[],beforeHistory:async()=>{},matchingCalls:0};
   const q=async(sql,params)=>{
+    if(sql.includes('pg_try_advisory_xact_lock_shared'))return {rows:[{locked:true}]};
+    if(sql.includes('current_database()'))return {rows:[{database:'fixture',schema:'public',explicit_schemas:['public'],effective_schemas:['pg_catalog','public']}]};
+    if(sql.includes('left(c.relname,9)'))return {rows:[{schema:'public',relations:[],functions:[]}]};
+    if(sql.includes('FROM documents'))return {rows:[]};
     if(sql.includes('FROM vehicles'))return {rows:[{id:'v',name:'test',registration:'test'}]};
     assert.match(sql,/WITH history_window AS/);
     assert.match(sql,/CROSS JOIN LATERAL/);
@@ -41,23 +46,24 @@ async function harness(){
       older=Date.parse(anchor.observed_at)<now-30*day;
     }else assert.match(sql,/SELECT \$2::boolean AS older/);
     return {rows:state.rows.filter(row=>row.vehicle_id==='v'&&Date.parse(row.observed_at)>=now-(older?400:30)*day&&
-      (!older||Date.parse(row.observed_at)<now-30*day)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)||b.id-a.id).slice(0,120000)};
+      (!older||Date.parse(row.observed_at)<now-30*day)).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)||b.id-a.id).slice(0,120000).map(row=>({...row,history_older:older}))};
   };
   const auth=()=>{},gpsReadLimit=()=>{};
-  const app={get:(path,authMiddleware,rateMiddleware,handler)=>{
+  const app={get:(path,noStore,authMiddleware,rateMiddleware,handler)=>{
     assert.equal(authMiddleware,auth);
     assert.equal(rateMiddleware,gpsReadLimit);
-    routes.set(path,handler);
+    routes.set(path,{noStore,handler});
   }};
-  const tripReadDb={read:async work=>work(q)};
+  const tripReadDb={read:async(work,options)=>{assert.equal(options.repeatableRead,true);return work(q);}};
   const canReadGpsVehicle=async(_user,_vehicle,query)=>{assert.equal(query,q);return state.permitted;};
-  const getWarehouseGeo=async(options,query)=>{assert.equal(options.strict,true);assert.equal(query,q);return {};};
+  const reads=createProjectedTripReads({tripReadDb,canReadGpsVehicle,runtime:{readMode:()=> 'legacy',target:{database:'fixture',schema:'public'}}});
   const matchGpsPoints=async()=>{state.matchingCalls++;return {matchedSegments:[],matched:false};};
-  eval(server.slice(listStart,listEnd)+server.slice(detailStart,detailEnd));
+  eval(server.slice(slotStart,slotEnd)+"\n mountProjectedTripReadHttp(app,{auth,rate:gpsReadLimit,slot:withTripHistorySlot,ready:async()=>true,reads,matcher:matchGpsPoints});");
   const result=async(path,params,query={})=>{
     const out={statusCode:200,headers:{}};
     const res={set(k,v){out.headers[k]=v;},status(code){out.statusCode=code;return this;},json(body){out.body=body;return this;}};
-    await routes.get(path)({params,query,user:{role:'employee'}},res);
+    const req={params,query,user:{role:'employee'}};
+    routes.get(path).noStore(req,res,()=>{});await routes.get(path).handler(req,res);
     return out;
   };
   return {state,historyQueries,result};
@@ -130,8 +136,9 @@ test('shared trip admission rejects a third in-flight read and releases slots on
   assert.equal((await first).statusCode,200);
   assert.equal((await second).statusCode,200);
   state.beforeHistory=async()=>{throw new Error('test DB failure');};
-  await assert.rejects(result(listPath,{vehicleId:'v'}),/test DB failure/);
-  await assert.rejects(result(detailPath,{vehicleId:'v',tripId:'trip-1'}),/test DB failure/);
+  for(const [path,params] of [[listPath,{vehicleId:'v'}],[detailPath,{vehicleId:'v',tripId:'trip-1'}]]){
+    const failed=await result(path,params);assert.equal(failed.statusCode,503);assert.equal(failed.body.error,'GPS_TRIP_READ_UNAVAILABLE');assert.equal(failed.headers['Retry-After'],'2');
+  }
   state.beforeHistory=async()=>{throw new TripReadUnavailable();};
   for(const [path,params] of [[listPath,{vehicleId:'v'}],[detailPath,{vehicleId:'v',tripId:'trip-1'}]]){
     const timedOut=await result(path,params);
