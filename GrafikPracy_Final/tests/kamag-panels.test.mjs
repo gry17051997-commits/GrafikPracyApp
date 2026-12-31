@@ -44,6 +44,17 @@ test('actual native JSX children stay text-wrapped for empty, planned, actual, c
   cells.length=0;cells[0]=snapshot(rows);cells[1]=false;cells[4]='month';cells[5]='2026-12-30';
   check(render());cells[5]='2027-01-02';check(render());
  }
+ const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
+ const findButton=(tree,title)=>flatten(tree).find(x=>typeof x.type==='function'&&x.props.title===title);
+ cells.length=0;cells[0]=model.validateKamag({...snapshot([]),mainShifts:null,mainUnavailable:true});cells[1]=false;cells[4]='month';cells[5]='2027-01-02';
+ let tree=render();check(tree);
+ const add=findButton(tree,'Dodaj zmianę KAMAG');
+ assert.equal(add.props.disabled,false);add.props.onPress();tree=render();check(tree);
+ assert.equal(findButton(tree,'Sprawdź i zapisz zmianę KAMAG').props.disabled,false);
+ assert.ok(JSON.stringify(tree).includes('Kalendarz pokazuje tylko potwierdzone wpisy KAMAG'));
+ assert.ok(JSON.stringify(tree).includes('Brak zapisanych wpisów KAMAG tego dnia.'));
+ cells.length=0;cells[0]=model.validateKamag({...snapshot([]),mainShifts:[{hours:12}],mainUnavailable:true});cells[1]=false;cells[4]='month';cells[5]='2027-01-02';
+ assert.equal(findButton(render(),'Dodaj zmianę KAMAG').props.disabled,true);
 });
 
 test('actual AvailabilityPanel actions use own session, revisioned save/cancel and fail closed',async()=>{
