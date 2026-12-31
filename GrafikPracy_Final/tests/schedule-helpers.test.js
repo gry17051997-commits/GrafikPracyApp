@@ -162,17 +162,23 @@ function settingsFixture(){
   const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
   const source=app.slice(app.indexOf('const recordExportSettings ='),app.indexOf('// Wspólne strefy GPS'));
   const listeners=[],noop=()=>{},ref=current=>({current});
+  let readReady=false,confirmation='',mounted=null;
   const scope={...exportFixture('web').scope,db:{},doc:noop,customPeople:{A:{name:'Alpha'}},hours:10,warehouse:'W',
     currentCloudUidRef:ref('u'),cloudSettingsDirtyRef:ref(false),remoteSettingsRevisionRef:ref(null),
-    settingsHydratedRef:ref(false),cloudSettingsApplyingRef:ref(false),setHours:noop,setWarehouse:noop,
-    setCloudError:noop,setCloudSettingsReady:noop,setCloudSettingsSnapshotTick:noop,setCustomPeople:noop,
+    settingsHydratedRef:ref(false),cloudSettingsApplyingRef:ref(false),rangeAuthRef:ref(null),
+    cloudSettingsDirtyTrackingStartedRef:ref(false),cloudSettingsLocalKeyRef:ref(null),cloudSettingsReadRefreshRef:ref(null),
+    cloudSettingsConflictRef:ref(false),cloudSettingsRetryAttemptRef:ref(0),
+    setHours:noop,setWarehouse:noop,setCloudError:noop,setCloudSettingsReady:value=>{readReady=value;},
+    setSettingsConfirmation:value=>{confirmation=typeof value==='function'?value(confirmation):value;},
+    setCloudSettingsSnapshotTick:noop,setCustomPeople:noop,
     onSnapshot:(_,next,error)=>{listeners.push({next,error});return noop;},
     setTimeout:fn=>{scope.retry=fn;},clearTimeout:noop,useEffect:fn=>{scope.cleanup=fn();}};
-  const mount=()=>new Function(...Object.keys(scope),source)(...Object.values(scope));
+  const mount=()=>{mounted=new Function(...Object.keys(scope),source+';return {applySharedSettings};')(...Object.values(scope));};
   mount();
   const send=(data,revision=1,index=listeners.length-1)=>listeners[index].next({
-    exists:()=>data!==null,data:()=>data,revision,metadata:{hasPendingWrites:false}});
-  return {scope,listeners,mount,send,check:()=>exportFixture('web',{exportSettingsRef:scope.exportSettingsRef}).checkScheduleExport()};
+    id:'main',exists:()=>data!==null,data:()=>data,revision,metadata:{hasPendingWrites:false}});
+  return {scope,listeners,mount,send,apply:snap=>mounted.applySharedSettings(snap),
+    check:()=>exportFixture('web',{cloudSettingsReady:readReady,exportSettingsRef:scope.exportSettingsRef}).checkScheduleExport()};
 }
 
 const confirmedSettings={hours:10,warehouse:'W',customPeople:{A:{name:'Alpha'}}};
@@ -216,23 +222,31 @@ test('server write evidence never borrows local names or overwrites newer snapsh
   const f=settingsFixture(),noop=()=>{};
   f.send(confirmedSettings);
   const write=async(response,during= noop)=>{
-    const scope={...f.scope,rotation:0,autoGenerateWeeks:false,allow24h:false,times:{},personColors:{},
-      conditions:{},recoveryBalances:{},recoveryLedger:{},serverTimestamp:noop,setSettingsConfirmation:noop,
-      cloudSettingsSaveTimerRef:{},cloudSettingsRevisionRef:{current:1},cloudSettingsRetryAttemptRef:{},
+    f.scope.cloudSettingsDirtyRef.current=true;
+    const scope={...f.scope,rotation:'P',autoGenerateWeeks:false,allow24h:false,times:{},personColors:{},
+      conditions:[],recoveryBalances:{},recoveryLedger:[],serverTimestamp:noop,
+      cloudSettingsSaveTimerRef:{current:null},cloudSettingsRevisionRef:{current:1},
+      applySharedSettings:f.apply,getDoc:async()=>{throw Error('fixture read unavailable');},
+      mainCollisionMessage:()=>null,setCloudSettingsRetryTick:noop,
       setDoc:async()=>{during();return response;}};
     new Function(...Object.keys(scope),source)(...Object.values(scope));
     await f.scope.retry();
   };
-  await write({revision:2});
+  await write({id:'main',revision:'2'});
   f.send(confirmedSettings,1);
   assert.equal(f.check(),false);
-  await write({revision:3,data:{hours:10}});
+  // Only an actual current server read can re-establish evidence after an
+  // incomplete reply; the old listener cannot revive it.
+  f.scope.retry();f.send(confirmedSettings,'2');
+  await write({id:'main',revision:'3',data:{hours:10}});
   assert.equal(f.check(),false);
-  await write({revision:4,data:confirmedSettings});
+  f.scope.retry();f.send(confirmedSettings,'3');
+  await write({id:'main',revision:'4',data:confirmedSettings});
   assert.equal(f.check(),true);
-  await write({revision:5,data:confirmedSettings},()=>f.send({customPeople:{}},6));
+  await write({id:'main',revision:'5',data:confirmedSettings},()=>f.send({hours:10,warehouse:'W',customPeople:{}},'6'));
   assert.equal(f.check(),false);
-  await write({revision:7,data:confirmedSettings},()=>{f.scope.cleanup();f.mount();});
+  f.scope.retry();f.send(confirmedSettings,'7');
+  await write({id:'main',revision:'8',data:confirmedSettings},()=>{f.scope.cleanup();f.mount();});
   assert.equal(f.check(),false);
 });
 

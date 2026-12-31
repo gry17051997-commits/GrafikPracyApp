@@ -281,6 +281,9 @@ function AppContent() {
   const cloudSettingsApplyingRef = useRef(false);
   const cloudSettingsDirtyRef = useRef(false);
   const cloudSettingsDirtyTrackingStartedRef = useRef(false);
+  const cloudSettingsLocalKeyRef = useRef(null);
+  const cloudSettingsReadRefreshRef = useRef(null);
+  const cloudSettingsConflictRef = useRef(false);
   const settingsHydratedRef = useRef(false);
   const cloudSettingsRevisionRef = useRef(0);
   const remoteSettingsRevisionRef = useRef(null);
@@ -802,24 +805,50 @@ function AppContent() {
       uid:session.uid,hours:data.hours,warehouse:data.warehouse,customPeople:data.customPeople
     }:null;
   };
+  const settingsReadUnavailable='Ustawienia grafiku niedostępne – oczekujemy na aktualny odczyt serwera.';
+  const settingsUnsavedConflict='Nowsze zmiany lokalne nie zostały zapisane. Zapis wstrzymany bez ponawiania. Zanotuj zmiany, wyloguj się i zaloguj ponownie, a następnie wprowadź je na aktualnych ustawieniach.';
+  const plainSettingsObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+  // PostgreSQL BIGINT arrives as a decimal string in the generic store DTO.
+  const sharedSettingsRevision=value=>{
+    const n=typeof value==='number'?value:typeof value==='string'&&/^[1-9][0-9]{0,15}$/.test(value)?Number(value):null;
+    return Number.isSafeInteger(n)&&n>0?n:null;
+  };
+  // Core settings are required; legacy optional fields may be absent, but may
+  // not masquerade as confirmed malformed objects.
+  const validSharedSettings=data=>plainSettingsObject(data)&&[8,10,12].includes(data.hours)&&
+    typeof data.warehouse==='string'&&!!data.warehouse.trim()&&
+    ['times','personColors','customPeople','recoveryBalances'].every(key=>data[key]===undefined||plainSettingsObject(data[key]))&&
+    ['conditions','recoveryLedger'].every(key=>data[key]===undefined||Array.isArray(data[key]))&&
+    ['autoGenerateWeeks','allow24h'].every(key=>data[key]===undefined||typeof data[key]==='boolean')&&
+    (data.rotation===undefined||typeof data.rotation==='string'&&!!data.rotation.trim());
+  const markSettingsUnavailable=()=>{
+    exportSettingsRef.current=null;
+    rangeAuthRef.current=null;
+    setCloudSettingsReady(false);
+    // Never manufacture a local edit, discard one already pending, or lower
+    // its original CAS revision just because a read was unavailable.
+    if(!cloudSettingsDirtyRef.current)setSettingsConfirmation(previous=>previous&&previous!==settingsReadUnavailable?previous:settingsReadUnavailable);
+  };
   const applySharedSettings = snap => {
       const session=exportSessionRef.current;
-      if(!session||session.uid!==currentCloudUidRef.current)return;
-      const data=snap.exists()?snap.data()||{}:{};
-      const revision=Number(snap.revision);
-      const valid=snap.exists()&&Number.isSafeInteger(revision)&&revision>0;
-      if(valid&&revision<Math.max(session.floor,remoteSettingsRevisionRef.current||0))return;
-      // A dirty form must not supply evidence, but can still receive server evidence.
-      if(valid)recordExportSettings(session,revision,data);
-      else exportSettingsRef.current=null;
-      if(cloudSettingsDirtyRef.current)return;
-      remoteSettingsRevisionRef.current=snap.exists()?(valid?revision:null):0;
-      if (!snap.exists()) {
-        settingsHydratedRef.current = true;
-        setCloudSettingsReady(true);
-        setCloudSettingsSnapshotTick(value => value + 1);
-        return;
+      if(!session||session.uid!==currentCloudUidRef.current)return false;
+      const data=snap.exists()===true?snap.data():null;
+      const revision=sharedSettingsRevision(snap.revision);
+      if(snap.id!=='main'||revision===null||!validSharedSettings(data)){
+        markSettingsUnavailable();return false;
       }
+      if(revision<Math.max(session.floor,remoteSettingsRevisionRef.current||0))return false;
+      // A dirty form must not supply evidence, but can receive a new valid
+      // read. Keep its original expected revision; never rebase its write.
+      recordExportSettings(session,revision,data);
+      setCloudSettingsReady(true);
+      setSettingsConfirmation(previous=>previous===settingsReadUnavailable?'':previous);
+      if(cloudSettingsDirtyRef.current){
+        if(cloudSettingsConflictRef.current)setSettingsConfirmation(settingsUnsavedConflict);
+        return true;
+      }
+      cloudSettingsConflictRef.current=false;
+      remoteSettingsRevisionRef.current=revision;
       cloudSettingsApplyingRef.current = true;
       if (data.hours) setHours(data.hours);
       if (data.rotation) setRotation(data.rotation);
@@ -836,35 +865,50 @@ function AppContent() {
       settingsHydratedRef.current = true;
       setCloudSettingsReady(true);
       setCloudSettingsSnapshotTick(value => value + 1);
+      return true;
   };
   useEffect(() => {
     exportSettingsRef.current=null;
+    rangeAuthRef.current=null;
+    // Confirmation and pending CAS edits belong to this exact account session.
+    setCloudSettingsReady(false);setSettingsConfirmation('');
+    cloudSettingsApplyingRef.current=false;cloudSettingsDirtyRef.current=false;
+    cloudSettingsDirtyTrackingStartedRef.current=false;cloudSettingsLocalKeyRef.current=null;
+    settingsHydratedRef.current=false;cloudSettingsRetryAttemptRef.current=0;cloudSettingsConflictRef.current=false;
+    remoteSettingsRevisionRef.current=null;
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
     const session={uid:cloudUser?.uid||null,floor:0};
     exportSessionRef.current=session;
-    remoteSettingsRevisionRef.current=null;
     let unsub,retry,generation=0;
+    const current=()=>exportSessionRef.current===session&&currentCloudUidRef.current===session.uid;
+    const refresh=()=>{
+      if(!current())return;
+      clearTimeout(retry);generation++;unsub?.();
+      retry=setTimeout(subscribe,4000);
+    };
     const subscribe=()=>{
+      if(!current())return;
       const id=++generation;
-      const active=()=>exportSessionRef.current===session&&currentCloudUidRef.current===session.uid&&id===generation;
+      const active=()=>current()&&id===generation;
       unsub=onSnapshot(doc(db,'settings','main'),snap=>{
         if(active()&&!snap.metadata.hasPendingWrites)applySharedSettings(snap);
       },err=>{
         if(!active())return;
-        exportSettingsRef.current=null;
+        markSettingsUnavailable();
         setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany'));
         // The polling adapter deduplicates identical documents, even after errors.
-        generation++;
-        unsub();
-        retry=setTimeout(subscribe,4000);
+        refresh();
       });
     };
+    cloudSettingsReadRefreshRef.current=refresh;
     subscribe();
     return ()=>{
       clearTimeout(retry);
-      unsub();
+      unsub?.();
+      if(cloudSettingsReadRefreshRef.current===refresh)cloudSettingsReadRefreshRef.current=null;
       exportSessionRef.current=null;
       exportSettingsRef.current=null;
+      rangeAuthRef.current=null;
     };
   },[cloudUser,guestMode]);
 
@@ -918,30 +962,35 @@ function AppContent() {
   },[warehouseGeo,ready,cloudUser?.uid,cloudRole]);
 
   useEffect(() => {
-    if (!ready || !cloudSettingsReady || !settingsHydratedRef.current) return;
+    if (!ready || !settingsHydratedRef.current) return;
+    const localKey=JSON.stringify([hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
     if (cloudSettingsApplyingRef.current) {
       cloudSettingsApplyingRef.current = false;
       cloudSettingsDirtyTrackingStartedRef.current = true;
+      cloudSettingsLocalKeyRef.current=localKey;
       return;
     }
     if (!cloudSettingsDirtyTrackingStartedRef.current) {
       cloudSettingsDirtyTrackingStartedRef.current = true;
+      cloudSettingsLocalKeyRef.current=localKey;
       return;
     }
+    if(cloudSettingsLocalKeyRef.current===localKey)return;
+    cloudSettingsLocalKeyRef.current=localKey;
     cloudSettingsDirtyRef.current = true;
-    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation('Ustawienia lokalne – oczekują potwierdzenia serwera.');
+    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation(cloudSettingsConflictRef.current?settingsUnsavedConflict:'Ustawienia lokalne – oczekują potwierdzenia serwera.');
     cloudSettingsRevisionRef.current += 1;
   },[ready,cloudSettingsReady,cloudSettingsSnapshotTick,hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser || cloudRole !== 'admin' || !ready
-      || !cloudSettingsReady || !cloudSettingsDirtyRef.current) return;
+      || !cloudSettingsReady || !cloudSettingsDirtyRef.current || cloudSettingsConflictRef.current) return;
 
     const session=exportSessionRef.current;
     const active=()=>session&&session===exportSessionRef.current&&currentCloudUidRef.current===cloudUser.uid;
     if (cloudSettingsSaveTimerRef.current) clearTimeout(cloudSettingsSaveTimerRef.current);
     cloudSettingsSaveTimerRef.current = setTimeout(async () => {
-      if(!active())return;
+      if(!active()||cloudSettingsConflictRef.current)return;
       const revision = cloudSettingsRevisionRef.current;
       const settings = {
         hours,rotation,warehouse,autoGenerateWeeks,allow24h,
@@ -953,14 +1002,13 @@ function AppContent() {
       };
       try {
         const expectedRevision=remoteSettingsRevisionRef.current;
-        if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('REVISION_CONFLICT');
+        if(!Number.isSafeInteger(expectedRevision)||expectedRevision<=0)throw new Error('REVISION_CONFLICT');
         const saved=await setDoc(doc(db,'settings','main'),settings,{merge:true,expectedRevision});
         if(!active())return;
-        if(!Number.isSafeInteger(Number(saved?.revision))||Number(saved.revision)<=0)throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
-        const savedRevision=Number(saved.revision);
-        if(savedRevision>session.floor&&savedRevision>=(remoteSettingsRevisionRef.current||0)){
-          recordExportSettings(session,savedRevision,saved.data);
-        }
+        const savedRevision=sharedSettingsRevision(saved?.revision);
+        if(saved?.id!=='main'||savedRevision===null||savedRevision!==expectedRevision+1||
+          savedRevision<session.floor||savedRevision<(remoteSettingsRevisionRef.current||0)||!validSharedSettings(saved.data))throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
+        recordExportSettings(session,savedRevision,saved.data);
         remoteSettingsRevisionRef.current=Math.max(savedRevision,remoteSettingsRevisionRef.current||0);
         cloudSettingsRetryAttemptRef.current = 0;
         if (revision === cloudSettingsRevisionRef.current) {
@@ -973,12 +1021,25 @@ function AppContent() {
         if(!active())return;
         const code=error?.code||error?.message;
         if(code==='REVISION_CONFLICT'||code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'||code==='SETTINGS_SAVE_RESPONSE_INCOMPLETE'){
-          cloudSettingsDirtyRef.current=false;
+          const newerLocalEdit=revision!==cloudSettingsRevisionRef.current;
+          cloudSettingsConflictRef.current=true;
           cloudSettingsRetryAttemptRef.current=0;
-          exportSettingsRef.current=null;
+          clearTimeout(cloudSettingsSaveTimerRef.current);cloudSettingsSaveTimerRef.current=null;
+          if(!newerLocalEdit)cloudSettingsDirtyRef.current=false;
+          markSettingsUnavailable();
+          if(newerLocalEdit){
+            // Preserve a newer unsaved edit. Never adopt the remote revision
+            // as its base, and never retry it without explicit re-entry.
+            setSettingsConfirmation(settingsUnsavedConflict);
+            cloudSettingsReadRefreshRef.current?.();
+            return;
+          }
           remoteSettingsRevisionRef.current=null;
           setSettingsConfirmation('Nie potwierdzono zapisu ustawień. Serwer mógł zapisać nowsze dane; lokalny zapis nie będzie sam ponawiany.');
-          try{const fresh=await getDoc(doc(db,'settings','main'));if(revision===cloudSettingsRevisionRef.current&&active())applySharedSettings(fresh);}catch{}
+          try{
+            const fresh=await getDoc(doc(db,'settings','main'));
+            if(active()&&(revision!==cloudSettingsRevisionRef.current||!applySharedSettings(fresh)))cloudSettingsReadRefreshRef.current?.();
+          }catch{if(active())cloudSettingsReadRefreshRef.current?.();}
           return;
         }
         const neutral=mainCollisionMessage(code);
