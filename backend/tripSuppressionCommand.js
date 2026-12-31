@@ -119,21 +119,25 @@ function summary(row){
    ...(row.state==='pending'?{}:{outcome:row.outcome})};
 }
 const response=row=>({status:200,body:{command:summary(row)}});
-export async function findOwnPendingRouteCommand(pool,scope){
+const rawRestore=intent=>intent.kind==='restore'&&!Object.hasOwn(intent,'requestDigest');
+const rawUnavailable=()=>failure('ROUTE_COMMAND_UNAVAILABLE',503);
+export async function findOwnPendingRouteCommand(pool,scope,{opaqueOnly=false}={}){
  if(!validScope(scope,false))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await pendingCommand(query,scope.vehicleId);
   const expired=await checkActor(query,scope);if(expired)return expired;
+  if(opaqueOnly&&own(row,scope)&&rawRestore(checkedRow(row)))return rawUnavailable();
   return {status:200,body:{pending:!!row,command:own(row,scope)?summary(row):null}};
  });
 }
-export async function getOwnRouteCommand(pool,scope){
+export async function getOwnRouteCommand(pool,scope,{opaqueOnly=false}={}){
  if(!validScope(scope))return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await readCommand(query,scope.commandId);
   const expired=await checkActor(query,scope);if(expired)return expired;
+  if(opaqueOnly&&own(row,scope)&&rawRestore(checkedRow(row)))return rawUnavailable();
   return own(row,scope)?response(row):failure('ROUTE_COMMAND_NOT_FOUND',404);
  });
 }
@@ -230,14 +234,15 @@ async function terminalize(query,row,state,outcome){
  if(!changed)throw Error('ROUTE_COMMAND_STORAGE_UNVERIFIED');
  return response(changed);
 }
-export async function cancelRouteCommand(pool,scope){
+export async function cancelRouteCommand(pool,scope,{opaqueOnly=false}={}){
  if(!validScope(scope)||scope.confirmation!=='CANCEL_ONE_ROUTE_COMMAND')return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
   const denied=await lockScope(query,scope);if(denied)return denied;
   const row=await readCommand(query,scope.commandId);
   const stale=await checkActor(query,scope);if(stale)return stale;
   if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
-  checkedRow(row);
+  const intent=checkedRow(row);
+  if(opaqueOnly&&rawRestore(intent))return rawUnavailable();
   if(row.state!=='pending')return response(row);
   const expired=await lockScope(query,scope);if(expired)return expired;
   return terminalize(query,row,'cancelled',{error:'ROUTE_COMMAND_CANCELLED'});
@@ -246,7 +251,7 @@ export async function cancelRouteCommand(pool,scope){
 // The route executor must use the supplied transaction query only. Uncertain,
 // malformed or transient results roll back every effect; known rejection
 // rolls back effects to the savepoint before writing an immutable tombstone.
-export async function executeRouteCommand(pool,scope,execute){
+export async function executeRouteCommand(pool,scope,execute,{opaqueOnly=false}={}){
  if(!validScope(scope)||scope.confirmation!=='EXECUTE_ONE_ROUTE_COMMAND'||typeof execute!=='function')
   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
  return transaction(pool,async query=>{
@@ -255,6 +260,7 @@ export async function executeRouteCommand(pool,scope,execute){
   const stale=await checkActor(query,scope);if(stale)return stale;
   if(!own(row,scope))return failure('ROUTE_COMMAND_NOT_FOUND',404);
   const intent=checkedRow(row);
+  if(opaqueOnly&&rawRestore(intent))return rawUnavailable();
   if(row.state!=='pending')return response(row);
   await query('SAVEPOINT route_command_effect');
   const terminal=terminalCommandOutcome(row,await execute(query,intent,scope));
@@ -268,7 +274,7 @@ export async function executeRouteCommand(pool,scope,execute){
 }
 
 /** Internal orphan fence. No foreign command ID or private intent is accepted/read/returned. */
-export async function cancelOrphanRouteCommand(pool,scope){
+export async function cancelOrphanRouteCommand(pool,scope,{opaqueOnly=false}={}){
  if(!exact(scope,['actorId','vehicleId','tokenHash','confirmation','expectedRevision'])||!validScope(scope,false)||
   scope.confirmation!=='CANCEL_ORPHAN_ROUTE_COMMAND'||typeof scope.expectedRevision!=='string'||!/^(0|[1-9][0-9]*)$/.test(scope.expectedRevision))
   return failure('ROUTE_COMMAND_CONTEXT_INVALID',400);
@@ -290,11 +296,33 @@ export async function cancelOrphanRouteCommand(pool,scope){
      origin.role==='admin'&&!origin.disabled)return failure('ROUTE_ORPHAN_NOT_CONFIRMED');
   const vehicle=(await query('SELECT id FROM vehicles WHERE id=$1 AND active=true FOR NO KEY UPDATE',[scope.vehicleId])).rows[0];
   if(!vehicle)return failure('VEHICLE_NOT_FOUND',404);
-  const pending=(await query("SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
+  const pending=(await query(opaqueOnly?`SELECT id,actor_id, (CASE
+    WHEN intent->>'kind'='hide' AND (SELECT count(*) FROM jsonb_object_keys(intent))=4
+      AND intent ?& ARRAY['kind','tripId','range','selectionRevision']
+      AND jsonb_typeof(intent->'kind')='string' AND jsonb_typeof(intent->'tripId')='string'
+      AND jsonb_typeof(intent->'range')='string' AND jsonb_typeof(intent->'selectionRevision')='string'
+      AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
+      AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
+      AND intent->>'range' IN ('recent','older') AND intent->>'selectionRevision' ~ '^[0-9a-f]{64}$'
+      THEN false
+    WHEN intent->>'kind'='restore' AND (SELECT count(*) FROM jsonb_object_keys(intent))=6
+      AND intent ?& ARRAY['kind','suppressionId','expectedRevision','tripId','range','requestDigest']
+      AND jsonb_typeof(intent->'kind')='string' AND jsonb_typeof(intent->'suppressionId')='string'
+      AND jsonb_typeof(intent->'expectedRevision')='string' AND jsonb_typeof(intent->'tripId')='string'
+      AND jsonb_typeof(intent->'range')='string' AND jsonb_typeof(intent->'requestDigest')='string'
+      AND intent->>'suppressionId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      AND intent->>'suppressionId' <> id::text AND intent->>'expectedRevision'='1'
+      AND intent->>'tripId' ~ '^trip-[1-9][0-9]{0,18}$'
+      AND (length(intent->>'tripId')<24 OR substring(intent->>'tripId' FROM 6) COLLATE "C" <= '9223372036854775807')
+      AND intent->>'range' IN ('recent','older') AND intent->>'requestDigest' ~ '^[0-9a-f]{64}$'
+      THEN false ELSE true END) AS legacy_raw
+    FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE`:
+    "SELECT id,actor_id FROM gps_trip_suppression_commands WHERE vehicle_id=$1 AND state='pending' FOR UPDATE",[scope.vehicleId])).rows[0];
   const gate=await readCommandGate(query,scope.vehicleId);
   const expired=await checkActor(query,scope);if(expired)return expired;
   if(!pending||pending.id!==initial.id||pending.actor_id!==initial.actor_id||!gate.pending||gate.revision!==scope.expectedRevision)
    return failure('ROUTE_COMMAND_GATE_STALE');
+  if(opaqueOnly&&pending.legacy_raw!==false)return rawUnavailable();
   const changed=(await query(`UPDATE gps_trip_suppression_commands SET state=$2,outcome=$3::jsonb,terminal_at=clock_timestamp(),
     terminal_actor_id=$4,terminal_reason=$5 WHERE id=$1 AND state='pending' RETURNING state`,
     [pending.id,'cancelled',JSON.stringify({error:'ROUTE_COMMAND_CANCELLED'}),scope.actorId,'orphan-inactive'])).rows[0];

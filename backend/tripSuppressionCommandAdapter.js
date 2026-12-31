@@ -34,10 +34,10 @@ export async function reserveVerifiedRoute(pool,scope,request){
   return verified.status===200?verified.intent:null;
  });
 }
-export async function executeVerifiedRoute(pool,scope){
+export async function executeVerifiedRoute(pool,scope,options){
  if(!validScope(scope)||scope.confirmation!=='EXECUTE_ONE_ROUTE_COMMAND')return fail('ROUTE_COMMAND_CONTEXT_INVALID');
  return executeRouteCommand(pool,scope,async(q,intent,current)=>{
   if(intent.kind==='hide')return executeReservedHide(q,await context(current,intent),intent);
   return executeReservedRestore(q,current,intent);
- });
+ },options);
 }

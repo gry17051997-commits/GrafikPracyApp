@@ -13,8 +13,26 @@ const isRange=v=>['recent','older'].includes(v);
 const isHex=v=>typeof v==='string'&&hex.test(v);
 const isDecimal=v=>typeof v==='string'&&decimal.test(v);
 const isTime=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
+const handlePattern=/^v1\.([0-9]{13})\.[0-9a-f]{64}$/;
+const isHandle=v=>typeof v==='string'&&handlePattern.test(v);
+const validExpiry=(handle,expiry)=>isHandle(handle)&&typeof expiry==='string'&&
+  expiry===new Date(Number(handle.match(handlePattern)[1])).toISOString();
+const terminalErrors=new Set(['ROUTE_COMMAND_CANCELLED','ROUTE_SELECTION_STALE','ROUTE_SUPPRESSION_NOT_FOUND',
+ 'ROUTE_REVISION_CONFLICT','ROUTE_ALREADY_SUPPRESSED','ROUTE_SUPPRESSION_LIMIT']);
+const errors={
+ 400:new Set(['ROUTE_COMMAND_CONTEXT_INVALID','ROUTE_RESTORE_CONTEXT_INVALID','ROUTE_PREVIEW_CONTEXT_INVALID','ROUTE_CONFIRMATION_INVALID']),
+ 403:new Set(['ADMIN_REQUIRED']),
+ 404:new Set(['ROUTE_COMMAND_NOT_FOUND','ROUTE_SUPPRESSION_NOT_FOUND','TRIP_NOT_FOUND','VEHICLE_NOT_FOUND']),
+ 409:new Set(['ROUTE_ALREADY_SUPPRESSED','ROUTE_BOUNDARY_UNVERIFIED','ROUTE_COMMAND_CONFLICT','ROUTE_COMMAND_GATE_STALE',
+  'ROUTE_COMMAND_PENDING','ROUTE_COMMAND_PROOF_UNVERIFIED','ROUTE_COMMAND_WRITE_CONFLICT','ROUTE_GEOFENCE_UNVERIFIED',
+  'ROUTE_IDEMPOTENCY_CONFLICT','ROUTE_MEMBERSHIP_UNAVAILABLE','ROUTE_NOT_CONFIRMED_COMPLETE','ROUTE_ORPHAN_NOT_CONFIRMED',
+  'ROUTE_PROOF_SOURCE_LIMIT','ROUTE_RESTORE_HANDLE_STALE','ROUTE_REVISION_CONFLICT','ROUTE_SELECTION_STALE',
+  'ROUTE_SOURCE_UNVERIFIED','ROUTE_SUPPRESSION_LIMIT','ROUTE_WINDOW_MISMATCH','ROUTE_WRITE_CONFLICT']),
+ 410:new Set(['TRIP_NOT_FOUND']),429:new Set(['RATE_LIMITED']),
+ 503:new Set(['ROUTE_COMMAND_UNAVAILABLE','ROUTE_RESTORE_UNAVAILABLE','ROUTE_WINDOW_UNVERIFIED'])
+};
 const selection=v=>exact(v,['tripId','range'])&&isTrip(v.tripId)&&isRange(v.range);
-const operations=['preview','reserve','execute','cancel','pending','status','orphan'];
+const operations=['management','preview','reserve','execute','cancel','pending','status','orphan'];
 const fail=(res,status,error)=>res.status(status).json({error});
 const noStore=(req,res,next)=>{res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');res.set('Pragma','no-cache');res.set('Expires','0');next();};
 
@@ -41,13 +59,20 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
     // whitelisted DTO fields pass the HTTP boundary (never internal proof,
     // foreign command, token hash or raw point membership).
     if(result.status!==200){
-     if(![400,403,404,409,410,429,503].includes(result.status)||typeof result.body.error!=='string'||!/^([A-Z][A-Z_0-9]{2,79})$/.test(result.body.error))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+     if(!errors[result.status]?.has(result.body.error)||
+        !(exact(result.body,['error'])||['preview','reserve'].includes(operation)&&exact(result.body,['error','mutationEnabled'])&&result.body.mutationEnabled===false))
+        throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
      return fail(res,result.status,result.body.error);
     }
     const b=result.body;
-    if(operation==='preview'){
+    if(operation==='management'){
+      if(!exact(b,['items'])||!Array.isArray(b.items)||b.items.length>16||
+        b.items.some(i=>!exact(i,['tripId','handle','expiresAt'])||!isTrip(i.tripId)||!validExpiry(i.handle,i.expiresAt))||
+        new Set(b.items.map(i=>i.tripId)).size!==b.items.length||new Set(b.items.map(i=>i.handle)).size!==b.items.length)
+        throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+    }else if(operation==='preview'){
       if(!exact(b,['ok','eligibility','mutationEnabled','vehicleId','tripId','range','startedAt','endedAt','pointCount','activityStatus','snapshotAt','proofRevision','expiresAt'])||
-         b.vehicleId!==vehicleId||b.tripId!==input.tripId||b.range!==input.range||b.ok!==true||b.eligibility!=='CONFIRMABLE'||b.mutationEnabled!==true||!isHex(b.proofRevision)||!isTime(b.startedAt)||!isTime(b.endedAt)||!isTime(b.snapshotAt)||!isTime(b.expiresAt)||!Number.isSafeInteger(b.pointCount)||b.pointCount<1||typeof b.activityStatus!=='string')throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+         b.vehicleId!==vehicleId||b.tripId!==input.tripId||b.range!==input.range||b.ok!==true||b.eligibility!=='CONFIRMABLE'||b.mutationEnabled!==true||!isHex(b.proofRevision)||!isTime(b.startedAt)||!isTime(b.endedAt)||!isTime(b.snapshotAt)||!isTime(b.expiresAt)||!Number.isSafeInteger(b.pointCount)||b.pointCount<1||b.activityStatus!=='completed')throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
     }else if(operation==='orphan'){
       if(!exact(b,['pending','revision','cancelled'])||b.pending!==false||b.cancelled!==true||!isDecimal(b.revision))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
     }else{
@@ -56,17 +81,20 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
       const c=b.command;
       if(pending&&c===null)return res.json({pending:b.pending,command:null});
       const terminal=c?.state!=='pending';
-      const fields=['id','state','kind','vehicleId','tripId',...(c?.kind==='hide'?['range']:['suppressionId','expectedRevision']),...(terminal?['outcome']:[])];
+      const fields=['id','state','kind','vehicleId','tripId',...(c?.kind==='hide'?['range']:['range','expectedRevision']),...(terminal?['outcome']:[])];
       if(!exact(c,fields)||!isUuid(c.id)||c.vehicleId!==vehicleId||commandId!==undefined&&c.id!==commandId||
         !isTrip(c.tripId)||!['pending','committed','rejected','cancelled'].includes(c.state)||pending&&(b.pending!==true||terminal)||
-        !(c.kind==='hide'&&isRange(c.range)||c.kind==='restore'&&isUuid(c.suppressionId)&&c.expectedRevision==='1'))
+        !(c.kind==='hide'&&isRange(c.range)||c.kind==='restore'&&isRange(c.range)&&c.expectedRevision==='1')||
+        operation==='reserve'&&(c.kind!==input.kind||c.tripId!==input.tripId||c.range!==input.range))
         throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
       if(terminal){
        const o=c.outcome;
        if(c.state==='committed'){
-        if(!exact(o,['ok','id','vehicleId','tripId','revision','restored'])||o.ok!==true||o.vehicleId!==vehicleId||o.tripId!==c.tripId||
-          (c.kind==='hide'?o.id!==c.id||o.revision!=='1'||o.restored!==false:o.id!==c.suppressionId||o.revision!=='2'||o.restored!==true))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
-       }else if(!exact(o,['error'])||typeof o.error!=='string'||!/^ROUTE_[A-Z_0-9]+$/.test(o.error))throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+        if(!exact(o,c.kind==='hide'?['ok','id','vehicleId','tripId','revision','restored']:['ok','vehicleId','tripId','revision','restored'])||
+          o.ok!==true||o.vehicleId!==vehicleId||o.tripId!==c.tripId||
+          (c.kind==='hide'?o.id!==c.id||o.revision!=='1'||o.restored!==false:o.revision!=='2'||o.restored!==true))
+          throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
+       }else if(!exact(o,['error'])||!terminalErrors.has(o.error)||c.state==='cancelled'&&o.error!=='ROUTE_COMMAND_CANCELLED'||c.state==='rejected'&&o.error==='ROUTE_COMMAND_CANCELLED')throw Error('ROUTE_COMMAND_RESPONSE_UNVERIFIED');
       }
     }
     return res.json(b);
@@ -75,13 +103,14 @@ export function mountRouteCommandHttp(app,{auth,admin,rate,slot,ready,ops}={}){
     return fail(res,503,'ROUTE_COMMAND_UNAVAILABLE');
   }
  }));
+ add('get','/management','management',v=>exact(v,['range'])&&isRange(v.range),(op,s,v)=>op(s,v));
  add('get','/pending','pending',v=>exact(v,[]),(op,s)=>op(s));
  add('post','/orphan/cancel','orphan',v=>exact(v,['confirmation','expectedRevision'])&&v.confirmation==='CANCEL_ORPHAN_ROUTE_COMMAND'&&isDecimal(v.expectedRevision),(op,s,v)=>op({...s,...v}));
  add('get','/:commandId/preview','preview',selection,(op,s,v)=>op(s,v));
  add('get','/:commandId','status',v=>exact(v,[]),(op,s)=>op(s));
  add('post','/:commandId/reserve','reserve',v=>v?.confirmation==='RESERVE_ONE_ROUTE_COMMAND'&&(
     v.kind==='hide'&&exact(v,['confirmation','kind','tripId','range','proofRevision'])&&isTrip(v.tripId)&&isRange(v.range)&&isHex(v.proofRevision)||
-    v.kind==='restore'&&exact(v,['confirmation','kind','suppressionId','expectedRevision'])&&isUuid(v.suppressionId)&&v.expectedRevision==='1'),
+    v.kind==='restore'&&exact(v,['confirmation','kind','range','tripId','handle'])&&isRange(v.range)&&isTrip(v.tripId)&&isHandle(v.handle)),
    (op,s,{confirmation,...intent})=>op({...s,confirmation},intent));
  for(const action of ['execute','cancel']){
   const confirmation=action==='execute'?'EXECUTE_ONE_ROUTE_COMMAND':'CANCEL_ONE_ROUTE_COMMAND';
