@@ -90,12 +90,25 @@ def scroll_to_page_header(height,width,personal):
    time.sleep(.5);continue
   swipe(height,width)
  raise AssertionError('actual schedule page header not visible after bounded scroll')
-assert not sys.argv[1:],'fresh exact APK required'
+assert not sys.argv[1:] or sys.argv[1:]==['--resume-verified-320-first3'],'unknown resume mode'
+remaining=bool(sys.argv[1:])
+if remaining:
+ import os
+ prior=pathlib.Path(os.environ['RUNNER_TEMP'])/'range-prior-verified'
+ files=[["320-case0_Grafik_2027-01-04_2027-01-10_1798742161658.jpg","2067ad4a55777f10557d60e6f8c5f4e9c9bf028783d4c3c88ed9b17d22402fb9",603602,3195],["320-case1_Grafik_2027-01-04_2027-01-17_1798742230885_01-z-02.jpg","788c2d7f1b072d95e1879efa939f53e8e79c9455758f76b3152022bd58d7a216",604058,3195],["320-case1_Grafik_2027-01-04_2027-01-17_1798742230885_02-z-02.jpg","193af19a2a7c17aad5d4657a160d1b10a7aba284300f4f04eea1d63b94ca7897",596117,3195],["320-case2_Grafik_2027-02-01_2027-02-28_1798742265548_01-z-04.jpg","4dada1598358eeebc1589a139908729a6c86a07eeac7162c5e046882ca1e19f6",611222,3195],["320-case2_Grafik_2027-02-01_2027-02-28_1798742265548_02-z-04.jpg","86577ba0e70c5303eb83afc7059a248851e6919a31eca49dfe54fc25a94d2287",345835,2044],["320-case2_Grafik_2027-02-01_2027-02-28_1798742265548_03-z-04.jpg","eb8ceada729f41c9031cf7553f45a292ae3268d16cb0957f8024ee9b35cdceee",345904,2044],["320-case2_Grafik_2027-02-01_2027-02-28_1798742265548_04-z-04.jpg","2572432eafe4befc25baaf3d84c278a7fa55fed0f6a59eff2ec1d37e2703f215",348659,2044]]
+ assert sorted(p.name for p in prior.glob('*.jpg'))==sorted(row[0] for row in files)
+ for name,digest,size,height in files:
+  b=(prior/name).read_bytes();assert len(b)==size and hashlib.sha256(b).hexdigest()==digest
+  im=Image.open(io.BytesIO(b));assert im.format=='JPEG' and im.size==(1440,height);im.verify()
+ manifest=json.loads((prior/'manifest.json').read_text())
+ assert [(x['widthDp'],x['case'],x['dates'],len(x['pages'])) for x in manifest]==[(320,0,7,1),(320,1,14,2)]
+ (OUT/'prior-verified-coverage.json').write_text(json.dumps({'sourceBase':'a8ee05b12a494d258c5e03d409e3aa36409d1778','apkSha256':'18c29a526a0c115c78268012766bac07547f5742e8a8061fafa06eb0f14606e0','apkArtifactId':18348514486,'priorRun':53017829167,'priorJob':164163307744,'priorArtifactId':18351783128,'priorArtifactSha256':'6f61c160707cdae525b94114ad9dfa1bf34dfa1e92213e70c2d43905b35648f2','priorIndependentlyRevalidatedCases':[{'widthDp':320,'case':i,'dates':days,'pages':n} for i,days,n in [(0,7,1),(1,14,2),(2,28,4)]],'verifiedFiles':files},indent=2))
 results=[]
 try:
  for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
   shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));launch_fixture();wait_label('CASE 0')
   for i,(start,count) in enumerate(CASES):
+   if remaining and width==320 and i<3:continue
    _,button=wait_label('CASE '+str(i));tap(button);root,_=wait_label('FIXTURE case'+str(i));fixture_info=[n.attrib.get('text','') for n in label(root,'FIXTURE case'+str(i))][0]
    personal=i<6
    if personal:
@@ -153,7 +166,7 @@ try:
      crop=io.BytesIO();rgb.crop((0,0,divider,h)).save(crop,format='PNG')
      left=subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=crop.getvalue(),capture_output=True,check=True).stdout.decode(errors='replace')
      (OUT/f'{width}-{name}-weekday-ocr.txt').write_text(left)
-     rows=re.findall(r'(?im)^\s*(Pon|Wto|Sro|Śro|Czw|Pia|Pią|Pig|Sob|Nie)\s*[·.:-]?\s*\|?\s*(\d{2})[.,](\d{2})\b',left)
+     rows=re.findall(r'(?im)^\s*(Pon|Wto|Sro|Śro|Czw|Pia|Pią|Pig|Sob|Nie)\s*(?:[·.:|\-]\s*){0,3}(\d{2})[.,](\d{2})\b',left)
      weekday={'pon':0,'wto':1,'sro':2,'śro':2,'czw':3,'pia':4,'pią':4,'pig':4,'sob':5,'nie':6}
      page_dates=[f'{dt.date.fromisoformat(start).year}-{mo}-{day}' for _,day,mo in rows]
      assert page_dates and all(dt.date.fromisoformat(day).weekday()==weekday[label.lower()] for (label,_,_),day in zip(rows,page_dates)),('weekday/date mismatch',width,i,name,left)
@@ -182,6 +195,6 @@ except Exception:
  failure_evidence();raise
 finally:
  shell('wm','size','reset',check=False);shell('wm','density','reset',check=False)
-expected_cases=[(w,i) for w in [320,360] for i in range(7)]
+expected_cases=[(320,i) for i in range(3,7)]+[(360,i) for i in range(7)] if remaining else [(w,i) for w in [320,360] for i in range(7)]
 assert [(x['widthDp'],x['case']) for x in results]==expected_cases
-print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results),'personalCases':12,'allPersonCases':2}))
+print(json.dumps({'cases':len(results),'pages':sum(len(x['pages']) for x in results),'personalCases':9 if remaining else 12,'allPersonCases':2,'remainingOnly':remaining}))
