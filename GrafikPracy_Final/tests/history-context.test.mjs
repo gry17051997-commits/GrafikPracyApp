@@ -554,13 +554,16 @@ test('mounted first verified detail retires legacy list, preserves verified deta
  const fresh=render().refreshTrips();gets.shift().resolve(projectedList([trip]));await fresh;
  assert.equal(render().selected.id,trip.id);assert.deepEqual(render().exportRows,[trip]);assert.equal(render().historyError,'');
 });
-test('mounted stale other-scope first hidden410 cannot persist proof or retire current legacy list',async()=>{
+test('mounted stale other-scope first hidden410 cannot persist proof but unresolved global intent retires legacy cache',async()=>{
  const {render,gets,details,guard}=await boot();
  const open=render().openTrip(trip),old=details.shift();
  render('B');const other={...trip,id:'other',vehicleId:'B'};gets.shift().resolve([other]);await tick();
  old.reject(genuineHidden);await open;
- assert.equal(render('B').hasHistory,true);assert.deepEqual(render('B').exportRows,[other]);assert.equal(render('B').historyError,'');
- // Current B state stays intact; a new legacy read sees the abandoned global intent.
+ // No stale detail state is applied to B, but global unresolved proof cannot
+ // leave a legacy view/export admissible even before another fetch.
+ assert.equal(render('B').hasHistory,false);assert.deepEqual(render('B').trips,[]);
+ assert.match(render('B').historyError,/przerwanym odczycie/);
+ assert.throws(()=>guard.assertCurrent({routeProjectionContract:'unverified'}),/HISTORY_PROJECTION_UNRESOLVED/);
  await assert.rejects(verifyRead(guard,{vehicleId:'B',trips:[other]}),/HISTORY_PROJECTION_UNRESOLVED/);
 });
 
@@ -640,4 +643,24 @@ test('actual fetch lifecycle distinguishes no-response retirement from received 
  const auth=memoryStorage();
  await assert.rejects(real(async()=>({ok:false,status:401,json:async()=>({error:'AUTH_REQUIRED'})}),auth)('A'),e=>e.code==='AUTH_REQUIRED');
  assert.equal((await auth.getAllKeys()).length,0);
+});
+
+test('same-process ambiguous abandoned read immediately retires cached legacy proof, not only after another fetch',async()=>{
+ const storage=memoryStorage(),guard=createRouteProjectionGuard(storage,'fixture');
+ const legacy=await verifyRead(guard,list);assert.equal(guard.assertCurrent(legacy),legacy);
+ const pending=await guard.beginRead();await guard.failRead(pending);
+ assert.throws(()=>guard.assertCurrent(legacy),/HISTORY_PROJECTION_UNRESOLVED/);
+ assert.equal((await verifyRead(guard,projectedList([]))).routeProjectionContract,'suppression-v1');
+ assert.throws(()=>guard.assertCurrent(legacy),/HISTORY_PROJECTION_DOWNGRADE/);
+});
+test('failed pending readback or safe-legacy retirement also retires cached legacy immediately',async()=>{
+ const storage=memoryStorage(),guard=createRouteProjectionGuard(storage,'fixture');
+ const legacy=await verifyRead(guard,list);
+ const set=storage.setItem;storage.setItem=async(k,v)=>{if(v==='pending-v1')return;return set(k,v);};
+ await assert.rejects(guard.beginRead(),/HISTORY_PROJECTION_STORAGE/);
+ assert.throws(()=>guard.assertCurrent(legacy),/HISTORY_PROJECTION_UNRESOLVED/);
+ const second=memoryStorage(),other=createRouteProjectionGuard(second,'fixture'),cached=await verifyRead(other,list);
+ const pending=await other.beginRead();second.removeItem=async()=>{throw Error('fixture');};
+ await assert.rejects(other(list,{ticket:pending}),/HISTORY_PROJECTION_STORAGE/);
+ assert.throws(()=>other.assertCurrent(cached),/HISTORY_PROJECTION_UNRESOLVED/);
 });

@@ -95,13 +95,13 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [loadedKey,setLoadedKey]=useState(contextKey);
   const [historyErrorRow,setHistoryError]=useState('');
   const [projectionRow,setProjection]=useState(null);
-  let cachedProjectionRetired=false;
+  let cachedProjectionError=null;
   if(loadedKey===contextKey&&projectionRow?.contextKey===contextKey){
-    try{assertCurrentRouteProjection(projectionRow.view);}catch{cachedProjectionRetired=true;}
+    try{assertCurrentRouteProjection(projectionRow.view);}catch(e){cachedProjectionError=e;}
   }
-  const hasHistory=loadedKey===contextKey&&!cachedProjectionRetired;
+  const hasHistory=loadedKey===contextKey&&!cachedProjectionError;
   const trips=hasHistory?tripRows:[];
-  const historyError=historyErrorRow||(cachedProjectionRetired?'Potwierdzono nowy tryb historii. Odśwież historię, aby pobrać aktualną listę.':'');
+  const historyError=historyErrorRow||(cachedProjectionError?projectionErrorMessage(cachedProjectionError):'');
   const projection=hasHistory&&!historyError&&projectionRow?.contextKey===contextKey?projectionRow.view:null;
   const routeProjectionNotices=projectionNotices(projection);
   const visibleProjectionRef=useRef(null);

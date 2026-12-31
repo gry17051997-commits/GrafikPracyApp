@@ -190,7 +190,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,patchCalls,observeProjection:(value)=>verifyRead(value),findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,links,fileExports,patchCalls,observeProjection:(value)=>verifyRead(value),observeAmbiguous:async()=>{const ticket=await guard.beginRead();await guard.failRead(ticket);},findNode:(tree,type)=>flatten(tree).find(n=>n.type===type),autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setDetailImplementation:fn=>detailImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -587,5 +587,16 @@ test('actual Android other caller projection proof retires captured legacy CSV a
  await csv();await link();assert.equal(h.fileExports.length,0);assert.equal(h.links.length,0);
  tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
  assert.equal(h.button(tree,routeButton),undefined);assert.match(h.textOf(tree),/Historia niedostępna/);
+ assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów/);
+});
+
+test('actual Android another ambiguous caller retires cached legacy CSV and route before render',async()=>{
+ const h=routePanelHarness('android',[routeTrip('first',10)]);
+ h.render();await settle();let tree=await showRoute(h,10);
+ const csv=h.button(tree,visibleExportButton).props.onPress,link=h.button(tree,routeButton).props.onPress;
+ await h.observeAmbiguous();
+ await csv();await link();assert.equal(h.fileExports.length,0);assert.equal(h.links.length,0);
+ tree=h.render();assert.equal(h.button(tree,visibleExportButton).props.disabled,true);
+ assert.equal(h.button(tree,routeButton),undefined);assert.match(h.textOf(tree),/Historia niedostępna.*przerwanym odczycie/s);
  assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów/);
 });

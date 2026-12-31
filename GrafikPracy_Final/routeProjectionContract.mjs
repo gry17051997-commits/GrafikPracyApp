@@ -18,16 +18,17 @@ export function createRouteProjectionGuard(storage,key,{nonce=newNonce}={}){
   const prefix=key+':intent:';
   const live=new Set(),activeKeys=new Set(),hiddenProofs=new WeakSet();
   let seen=false,durable=false,persisting=null,uncertain=false,sequence=0;
+  const markUncertain=()=>{if(!durable)uncertain=true;};
   const readMarker=async()=>{
-    let value;try{value=await storage.getItem(key);}catch{throw unavailable();}
+    let value;try{value=await storage.getItem(key);}catch{markUncertain();throw unavailable();}
     if(value===MARKER){seen=true;durable=true;return true;}
-    if(value!==null)throw unavailable();
+    if(value!==null){markUncertain();throw unavailable();}
     durable=false;
     return false;
   };
   const unknownIntent=async()=>{
-    let keys;try{keys=await storage.getAllKeys();}catch{throw unavailable();}
-    if(!Array.isArray(keys)||keys.some(k=>typeof k!=='string'))throw unavailable();
+    let keys;try{keys=await storage.getAllKeys();}catch{markUncertain();throw unavailable();}
+    if(!Array.isArray(keys)||keys.some(k=>typeof k!=='string')){markUncertain();throw unavailable();}
     return keys.some(k=>k.startsWith(prefix)&&!activeKeys.has(k));
   };
   const finish=ticket=>{
@@ -51,7 +52,7 @@ export function createRouteProjectionGuard(storage,key,{nonce=newNonce}={}){
       await storage.setItem(id,PENDING);
       if(await storage.getItem(id)!==PENDING)throw unavailable();
       return Object.freeze(ticket);
-    }catch{finish(ticket);throw unavailable();}
+    }catch{markUncertain();finish(ticket);throw unavailable();}
   }
   async function retireOwn(ticket){
     assertTicket(ticket);
@@ -61,7 +62,7 @@ export function createRouteProjectionGuard(storage,key,{nonce=newNonce}={}){
         await storage.removeItem(ticket.key);
         if(await storage.getItem(ticket.key)!==null)throw unavailable();
       }
-    }catch{throw unavailable();}
+    }catch{markUncertain();throw unavailable();}
     finally{finish(ticket);}
   }
   async function failRead(ticket,{unobserved=false,hiddenError}={}){
@@ -71,9 +72,14 @@ export function createRouteProjectionGuard(storage,key,{nonce=newNonce}={}){
     if(!unobserved&&isAuthoritativeHiddenRouteError(hiddenError))hiddenProofs.add(hiddenError);
     if(unobserved){
       try{if(!await readMarker()&&await unknownIntent())uncertain=true;}
-      catch{finish(ticket);throw unavailable();}
+      catch{markUncertain();finish(ticket);throw unavailable();}
       await retireOwn(ticket);
-    }else finish(ticket); // ambiguous/observed response: intent remains
+    }else{
+      // Retire cached legacy actions synchronously in this process too.
+      // No new network read or render is required to observe uncertainty.
+      if(ticket.key)markUncertain();
+      finish(ticket); // ambiguous/observed response: intent remains durable
+    }
   }
   async function recordSuppression(){
     seen=true;
