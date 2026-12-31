@@ -1,0 +1,2 @@
+# Personal fridge print visual QA (test only)
+Fresh exact #261 source44d2b838 copied to disposable debug fixture. Actual Android view-shot JPEG captured into private fixture folder, never production app or SAF. 320/360dp DPR3, six calendar durations selected P + representative all-person week. Exact OCR ordered compact dates, KAMAG D/N/actual, no foreign details, light image and glyph pixel bounds, numbering/dimensions/CRC hashes. No old APK evidence reuse. Web preview only, no claim Android JPG/SAF or physical printer.

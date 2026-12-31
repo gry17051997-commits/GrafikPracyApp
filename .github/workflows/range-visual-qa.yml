@@ -1,0 +1,145 @@
+name: Range fixture visual QA (test only)
+on:
+  pull_request:
+    branches: ['fix/majlo-personal-fridge-print']
+    paths:
+      - 'GrafikPracy_Final/scripts/schedule-range-visual-fixture/**'
+      - '.github/workflows/range-visual-qa.yml'
+permissions:
+  contents: read
+concurrency:
+  group: range-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - name: Verify pinned stacked base and reviewed runtime blobs
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = 'a8ee05b12a494d258c5e03d409e3aa36409d1778'
+          test "$(git hash-object 'ScheduleRangePanel.js')" = '336dbe1b0948a61ebd601ddaca6d7ddc4eecba30'
+          test "$(git hash-object 'scheduleRange.mjs')" = '25c9e52cc2f35cccf3df4e7d828121ff86f71caa'
+          test "$(git hash-object 'scheduleRangeCapture.mjs')" = '19099bf87f1e8576cdc51685d14ec9acf50fd75e'
+          test "$(git hash-object 'scheduleExportPresentation.mjs')" = '2ab96400831280ffc60b0c36b6f3af2ae0c08879'
+          test "$(git hash-object 'kamagViewModel.mjs')" = '7224a0feb7ae13c313486b7a18ce66ea734fcc06'
+          test "$(git hash-object 'kamagCalendar.mjs')" = 'b8578af71731b973e64ecc642af88971e2f3f795'
+          test "$(git hash-object 'scheduleLayers.mjs')" = 'cc11c98256beb10ee1347e44c2394f4eec66abf6'
+      - run: npm ci --ignore-scripts
+      - name: Prepare disposable synthetic web fixture and export
+        run: |
+          node scripts/schedule-range-visual-fixture/prepare.cjs "$PWD/range-visual-fixture-disposable"
+          cd range-visual-fixture-disposable
+          CI=1 EXPO_NO_TELEMETRY=1 ./node_modules/.bin/expo export --platform web --output-dir dist
+      - name: Actual Chromium visual evidence
+        run: |
+          command -v google-chrome || command -v chromium
+          python3 -m venv "$RUNNER_TEMP/range-py"
+          "$RUNNER_TEMP/range-py/bin/pip" install playwright==1.62.0 Pillow==13.0.0
+          cd range-visual-fixture-disposable
+          "$RUNNER_TEMP/range-py/bin/python" check.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: range-web-visual-evidence
+          path: GrafikPracy_Final/range-visual-fixture-disposable/evidence/
+          if-no-files-found: warn
+          retention-days: 7
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and verify exact previously built synthetic debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = 'a8ee05b12a494d258c5e03d409e3aa36409d1778'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53013132756/artifacts" > "$RUNNER_TEMP/range-fixture-artifacts.json"
+          jq -e '.artifacts | map(select(.id == 18348514486 and .name == "isolated-debug-fixture-apk" and .expired == false and .digest == "sha256:80b76cf4ef7df5ad1869ee378c1a9becd55a06e9910504cf44646836f1a01eaa")) | length == 1' "$RUNNER_TEMP/range-fixture-artifacts.json"
+          gh run download 53013132756 --repo "$GITHUB_REPOSITORY" --name isolated-debug-fixture-apk --dir "$RUNNER_TEMP/range-fixture-apk"
+          (cd "$RUNNER_TEMP/range-fixture-apk" && sha256sum -c SHA256SUMS)
+          printf '%s  %s\n' '18c29a526a0c115c78268012766bac07547f5742e8a8061fafa06eb0f14606e0' "$RUNNER_TEMP/range-fixture-apk/app-debug.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, os
+          from pathlib import Path
+          evidence=Path(os.environ['RUNNER_TEMP'])/'range-fixture-apk'/'provenance.txt'
+          lines=evidence.read_text().splitlines()
+          assert lines[:3]==['source-base=a8ee05b12a494d258c5e03d409e3aa36409d1778','checkout=d9d932ebe479a7dca1cbd9e1162a666a813bb4ae','package=com.example.gprangefixture']
+          expected=['ScheduleRangePanel.js','scheduleRange.mjs','scheduleRangeCapture.mjs','scheduleExportPresentation.mjs','kamagViewModel.mjs','kamagCalendar.mjs','scheduleLayers.mjs','App.js','apiClient.js','index.js','app.json']
+          assert len(lines)==len(expected)+3
+          for i,(name,line) in enumerate(zip(expected,lines[3:])):
+              digest,filename=line.split('  ',1);assert filename==name
+              path=Path(name) if i<7 else Path('scripts/schedule-range-visual-fixture')/name
+              assert hashlib.sha256(path.read_bytes()).hexdigest()==digest,name
+          print('Exact unchanged source and synthetic fixture file hashes verified')
+          PY
+          test -s "$RUNNER_TEMP/range-fixture-apk/app-debug.apk"
+          unzip -t "$RUNNER_TEMP/range-fixture-apk/app-debug.apk" >/dev/null
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/aapt" dump badging "$RUNNER_TEMP/range-fixture-apk/app-debug.apk" | grep -F "package: name='com.example.gprangefixture'"
+      - name: Fetch independently revalidated actual prior JPEG evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53017829167/artifacts" > "$RUNNER_TEMP/range-prior-artifacts.json"
+          jq -e '.artifacts | map(select(.id == 18351783128 and .name == "range-native-jpg-evidence" and .expired == false and .digest == "sha256:6f61c160707cdae525b94114ad9dfa1bf34dfa1e92213e70c2d43905b35648f2")) | length == 1' "$RUNNER_TEMP/range-prior-artifacts.json"
+          gh run download 53017829167 --repo "$GITHUB_REPOSITORY" --name range-native-jpg-evidence --dir "$RUNNER_TEMP/range-prior-verified"
+      - name: Fetch independently revalidated remaining 320dp actual JPEG evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53019731390/artifacts" > "$RUNNER_TEMP/range-prior-artifacts-second.json"
+          jq -e '.artifacts | map(select(.id == 18350904896 and .name == "range-native-jpg-evidence" and .expired == false and .digest == "sha256:b6e9f902aabe4ebf24966f23167d1abe9b8b6f5c2b87230830ad4b36818741e2")) | length == 1' "$RUNNER_TEMP/range-prior-artifacts-second.json"
+          gh run download 53019731390 --repo "$GITHUB_REPOSITORY" --name range-native-jpg-evidence --dir "$RUNNER_TEMP/range-prior-verified-second"
+      - name: Python image and OCR dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/range-py"
+          "$RUNNER_TEMP/range-py/bin/pip" install Pillow==13.0.0
+          if ! command -v tesseract; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr; fi
+          command -v tesseract
+      - name: Enable KVM with least privilege
+        run: |
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then command -v setfacl; sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final"; APK="$RUNNER_TEMP/range-fixture-apk/app-debug.apk"; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gprangefixture; "$RUNNER_TEMP/range-py/bin/python" scripts/schedule-range-visual-fixture/check_android.py --resume-verified-all320'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: range-native-jpg-evidence
+          path: GrafikPracy_Final/range-native-evidence/
+          if-no-files-found: warn
+          retention-days: 7
