@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildScheduleExportPresentation,renderSchedulePrintHtml,planScheduleJpgCapture,SCHEDULE_PRINT_PRESETS} from '../scheduleExportPresentation.mjs';
+import {buildScheduleExportPresentation,renderSchedulePrintHtml,planScheduleJpgCapture,SCHEDULE_PRINT_PRESETS,initialScheduleExportPages,splitScheduleExportPages} from '../scheduleExportPresentation.mjs';
 const date=(s,i)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)};
 function fixture(start='2027-01-04',count=14,mode='two'){
  const weeks=[];for(let i=0;i<count;i++){const day=date(start,i);const dow=(new Date(day+'T00:00:00Z').getUTCDay()+6)%7;const week=date(day,-dow);let w=weeks.at(-1);if(w?.week!==week){w={week,status:'confirmed',revision:7,hours:weeks.length%2?12:10,dates:[],days:[],layerReady:true};weeks.push(w)}
@@ -42,4 +42,17 @@ test('native bitmap size is bounded before output scaling',()=>{
  assert.deepEqual(planScheduleJpgCapture({width:800,height:1500,pixelRatio:3}),{ok:false,reason:'PAGE_REQUIRED'});
  assert.deepEqual(planScheduleJpgCapture({width:320,height:800,pixelRatio:5}),{ok:false,reason:'PAGE_REQUIRED'});
  assert.deepEqual(planScheduleJpgCapture({width:320,height:800,pixelRatio:NaN}),{ok:false,reason:'INVALID_MEASUREMENT'});
+});
+
+test('measured oversized week chunks split into exact contiguous whole-month coverage',()=>{
+ const model=buildScheduleExportPresentation(fixture('2027-05-01',31,'month'));
+ const original=initialScheduleExportPages(model);
+ assert.equal(original.length,6);
+ const split=splitScheduleExportPages(model,original,original.filter(p=>p.days.length>1).map(p=>p.chunkId));
+ assert.ok(split.length>6);assert.deepEqual(split.flatMap(p=>p.days.map(d=>d.date)),model.pages.flatMap(p=>p.days.map(d=>d.date)));
+ assert.equal(split[0].start,'2027-05-01');assert.equal(split.at(-1).end,'2027-05-31');assert.equal(new Set(split.map(p=>p.chunkId)).size,split.length);
+ assert.ok(split.every((p,i)=>p.pageNumber===i+1&&p.totalPages===split.length));
+ let all=split;for(let i=0;i<5;i++)all=splitScheduleExportPages(model,all,all.filter(p=>p.days.length>1).map(p=>p.chunkId));
+ assert.equal(all.length,31);assert.equal(splitScheduleExportPages(model,all,all.map(p=>p.chunkId)),all);
+ assert.throws(()=>splitScheduleExportPages(model,split.slice(1),[]),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });

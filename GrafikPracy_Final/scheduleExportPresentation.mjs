@@ -55,6 +55,31 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
  const model=freeze({preset,personLabel,start:p.start,end:dateAdd(p.end,-1),dayCount:p.dayCount,pages});
  verifiedModels.add(model);return model;
 }
+// Adaptive JPG pagination keeps the branded, verified model immutable.
+// Split only measured oversize semantic week sections, never omit a day.
+const chunkId=(week,days)=>week+':'+days[0].date+':'+days.at(-1).date;
+const finalizeChunks=chunks=>freeze(chunks.map((p,i)=>({...p,chunkId:chunkId(p.week,p.days),pageNumber:i+1,totalPages:chunks.length})));
+export function initialScheduleExportPages(model){
+ if(!verifiedModels.has(model))fail();
+ return finalizeChunks(model.pages.map(p=>({week:p.week,weekStart:p.start,weekEnd:p.end,weekNumber:p.pageNumber,hours:p.hours,start:p.start,end:p.end,days:p.days})));
+}
+export function splitScheduleExportPages(model,current,oversized){
+ if(!verifiedModels.has(model)||!Array.isArray(current)||!Array.isArray(oversized)||current.length>31)fail();
+ const expected=model.pages.flatMap(p=>p.days),actual=current.flatMap(p=>p.days||[]);
+ if(expected.length!==actual.length||expected.some((day,i)=>day!==actual[i]))fail();
+ const ids=new Set(current.map(p=>p.chunkId));if(ids.size!==current.length||oversized.some(id=>!ids.has(id)))fail();
+ const split=new Set(oversized),next=[];
+ for(const p of current){
+  if(split.has(p.chunkId)&&p.days.length>1){
+   const cut=Math.ceil(p.days.length/2);
+   for(const days of [p.days.slice(0,cut),p.days.slice(cut)])next.push({...p,start:days[0].date,end:days.at(-1).date,days});
+  }else next.push(p);
+ }
+ if(next.length===current.length)return current;
+ if(next.length>31)fail();
+ return finalizeChunks(next);
+}
+
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 // Pages are semantic week sections. The print engine may split an unusually
 // dense week, but must repeat the table header and never clip/scale to fit.

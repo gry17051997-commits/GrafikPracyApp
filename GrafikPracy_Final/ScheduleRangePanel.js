@@ -5,7 +5,7 @@ import {captureRef} from 'react-native-view-shot';
 import {api,API_TOKEN_KEY} from './apiClient';
 import {plusDays} from './kamagViewModel.mjs';
 import {planScheduleRange,readScheduleRange} from './scheduleRange.mjs';
-import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture} from './scheduleExportPresentation.mjs';
+import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages} from './scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
 
 const modes=[['weekly','Tydzień · edycja'],['week','JPG tygodnia'],['two','2 tygodnie'],['month','Miesiąc']];
@@ -26,8 +26,8 @@ function Page({page,model,register,measure,selection,showKamag}){
   <View style={{backgroundColor:c.header,padding:planner?8:12,borderRadius:modern?10:0}}>
    <Text style={{color:c.headerText,fontSize:13,fontWeight:'800'}}>GRAFIK PRACY · {model.personLabel}</Text>
    <Text style={{color:c.headerText,fontSize:planner?16:19,fontWeight:'900'}}>{page.start} – {page.end}</Text>
-   <Text style={{color:c.headerText,fontSize:12}}>System {page.hours} h · tydzień {page.pageNumber} z {model.pages.length}</Text>
-   <Text style={{color:c.headerText,fontSize:11}}>Zakres {model.start} – {model.end}</Text>
+   <Text style={{color:c.headerText,fontSize:12}}>System {page.hours} h · tydzień {page.weekNumber} · strona {page.pageNumber} z {page.totalPages}</Text>
+   <Text style={{color:c.headerText,fontSize:11}}>Tydzień {page.weekStart} – {page.weekEnd} · zakres {model.start} – {model.end}</Text>
   </View>
   <View style={[S.row,{marginTop:8}]}>{['I zmiana','II zmiana'].map(label=><View key={label} style={{flex:1,minWidth:0,padding:6,backgroundColor:c.surface}}><Text style={{color:c.text,fontWeight:'800',fontSize:12}}>{label}</Text></View>)}</View>
   {page.days.map(day=><View key={day.date} style={{paddingVertical:compact,borderBottomWidth:1,borderColor:c.line}}>
@@ -48,7 +48,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const [anchor,setAnchor]=useState(initialAnchor),[preset,setPreset]=useState('print-modern');
  const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:'all');
  const [layerState,setLayerState]=useState(null),[state,setState]=useState(null);
- const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[measurements,setMeasurements]=useState(null);
+ const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[measurements,setMeasurements]=useState(null),[partition,setPartition]=useState(null);
  const generation=useRef(0),preferenceGeneration=useRef(0),viewGeneration=useRef(0),mounted=useRef(false),foreground=useRef(true),exporting=useRef(false),layerBusy=useRef(false),pickerRef=useRef(null);
  const authRef=useRef(null),viewRef=useRef(null),measurementRef=useRef(null),sheetRef=useRef(null),pageRefs=useRef({});
  authRef.current={session,scopeKey:JSON.stringify(scope),authorizeParent};
@@ -60,7 +60,10 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const dataState=state?.session===session&&state?.key===dataKey?state:null;
  const data=dataState?.data??null;
  const model=useMemo(()=>{if(!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter]);
- const renderKey=model?JSON.stringify([dataKey,preset,filter,viewGeneration.current]):null;
+ const baseKey=model?JSON.stringify([dataKey,preset,filter,viewGeneration.current]):null;
+ const initialPages=useMemo(()=>model?initialScheduleExportPages(model):[],[model]);
+ const pagePlan=partition?.key===baseKey&&model?partition.pages:initialPages;
+ const renderKey=baseKey?JSON.stringify([baseKey,pagePlan.map(page=>page.chunkId)]):null;
  const measurement=measurements?.key===renderKey?measurements:null;
  measurementRef.current=measurement;
  viewRef.current={session,dataKey,renderKey,data,model,filter,preset,scopeKey};
@@ -116,11 +119,21 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   const value=safeMeasure(event);
   setMeasurements(prev=>({...(prev?.key===key?prev:{key,pages:{}}),...(page==='all'?{all:value}:{pages:{...(prev?.key===key?prev.pages:{}),[page]:value}})}));
  };
+ const measuredAll=!!measurement?.all&&pagePlan.length>0&&pagePlan.every(page=>measurement.pages[page.chunkId]);
+ const oversized=measuredAll&&!planScheduleJpgCapture(measurement.all).ok?
+   pagePlan.filter(page=>page.days.length>1&&planScheduleJpgCapture(measurement.pages[page.chunkId]).reason==='PAGE_REQUIRED').map(page=>page.chunkId):[];
+ useEffect(()=>{
+  if(!model||!oversized.length||exporting.current)return;
+  // Measurements correspond to this exact render key; new chunks must be
+  // measured from scratch before any actual capture.
+  const next=splitScheduleExportPages(model,pagePlan,oversized);
+  if(next!==pagePlan){setPartition({key:baseKey,pages:next});setMeasurements(null);}
+ },[baseKey,renderKey,measurement,model,pagePlan]);
  const capturePages=()=>{
-  if(!model||!measurement?.all||!sheetRef.current)return null;
+  if(!model||!measuredAll||!sheetRef.current)return null;
   const full=planScheduleJpgCapture(measurement.all);
   if(full.ok)return [{ref:sheetRef.current,...full}];
-  const pages=model.pages.map(p=>({ref:pageRefs.current[p.pageNumber],...planScheduleJpgCapture(measurement.pages[p.pageNumber])}));
+  const pages=pagePlan.map(p=>({ref:pageRefs.current[p.chunkId],...planScheduleJpgCapture(measurement.pages[p.chunkId])}));
   return pages.every(p=>p.ref&&p.ok)?pages:null;
  };
  const pages=capturePages(),saveEnabled=Platform.OS==='android'&&!!pages&&!busy&&!!model&&parentCurrent();
@@ -177,9 +190,9 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
   {data&&!model&&<View><Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. JPG zablokowany.</Text>{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
   {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:SCHEDULE_PRINT_PRESETS[preset].background}}>
-   {model.pages.map(page=><Page key={page.week} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.pageNumber]=node;}} measure={event=>updateMeasurement(renderKey,page.pageNumber,event)}/>)}
+   {pagePlan.map(page=><Page key={page.chunkId} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.chunkId]=node;}} measure={event=>updateMeasurement(renderKey,page.chunkId,event)}/>)}
   </View>}
-  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{measurement?.all&&model.pages.every(page=>measurement.pages[page.pageNumber])?'Co najmniej jedna strona przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
+  {Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
   {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
  </ScrollView>;
 }

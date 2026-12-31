@@ -140,6 +140,24 @@ test('failed layer preference write shows retry instead of permanent pending sta
 test('actual mounted capture measures native density; safe resized JPG alone is insufficient',async()=>{
  const h=mounted();h.density(3);let tree=h.measure(await h.ready(),1500,800,400);
  assert.ok(h.button(tree,'Zapisz 2 ponumerowanych plików JPG'));await h.button(tree,'Zapisz 2 ponumerowanych plików JPG').props.onPress();assert.equal(h.saved.length,2);
- const blocked=mounted();blocked.density(3);tree=blocked.measure(await blocked.ready(),1500,800,1500);
+ const blocked=mounted();blocked.density(3);tree=await blocked.ready();
+ for(let i=0;i<5;i++){tree=blocked.measure(tree,1500,800,1500);tree=blocked.render();}
+ tree=blocked.measure(tree,1500,800,1500);
  assert.equal(blocked.button(tree,'Zapisz JPG zakresu').props.disabled,true);assert.match(blocked.textOf(tree),/przekracza bezpieczny rozmiar bitmapy/);assert.equal(blocked.captures.length,0);
+});
+
+test('oversize measured weeks adapt into complete numbered day chunks before capture',async()=>{
+ const h=mounted();let tree=await h.ready();
+ tree=h.measure(tree,2400,320,1200);tree=h.render();
+ assert.match(h.textOf(tree),/strona\s+1\s+z\s+4/);
+ tree=h.measure(tree,2400,320,550);
+ const save=h.button(tree,'Zapisz 4 ponumerowanych plików JPG');assert.ok(save);assert.equal(save.props.disabled,false);
+ await save.props.onPress();assert.equal(h.saved.length,4);assert.equal(h.captures.length,4);
+ assert.ok(h.saved[0].includes('01-z-04'));assert.ok(h.saved.at(-1).includes('04-z-04'));
+});
+test('capture coordinator supports complete 31-day numbered sequence but rejects over-limit',async()=>{
+ const snapshot={ready:true,revision:1};const pages=Array.from({length:31},(_,i)=>i);
+ const names=[];const args={snapshot,pages,viewCurrent:()=>true,fresh:async()=>snapshot,capture:async n=>'fixture://'+n,save:async(_uri,name)=>{names.push(name);return true;},name:'Grafik_2027-05'};
+ const result=await captureVerifiedScheduleRange(args);assert.equal(result.saved,31);assert.equal(result.status,'saved');assert.ok(names[0].includes('01-z-31'));assert.ok(names.at(-1).includes('31-z-31'));
+ assert.equal((await captureVerifiedScheduleRange({...args,pages:[...pages,31]})).status,'unavailable');
 });

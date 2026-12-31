@@ -2,7 +2,7 @@
 // panel so synthetic tests can exercise stale and partial export boundaries.
 export async function captureVerifiedScheduleRange({snapshot,pages,viewCurrent,fresh,capture,save,name}){
  const result=(status,saved=0)=>({status,saved,total:Array.isArray(pages)?pages.length:0});
- if(!snapshot?.ready||!Array.isArray(pages)||!pages.length||pages.length>6||
+ if(!snapshot?.ready||!Array.isArray(pages)||!pages.length||pages.length>31||
    typeof viewCurrent!=='function'||typeof fresh!=='function'||typeof capture!=='function'||typeof save!=='function'||
    typeof name!=='string'||!/^Grafik_[0-9A-Za-z_-]+$/.test(name))return result('unavailable');
  const fingerprint=JSON.stringify(snapshot);
