@@ -19,7 +19,6 @@ const weekLabel=d=>{
 };
 const objectMap=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const optionalString=value=>value==null||typeof value==='string';
-const PUBLIC_POLL_MS=15000;
 const PUBLIC_READ_DEADLINE_MS=20000;
 const viewerVisible=()=>typeof document==='undefined'||document.visibilityState!=='hidden';
 function checkedSchedule(data,weekStart,weekId){
@@ -118,7 +117,7 @@ export default function PublicScheduleView({personKey}) {
     };
     const resume=()=>{
       load();
-      timer=setInterval(load,PUBLIC_POLL_MS);
+      timer=setInterval(load,15000);
     };
     const visibilityChanged=()=>{
       if(!active.current||scopeRef.current!==scope)return;
