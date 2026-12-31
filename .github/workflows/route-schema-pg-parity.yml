@@ -1,0 +1,82 @@
+name: Route schema PostgreSQL parity
+
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/route-schema-pg-parity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Isolated PostgreSQL ${{ matrix.postgres }} backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_DB: grafik_pracy_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d grafik_pracy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --ignore-scripts
+      - name: Assert actual isolated PostgreSQL major
+        env:
+          GPS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grafik_pracy_test
+          EXPECTED_POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import pg from 'pg';
+          const url = new URL(process.env.GPS_TEST_DATABASE_URL);
+          assert.equal(url.hostname, 'localhost');
+          assert.equal(url.port, '5432');
+          assert.equal(url.pathname, '/grafik_pracy_test');
+          const client = new pg.Client({connectionString:url.toString(),ssl:false});
+          await client.connect();
+          try {
+            const value = Number((await client.query("SELECT current_setting('server_version_num') AS version")).rows[0].version);
+            assert.ok(Number.isSafeInteger(value));
+            assert.equal(Math.floor(value/10000), Number(process.env.EXPECTED_POSTGRES_MAJOR));
+            console.log('Verified isolated PostgreSQL server_version_num:',value);
+          } finally { await client.end(); }
+          JS
+      - name: Full backend tests with mandatory real PostgreSQL and zero skips
+        env:
+          GPS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grafik_pracy_test
+        run: |
+          set -euo pipefail
+          node --check apiAdmission.js
+          node --check server.js
+          node --check mapMatching.js
+          node --test | tee "$RUNNER_TEMP/route-schema-pg.tap"
+          grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/route-schema-pg.tap"
+          grep -Eq '^# fail 0$' "$RUNNER_TEMP/route-schema-pg.tap"
+          grep -Eq '^# cancelled 0$' "$RUNNER_TEMP/route-schema-pg.tap"
+          grep -Eq '^# skipped 0$' "$RUNNER_TEMP/route-schema-pg.tap"
+          grep -Eq '^# todo 0$' "$RUNNER_TEMP/route-schema-pg.tap"
+          test "$(awk '/^# tests /{print $3}' "$RUNNER_TEMP/route-schema-pg.tap")" = "$(awk '/^# pass /{print $3}' "$RUNNER_TEMP/route-schema-pg.tap")"
