@@ -103,7 +103,7 @@ export async function withSuppressionWrite(pool,work){
   }
   return fail('ROUTE_WRITE_CONFLICT');
 }
-export async function fetchProjection(query,vehicleId,range,generatorRevision,visibleRows){
+export async function fetchProjection(query,vehicleId,range,generatorRevision,visibleRows,{writer=false}={}){
   const ledger=await activeLedger(query,vehicleId);
   const generation=await ledgerGeneration(query,vehicleId);
   if(!ledger.length)return {hidden:new Set(),reviewRequired:false,management:[],revision:hash([generation,[],[],false])};
@@ -111,7 +111,7 @@ export async function fetchProjection(query,vehicleId,range,generatorRevision,vi
   const revision=projection=>hash([generation,ledger.map(row=>[row.id,String(row.revision)]),[...projection.hidden].sort(),projection.reviewRequired]);
   const uncertain={hidden:new Set(),reviewRequired:true,management};
   if(ledger.length>limit)return {...uncertain,revision:revision(uncertain)};
-  const source=await readSuppressionContext({query,vehicleId});
+  const source=await readSuppressionContext({query,vehicleId,writer});
   if(source.error||!Array.isArray(visibleRows))return {...uncertain,revision:revision(uncertain)};
   const projection={hidden:new Set(),reviewRequired:false};
   const candidates=ledger.filter(row=>projectionScope(source,row,range)==='CANDIDATE');
