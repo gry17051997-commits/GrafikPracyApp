@@ -67,3 +67,19 @@ test('correction response rejects coerced, nonfinite and out-of-range amounts an
   const accepted=validateKamag(response([correction,{...correction,id:'abcdefab-1234-1234-1234-123456789abd',deltaGrosz:0},{...correction,id:'abcdefab-1234-1234-1234-123456789abe',deltaGrosz:500}]));
   assert.equal(summarizeKamag(accepted,'2026-12-27','week').kamag.settledGrosz,42000);
 });
+
+test('explicit server-unavailable plan permits a server adjudication request, never estimates missing totals',()=>{
+ const unavailable=validateKamag({...data,mainShifts:null,mainUnavailable:true});
+ assert.equal(unavailable.planRequestAllowed,true);
+ const v=summarizeKamag(unavailable,'2026-12-27','month');
+ assert.equal(v.main,null);assert.equal(v.total,null);
+ assert.equal(validateKamag(data).planRequestAllowed,true);
+ for(const dto of [
+   {...data,mainShifts:null,mainUnavailable:false},
+   {...data,mainShifts:null},
+   {...data,mainShifts:[{hours:12}],mainUnavailable:true},
+   {...data,mainShifts:[{hours:12}],mainUnavailable:false},
+   {...data,personKey:null,mainShifts:null,mainUnavailable:true},
+   {...data,rates:null,mainShifts:null,mainUnavailable:true}
+ ]) assert.equal(validateKamag(dto).planRequestAllowed,false);
+});

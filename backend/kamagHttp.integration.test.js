@@ -433,4 +433,27 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     check(await api('admin','/users/'+ids.emp,'DELETE'),200);
     check(await api('emp','/kamag'),401);
   });
+  await t.test('globally ambiguous main snapshot still adjudicates concrete safe dates, rejects uncertain and occupied dates',async()=>{
+    // Legacy persisted settings differ from the default, with a configless
+    // canonical assignment. Fixtures are isolated in this test schema only.
+    const ambiguous='2029-01-01',known='2029-01-15',free='2029-01-22';
+    await db.query("UPDATE documents SET payload=payload || $1::jsonb WHERE collection_name='settings' AND doc_id='main'",[{hours:12,times:{12:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}}}]);
+    for(const [w,payload] of [[ambiguous,{config:null,shifts:{[slotKey(ambiguous)]:{person:'P',warehouse:'FIXTURE'}}}],[known,{config:{hours:12},shifts:{[slotKey(known)]:slot('P','08:00','20:00')}}]]){
+      await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('schedules',$1,$2)",[w,payload]);
+    }
+    const before=check(await api('admin','/kamag'),200);
+    assert.equal(before.personKey,'P');assert.ok(before.rates);
+    assert.equal(before.mainUnavailable,true);assert.equal(before.mainShifts,null);
+    const uncertainId=randomUUID(),collisionId=randomUUID(),okId=randomUUID();
+    check(await save('admin',uncertainId,planned(iso(ambiguous,'08:00'),iso(ambiguous,'10:00'))),409,'KAMAG_MAIN_UNAVAILABLE');
+    check(await save('admin',collisionId,planned(iso(known,'08:00'),iso(known,'10:00'))),409,'KAMAG_COLLISION');
+    check(await save('admin',okId,planned(iso(free,'08:00'),iso(free,'10:00'))),200);
+    check(await save('admin',randomUUID(),planned(iso(free,'09:00'),iso(free,'11:00'))),409,'KAMAG_COLLISION');
+    const after=check(await api('admin','/kamag'),200);
+    assert.equal(after.mainUnavailable,true);assert.equal(after.mainShifts,null);
+    assert.equal(after.shifts.length,before.shifts.length+1);
+    assert.equal(after.shifts.find(s=>s.id===okId).startsAt,'2029-01-22T08:00:00.000Z');
+    assert.ok(!after.shifts.some(s=>[uncertainId,collisionId].includes(s.id)));
+  });
+
 });

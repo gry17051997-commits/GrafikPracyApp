@@ -109,7 +109,12 @@ export function validateKamag(data){
   // an admin session whose own employee identity must be explicitly linked.
   const main=data.mainShifts;
   const mainShifts=data.personKey&&!data.mainUnavailable&&Array.isArray(main)&&main.every(s=>s&&validInterval(s.startsAt,s.endsAt)&&validRate(s.shiftGrosz)&&Number.isSafeInteger(s.hours)&&s.hours>0&&s.hours<=24)?main:null;
-  return {...data,mainShifts};
+  // A complete authenticated snapshot can request adjudication of a concrete
+  // interval even when the server explicitly cannot summarize the full plan.
+  // Malformed or contradictory DTOs remain fail-closed. This is permission to
+  // request a server check, NOT evidence that a selected interval is free.
+  const planRequestAllowed=!!data.personKey&&!!data.rates&&(mainShifts!==null||(data.mainUnavailable===true&&main===null));
+  return {...data,mainShifts,planRequestAllowed};
 }
 export function summarizeKamag(data,date,period){
   const bounds=periodBounds(date,period);
