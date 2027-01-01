@@ -398,14 +398,14 @@ test('automatic generator and backup reject mixed systems within one week; adjac
  const bad=cloneWeek(w);bad[0].shifts[0].startTime='06:00';bad[0].shifts[0].endTime='18:00';
  assert.equal(weeklyDuration.validateBackupWeekTimes({...data,weeks:{[k]:bad}},dTimes).ok,false);
 });
-function durationHandlers({hours=8,week=generateWeek(),draft=dTimes[hours],editDraft={start:'22:00',end:'06:00'},confirm=true,explicit=true,readOnly=false}={}){
- const events={alerts:[],confirm:[],commits:[],edit:[],generation:0};const wkKey='2027-01-04';
+function durationHandlers({hours=8,week=generateWeek(),draft=dTimes[hours],editDraft={start:'22:00',end:'06:00'},confirm=true,explicit=true,readOnly=false,platform='web',updateResult=true}={}){
+ const events={alerts:[],confirm:[],commits:[],edit:[],generation:0,drafts:[],repair:null,nativeConfirm:null};const wkKey='2027-01-04';const ref=current=>({current});const cfg=explicit?{hours,times:dTimes[hours]}:null,session={uid:'fixture'};const context=ref({key:wkKey,uid:'fixture',session,readOnly,week,config:cfg,remoteConfig:cfg,remoteMap:{},revision:1});
  const start=durationRuntime.indexOf('  const notifyScheduleTime =')>=0?durationRuntime.indexOf('  const notifyScheduleTime ='):durationRuntime.indexOf('  const changeHours =');
- const code=durationRuntime.slice(start,durationRuntime.indexOf('  const changeWeekWarehouse ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const regenerate ='),durationRuntime.indexOf('  const updateShift ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const saveShiftTimes ='),durationRuntime.indexOf('  const resetShiftTimes ='));
+ const code=durationRuntime.slice(start,durationRuntime.indexOf('  const changeWeekWarehouse ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const regenerate ='),durationRuntime.indexOf('  const updateShift ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const saveShiftTimes ='),durationRuntime.indexOf('  const removeShift ='));
  const bindings={...weeklyDuration,CENTRAL_API_ENABLED:true,readOnly,currentWeekHours:hours,currentWeekConfig:explicit?{hours,times:dTimes[hours]}:{},currentWeek:week,currentWeekTimes:dTimes[hours],weekTimesDraft:draft,currentWeekWarehouse:'SP3',rotation:'P',wkKey,DEFAULT_TIMES:dTimes,
-  Platform:{OS:'web'},window:{alert:x=>events.alerts.push(x),confirm:x=>{events.confirm.push(x);return confirm;}},Alert:{alert:(a,b)=>events.alerts.push(a+' '+b)},setMainBlock:x=>events.alerts.push(x),setWeekConfigs:()=>{throw Error('local mutation');},setWeekTimesDraft:()=>{},
-  commitMainWeek:async(...a)=>{events.commits.push(a);return true;},edit:{dayIndex:0,shiftIndex:0},editShiftTimesDraft:editDraft,setEdit:x=>events.edit.push(x),updateShift:async(...a)=>{events.commits.push(a);return true;},generateAdvancedWeek:()=>{events.generation++;return cloneWeek(week);},validateGeneratedWeek:()=>[]};
- const handlers=new Function(...Object.keys(bindings),code+';return {changeHours,changeWeekTimes,saveShiftTimes,regenerate};')(...Object.values(bindings));return {handlers,events};
+  Platform:{OS:platform},window:{alert:x=>events.alerts.push(x),confirm:x=>{events.confirm.push(x);return confirm;}},Alert:{alert:(a,b,actions)=>{if(actions){events.confirm.push(b);events.nativeConfirm=actions.at(-1).onPress;}else events.alerts.push(a+' '+b);}},setMainBlock:x=>events.alerts.push(x),setWeekConfigs:()=>{throw Error('local mutation');},setWeekTimesDraft:x=>events.drafts.push(x),setDurationRepairDraft:x=>{events.repair=x;},durationContextRef:context,exportSessionRef:ref(session),currentCloudUidRef:ref('fixture'),remoteWeekConfigByWeekRef:ref({[wkKey]:cfg}),remoteShiftMapByWeekRef:ref({[wkKey]:{}}),committedRevisionByWeekRef:ref({[wkKey]:1}),setEditShiftTimesDraft:x=>events.drafts.push(x),
+  commitMainWeek:async(...a)=>{events.commits.push(a);return true;},edit:{dayIndex:0,shiftIndex:0},editShiftTimesDraft:editDraft,setEdit:x=>events.edit.push(x),updateShift:async(...a)=>{events.commits.push(a);return updateResult;},generateAdvancedWeek:()=>{events.generation++;return cloneWeek(week);},validateGeneratedWeek:()=>[]};
+ const handlers=new Function(...Object.keys(bindings),code+';return {changeHours,changeWeekTimes,saveShiftTimes,resetShiftTimes,regenerate};')(...Object.values(bindings));return {handlers,events,bindings};
 }
 test('actual planned shift edit blocks wrong duration, accepts different overnight start',async()=>{
  let h=durationHandlers({editDraft:{start:'06:00',end:'16:00'}});await h.handlers.saveShiftTimes();assert.equal(h.events.commits.length,0);assert.ok(h.events.alerts.length);
@@ -413,7 +413,7 @@ test('actual planned shift edit blocks wrong duration, accepts different overnig
 });
 test('actual weekly system switch requires confirmation and preserves assignments and overrides',()=>{
  let h=durationHandlers({confirm:false});h.handlers.changeHours(12);assert.equal(h.events.confirm.length,1);assert.equal(h.events.commits.length,0);
- const w=generateWeek();w[0].shifts[0].startTime='06:00';w[0].shifts[0].endTime='14:00';h=durationHandlers({week:w});h.handlers.changeHours(12);assert.equal(h.events.commits.length,0);assert.ok(h.events.alerts.length);
+ const w=generateWeek();w[0].shifts[0].startTime='06:00';w[0].shifts[0].endTime='14:00';h=durationHandlers({week:w});h.handlers.changeHours(12);assert.equal(h.events.commits.length,0);assert.ok(h.events.repair); // mismatch requires explicit atomic proposal
  h=durationHandlers();h.handlers.changeHours(12);assert.equal(h.events.confirm.length,1);assert.equal(h.events.commits[0][2].hours,12);
 });
 test('actual weekly and generator handlers block mixed planned lengths before atomic commit',()=>{
@@ -445,4 +445,43 @@ test('weekly settings keep draft inputs in both modes and advertise all supporte
  assert.match(durationRuntime,/System tygodnia: 8 h, 10 h albo 12 h/);
  assert.doesNotMatch(durationRuntime,/onChangeText=\{v=>CENTRAL_API_ENABLED\?setWeekTimesDraft/);
  assert.match(durationRuntime,/Stawka: 300 zł przy 10 h i 360 zł przy 12 h/);
+});
+
+test('multi-slot repair proposal retains people warehouses locks OFF/recovery and fixes all mismatches together',()=>{
+ const w=generateWeek('P','SP3');Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00',locked:true,off:true,recoveryDelta:1});
+ Object.assign(w[1].shifts[0],{startTime:'22:00',endTime:'10:00',warehouse:'DC2',manual:true});
+ const before=JSON.stringify(w),plan=weeklyDuration.planWeeklyDurationRepair({week:w,oldTimes:dTimes[8],newTimes:dTimes[8],hours:8});
+ assert.equal(plan.ok,true);assert.equal(plan.repairs.length,2);assert.equal(plan.week[0].shifts[0].endTime,'14:00');assert.equal(plan.week[1].shifts[0].endTime,'06:00');
+ assert.equal(plan.week[0].shifts[0].locked,true);assert.equal(plan.week[0].shifts[0].off,true);assert.equal(plan.week[0].shifts[0].recoveryDelta,1);assert.equal(plan.week[1].shifts[0].warehouse,'DC2');assert.equal(plan.week[1].shifts[0].manual,true);
+ assert.equal(JSON.stringify(w),before);assert.equal(weeklyDuration.validateWeeklyTimes(dTimes[8],8,plan.week).ok,true);
+});
+test('actual multi-slot repair opens review, cancel performs no commit, confirm sends one valid candidate',async()=>{
+ const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});Object.assign(w[1].shifts[0],{startTime:'22:00',endTime:'10:00'});
+ const h=durationHandlers({week:w});h.handlers.changeHours(8);assert.ok(h.events.repair);assert.equal(h.events.commits.length,0);assert.match(h.events.repair.message,/06:00.*16:00.*06:00.*14:00/s);assert.match(h.events.repair.message,/22:00.*10:00.*22:00.*06:00/s);
+ h.bindings.setDurationRepairDraft(null);assert.equal(h.events.commits.length,0);
+ h.handlers.changeHours(8);await h.events.repair.apply();assert.equal(h.events.commits.length,1);assert.equal(weeklyDuration.validateWeeklyTimes(dTimes[8],8,h.events.commits[0][1]).ok,true);
+});
+test('stale native 8→12 confirmation rejects changed config, revision and session',()=>{
+ for(const stale of ['config','revision','session','week']){
+  const h=durationHandlers({platform:'android'});h.handlers.changeHours(12);assert.equal(typeof h.events.nativeConfirm,'function');
+  if(stale==='config')h.bindings.remoteWeekConfigByWeekRef.current['2027-01-04']={hours:10,times:dTimes[10],warehouse:'DC2',rotation:'M'};
+  if(stale==='revision')h.bindings.committedRevisionByWeekRef.current['2027-01-04']=2;
+  if(stale==='session')h.bindings.exportSessionRef.current={uid:'fixture'};
+  if(stale==='week')h.bindings.durationContextRef.current={...h.bindings.durationContextRef.current,key:'2027-01-11'};
+  h.events.nativeConfirm();assert.equal(h.events.commits.length,0,stale);assert.ok(h.events.alerts.length,stale);
+ }
+});
+test('failed reset keeps editor draft; successful reset only then updates displayed defaults',async()=>{
+ let h=durationHandlers({updateResult:false});await h.handlers.resetShiftTimes();assert.equal(h.events.drafts.length,0);
+ h=durationHandlers();await h.handlers.resetShiftTimes();assert.deepEqual(h.events.drafts,[{start:'06:00',end:'14:00'}]);
+});
+test('actual local setWeek rejects assigning into missing system, accepts explicit valid configuration',async()=>{
+ const code=durationRuntime.slice(durationRuntime.indexOf('  const setWeek ='),durationRuntime.indexOf('  const notifyScheduleTime ='));
+ const wkKey='2027-01-04',currentWeek=emptyWeek(),next=cloneWeek(currentWeek);next[0].shifts[0].person='P';
+ for(const explicit of [false,true]){
+  const writes=[],alerts=[],cfg=explicit?{hours:8,times:dTimes[8]}:{};
+  const b={...weeklyDuration,CENTRAL_API_ENABLED:false,weeksRef:{current:{[wkKey]:currentWeek}},wkKey,currentWeek,weekConfigs:{[wkKey]:cfg},currentWeekConfig:cfg,currentWeekHours:8,currentWeekTimes:dTimes[8],DEFAULT_TIMES:dTimes,setWeeks:fn=>writes.push(fn({[wkKey]:currentWeek})),notifyScheduleTime:(...a)=>alerts.push(a),weekTimeValidationMessage:()=> 'system required'};
+  const set=new Function(...Object.keys(b),code+';return setWeek;')(...Object.values(b));assert.equal(await set(next),explicit);
+  assert.equal(writes.length,explicit?1:0);if(!explicit)assert.equal(alerts.length,1);
+ }
 });
