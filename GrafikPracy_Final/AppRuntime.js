@@ -668,10 +668,6 @@ function AppContent() {
   const reportIdentity=reportIdentityFor(cloudUser);
   const reportIdentityRef=useRef(reportIdentity);
   const [reportReadEpoch,setReportReadEpoch]=useState(0);
-  // Shared lifecycle notification retires only the pending duration review.
-  const retireDurationReview=()=>{durationContextRef.current=null;setDurationRepairDraft(null);};
-  reportIdentityRef.durationRetire=retireDurationReview;
-  rangeLogoutPendingRef.durationRetire=retireDurationReview;
   // Preserve the existing auth setter; only report admissions retire
   // synchronously on a real identity transition. A report-only epoch also
   // handles batched A→B→A when the final user object has not changed.
@@ -696,6 +692,10 @@ function AppContent() {
   if(!reportReadScopeRef.current||reportReadScopeRef.current.user!==cloudUser||reportReadScopeRef.current.role!==cloudRole)
     reportReadScopeRef.current={user:cloudUser,role:cloudRole};
   const reportReadScope=reportReadScopeRef.current;
+  // Shared lifecycle notification retires only the pending duration review.
+  const retireDurationReview=()=>{durationContextRef.current=null;setDurationRepairDraft(null);};
+  reportIdentityRef.durationRetire=retireDurationReview;
+  rangeLogoutPendingRef.durationRetire=retireDurationReview;
   durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null,authGeneration:reportIdentityRef.durationGeneration??0,logoutGeneration:rangeLogoutPendingRef.durationGeneration??0});
   const durationRepairVisible=durationRepairDraft?.authorize()===true;
   useEffect(()=>{
