@@ -1,3 +1,9 @@
+import {permanentRemoveAccount} from './employeeRemoval.js';
+import {mountOwnerRead,clearOwnerGrants} from './ownerRead.js';
+import {KamagError} from './kamagPolicy.js';
+import {lockKamagSchedule,scheduleTransaction,validateKamagAgainstMain,validateKamagProfileTransition,recordScheduleDeletion,mainAffecting,mountKamagRoutes,validRecoverySlot,readRecoveryState,applyAtomicRecovery,protectAtomicRecovery} from './kamagStore.js';
+import {readWarehouseGeo} from './warehouseGeoRead.js';
+import {createTripReadDb,TripReadUnavailable} from './tripReadDb.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {createAdmissionLimits} from './apiAdmission.js';
@@ -28,6 +34,10 @@ const pool=new Pool({
   connectionString:process.env.DATABASE_URL,
   ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false
 });
+const tripReadDb=createTripReadDb(Pool,{
+  connectionString:process.env.DATABASE_URL,
+  ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false
+});
 const PORT=Number(process.env.PORT||8787);
 const SESSION_DAYS=30;
 const STORE_COLLECTIONS=new Set(['chatMessages','proposals','schedules','settings','warehouseZones','whatsappReports','audit']);
@@ -53,11 +63,7 @@ const validPerson=v=>v===''||isStaffProfile(v);
 const publicUser=r=>({uid:r.id,email:r.email,displayName:r.display_name,personKey:r.person_key||'',role:r.role,disabled:!!r.disabled});
 
 async function q(text,params=[]){return pool.query(text,params);}
-async function getWarehouseGeo(){
-  const result=await q("SELECT payload FROM documents WHERE collection_name='warehouseZones' AND doc_id='main' LIMIT 1").catch(()=>({rows:[]}));
-  const value=result.rows[0]?.payload?.warehouseGeo;
-  return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
-}
+async function getWarehouseGeo(options,query=q){return readWarehouseGeo(query,options);}
 async function authenticateSession(req,res,next){
   try{
     const raw=String(req.headers.authorization||'');
@@ -75,9 +81,9 @@ function auth(req,res,next){
 }
 function admin(req,res,next){if(req.user.role!=='admin')return res.status(403).json({error:'ADMIN_REQUIRED'});next();}
 
-async function canReadGpsVehicle(user,vehicleId){
+async function canReadGpsVehicle(user,vehicleId,query=q){
   if(user.role!=='locator')return canReadVehicleTelemetry({role:user.role,userId:user.id,personKey:user.person_key,unlinkedApproved:user.unlinked_access_approved});
-  const assignment=await q('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
+  const assignment=await query('SELECT 1 FROM assignments WHERE vehicle_id=$1 AND user_id=$2 AND active=true LIMIT 1',[vehicleId,user.id]);
   return canReadVehicleTelemetry({role:user.role,userId:user.id,assignedUserId:assignment.rows[0]?user.id:null});
 }
 function createUserRateLimiter({windowMs,max}) {
@@ -104,6 +110,7 @@ function createUserRateLimiter({windowMs,max}) {
 }
 const gpsReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 const scheduleWriteLimit = createUserRateLimiter({windowMs:60_000,max:90});
+const accountRemovalLimit = createUserRateLimiter({windowMs:60_000,max:20});
 const proposalWriteLimit = createUserRateLimiter({windowMs:60_000,max:30});
 const publicScheduleReadLimit = createUserRateLimiter({windowMs:60_000,max:120});
 
@@ -162,12 +169,18 @@ app.post('/api/auth/register',async(req,res)=>{
 app.post('/api/auth/login',async(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase();
   const password=String(req.body?.password||'');
-  const r=await q('SELECT * FROM users WHERE lower(email)=lower($1) LIMIT 1',[email]);
-  const u=r.rows[0];
-  if(!isApprovedAccount(u)||!verifyPassword(password,u.password_hash))return res.status(401).json({error:'INVALID_CREDENTIALS'});
-  const token=randomToken();
-  await q("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),u.id,SESSION_DAYS]);
-  res.json({token,user:publicUser(u)});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const r=await client.query('SELECT * FROM users WHERE lower(email)=lower($1) LIMIT 1 FOR UPDATE',[email]);
+    const u=r.rows[0];
+    if(!isApprovedAccount(u)||!verifyPassword(password,u.password_hash)){await client.query('ROLLBACK');return res.status(401).json({error:'INVALID_CREDENTIALS'});}
+    const token=randomToken();
+    await client.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+($3 || ' days')::interval)",[hashToken(token),u.id,SESSION_DAYS]);
+    await client.query('COMMIT');
+    res.json({token,user:publicUser(u)});
+  }catch(error){try{await client.query('ROLLBACK');}catch{};throw error;}
+  finally{client.release();}
 });
 
 app.post('/api/auth/logout',authenticateSession,async(req,res)=>{
@@ -249,6 +262,7 @@ async function createManagedUser({body,adminId}){
   try{
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    await lockKamagSchedule(client);
     const b=body||{};
     const email=String(b.email||'').trim().toLowerCase();
     const password=String(b.password||'');
@@ -259,11 +273,14 @@ async function createManagedUser({body,adminId}){
     if(!validEmail(email)||password.length<6||password.length>128||displayName.length<2||displayName.length>100||!validRole(role)||!validPerson(personKey)||(role==='employee'&&!isStaffProfile(personKey))||(role!=='employee'&&personKey)){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
     const exists=await client.query('SELECT 1 FROM users WHERE lower(email)=lower($1) OR ($2<>$3 AND person_key=$2) LIMIT 1',[email,personKey,'']);
     if(exists.rows[0]){await client.query('ROLLBACK');return {status:409,error:'USER_ALREADY_EXISTS'};}
-    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[id(),email,hashPassword(password),displayName,personKey,role]);
+    const newUid=id();
+    await validateKamagProfileTransition(client,{uid:newUid,nextPerson:personKey,nextRole:role});
+    const user=await client.query('INSERT INTO users(id,email,password_hash,display_name,person_key,role,deletion_eligible) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[newUid,email,hashPassword(password),displayName,personKey,role,role==='locator'&&personKey==='']);
     await client.query('COMMIT');
     return {user:publicUser(user.rows[0])};
   }catch(error){
     try{await client.query('ROLLBACK');}catch{}
+    if(error instanceof KamagError)return {status:error.status,error:error.code};
     if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
     throw error;
   }finally{client.release();}
@@ -280,6 +297,9 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
   try{
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    await lockKamagSchedule(client);
+    const actor=await client.query("SELECT 1 FROM users WHERE id=$1 AND role='admin' AND NOT disabled",[actorId]);
+    if(!actor.rows[0]){await client.query('ROLLBACK');return {status:403,error:'ADMIN_REQUIRED'};}
     const current=await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[uid]);
     if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
     const u=current.rows[0],b=body||{};
@@ -287,12 +307,13 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
     const nextPerson=b.personKey!==undefined?String(b.personKey):String(u.person_key||'');
     const nextEmail=b.email!==undefined?String(b.email).trim().toLowerCase():u.email;
     const nextName=b.displayName!==undefined?String(b.displayName).trim():u.display_name;
-    if(uid===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
+    if(String(uid).toLowerCase()===actorId&&nextRole!=='admin'){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DEMOTE_SELF'};}
     if(!validRole(nextRole)||!validPerson(nextPerson)||!validEmail(nextEmail)||nextName.length<2||nextName.length>100){await client.query('ROLLBACK');return {status:400,error:'INVALID_USER'};}
     if(nextRole==='employee'&&!isStaffProfile(nextPerson)){await client.query('ROLLBACK');return {status:400,error:'EMPLOYEE_PERSON_REQUIRED'};}
     if(nextRole!=='employee'&&nextPerson!==''){await client.query('ROLLBACK');return {status:400,error:'PERSON_NOT_ALLOWED'};}
     if(!canChangeUserRole(u.role,nextRole)){await client.query('ROLLBACK');return {status:400,error:'ADMIN_ROLE_RESERVED'};}
     const nextDisabled=b.disabled!==undefined?Boolean(b.disabled):Boolean(u.disabled);
+    if(String(uid).toLowerCase()===actorId&&nextDisabled){await client.query('ROLLBACK');return {status:400,error:'CANNOT_DELETE_SELF'};}
     if(u.role==='admin'&&!u.disabled&&(nextRole!=='admin'||nextDisabled)){
       const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
       if(wouldRemoveLastActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
@@ -301,21 +322,27 @@ async function updateUserWithAdminGuard({uid,body,actorId}){
       const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
       if(wouldCreateSecondActiveAdmin({currentRole:u.role,currentDisabled:u.disabled,nextRole,nextDisabled,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'ADMIN_ALREADY_EXISTS'};}
     }
+    await validateKamagProfileTransition(client,{uid,oldPerson:u.person_key||'',oldRole:u.role,nextPerson,nextRole,disabled:nextDisabled});
+    if(nextDisabled||nextRole!==u.role||nextPerson!==(u.person_key||''))await clearOwnerGrants(client,uid);
     const updated=await client.query('UPDATE users SET display_name=$2,email=$3,person_key=$4,role=$5,disabled=COALESCE($6,disabled),updated_at=NOW() WHERE id=$1 RETURNING *',[uid,nextName,nextEmail,nextPerson,nextRole,b.disabled]);
     await client.query('COMMIT');
     return {user:publicUser(updated.rows[0])};
   }catch(error){
     try{await client.query('ROLLBACK');}catch{}
+    if(error instanceof KamagError)return {status:error.status,error:error.code};
     if(error?.code==='23505')return {status:409,error:'USER_ALREADY_EXISTS'};
     throw error;
   }finally{client.release();}
 }
 async function disableUserWithAdminGuard({uid,actorId}){
-  if(uid===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
+  if(String(uid).toLowerCase()===actorId)return {status:400,error:'CANNOT_DELETE_SELF'};
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)',[824756129]);
+    await lockKamagSchedule(client);
+    const actor=await client.query("SELECT 1 FROM users WHERE id=$1 AND role='admin' AND NOT disabled",[actorId]);
+    if(!actor.rows[0]){await client.query('ROLLBACK');return {status:403,error:'ADMIN_REQUIRED'};}
     const current=await client.query('SELECT role,disabled FROM users WHERE id=$1 FOR UPDATE',[uid]);
     if(!current.rows[0]){await client.query('ROLLBACK');return {status:404,error:'USER_NOT_FOUND'};}
     const target=current.rows[0];
@@ -323,6 +350,7 @@ async function disableUserWithAdminGuard({uid,actorId}){
       const count=await client.query("SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND disabled=false");
       if(wouldRemoveLastActiveAdmin({currentRole:target.role,currentDisabled:target.disabled,nextRole:target.role,nextDisabled:true,activeAdminCount:count.rows[0]?.n})){await client.query('ROLLBACK');return {status:409,error:'LAST_ADMIN_REQUIRED'};}
     }
+    await clearOwnerGrants(client,uid);
     await client.query('UPDATE users SET disabled=true,updated_at=NOW() WHERE id=$1',[uid]);
     await client.query('COMMIT');
     return {ok:true};
@@ -337,6 +365,13 @@ app.patch('/api/users/:uid',auth,admin,async(req,res)=>{
     if(result.error)return res.status(result.status).json({error:result.error});
     res.json({user:result.user});
   }catch(error){console.error('User update failed',error);res.status(500).json({error:'USER_UPDATE_FAILED'});}
+});
+app.post('/api/users/:uid/permanent-delete',auth,admin,accountRemovalLimit,async(req,res)=>{
+  try{
+    const result=await permanentRemoveAccount({pool,uid:req.params.uid,actorId:req.user.id,tokenHash:hashToken(req.headers.authorization.slice(7).trim()),confirmation:req.body?.confirmation});
+    if(result.error)return res.status(result.status).json({error:result.error,...(result.categories?{categories:result.categories}:{})});
+    res.json({ok:true});
+  }catch(error){console.error('User permanent removal unavailable',error.code||'unexpected');res.status(503).json({error:'USER_DELETE_UNAVAILABLE'});}
 });
 app.delete('/api/users/:uid',auth,admin,async(req,res)=>{
   try{
@@ -511,23 +546,60 @@ app.patch('/api/gps/:vehicleId/points/:pointId',auth,admin,async(req,res)=>{
   res.json({ok:true,point:result.rows[0]});
 });
 
-app.get('/api/gps/:vehicleId/trips',auth,async(req,res)=>{
+// Both endpoints use the same bounded history window and deterministic order.
+// Detail resolves the anchor and rows in one PostgreSQL statement/snapshot.
+const MAX_TRIP_DETAIL_POINTS=40000;
+const readTripHistoryRows=(vehicleId,{older=false,tripAnchorId=null},query)=>{
+  const windowQuery=tripAnchorId===null
+    ? 'SELECT $2::boolean AS older'
+    : "SELECT observed_at < NOW()-INTERVAL '30 days' AS older FROM gps_history WHERE vehicle_id=$1 AND id=$2 AND observed_at>=NOW()-INTERVAL '400 days'";
+  return query(`WITH history_window AS (${windowQuery})
+    SELECT h.* FROM history_window w CROSS JOIN LATERAL (
+      SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at
+      FROM gps_history WHERE vehicle_id=$1
+      AND observed_at >= CASE WHEN w.older THEN NOW()-INTERVAL '400 days' ELSE NOW()-INTERVAL '30 days' END
+      AND observed_at < CASE WHEN w.older THEN NOW()-INTERVAL '30 days' ELSE 'infinity'::timestamptz END
+      ORDER BY observed_at DESC,id DESC LIMIT 120000
+    ) h`,[vehicleId,tripAnchorId===null?older:tripAnchorId]);
+};
+// Bound work per server instance, including map matching. Rejections are retryable,
+// and errors release a slot without depending on client disconnect timing.
+const MAX_ACTIVE_TRIP_READS=2;
+let activeTripReads=0;
+const withTripHistorySlot=handler=>async(req,res)=>{
+  if(activeTripReads>=MAX_ACTIVE_TRIP_READS){
+    res.set('Retry-After','2');
+    return res.status(429).json({error:'RATE_LIMITED',retryAfter:2});
+  }
+  activeTripReads++;
+  try{return await handler(req,res);}
+  catch(error){
+    if(!(error instanceof TripReadUnavailable))throw error;
+    res.set('Retry-After','2');
+    return res.status(503).json({error:'GPS_TRIP_READ_UNAVAILABLE',retryAfter:2});
+  }finally{activeTripReads--;}
+};
+app.get('/api/gps/:vehicleId/trips',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-  const vehicle=vehicleResult.rows[0];
-  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
-  const older=req.query.range==='older';
-  const timeClause=older?"observed_at < NOW()-INTERVAL '30 days' AND observed_at >= NOW()-INTERVAL '400 days'":"observed_at >= NOW()-INTERVAL '30 days'";
-  const r=await q(`SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND ${timeClause} ORDER BY observed_at DESC LIMIT 120000`,[vehicle.id]);
+  const data=await tripReadDb.read(async(query)=>{
+    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+    const vehicle=vehicleResult.rows[0];
+    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
+    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
+    const older=req.query.range==='older';
+    const r=await readTripHistoryRows(vehicle.id,{older},query);
+    const warehouseGeo=await getWarehouseGeo({strict:true},query);
+    return {vehicle,r,warehouseGeo};
+  });
+  if(data.error)return res.status(data.status).json({error:data.error});
+  const {vehicle,r,warehouseGeo}=data;
   const {buildTrips,buildWarehouseStops}=await import('./tripHistory.js');
-  const warehouseGeo=await getWarehouseGeo();
-  const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true});
+  const trips=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:false,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true});
   const warehouseStops=buildWarehouseStops(r.rows,{warehouseGeo}).map(stop=>({...stop,vehicleId:vehicle.id}));
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trips,warehouseStops});
-});
+}));
 const clearGpsTripHistory=async(req,res)=>{
   const vehicleId=String(req.params.vehicleId||'');
   const vehicle=await q('SELECT id FROM vehicles WHERE id=$1',[vehicleId]);
@@ -540,30 +612,35 @@ const clearGpsTripHistory=async(req,res)=>{
 app.post('/api/gps/:vehicleId/trips/clear',auth,admin,clearGpsTripHistory);
 app.delete('/api/gps/:vehicleId/trips',auth,admin,clearGpsTripHistory);
 
-app.get('/api/gps/:vehicleId/trips/:tripId',auth,async(req,res)=>{
+app.get('/api/gps/:vehicleId/trips/:tripId',auth,gpsReadLimit,withTripHistorySlot(async(req,res)=>{
   res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
   res.set('Pragma','no-cache');
   res.set('Expires','0');
-  const vehicleResult=await q('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
-  const vehicle=vehicleResult.rows[0];
-  if(!vehicle)return res.status(404).json({error:'VEHICLE_NOT_FOUND'});
-  if(!await canReadGpsVehicle(req.user,vehicle.id))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const tripId=String(req.params.tripId||'');
-  const match=tripId.match(/^trip-(\d+)$/);
-  if(!match)return res.status(400).json({error:'INVALID_TRIP_ID'});
-  const anchorResult=await q('SELECT observed_at FROM gps_history WHERE id=$1 AND vehicle_id=$2 AND observed_at>=NOW()-INTERVAL \'400 days\'',[match[1],vehicle.id]);
-  if(!anchorResult.rows[0])return res.status(404).json({error:'TRIP_NOT_FOUND'});
-  const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at BETWEEN $2::timestamptz-INTERVAL '18 hours' AND $2::timestamptz+INTERVAL '18 hours' AND observed_at>=NOW()-INTERVAL '400 days' ORDER BY observed_at DESC LIMIT 40000",[vehicle.id,anchorResult.rows[0].observed_at]);
+  const data=await tripReadDb.read(async(query)=>{
+    const vehicleResult=await query('SELECT id,registration,name FROM vehicles WHERE id=$1 AND active=true',[req.params.vehicleId]);
+    const vehicle=vehicleResult.rows[0];
+    if(!vehicle)return {status:404,error:'VEHICLE_NOT_FOUND'};
+    if(!await canReadGpsVehicle(req.user,vehicle.id,query))return {status:403,error:'GPS_VEHICLE_FORBIDDEN'};
+    const match=tripId.match(/^trip-(\d+)$/);
+    if(!match)return {status:400,error:'INVALID_TRIP_ID'};
+    const r=await readTripHistoryRows(vehicle.id,{tripAnchorId:match[1]},query);
+    if(!r.rows.length)return {status:404,error:'TRIP_NOT_FOUND'};
+    const warehouseGeo=await getWarehouseGeo({strict:true},query);
+    return {vehicle,r,warehouseGeo};
+  });
+  if(data.error)return res.status(data.status).json({error:data.error});
+  const {vehicle,r,warehouseGeo}=data;
   const {buildTrips}=await import('./tripHistory.js');
-  const warehouseGeo=await getWarehouseGeo();
-  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,warehouseGeo,requireWarehouseEndpoints:true}).find(x=>x.id===tripId);
+  const trip=buildTrips(r.rows,{vehicleId:vehicle.id,includePoints:true,detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS,warehouseGeo,requireWarehouseEndpoints:true,allowOutsideWarehouseTrips:true})[0];
   if(!trip)return res.status(404).json({error:'TRIP_NOT_FOUND'});
+  if(trip.pointsOmitted)return res.status(413).json({error:'GPS_TRIP_DETAIL_TOO_LARGE',pointCount:trip.pointCount,maxPoints:MAX_TRIP_DETAIL_POINTS});
   if(req.query.matched==='1'){
     const matching=await matchGpsPoints(trip.points.map(point=>({...point,observed_at:point.observedAt})),{vehicleId:vehicle.id,tripId});
     return res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip,matchedSegments:matching.matchedSegments,matched:matching.matched});
   }
   res.json({vehicleId:vehicle.id,registration:vehicle.registration,name:vehicle.name,trip});
-});
+}));
 app.get('/api/gps/:vehicleId/history',auth,async(req,res)=>{
   if(!await canReadGpsVehicle(req.user,req.params.vehicleId))return res.status(403).json({error:'GPS_VEHICLE_FORBIDDEN'});
   const r=await q("SELECT id,latitude,longitude,accuracy,altitude,speed,heading,observed_at,received_at,driver_key,driver_name,driver_color,shift_date,shift_number,shift_started_at,shift_ended_at FROM gps_history WHERE vehicle_id=$1 AND observed_at>=NOW()-INTERVAL '7 days' ORDER BY observed_at DESC LIMIT 5000",[req.params.vehicleId]);
@@ -583,9 +660,14 @@ app.get('/api/schedules/:weekId',auth,async(req,res)=>{
 });
 app.put('/api/schedules/:weekId',auth,admin,scheduleWriteLimit,async(req,res)=>{
   const payload=req.body?.payload&&typeof req.body.payload==='object'?req.body.payload:{};
-  const r=await q('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING doc_id,payload,revision,updated_at,updated_by',['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
-  const row=r.rows[0];
-  res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
+  try{
+    const row=await scheduleTransaction(pool,async client=>{
+      const r=await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING doc_id,payload,revision,updated_at,updated_by',['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
+      await validateKamagAgainstMain(client);
+      return r.rows[0];
+    });
+    res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
+  }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});throw e;}
 });
 
 
@@ -664,9 +746,14 @@ async function lockDocument(client,collectionName,docId){
  return r.rows[0]||null;
 }
 app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req,res)=>{
- const weekId=String(req.params.weekId||''),b=req.body||{},slots=b.slots&&typeof b.slots==='object'?b.slots:{},expected=b.expectedSlots&&typeof b.expectedSlots==='object'?b.expectedSlots:{},hasConfig=Object.prototype.hasOwnProperty.call(b,'config'),client=await pool.connect();
+ const weekId=String(req.params.weekId||''),b=req.body||{},slots=b.slots&&typeof b.slots==='object'?b.slots:{},expected=b.expectedSlots&&typeof b.expectedSlots==='object'?b.expectedSlots:{},hasConfig=Object.prototype.hasOwnProperty.call(b,'config');
+ const recovery=Object.prototype.hasOwnProperty.call(b,'recoveryChange');
+ const recoveryKey=recovery?Object.keys(slots)[0]:null;
+ if(recovery&&(b.recoveryChange!==true||Object.keys(slots).length!==1||hasConfig||!validRecoverySlot(slots[recoveryKey])||!/^shift_[0-9]{4}-[0-9]{2}-[0-9]{2}_[12]$/.test(recoveryKey)))return res.status(400).json({error:'INVALID_RECOVERY_PATCH'});
+ const client=await pool.connect();
  try{
  await client.query('BEGIN');
+ await lockKamagSchedule(client);
  let row=await lockDocument(client,'schedules',weekId);
  if(!row&&b.createIfMissing===true){
   const initial={weekId,shifts:{},config:b.expectedConfig??null};
@@ -675,19 +762,28 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  }
  if(!row){await client.query('ROLLBACK');return res.status(404).json({error:'SCHEDULE_NOT_FOUND'});}
  const payload=row.payload&&typeof row.payload==='object'?row.payload:{},shifts=normalizeScheduleShifts(payload,weekId),conflicts=[];
+ if(recovery&&jsonEqual(shifts[recoveryKey],slots[recoveryKey])){
+   const ledger=await readRecoveryState(client);
+   await client.query('COMMIT');
+   return res.json({ok:true,revision:row.revision,data:payload,updatedAt:row.updated_at,...ledger});
+ }
+ const previousRecoverySlot=recovery?shifts[recoveryKey]:null;
  for(const key of Object.keys(slots)){if(!/^shift_[0-9]{4}-[0-9]{2}-[0-9]{2}_[12]$/.test(key)){await client.query('ROLLBACK');return res.status(400).json({error:'INVALID_SHIFT_KEY'});}const he=Object.prototype.hasOwnProperty.call(expected,key),hc=Object.prototype.hasOwnProperty.call(shifts,key);if(he!==hc||(he&&!jsonEqual(expected[key],shifts[key])))conflicts.push(key);}
  if(hasConfig&&Object.prototype.hasOwnProperty.call(b,'expectedConfig')&&!jsonEqual(payload.config??null,b.expectedConfig??null))conflicts.push('config');
  if(conflicts.length){await client.query('ROLLBACK');return res.status(409).json({error:'SCHEDULE_FIELD_CONFLICT',conflicts});}
  for(const [k,v] of Object.entries(slots)){if(v===null)delete shifts[k];else shifts[k]=v;}
  const next={...payload,weekId,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};if(hasConfig)next.config=b.config;
  const u=await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 RETURNING revision,payload,updated_at',['schedules',weekId,JSON.stringify(next),req.user.id]);
- await client.query('COMMIT');res.json({ok:true,revision:u.rows[0].revision,data:u.rows[0].payload,updatedAt:u.rows[0].updated_at});
- }catch(e){try{await client.query('ROLLBACK');}catch{}console.error('Schedule patch failed',e);res.status(500).json({error:'SCHEDULE_PATCH_FAILED'});}finally{client.release();}
+ await validateKamagAgainstMain(client);
+ const ledger=recovery?await applyAtomicRecovery(client,{previous:previousRecoverySlot,next:slots[recoveryKey],weekId,slotKey:recoveryKey,actorId:req.user.id}):{};
+ await client.query('COMMIT');res.json({ok:true,revision:u.rows[0].revision,data:u.rows[0].payload,updatedAt:u.rows[0].updated_at,...ledger});
+ }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Schedule patch failed',e);res.status(500).json({error:'SCHEDULE_PATCH_FAILED'});}finally{client.release();}
 });
 app.post('/api/proposals/:proposalId/approve',auth,admin,proposalWriteLimit,async(req,res)=>{
  const pid=String(req.params.proposalId||''),weekId=String(req.body?.weekId||''),aKey=String(req.body?.fromKey||''),bKey=String(req.body?.toKey||'');
  if(!weekId||!/^shift_[0-9]{4}-[0-9]{2}-[0-9]{2}_[12]$/.test(aKey)||!/^shift_[0-9]{4}-[0-9]{2}-[0-9]{2}_[12]$/.test(bKey)||aKey===bKey)return res.status(400).json({error:'INVALID_PROPOSAL_APPROVAL'});
  const client=await pool.connect();try{await client.query('BEGIN');
+ await lockKamagSchedule(client);
  const pr=await client.query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 FOR UPDATE',['proposals',pid]);if(!pr.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'PROPOSAL_NOT_FOUND'});}
  const p=pr.rows[0].payload||{};if(p.status!=='pending'){await client.query('ROLLBACK');return res.status(409).json({error:'PROPOSAL_NOT_PENDING'});}if(String(p.weekKey||weekId)!==weekId){await client.query('ROLLBACK');return res.status(409).json({error:'PROPOSAL_WEEK_MISMATCH'});}
  const expectedFrom=scheduleSlotKey(weekId,Number(p.fromDay),Number(p.fromShift)),expectedTo=scheduleSlotKey(weekId,Number(p.toDay),Number(p.toShift));
@@ -698,8 +794,9 @@ app.post('/api/proposals/:proposalId/approve',auth,admin,proposalWriteLimit,asyn
  shifts[aKey]={...x,person:y.person,manual:true};shifts[bKey]={...y,person:x.person,manual:true};const next={...data,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};
  await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['schedules',weekId,JSON.stringify(next),req.user.id]);
  const np={...p,status:'approved',approvedAt:new Date().toISOString(),approvedBy:req.user.id};await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['proposals',pid,JSON.stringify(np),req.user.id]);
+ await validateKamagAgainstMain(client);
  await client.query('COMMIT');res.json({ok:true,schedule:next,proposal:np});
- }catch(e){try{await client.query('ROLLBACK');}catch{}console.error('Proposal approval failed',e);res.status(500).json({error:'PROPOSAL_APPROVAL_FAILED'});}finally{client.release();}
+ }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Proposal approval failed',e);res.status(500).json({error:'PROPOSAL_APPROVAL_FAILED'});}finally{client.release();}
 });
 app.post('/api/proposals/:proposalId/reject',auth,admin,proposalWriteLimit,async(req,res)=>{
  const client=await pool.connect();try{await client.query('BEGIN');const r=await client.query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2 FOR UPDATE',['proposals',String(req.params.proposalId)]);if(!r.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'PROPOSAL_NOT_FOUND'});}const p=r.rows[0].payload||{};if(p.status!=='pending'){await client.query('ROLLBACK');return res.status(409).json({error:'PROPOSAL_NOT_PENDING'});}const next={...p,status:'rejected',rejectedAt:new Date().toISOString(),rejectedBy:req.user.id};await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['proposals',String(req.params.proposalId),JSON.stringify(next),req.user.id]);await client.query('COMMIT');res.json({ok:true,proposal:next});}catch(e){try{await client.query('ROLLBACK');}catch{}res.status(500).json({error:'PROPOSAL_REJECTION_FAILED'});}finally{client.release();}
@@ -739,59 +836,102 @@ app.get('/api/store/:collection/:id',auth,async(req,res)=>{
     res.json({exists:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at,updatedBy:r.rows[0].updated_by});
   }catch(e){res.status(400).json({error:e.message});}
 });
+// Generic legacy paths share exactly the same transaction and final-state check
+// for schedules and settings/main. Other collections retain existing semantics.
+async function storeMutation(collection,docId,operation){
+  if(!mainAffecting(collection,docId))return operation(q,null);
+  try{
+    return await scheduleTransaction(pool,async client=>{
+      const result=await operation((sql,params)=>client.query(sql,params),client);
+      if(result.status<400)await validateKamagAgainstMain(client);
+      return result;
+    });
+  }catch(e){
+    if(e instanceof KamagError)return storeFailure(e.status,e.code);
+    console.error('Schedule store operation unavailable',e.code||'unexpected');
+    return storeFailure(503,'KAMAG_UNAVAILABLE');
+  }
+}
+const storeReply=(res,result)=>res.status(result.status).json(result.data);
+const storeFailure=(status,error,extra={})=>({status,data:{error,...extra}});
 app.put('/api/store/:collection/:id',auth,async(req,res)=>{
   try{
-    assertCollectionName(req.params.collection);
-    const merge=req.query.merge!=='false';
-    const payload=req.body?.payload||{};
-    const expectedRevision=Number(req.body?.expectedRevision);
-    const hasExpectedRevision=Number.isInteger(expectedRevision)&&expectedRevision>0;
-    const existingResult=await q('SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-    const existing=existingResult.rows[0]?.payload||null;
-    const currentRevision=existingResult.rows[0]?.revision||null;
-    const effective=merge&&existing?{...existing,...payload}:payload;
-    if(!canStoreWrite(req.params.collection,req.user,effective,existing))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
-    if(req.params.collection==='warehouseZones'&&req.params.id==='main'){
-      const validation=validateWarehouseGeoPayload(effective);
-      if(!validation.valid)return res.status(400).json({error:validation.reason,warehouse:validation.warehouse,warehouses:validation.warehouses});
-    }
-    if(hasExpectedRevision && currentRevision!==expectedRevision)return res.status(409).json({error:'REVISION_CONFLICT',revision:currentRevision});
-    let r;
-    if(hasExpectedRevision && existing){
-      const sql=merge
-        ? 'UPDATE documents SET payload=documents.payload || $3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 AND revision=$5 RETURNING *'
-        : 'UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 AND revision=$5 RETURNING *';
-      const updated=await q(sql,[req.params.collection,req.params.id,JSON.stringify(payload),req.user.id,expectedRevision]);
-      if(!updated.rows[0])return res.status(409).json({error:'REVISION_CONFLICT'});
-      r=updated;
-    }else{
-      const sql=merge
-        ? 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=documents.payload || EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *'
-        : 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *';
-      r=await q(sql,[req.params.collection,req.params.id,payload,req.user.id]);
-    }
-    res.json({ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at});
-  }catch(e){res.status(400).json({error:e.message});}
+    const collection=req.params.collection,docId=req.params.id;
+    assertCollectionName(collection);
+    if(mainAffecting(collection,docId)&&req.user.role!=='admin')return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    const result=await storeMutation(collection,docId,async(query)=>{
+      const merge=req.query.merge!=='false';
+      const payload=req.body?.payload||{};
+      const expectedRevision=Number(req.body?.expectedRevision);
+      const explicitRevision=Object.prototype.hasOwnProperty.call(req.body||{},'expectedRevision');
+      const hasExpectedRevision=explicitRevision&&req.body.expectedRevision!==null&&req.body.expectedRevision!==''&&Number.isInteger(expectedRevision)&&expectedRevision>=0;
+      if(explicitRevision&&!hasExpectedRevision)return storeFailure(400,'INVALID_REVISION');
+      const existingResult=await query('SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
+      const existing=existingResult.rows[0]?.payload||null;
+      const currentRevision=existingResult.rows[0]?.revision||null;
+      const effective=merge&&existing?{...existing,...payload}:payload;
+      if(!canStoreWrite(collection,req.user,effective,existing))return storeFailure(403,'STORE_WRITE_FORBIDDEN');
+      if(collection==='warehouseZones'&&docId==='main'){
+        const validation=validateWarehouseGeoPayload(effective);
+        if(!validation.valid)return storeFailure(400,validation.reason,{warehouse:validation.warehouse,warehouses:validation.warehouses});
+      }
+      if(hasExpectedRevision && Number(currentRevision)!==expectedRevision)return storeFailure(409,'REVISION_CONFLICT',{revision:currentRevision});
+      if(collection==='settings'&&docId==='main')await protectAtomicRecovery(query,existing,effective,hasExpectedRevision);
+      let r;
+      if(hasExpectedRevision&&expectedRevision===0&&!existing){
+        r=await query('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO NOTHING RETURNING *',[collection,docId,payload,req.user.id]);
+        if(!r.rows[0])return storeFailure(409,'REVISION_CONFLICT');
+      }else if(hasExpectedRevision && existing){
+        const sql=merge
+          ? 'UPDATE documents SET payload=documents.payload || $3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 AND revision=$5 RETURNING *'
+          : 'UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 AND revision=$5 RETURNING *';
+        const updated=await query(sql,[collection,docId,JSON.stringify(payload),req.user.id,expectedRevision]);
+        if(!updated.rows[0])return storeFailure(409,'REVISION_CONFLICT');
+        r=updated;
+      }else{
+        const sql=merge
+          ? 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=documents.payload || EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *'
+          : 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *';
+        r=await query(sql,[collection,docId,payload,req.user.id]);
+      }
+      return {status:200,data:{ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at}};
+    });
+    storeReply(res,result);
+  }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
 });
 app.post('/api/store/:collection',auth,async(req,res)=>{
   try{
-    assertCollectionName(req.params.collection);
+    const collection=req.params.collection;
+    assertCollectionName(collection);
     const docId=crypto.randomUUID();
     const payload=req.body?.payload||{};
-    if(!canStoreWrite(req.params.collection,req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
-    const r=await q('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) RETURNING *',[req.params.collection,docId,payload,req.user.id]);
-    res.status(201).json({ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at});
-  }catch(e){res.status(400).json({error:e.message});}
+    if(!canStoreWrite(collection,req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    const result=await storeMutation(collection,docId,async(query)=>{
+      const r=await query('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) RETURNING *',[collection,docId,payload,req.user.id]);
+      return {status:201,data:{ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at}};
+    });
+    storeReply(res,result);
+  }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
 });
 app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
   try{
     assertCollectionName(req.params.collection);
-    const existing=await q('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-    if(existing.rows[0]&&!canStoreWrite(req.params.collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
-    await q('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[req.params.collection,req.params.id]);
-    res.json({ok:true});
+    const collection=req.params.collection,docId=req.params.id;
+    if(mainAffecting(collection,docId)&&req.user.role!=='admin')return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
+    const result=await storeMutation(collection,docId,async(query,client)=>{
+      const existing=await query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
+      if(existing.rows[0]&&!canStoreWrite(collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return storeFailure(403,'STORE_WRITE_FORBIDDEN');
+      if(collection==='settings'&&docId==='main')await protectAtomicRecovery(query,existing.rows[0]?.payload,null,false);
+      if(client)await recordScheduleDeletion(client,collection,docId);
+      await query('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
+      return {status:200,data:{ok:true}};
+    });
+    storeReply(res,result);
   }catch(e){res.status(400).json({error:e.message});}
 });
+
+mountKamagRoutes(app,{pool,auth,admin,writeLimit:scheduleWriteLimit});
+mountOwnerRead(app,{pool,auth,admin,writeLimit:scheduleWriteLimit,hashToken});
 
 app.use((err,_req,res,_next)=>{
   console.error('API error',err);
@@ -807,14 +947,20 @@ async function bootstrap(){
   if(process.env.DATABASE_URL){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
     for(const statement of schema.split(';').map(x=>x.trim()).filter(Boolean))await q(statement);
+    await q(await readFile(new URL('./migrations/181-employee-removal.sql',import.meta.url),'utf8'));
     // One-way compatibility migration: import legacy schedule rows only when
     // the canonical documents.schedules record does not already exist.
-    await q(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
-      SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
-      FROM schedules
-      ON CONFLICT(collection_name,doc_id) DO NOTHING`);
+    await scheduleTransaction(pool,async client=>{
+      await client.query(`INSERT INTO documents(collection_name,doc_id,payload,revision,updated_at,updated_by)
+        SELECT 'schedules',week_id,payload,revision,updated_at,updated_by
+        FROM schedules
+        WHERE NOT EXISTS (SELECT 1 FROM kamag_schedule_tombstones WHERE kamag_schedule_tombstones.week_id=schedules.week_id)
+        ON CONFLICT(collection_name,doc_id) DO NOTHING`);
+      await validateKamagAgainstMain(client);
+    });
     // Nie czyścimy historii GPS: starsze trasy pozostają dostępne w archiwum.
   }
   app.listen(PORT,()=>console.log('Grafik Pracy central API listening on '+PORT));
 }
 bootstrap().catch(error=>{console.error('API bootstrap failed',error);process.exit(1);});
+

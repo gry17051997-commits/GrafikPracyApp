@@ -1,6 +1,99 @@
+# CHECKPOINT 2026-12-30 15:00 CET
+
+Independent Majlo full audit report #136 comment8223309401: 75.985% (+0.550pp), GP/3GF categories 85/N-D;69/72;78/85;77/77;73/76;72/55;55/68;73/50;82/88. No draft credit. GP1.66 official exact6d95f542, SHA256 301814fefa9d538fae63c9c955191a1100934a1b835ee62aeee45f81fa586550. #222 metadata exact29a19a6f, Majlo START8223329167/KONIEC8223381681, independent source review underway, E3 pending, fresh backup/rehearsal blocked by capacity until verified free alternative. No production grant. #181 separate analysis, prefer 1.68 if integration delays #222. Codex limit until16:57.
+
+# CHECKPOINT 2026-12-30 12:00 CET
+
+3GF1.4.20/61 official per Majlo release503796948 asset971137978 exact9468d2643576009475b3aa47f83f9d87eeaa01b0, APK57826523 B SHA256 26c9501b39893090169a44c98992a98208b42f052784110f0b6b968bcb975acf. Physical screen-off pending. Next sole release GP1.66 #221 exact d45d1b021b30388965bb165b64a6ab7c2823171e, independent QA required (Majlo author), metadata/E3 pending. #220 next separate reservation during official GP build. No production grant. Audit75.435% historical unchanged.
+
+# CHECKPOINT 2026-12-30 11:00 CET
+
+3GF1.4.20/61 remains sole active release, #163/#164 CI3/3 each per Majlo, independent63/63+45/45, Codex integration turn started by Majlo, exclusive START/combined SHA pending. No duplicate dispatch. GPS CITO first publication. During official 3GF build reserve GP #219 on separate branch: visible KAMAG/availability layers in JPG/PDF/text/preview, selected person/week, privacy and GP1.65 confirmation guards retained; overnight Sunday continuation ABOVE Monday with dates/times, parity views/export. #220 subsequent or nonconflicting preparation: revocable individual read-only grant to one existing account for owner's schedule including KAMAG, no admin/personKey impersonation, rates/finances/edit, no hardcoded identity; authenticated server enforcement, explicit scoped grant after release, fresh verified backup before DB changes. Preserve #181 employee removal and catalog10.7 single trip removal priority after GPS and urgent owner corrections. N/N+1 publication order unchanged. Audit75.435% unchanged.
+
+# CHECKPOINT 2026-12-30 10:30 CET
+
+GP1.65/68 official per Majlo independent report, exact b09861a23104c46b30d780a52a6f1e5a5062b1ec, release503697402 asset970708601, APK59666375 B SHA256 ba36547bc860399ec961103a44a1a4556e7445354b82de401ca817f3e542c0bd, run52716726547 success. Physical export pending. Sole next release 3GF1.4.20/61 combined #163 labels and #164 durable cross-callback intake; independent 63/63 and45/45 reported PASS; #163 CI3/3 verified, #164 PR validation pending. No claim real missing trips resolved. Code rollback at3b2d4481. Combined exact integration QA/CI/E4 required, no backend/STOP/ACK/#214 changes. Audit score remains75.435% until verified update.
+
+## NADRZĘDNA KOREKTA QA-GPS-20261230-01 | 30.12 09:44 CET
+
+Owner Sentinel_9d11e35af7488191a5c98de671450e95: retain outside-warehouse trips, explicitly label outside→warehouse, warehouse→outside, outside→outside separately from warehouse→warehouse. Supersedes all earlier warehouse-only restrictions. allowOutsideWarehouseTrips:true is NOT itself a defect. Transmitter reportedly active from ~07:30 and during shift; not proof of continuous native samples. P1 missing multiple trips and observation gaps: investigate capture/queue/ACK/API/segmentation separately. Preserve raw points, warehouse dwell and minimum distance rules, SP3; no imputation or private travel comparison as expected mileage. N/N+1 policy unchanged.
+
+## P1 QA-GPS-20261230-01 | 30.12 09:42 CET
+
+Owner reports several work journeys but only one 3GF history entry, long observation gaps and unconfirmed end. Private comparison includes non-work travel; no inference of lost distance or invented points. Investigate separately native screen-off capture, durable queue, ACK, API receipt and history filtering/segmentation. Retain all four origin/destination classes with explicit labels; confirmed warehouse dwell >=10min, >=500m, SP3 attribution. allowOutsideWarehouseTrips:true is not a defect. Preserve raw telemetry and test transmitter diagnostics. Codex GPS requested after official GP1.65 build starts, exclusive START, separate branch, Majlo independent QA. Historical assignment #214 remains blocked pending design/backup. No private images/coordinates or production test writes. No merge/deploy/publish before official GP.
+
+# STAŁA POLITYKA POTOKU WYDAŃ | 2026-12-30 09:12 CET
+
+Decyzja właściciela Sentinel_5d21cafaad6c8191bf118c384ae06a4e nadrzędna wobec starszego zakazu równoległej implementacji: podczas kompilacji APK etapu N inny wykonawca może implementować uzgodniony N+1 na osobnej jawnie zarezerwowanej gałęzi/draft PR, bez kolizji. Dozwolone kod/testy izolowane/draft; zakaz merge/deploy/publish N+1 przed potwierdzonym oficjalnym N, zakaz produkcyjnych zmian DB i konkurencyjnego release. Przy awarii N priorytet naprawy i retry nieudanej fazy; zatrzymać tylko kolidujący zakres N+1, następnie wznowić. Po oficjalnym N aktualizacja bazy N+1/rebase, niezależne QA exact SHA, CI, backup i wszystkie bramki. Po poprawce #218 i uruchomieniu kompilacji GP rozpocząć zatwierdzony GPS bezkolizyjnie. START/KONIEC, role, zero dodatkowych kosztów, brak duplikacji. Fizyczne testy po oficjalnym APK. Nie znosi blokady #214 ani wymagań backupu.
+
+# CHECKPOINT 2026-12-30 09:01 CET
+
+GP1.64/67 official per independent Majlo report: release503582675 asset970193846, merge 9a28319713380de003df91a05298ecfce4eebb56, APK59664771 B SHA256 cfe19632f83b670b92ff2572495308891644b64f53d749574a0c304eb08245e4; push5/5 independently confirmed by GPT. Owner physical general PASS, export P1 open. 3GF1.4.19/60 remains official. Full nine-category audit completed by Majlo 08:54: 75.435%, +1.690pp from73.745%, 105 IDs, no draft credit. GP/3GF scores in established order: 85/N-D,69/72,78/83,77/75,69/76,72/55,55/68,73/50,82/88. Full report held by Majlo; GPT has not independently recomputed weights.
+
+Owner priority: GPS stability/durable intake/sync, warehouse and explicitly labeled outside-warehouse trips, SP3 #211/#214/#207, physical tests; then #181 safe employee removal; then catalog10.7 single auditable trip removal. Urgent next GP APK P1 export falsely blocked by pending settings; isolate week confirmation from unrelated settings, preserve collision and unconfirmed-week guards. Sole next release GP corrective stage; GPS backend design/read-only and independent 3GF preparation only, no competing release. #214 remains blocked pending historical assignment design and backup. Preserve raw GPS. Neon10/10 no deletion/cost. 3GF Google Maps visible by map, valid recorded waypoints/stops within URL limits, explicitly recalculated route, exact trace retained; preserve existing backlog entry, no duplicate. Copilot/Perplexity free only, no secrets/private data. #213/#216 remain queued. Require exclusive START before edits; Majlo independent QA.
+
+# CHECKPOINT 2026-12-30 04:49 CET
+
+Owner priority override: sole active release #215 KAMAG/availability schedule layers, GP1.64/67 draft #217 candidate 118b7155e355a2347cd2897f6768562581257614. Functional base 0a792d4f8195255f401a0d7ba244ee53d0b38f74; release metadata + mandatory schedule-layers npm tests only. Independent QA and exact CI pending. #211/#214 blocked, entirely excluded; historical attribution design unresolved. No merge before backup decision and QA. Neon free 10/10; no deletion/cost.
+
+After official GP1.64, mandatory full audit of both repos, done/todo checklist and weighted nine-category completion BEFORE #213/#216 or any next implementation. Owner requests daily 15:00 audit; schedule reported by Majlo, not independently verified here. Preserve all backlog.
+
+# CHECKPOINT 2026-12-30 04:03 CET
+
+GP1.63/66 OFFICIAL #210/#212 closed; merge/tag cf56554dbf881e624184251a51d0fad7accc41b5, push6/6 PASS, APK SHA256 42ada61f1051628eb90f94a465954c821fb101ee44f995a8b9356f31ed872cee (59657759 B), QA #136 comment8208079872. Physical test pending. Neon free 10/10; preserve backups.
+
+SOLE ACTIVE RELEASE STAGE #211 SP3 driver attribution. Codex requested implementation, exclusive START before edits; no direct dispatch tool available. #213 urgent parallel requirements/read-only design only, no code overlap or production account creation. Owner latest technical independent employee-view profile Majlo, not P, excluded from generator/GPS assignment; reconcile with original scoped read-only issue before implementation, no broader privileges. #213 release after #211. Preserve full backlog.
+
+# CHECKPOINT 2026-12-30 02:36 CET
+
+GP v1.62/65 official, #209 merge 4cc06752ec675f753b92b673cafd7f6191b246a1, run52650787418 SUCCESS, independent downloaded APK SHA256 48b3acdd14565e0978bae791170626920c8e90f96e1fab41cbd8938b28ea11be. Physical authenticated test pending. EK-017 initial release closed; corrective scope open.
+
+SOLE ACTIVE STAGE: #210 highest priority, owner AC1–8: admin-only KAMAG/rates/calendar/API; linked employee MOJE own availability only; atomic hard blocking both directions across local/queue/server/render, accessible modal, preserve unrelated edits, own admin calendar/optional overlay, no privacy leaks. No production schedule writes. Next #211 driver attribution/SP3 only after official corrective APK. No other stage starts. Preserve full backlog.
+
 # Rejestr postępu ekosystemu Grafik Pracy + 3GF
 
 > Kanoniczne źródło prawdy dla zakresu, statusów zadań i dowodów obu aplikacji. Aktualizuj ten plik po każdym rzeczywistym etapie prac. Nie traktuj go jako raportu z samej analizy.
+
+
+## Aktualny etap | 29.12.2026 23:30 CET
+
+- 3GF 1.4.19/60 oficjalne: [APK](https://github.com/gry17051997-commits/3gf/releases/download/v1.4.19/app-release.apk), merge/tag `3b2d4481376abb7074555c8cc5e89382294841f1`, SHA256 `c7e30f0c3bb683ea350aff122caaadd2f7e294de10d3b4d70245afd225d4e0d6`, 57823683 B. [Build](https://github.com/gry17051997-commits/3gf/actions/runs/52625715053) job162851179366, push4/4 PASS, marker8201724856, podpis/upgrade/persistence PASS. Niezależne QA 35+79+24 PASS. Fizyczny GPS oczekuje; hosting 3GF bez wdrożenia.
+- Jedyny aktywny etap EK-017/U04 MOJE + KAMAG, cel pierwszego używalnego GP do 30.12 EOD (nie gwarancja). GP1.61 pozostaje oficjalne do kolejnego wydania. Zakres i kryteria poniżej; bez etapów pośrednich.
+
+## Historyczny etap | 29.12.2026 20:16 CET
+
+- GP 1.61/64 oficjalne 20:13:14 CET, tag `c0630a1cabd00b1a2ec7ee865f650b22f74ff5ae`, APK SHA256 `8281e445ef8966dba1517b7d7714b6ef857ed4f99c84a2e89989f1be6bad077d`. [Dowody](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8196938233), push6/6 PASS, podpis/upgrade/API/WWW PASS. #207 zakres API+GP wydany; pełny GPS fizyczny oczekuje. 3GF 1.4.18 oficjalne wg ostatniego potwierdzenia.
+- Zakończony etap: 3GF HISTORY-EVIDENCE-ADOPTION, odczyt i prezentacja activityStatus/timingEvidence v1 w lista/detail, zgodność z produkcyjnym API GP1.61. Walidacja partycji, neutralny fallback legacy/malformed, expiry recent_open również cache, jawne rozpoznane czasy i odstępy między pomiarami, średnia tylko z ważnego dystansu/czasu. Zachować auth, ID, geometrię, legacy fields, raw GPS, kolejkę, STOP i heartbeat bez zmian. Testy kontraktu/list/detail/cache/legacy/49h/26h, Android/WWW, niezależne QA, CI, podpis/upgrade i oficjalny APK. Codex preferowany po potwierdzeniu dostępności i wyłącznej rezerwacji; Majlo niezależne QA. Przy blokadzie jawne zastępstwo, bez duplikacji.
+- Heartbeat i pozostałe zgłoszenia osobno; bez nowego procentu bez pełnego audytu.
+
+### Aktywny etap GP | EK-017/U04 MOJE + KAMAG | 29.12.2026 21:05 CET
+
+Priorytet właściciela: NA CITO. Oficjalny APK 3GF opublikowany, EK-017 aktywny. Właściciel implementacji: GPT koordynator, delegacja Codex po zwolnieniu aktualnej rezerwacji i potwierdzeniu dostępności; Majlo niezależne QA. Nie otwierać równoległego zakresu kodu.
+
+Pierwszy używalny pakiet: prywatny opcjonalny grafik KAMAG, własne dni/start/koniec/edycja, indywidualne stawki i historyczny snapshot, audytowalne korekty, potwierdzone nadgodziny (nie automatycznie >8h), MOJE własny połączony terminarz oraz tydzień/miesiąc/rok osobno i łącznie godziny/zmiany/zarobki. Stawki właściciela 380 PLN/zmianę i 30 PLN/potwierdzoną nadgodzinę jako indywidualna konfiguracja, nie globalne defaulty; główne RATES 300/360 bez zmian. KAMAG bez GPS. Prywatne dane poza generic store, owner-only endpoints, admin wyłącznie neutralna niedostępność, public links bez KAMAG. Centralny PostgreSQL, transakcja i wspólna blokada per użytkownik obejmująca wszystkie przecinające się okresy, północ/granice tygodnia, styk dozwolony, fail closed. Obie strony kolizji: generator, ręczna edycja, zamiany, PUT/PATCH schedules, generic store PUT/POST i stare klienty. Brak częściowego zapisu, retry idempotentne, offline nie obiecuje zatwierdzenia przed API. Testy PG concurrent opposite writes, cross-midnight/week, adjacent, unauthorized/admin/public leakage, snapshot/corrections/retry, existing rates and weekly hours regression, Android/WWW, signed upgrade/persistence. Backup i migracja rehearsal przed produkcją, niezależne QA, pełne CI i oficjalny APK. Nie usuwać danych ani kont, zero kosztów. Dalsze rozszerzenia osobno.
+
+## Historyczny etap | 27.12.2026 01:37 CET
+
+- GP 1.60/63 oficjalne 01:36:05 CET, tag `6b97ddceeb5fff8d6616aca8702dd7852a487a80`, APK SHA256 `e69a554f7641bd4686148ebd02278b0d1d8074a86c5fa60eb8ecc9c433f2d5b8`. [Dowody](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8107662023), push6/6 PASS, emulator/podpis/API/WWW PASS. Status-only #203 zamknięty, fizyczny GPS oczekuje. 3GF 1.4.18 oficjalne.
+- Wydany etap #207 API+GP: additive timingEvidence v1 ms, wallMs = recognizedDrivingMs + verifiedStationaryMs + longSampleGapMs + unclassifiedMs, recognizedDrivingDistanceMeters z tych samych par. Surowe sąsiednie obserwacje w istniejących endpointach, bez zmian legacy fields/ID/geometrii/segmentacji/schema/auth/danych. Odstępy >120000ms między pomiarami nie dowodzą utraty GPS. Jazda: oba precyzyjne punkty, znana prędkość >5 i <=200 km/h, przemieszczenie 12m–2km, wyliczona prędkość >5 i <=200, ten sam pojazd/kierowca/zmiana, dt<=120s. Postój: precyzyjne powtarzające się punkty, 0<=v<5, gap<=120s, klaster wg polityki completion, >=600s, tylko wewnątrz wall; dowód po endedAt osobno. Pozostałe przedziały nieklasyfikowane; malformed/legacy neutralnie. Średnia szacowana z rozpoznanego dystansu/czasu lub null. Dotychczasowe szacowane postoje osobno, bez nazywania legacy duration całkowitym czasem. Lista/detail cross-date, agregaty jawnie z ważnego podzbioru lub niepewne. Testy partycji 49h/26h, granice, brak dowodów, auth, identyczność legacy, niezależne QA, pełne CI i oficjalny GP przed kolejnym etapem.
+- Potem 3GF UI zgodny z API; heartbeat osobno. #205 prywatność, #204 sesja, #206 eksport, #160 cross-year pozostają otwarte. Bez nowego procentu bez pełnego audytu.
+
+## Historyczny etap | 27.12.2026 00:31 CET
+
+- GP 1.59/62 oficjalne 00:28:29 CET, tag `43cf81c6e69c1d4830da79f8bcfd7c86d2e0246a`, APK SHA256 `8fa60ad48dc01b4c0ab74e3dd5a5e6dc352397c8fb193f3c90a95ba9d5c1f4f5`. [Dowody](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8106378754). Selector #202 wydany, CI 5/5, podpis i emulator PASS; fizyczny test oczekuje. 3GF 1.4.18 oficjalne.
+- Zakończony etap P1 HISTORY-ACTIVITY-STATUS: centralne API + GP lista/detail. [QA](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8106415638). Additive activityStatus: completed/recent_open/historical_unconfirmed; recent_open tylko rzeczywisty final open tail i najnowszy autoryzowany obserwowany fix <=180s względem server asOf; future/missing/legacy/stale i ukryty successor <500m neutralne. Klient wygasza status również cached detail, nie nazywać recent_open dowodem jazdy. Bez zmian completed, ID, dystansu, postojów, segmentacji, przypisań, uprawnień, danych. Testy list/detail, granice czasu, gap/driver/shift, hidden successor, cache expiry, scope i kompatybilność. Draft, niezależne QA, CI, backup przed deploy API i oficjalny GP.
+- Następnie osobny etap 3GF UI zgodny z additive API, potem heartbeat: diagnostyka 15min stationary screen-off callback/durable queue/ACK/HTTP, bez sztucznych punktów lub timestampów; #157 tylko po dowodzie. Przyczyna rzeczywistej luki nieustalona. Bez nowego procentu bez pełnego audytu.
+
+## Historyczny etap | 26.12.2026 23:32 CET
+
+- GP 1.58/61 oficjalnie wydany 22:59:21 CET, tag `9f522c2952cf1fb74ea7ae7d130ab27246beb79f`, APK SHA256 `12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0`. [Dowody niezależne](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8104322773): push 6/6, podpis i upgrade emulator PASS, API/WWW zweryfikowane. 3GF 1.4.18 oficjalne. Test fizyczny GP po publikacji oczekuje. Nie powtarzać wydania.
+- Poprzedni etap: P1 GP-HISTORY-VEHICLE-SELECT [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103473179). Wspólny Android/WWW selector autoryzowanych pojazdów także bez gps_current; zachowanie wyboru przy poll, kontrola membership, reset historii/błędu/szczegółów i odrzucanie stale requests przy zmianie lub cofnięciu dostępu. Bez zmiany preferencji, GPS, API lub danych. Testy minimum 2 pojazdy, brak current, poll, change/revocation/stale, WWW 320/375, niezależne QA i świeże CI, oficjalne APK przed testem fizycznym. Status: zaplanowany do implementacji, nie ukończony.
+- Następny osobny etap: stale/heartbeat [zgłoszenie](https://github.com/gry17051997-commits/3gf/issues/136#issuecomment-8103413982). Bez zmiany wag i procentu bez pełnego audytu.
+
+## Grafik Pracy 1.57/60 | 25.12.2026
+
+- [Oficjalne wydanie](https://github.com/gry17051997-commits/GrafikPracyApp/releases/tag/v1.57) opublikowano o 07:52 CET. Tag wskazuje merge `7b257ca7a9c9a41951a19cf9826a6280c16d7fc9` z PR #199. [Oficjalny APK](https://github.com/gry17051997-commits/GrafikPracyApp/releases/download/v1.57/app-release.apk) pobrano i zweryfikowano. Rozmiar 59 572 199 B, ZIP bez błędów, SHA-256 `88d0cf0fb0d4aca1b68000badee55ac619d7f1ac0801b227b4cefa1ec9ee2ffc` zgodny z metadanymi GitHub.
+- [Oficjalny build](https://github.com/gry17051997-commits/GrafikPracyApp/actions/runs/51736212069/job/159944862449) zakończył się sukcesem, w tym weryfikacja zgodności podpisu i aktualizacja 1.56 → 1.57 na emulatorze. Produkcyjne API i WWW na zatwierdzonym commicie zweryfikowano przed publikacją. [Dowody wdrożenia](https://github.com/gry17051997-commits/GrafikPracyApp/pull/199#issuecomment-8058284002).
 
 ## Zasady nadrzędne
 
@@ -422,7 +515,7 @@ Stan odczytany bezpośrednio z GitHub 2026-12-21:
 | EK-014 | Historia tras | Minimum 30 dni w Grafik Pracy, grupowanie dzienne/miesięczne, wykresy, filtry kierowca/pojazd/okres/zmiana, szczegóły mapy, czytelne drogi i miejscowości | Częściowo wdrożone, część zgłoszeń nadal otwarta | [Grafik #88](https://github.com/gry17051997-commits/GrafikPracyApp/issues/88), [#100](https://github.com/gry17051997-commits/GrafikPracyApp/issues/100), [#157](https://github.com/gry17051997-commits/GrafikPracyApp/issues/157) |
 | EK-015 | Publiczne grafiki | Trzy oddzielne linki WWW, po jednym dla każdego pracownika, bez tokenów; tylko własny widok tygodnia, bez edycji i dostępu do danych innych osób | Niezweryfikowane | Wymagane sprawdzenie uprawnień, izolacji danych i zachowania linków |
 | EK-016 | Aktualizacje APK 3GF | Wydanie v1.4.15 po v1.4.14, z walidacją wersji, podpisu, package ID, zachowaniem danych i sesji | [v1.4.15](https://github.com/gry17051997-commits/3gf/releases/tag/v1.4.15) wydana. Zgodność podpisu i instalacja potwierdzone. Zachowanie całej sesji niezweryfikowane. | [3GF 7936880](https://github.com/gry17051997-commits/3gf/commit/7936880f632629c61c449e08ea740c6a1c0e90a7) · [3GF #99](https://github.com/gry17051997-commits/3gf/issues/99), [#98](https://github.com/gry17051997-commits/3gf/issues/98) |
-| EK-017 | Grafik dodatkowy KAMAG | Prywatny, opcjonalny grafik; wpisy widoczne wyłącznie właścicielowi; blokada kolizji z głównym grafikiem; bez GPS; oddzielne rozliczenie i indywidualna stawka | Zatwierdzone rozszerzenie, zaplanowane | Wymaganie zatwierdzone w rozmowach; nie traktować jako bieżącej usterki |
+| EK-017 | Grafik dodatkowy KAMAG | Prywatny, opcjonalny grafik; wpisy widoczne wyłącznie właścicielowi; blokada kolizji z głównym grafikiem; bez GPS; oddzielne rozliczenie i indywidualna stawka | W trakcie: aktywny etap GP EK-017 | Pakiet MOJE + KAMAG powyżej; nie dublować EK-017 |
 | EK-018 | Eksport i raporty | Eksport JPG/PDF, raporty i podsumowania, udostępnianie zgodnie z uprawnieniami | Wymaga audytu regresji; nie zakładać braku ani ukończenia | Powiązane historyczne zgłoszenia i aktualny kod |
 | EK-019 | Rozliczenia | 10 h = 300 PLN, 12 h = 360 PLN, nadgodziny 30 PLN; korekty audytowalne; zmiana grafiku nie zmienia zatwierdzonych rozliczeń | Wymaga audytu regresji | Wymagania bazowe projektu |
 | EK-020 | Bezpieczeństwo i API | Wersjonowany kontrakt API, role i izolacja danych, CORS allowlist, rate limits, atomowy bootstrap admina, bezpieczne usuwanie kont | Otwarte / częściowo niezweryfikowane | [Grafik #112](https://github.com/gry17051997-commits/GrafikPracyApp/issues/112), [#119](https://github.com/gry17051997-commits/GrafikPracyApp/issues/119), [#120](https://github.com/gry17051997-commits/GrafikPracyApp/issues/120) |
