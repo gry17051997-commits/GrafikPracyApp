@@ -129,9 +129,33 @@ export function updateDoc(r,data){
 }
 export async function addDoc(r,data){return api(pathFor(r),{method:'POST',body:{payload:cleanDeletes(data)}});}
 export async function deleteDoc(r){return api(pathFor(r),{method:'DELETE'});}
-export async function getDocs(qr){const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=await api(pathFor(qr)+suffix);return {docs:(d.docs||[]).map(x=>({id:x.id,revision:x._revision,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
+export async function getDocs(qr,options){const reportRead=options?.reportReadAuthorize!==undefined;if(reportRead&&(qr.kind!=='collection'||qr.name!=='whatsappReports'||typeof options.reportReadAuthorize!=='function'))throw Object.assign(new Error('REPORTS_INVALID_TARGET'),{code:'REPORTS_INVALID_TARGET'});const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=reportRead?await api(pathFor(qr)+suffix,{authorize:options.reportReadAuthorize}):await api(pathFor(qr)+suffix);if(reportRead&&!Array.isArray(d?.docs))throw Object.assign(new Error('REPORTS_INVALID_RESPONSE'),{code:'REPORTS_INVALID_RESPONSE'});return {docs:(d.docs||[]).map(x=>({id:x.id,revision:x._revision,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
+// Opt-in only for the report viewer. With no deadline/abort, the latch
+// stays held until the actual fetch and JSON promise (if any) settles.
+function onReportSnapshot(target,options,callback,errorCallback){
+  if(target?.kind!=='collection'||target.name!=='whatsappReports'){
+    errorCallback?.(Object.assign(new Error('REPORTS_INVALID_TARGET'),{code:'REPORTS_INVALID_TARGET'}));
+    return()=>{};
+  }
+  let stopped=false,pending=false,last='';
+  const current=()=>!stopped&&(options.reportScopeCurrent===undefined||(typeof options.reportScopeCurrent==='function'&&options.reportScopeCurrent()===true));
+  const poll=async()=>{
+    if(!current()||pending)return;
+    pending=true;
+    try{
+      // api checks this guard again after its awaited token read.
+      const snap=await getDocs(target,{reportReadAuthorize:current});
+      if(!current())return;
+      const key=JSON.stringify((snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{}})));
+      if(key!==last){last=key;callback(snap);}
+    }catch(error){if(current())errorCallback?.(error);}
+    finally{pending=false;}
+  };
+  poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};
+}
 export function onSnapshot(target,options,callback,errorCallback){
   if(typeof options==='function'){errorCallback=callback;callback=options;options={};}
+  if(options?.reportReadSingleFlight===true)return onReportSnapshot(target,options,callback,errorCallback);
   let stopped=false,last='';
   const poll=async()=>{if(stopped)return;try{const snap=target.kind==='doc'?await getDoc(target):await getDocs(target);const key=target.kind==='doc'?JSON.stringify({exists:snap.exists(),data:snap.exists()?snap.data():null,revision:snap.revision||0,updatedAt:snap.updatedAt||null}):JSON.stringify({docs:(snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{}}))});if(key!==last){last=key;callback(snap);}}catch(e){errorCallback?.(e);}};
   poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};

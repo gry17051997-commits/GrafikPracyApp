@@ -290,7 +290,7 @@ function AppContent() {
   const cloudSettingsSaveTimerRef = useRef(null);
   const cloudSettingsRetryAttemptRef = useRef(0);
   weeksRef.current = weeks;
-  const [cloudUser,setCloudUser] = useState(null);
+  const [cloudUser,setCloudUserState] = useState(null);
   const [cloudRole,setCloudRole] = useState('employee');
   const [cloudReady,setCloudReady] = useState(!CENTRAL_API_ENABLED);
   const [authEmail,setAuthEmail] = useState('');
@@ -657,18 +657,42 @@ function AppContent() {
   },[ready,reportHistory]);
 
 
+  // A fresh object retires callbacks from the previous report scope before
+  // its React cleanup, including A→B→A even when A is the same user object.
+  const reportReadScopeRef=useRef(null);
+  const reportIdentityFor=user=>user?JSON.stringify([user.uid??null,user.role??null,user.personKey??null,user.disabled===true]):null;
+  const reportIdentity=reportIdentityFor(cloudUser);
+  const reportIdentityRef=useRef(reportIdentity);
+  const [reportReadEpoch,setReportReadEpoch]=useState(0);
+  // Preserve the existing auth setter; only report admissions retire
+  // synchronously on a real identity transition. A report-only epoch also
+  // handles batched A→B→A when the final user object has not changed.
+  const setCloudUser=next=>{
+    const identity=reportIdentityFor(next);
+    if(reportIdentityRef.current!==identity){
+      reportIdentityRef.current=identity;reportReadScopeRef.current=null;
+      setReportReadEpoch(value=>value+1);
+    }
+    setCloudUserState(next);
+  };
+  if(!reportReadScopeRef.current||reportReadScopeRef.current.user!==cloudUser||reportReadScopeRef.current.role!==cloudRole)
+    reportReadScopeRef.current={user:cloudUser,role:cloudRole};
+  const reportReadScope=reportReadScopeRef.current;
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
+    let active=true;
+    const current=()=>active&&reportReadScopeRef.current===reportReadScope&&reportIdentityRef.current===reportIdentity&&!rangeLogoutPendingRef.current;
     const q = cloudRole === 'admin'
       ? query(collection(db,'whatsappReports'), orderBy('createdAt','desc'), limit(100))
       : query(collection(db,'whatsappReports'), where('uid','==',cloudUser.uid), limit(50));
-    const unsub = onSnapshot(q, snap => {
+    const unsub = onSnapshot(q, {reportReadSingleFlight:true,reportScopeCurrent:current}, snap => {
+      if(!current())return;
       const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
       rows.sort((a,b)=>timestampMillis(b.createdAt)-timestampMillis(a.createdAt));
       setReportHistory(rows);
-    }, err => setCloudError('Brak dostępu do raportów WhatsApp. Kod: ' + (err?.code || 'unknown')));
-    return unsub;
-  },[cloudUser,cloudRole]);
+    }, err => {if(current())setCloudError('Brak dostępu do raportów WhatsApp. Kod: ' + (err?.code || 'unknown'));});
+    return()=>{active=false;unsub();};
+  },[cloudUser,cloudRole,reportReadEpoch]);
 
 
 
