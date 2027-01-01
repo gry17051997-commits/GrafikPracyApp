@@ -50,7 +50,7 @@ function mounted(role='admin',platform='android',options={}){
   if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
   saved.push(name);return true;
  };
- const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize)=>{if(!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
  function flatten(x){
   if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
   if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
@@ -180,7 +180,7 @@ function rangeParentHarness(){
   'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,rangeLogoutPending,rangeLogoutPendingRef,setRangeLogoutPending,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React,stopVehicleLocationTracking,apiLogout,AsyncStorage,setRememberLogin,setCloudUser,setCloudRole,setCloudReady,setScheduleConfirmation,setSettingsConfirmation,setScheduleExportWarning,setExportModal,setWeeks,setWeekConfigs,receiveLayerSnapshot,setMainBlock,setCloudError,sharePerson,Platform,requireConfirmedLayerExport,layerExportState,shareFile,printSchedulePdf,PEOPLE}=input;'+
   (block.includes('const scheduleRangeMode=')?'':'const scheduleRangeMode=legacyMode;')+
   "const wkKey='2027-01-04',DEFAULT_PEOPLE={},saveFileToDevice=()=>{},forgetRangeExportFolder=()=>{},REMEMBER_LOGIN_KEY='fixture';"+
-  access+block+logout+'return {logout:cloudLogout,openPersonal:typeof openPersonalWeeklyExport==='function'?openPersonalWeeklyExport:null,eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
+  access+block+logout+'return {logout:cloudLogout,openPersonal:typeof openPersonalWeeklyExport==="function"?openPersonalWeeklyExport:null,eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
   {babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
  const renderParent=new Function(compiled+';return render;')();
  const h=mounted(),ref=current=>({current}),noop=()=>{};
