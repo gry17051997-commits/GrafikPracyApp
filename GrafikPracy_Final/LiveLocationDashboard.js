@@ -22,7 +22,7 @@ const getCurrentShiftWindow=(now,times={},weeks={},weekConfigs={},hours=10)=>{
   const week=weeks[weekKey];const dayIndex=(day.getDay()+6)%7;const scheduledDay=Array.isArray(week)?week[dayIndex]:null;
   const config=weekConfigs[weekKey]||{};
   const configuredHours=Number(config.hours||hours);
-  const fallbackTimes=config.times||(config.hours?(configuredHours===12?{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}):times);
+  const fallbackTimes=config.times||(config.hours?(configuredHours===8?{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'}:configuredHours===12?{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}):times);
   for(let index=0;index<2;index++){
    const shift=scheduledDay?.shifts?.[index]||null;
    const startValue=shift?.startTime||(index===0?fallbackTimes.s1:fallbackTimes.s2);
