@@ -17,7 +17,9 @@ const safeDb=(()=>{
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const planned=(startsAt,endsAt,expectedRevision=0)=>({startsAt,endsAt,expectedRevision,actualStartsAt:null,actualEndsAt:null,overtimeMinutes:0});
 const slot=(person,startTime,endTime)=>({person,startTime,endTime,warehouse:'FIXTURE'});
-const schedule=(week,shifts,config={hours:10})=>({weekId:week,shifts,config});
+const full10={hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}};
+const full12={hours:12,times:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}};
+const schedule=(week,shifts,config=full10)=>({weekId:week,shifts,config});
 const slotKey=(day,n=1)=>'shift_'+day+'_'+n;
 const iso=(day,time)=>day+'T'+time+':00Z';
 
@@ -270,14 +272,14 @@ test('EK-017 actual HTTP and isolated PostgreSQL: identity, private data, atomic
     assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,10);
     // Remove explicit conflicting plan via an independent fixture date, switch hours then test delete fallback.
     const w2='2027-01-25',d2=w2;
-    check(await putMain(w,schedule(w,{[slotKey(d)]:slot('P','06:00','16:00')},{hours:10})),200);
+    check(await putMain(w,schedule(w,{[slotKey(d)]:slot('P','06:00','16:00')},full10)),200);
     check(await putStore('settings','main',{hours:12}),200);
     await db.query("INSERT INTO documents(collection_name,doc_id,payload) VALUES('schedules',$1,$2)",[w2,schedule(w2,{[slotKey(d2,2)]:{person:'P',warehouse:'FIXTURE'}},{})]);
     await insertLegacyPlan(randomUUID(),iso(d2,'15:00'),iso(d2,'16:00'));
     check(await api('admin','/store/settings/main','DELETE'),409,'KAMAG_COLLISION');
     assert.equal(check(await api('admin','/store/settings/main'),200).data.hours,12);
     // stale legacy week ignored when a canonical shifts map exists
-    const mixed={...schedule(w2,{[slotKey(d2,2)]:slot('P','18:00','06:00')},{hours:12}),week:[{shifts:[slot('P','16:00','18:00')]}]};
+    const mixed={...schedule(w2,{[slotKey(d2,2)]:slot('P','18:00','06:00')},full12),week:[{shifts:[slot('P','16:00','18:00')]}]};
     check(await putMain(w2,mixed),200);
   });
   await t.test('concurrent opposite writes exactly one commits (absent row and different dates)',async()=>{
