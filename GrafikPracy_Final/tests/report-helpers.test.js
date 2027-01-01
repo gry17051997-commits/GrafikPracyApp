@@ -186,20 +186,26 @@ test('default schedule/settings/warehouse/proposals polling remains on existing 
 function mountedReportConsumerHarness(){
  const source=reportsRuntimeSource(),qIndex=source.indexOf("? query(collection(db,'whatsappReports')");
  assert.ok(qIndex>=0);
- const start=source.lastIndexOf('  useEffect(() => {',qIndex),end=source.indexOf('\n  },[cloudUser,cloudRole]);',qIndex);
+ const start=source.lastIndexOf('  useEffect(() => {',qIndex),end=source.indexOf('\n  },[cloudUser,cloudRole',qIndex);
  assert.ok(start>=0&&end>start,'actual reports useEffect boundary');
- const consumer=source.slice(start,end)+'\n  },[cloudUser,cloudRole]);';
+ const consumer=source.slice(start,source.indexOf(']);',end)+3);
  const marker='  const reportReadScopeRef=useRef(null);',scopeAt=source.indexOf(marker);
  const scopeEnd=scopeAt<0?-1:source.indexOf('  const reportReadScope=reportReadScopeRef.current;',scopeAt);
  const scope=scopeAt<0?'':source.slice(scopeAt,scopeEnd)+'  const reportReadScope=reportReadScopeRef.current;';
  const subscriptions=[],history=[],errors=[],refs=[],rangeLogoutPendingRef={current:0};
+ let setter=()=>{},previousUser=null,hasRendered=false,epoch=0,authState=null;
  return {
   subscriptions,history,errors,rangeLogoutPendingRef,reportReadScopeRef:()=>refs[0],
+  setCloudUser:next=>setter(next),epoch:()=>epoch,authState:()=>authState,
   render(cloudUser,cloudRole){
-   let effect,cursor=0;
+   if(hasRendered&&previousUser!==cloudUser)setter(cloudUser);
+   previousUser=cloudUser;hasRendered=true;authState=cloudUser;
+   let effect,dependencies,cursor=0;
    const args={
     CENTRAL_API_ENABLED:true,db:{},cloudUser,cloudRole,rangeLogoutPendingRef,
-    useRef:value=>{const i=cursor++;return refs[i]??={current:value};},useEffect:fn=>{effect=fn;},
+    setCloudUserState:next=>{authState=next;},
+    useState:()=>[epoch,next=>{epoch=typeof next==='function'?next(epoch):next;}],
+    useRef:value=>{const i=cursor++;return refs[i]??={current:value};},useEffect:(fn,deps)=>{effect=fn;dependencies=deps;},
     collection:(_db,name)=>({kind:'collection',name}),query:(base,...constraints)=>({...base,constraints}),
     where:(field,op,value)=>({type:'where',field,op,value}),orderBy:(field,direction)=>({type:'orderBy',field,direction}),limit:value=>({type:'limit',value}),
     onSnapshot:(q,options,callback,errorCallback)=>{
@@ -207,8 +213,8 @@ function mountedReportConsumerHarness(){
      const sub={q,options,callback,errorCallback,stopped:false};subscriptions.push(sub);return()=>{sub.stopped=true;};
     },timestampMillis,setReportHistory:rows=>history.push(rows),setCloudError:error=>errors.push(error)
    };
-   Function(...Object.keys(args),scope+'\n'+consumer)(...Object.values(args));
-   return {commit:()=>effect()};
+   setter=Function(...Object.keys(args),scope+'\n'+consumer+'\nreturn typeof setCloudUser==="function"?setCloudUser:setCloudUserState;')(...Object.values(args));
+   return {commit:()=>effect(),dependencies};
   }
  };
 }
@@ -252,7 +258,7 @@ function actualReportLogout(h,{stopFailure=false,apiFailure=false,holdApi=false}
   stopVehicleLocationTracking:async()=>{calls.push(['STOP']);if(stopFailure)throw Error('STOP failed');},
   AsyncStorage:{setItem:async()=>{calls.push(['remember disk']);}},REMEMBER_LOGIN_KEY:'fixture-remember',
   setRememberLogin:()=>{},apiLogout:async()=>{calls.push(['logout']);if(apiFailure)throw Error('logout failed');if(holdApi)await new Promise(resolve=>{releaseApi=resolve;});},
-  setCloudUser:v=>calls.push(['user',v]),setCloudRole:()=>{},setCloudReady:()=>{},setScheduleConfirmation:()=>{},setSettingsConfirmation:()=>{},setScheduleExportWarning:()=>{},
+  setCloudUser:v=>{h.setCloudUser(v);calls.push(['user',v]);},setCloudRole:()=>{},setCloudReady:()=>{},setScheduleConfirmation:()=>{},setSettingsConfirmation:()=>{},setScheduleExportWarning:()=>{},
   setExportModal:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},receiveLayerSnapshot:()=>{},setMainBlock:()=>{},setCloudError:error=>calls.push(['logout error',error])
  };
  const logout=Function(...Object.keys(args),app.slice(start,end)+'\nreturn cloudLogout;')(...Object.values(args));
@@ -281,4 +287,25 @@ test('failed actual logout preserves the same report scope and original retry ca
   if(failure.stopFailure)assert.equal(l.calls.some(x=>x[0]==='logout'),false);
   s.callback(reportSnapshot([reportRow('fresh')]));assert.equal(h.history.at(-1)[0].id,'fresh');cleanup();
  }
+});
+
+test('actual cloud-user setter retires report scope synchronously only for identity transition; same identity refresh remains eligible',()=>{
+ const h=mountedReportConsumerHarness(),a={uid:'a',role:'employee',personKey:'P'},b={uid:'b',role:'admin',personKey:'M'};
+ const cleanup=h.render(a,'employee').commit(),s=h.subscriptions[0],initialEpoch=h.epoch();
+ h.setCloudUser(a);assert.equal(s.options.reportScopeCurrent(),true);assert.equal(h.epoch(),initialEpoch);assert.equal(h.authState(),a);
+ const refreshed={...a,displayName:'refreshed'};
+ h.setCloudUser(refreshed);assert.equal(s.options.reportScopeCurrent(),true);assert.equal(h.epoch(),initialEpoch);assert.equal(h.authState(),refreshed);
+ const next=h.render(refreshed,'employee');assert.equal(s.options.reportScopeCurrent(),false);cleanup();const cleanupNext=next.commit(),fresh=h.subscriptions[1];
+ h.setCloudUser(b);assert.equal(fresh.options.reportScopeCurrent(),false);assert.equal(h.authState(),b);assert.equal(h.epoch(),initialEpoch+1);
+ fresh.callback(reportSnapshot([reportRow('retired')])) ;assert.equal(h.history.length,0);cleanupNext();
+});
+test('batched A→B→A without intermediate render still retires old scope and forces a new report subscription epoch',()=>{
+ const h=mountedReportConsumerHarness(),a={uid:'a',role:'employee',personKey:'P'},b={uid:'b',role:'employee',personKey:'M'};
+ const first=h.render(a,'employee'),cleanup=first.commit(),old=h.subscriptions[0],initialEpoch=h.epoch();
+ h.setCloudUser(b);h.setCloudUser(a);assert.equal(h.authState(),a);assert.equal(h.epoch(),initialEpoch+2);
+ assert.equal(old.options.reportScopeCurrent(),false);old.callback(reportSnapshot([reportRow('retired')]));assert.equal(h.history.length,0);
+ const freshRender=h.render(a,'employee');assert.notDeepEqual(freshRender.dependencies,first.dependencies);
+ cleanup();const dispose=freshRender.commit(),fresh=h.subscriptions[1];
+ assert.equal(fresh.options.reportScopeCurrent(),true);fresh.callback(reportSnapshot([reportRow('fresh')]));
+ assert.equal(h.history.at(-1)[0].id,'fresh');dispose();
 });
