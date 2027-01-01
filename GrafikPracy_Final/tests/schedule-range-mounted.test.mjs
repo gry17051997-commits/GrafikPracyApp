@@ -19,7 +19,7 @@ function fixture(plan,layers,revision=1){
 }
 function mounted(role='admin',platform='android',options={}){
  let cursor=0,mode=options.mode||'two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[],shared=[],printed=[];
- let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
+ let holdCapture=null,holdPrint=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
  const scope={uid:'fixture',role,personKey:'P'};
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
  const react={
@@ -50,7 +50,7 @@ function mounted(role='admin',platform='android',options={}){
   if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
   saved.push(name);return true;
  };
- const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);if(holdPrint)await holdPrint;return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
  function flatten(x){
   if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
   if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
@@ -61,7 +61,7 @@ function mounted(role='admin',platform='android',options={}){
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
  const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,holdPrint:p=>holdPrint=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -312,4 +312,25 @@ test('actual weekly modal redirects only admitted selected person to same-sessio
  h.input.cloudRole='employee';h.input.cloudUser={uid:'fixture',role:'employee',personKey:'P'};h.input.sharePerson='R';
  tree=h.render();tree.openPersonal();assert.equal(h.render().panel,null);
  h.input.sharePerson='P';tree=h.render();tree.openPersonal();assert.equal(h.render().panel.props.initialPerson,'P');
+});
+
+test('personal weekly PDF remains available with a confirmed model but no safe JPG measurement',async()=>{
+ for(const geometry of ['missing','unsafe']){
+  const h=mounted('admin','android',{mode:'week',initialPerson:'P',kamag:true});let tree=await h.ready();
+  if(geometry==='unsafe')tree=h.measure(tree,5000,0,5000);
+  assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,true);
+  assert.equal(h.button(tree,'Udostępnij osobisty JPG').props.disabled,true);
+  const pdf=h.button(tree,'Zapisz osobisty PDF');assert.equal(pdf.props.disabled,false);
+  await pdf.props.onPress();assert.equal(h.saved.length,1);assert.match(h.saved[0],/\.pdf$/);assert.equal(h.captures.length,0);
+  assert.match(h.printed[0],/KAMAG N/);
+ }
+});
+test('personal weekly PDF rejects a retired or revised export while native print is unresolved without measuring JPG',async()=>{
+ for(const change of ['session','revision']){
+  const h=mounted('admin','android',{mode:'week',initialPerson:'P',kamag:true});let tree=await h.ready();
+  let resolve;h.holdPrint(new Promise(r=>resolve=r));
+  const pending=h.button(tree,'Udostępnij osobisty PDF').props.onPress();await h.tick();assert.equal(h.printed.length,1);
+  if(change==='session'){h.session();h.render();}else h.rev();
+  resolve();await pending;assert.equal(h.shared.length,0);assert.equal(h.captures.length,0);
+ }
 });
