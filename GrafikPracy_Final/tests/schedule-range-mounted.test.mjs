@@ -14,11 +14,11 @@ function fixture(plan,layers,revision=1){
   week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:10,dates:w.dates,
   days:w.dates.map(date=>({date,shifts:[{shift:1,person:'P',name:P.name,color:P.color,warehouse:'MAG A',startTime:'06:00',endTime:'16:00'},
     {shift:2,person:'R',name:R.name,color:R.color,warehouse:'MAG B',startTime:'16:00',endTime:'02:00'}],
-   layers:layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]}))
+   layers:[...(layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]),...(layers.kamag&&['2027-01-04','2027-01-05'].includes(date)?[{kind:'kamag',ownerKey:'P',label:'KAMAG',time:date.endsWith('04')?'18:00–00:00 +1':'00:00–06:00',continued:date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}},{kind:'kamag',ownerKey:'R',label:'FOREIGN_KAMAG',time:'06:00–18:00',continued:false,interval:{startDate:date,startTime:'06:00',endDate:date,endTime:'18:00'}}]:[])]}))
  }))};
 }
-function mounted(role='admin',platform='android'){
- let cursor=0,mode='two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[];
+function mounted(role='admin',platform='android',options={}){
+ let cursor=0,mode=options.mode||'two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[],shared=[],printed=[];
  let holdCapture=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
  const scope={uid:'fixture',role,personKey:'P'};
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
@@ -31,7 +31,7 @@ function mounted(role='admin',platform='android'){
  };
  const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
- const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
+ const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
@@ -50,7 +50,7 @@ function mounted(role='admin',platform='android'){
   if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
   saved.push(name);return true;
  };
- const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile});effects.splice(0).forEach(fn=>fn());return r;};
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize)=>{if(!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
  function flatten(x){
   if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
   if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
@@ -61,7 +61,7 @@ function mounted(role='admin',platform='android'){
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
  const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -177,10 +177,10 @@ function rangeParentHarness(){
  const logout=source.slice(logoutStart,source.indexOf('\n  };',logoutStart)+5);
  assert.ok(logout.includes('await stopVehicleLocationTracking()')&&logout.includes('await apiLogout()'));
  const compiled=babel.transformSync(
-  'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,rangeLogoutPending,rangeLogoutPendingRef,setRangeLogoutPending,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React,stopVehicleLocationTracking,apiLogout,AsyncStorage,setRememberLogin,setCloudUser,setCloudRole,setCloudReady,setScheduleConfirmation,setSettingsConfirmation,setScheduleExportWarning,setExportModal,setWeeks,setWeekConfigs,receiveLayerSnapshot,setMainBlock,setCloudError}=input;'+
+  'function render(input){const {CENTRAL_API_ENABLED,cloudReady,cloudUser,cloudRole,guestMode,ready,cloudSettingsReady,mainWriteBusy,scheduleConfirmation,settingsConfirmation,rangeAuthRef,exportSessionRef,currentCloudUidRef,mainWriteLockRef,cloudDirtyRef,cloudSettingsDirtyRef,offSaveLockRef,scheduleRangeSelection,setScheduleRangeSelection,rangeLogoutPending,rangeLogoutPendingRef,setRangeLogoutPending,legacyMode,setScheduleRangeMode,ScheduleRangeSelector,ScheduleRangePanel,React,stopVehicleLocationTracking,apiLogout,AsyncStorage,setRememberLogin,setCloudUser,setCloudRole,setCloudReady,setScheduleConfirmation,setSettingsConfirmation,setScheduleExportWarning,setExportModal,setWeeks,setWeekConfigs,receiveLayerSnapshot,setMainBlock,setCloudError,sharePerson,Platform,requireConfirmedLayerExport,layerExportState,shareFile,printSchedulePdf,PEOPLE}=input;'+
   (block.includes('const scheduleRangeMode=')?'':'const scheduleRangeMode=legacyMode;')+
   "const wkKey='2027-01-04',DEFAULT_PEOPLE={},saveFileToDevice=()=>{},forgetRangeExportFolder=()=>{},REMEMBER_LOGIN_KEY='fixture';"+
-  access+block+logout+'return {logout:cloudLogout,eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
+  access+block+logout+'return {logout:cloudLogout,openPersonal:typeof openPersonalWeeklyExport==='function'?openPersonalWeeklyExport:null,eligible:rangeEligible,authorize:rangeAuthorized,selector:('+selector+'),panel:('+branch+':null)};}',
   {babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
  const renderParent=new Function(compiled+';return render;')();
  const h=mounted(),ref=current=>({current}),noop=()=>{};
@@ -192,7 +192,7 @@ function rangeParentHarness(){
   stopVehicleLocationTracking:()=>{input.stopCalls++;return input.stopImpl();},apiLogout:()=>{input.apiCalls++;return input.apiImpl();},AsyncStorage:{setItem:async()=>{}},setRememberLogin:noop,
   setCloudUser:value=>{input.cloudUser=value;input.currentCloudUidRef.current=value?.uid||null;},setCloudRole:value=>{input.cloudRole=value;},setCloudReady:noop,
   setScheduleConfirmation:noop,setSettingsConfirmation:noop,setScheduleExportWarning:noop,setExportModal:noop,setWeeks:noop,setWeekConfigs:noop,receiveLayerSnapshot:noop,setMainBlock:noop,setCloudError:noop,
-  scheduleRangeSelection:null,setScheduleRangeSelection:value=>{input.scheduleRangeSelection=value;},legacyMode:'weekly',setScheduleRangeMode:value=>{input.legacyMode=value;},
+  sharePerson:'P',Platform:{OS:'android'},PEOPLE:{P,R},layerExportState:{ready:true},requireConfirmedLayerExport:()=>input.layerConfirmed!==false,shareFile:noop,printSchedulePdf:noop,scheduleRangeSelection:null,setScheduleRangeSelection:value=>{input.scheduleRangeSelection=value;},legacyMode:'weekly',setScheduleRangeMode:value=>{input.legacyMode=value;},
   ScheduleRangeSelector:h.selector,ScheduleRangePanel:'ScheduleRangePanel',React:{createElement:(type,props,...children)=>({type,props:props||{},children})}};
  const render=()=>renderParent(input);
  return {input,render,button:(tree,label)=>h.button(tree.selector,label),text:tree=>h.textOf(tree.selector)};
@@ -271,4 +271,45 @@ test('web previews 14 days and full month without JPG, respects employee scope',
   assert.doesNotMatch(text,/MAG B|N · Pracownik B|Androidzie|Zapisz JPG|Szablon JPG/);
   assert.equal(h.captures.length,0);
  }
+});
+
+test('weekly selected personal range mounts seven ordered dates, full overnight KAMAG and no other employee details',async()=>{
+ const h=mounted('admin','android',{mode:'week',initialPerson:'P',kamag:true});let tree=await h.ready();
+ const text=h.textOf(tree);assert.match(text,/KAMAG N/);assert.match(text,/2027-01-04 18:00 – 2027-01-05 06:00/);assert.match(text,/kontynuacja/);
+ assert.doesNotMatch(text,/FOREIGN_KAMAG|MAG B|Poza wybraną osobą/);
+ assert.equal((text.match(/06:00–16:00/g)||[]).length,7);
+ assert.deepEqual(h.reads[0].plan.weeks[0].dates,['2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09','2027-01-10']);
+ tree=h.measure(tree);assert.ok(h.button(tree,'Udostępnij osobisty JPG'));assert.equal(h.button(tree,'Udostępnij osobisty JPG').props.disabled,false);
+ await h.button(tree,'Udostępnij osobisty JPG').props.onPress();assert.equal(h.shared.length,1);assert.equal(h.shared[0].mime,'image/jpeg');assert.equal(h.captures.length,1);
+ tree=h.render();await h.button(tree,'Udostępnij osobisty PDF').props.onPress();assert.equal(h.shared.length,2);assert.equal(h.shared[1].mime,'application/pdf');assert.equal(h.printed.length,1);
+ assert.match(h.printed[0],/A4 portrait/);assert.match(h.printed[0],/KAMAG N/);assert.match(h.printed[0],/2027-01-04 18:00 – 2027-01-05 06:00/);
+ assert.doesNotMatch(h.printed[0],/FOREIGN_KAMAG|Pracownik B|MAG B/);
+ tree=h.render();await h.button(tree,'Zapisz osobisty PDF').props.onPress();assert.equal(h.saved.length,1);assert.match(h.saved[0],/\.pdf$/);
+});
+test('weekly personal sharing fails closed when capture completes after scope retirement or data changes',async()=>{
+ for(const retire of ['scope','revision']){
+  const h=mounted('admin','android',{mode:'week',initialPerson:'P',kamag:true});let tree=h.measure(await h.ready());
+  let release;h.hold(new Promise(r=>release=r));
+  const pending=h.button(tree,'Udostępnij osobisty JPG').props.onPress();await h.tick();
+  assert.equal(h.captures.length,1);if(retire==='scope')h.stop();else h.rev();release();await pending;assert.equal(h.shared.length,0);
+ }
+});
+test('personal weekly PDF controls do not change all-person range or employee authorization',async()=>{
+ const all=mounted('admin','android',{mode:'week',kamag:true});let tree=all.measure(await all.ready());
+ assert.equal(all.button(tree,'Udostępnij osobisty JPG'),undefined);assert.equal(all.button(tree,'Zapisz osobisty PDF'),undefined);
+ await all.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(all.saved.length,1);
+ const emp=mounted('employee','android',{mode:'week',initialPerson:'R',kamag:true});tree=emp.measure(await emp.ready());
+ assert.match(emp.textOf(tree),/Pracownik A/);assert.doesNotMatch(emp.textOf(tree),/MAG B|FOREIGN_KAMAG/);
+ assert.equal(emp.reads[0].scope.personKey,'P');
+});
+test('actual weekly modal redirects only admitted selected person to same-session range; stale or foreign selection is not transferred',()=>{
+ const h=rangeParentHarness();let tree=h.render();assert.equal(typeof tree.openPersonal,'function');
+ h.input.layerConfirmed=false;tree.openPersonal();assert.equal(h.render().panel,null);
+ h.input.layerConfirmed=true;tree=h.render();tree.openPersonal();tree=h.render();
+ assert.equal(tree.panel.props.mode,'week');assert.equal(tree.panel.props.initialPerson,'P');
+ const old=tree.authorize;h.input.exportSessionRef.current={uid:'fixture'};
+ assert.equal(old(),false);tree=h.render();assert.equal(tree.panel,null);
+ h.input.cloudRole='employee';h.input.cloudUser={uid:'fixture',role:'employee',personKey:'P'};h.input.sharePerson='R';
+ tree=h.render();tree.openPersonal();assert.equal(h.render().panel,null);
+ h.input.sharePerson='P';tree=h.render();tree.openPersonal();assert.equal(h.render().panel.props.initialPerson,'P');
 });
