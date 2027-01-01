@@ -444,6 +444,10 @@ function AppContent() {
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
   const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
   durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null});
+  const durationRepairVisible=durationRepairDraft?.authorize()===true;
+  useEffect(()=>{
+    if(durationRepairDraft&&!durationRepairVisible)setDurationRepairDraft(current=>current===durationRepairDraft?null:current);
+  },[durationRepairDraft,durationRepairVisible]);
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -1766,7 +1770,7 @@ function AppContent() {
     const defaults=[1,2].filter(slot=>currentWeekTimes['s'+slot]!==proposed['s'+slot]||currentWeekTimes['e'+slot]!==proposed['e'+slot]).map(slot=>'Domyślna zmiana '+slot+': '+currentWeekTimes['s'+slot]+'–'+currentWeekTimes['e'+slot]+' → '+proposed['s'+slot]+'–'+proposed['e'+slot]);
     const changes=plan.changes.map(x=>'Dzień '+(x.dayIndex+1)+', zmiana '+x.slot+(x.locked?' (blokada zachowana)':'')+': '+x.oldStart+'–'+x.oldEnd+' → '+x.start+'–'+x.end);
     if(plan.repairs.length||same){
-      setDurationRepairDraft({message:[heading,...defaults,...changes,'Zatwierdzenie zapisze cały poprawiony tydzień atomowo.'].join('\n'),apply});return;
+      setDurationRepairDraft({message:[heading,...defaults,...changes,'Zatwierdzenie zapisze cały poprawiony tydzień atomowo.'].join('\n'),authorize:guard,apply});return;
     }
     const message=[heading,...defaults,...changes,'Potwierdzasz zmianę systemu?'].join('\n');
     if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){if(window.confirm(message))apply();}
@@ -4317,7 +4321,7 @@ const settings = (
           {colorModal}
           {helpModal}
           {exportModalDialog}
-          <Modal visible={!!durationRepairDraft} transparent animationType="slide" onRequestClose={()=>setDurationRepairDraft(null)}><View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}><Text style={S.modalTitle}>Potwierdź naprawę całego tygodnia</Text><ScrollView style={{flexShrink:1}}><Text style={S.helpLine}>{durationRepairDraft?.message}</Text></ScrollView><TouchableOpacity style={S.generateFull} onPress={()=>{const pending=durationRepairDraft;setDurationRepairDraft(null);pending?.apply();}}><Text style={S.btnText}>POTWIERDŹ WSZYSTKIE ZMIANY</Text></TouchableOpacity><TouchableOpacity style={S.closeBtn} onPress={()=>setDurationRepairDraft(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View></View></Modal>
+          {durationRepairVisible&&<Modal visible={true} transparent animationType="slide" onRequestClose={()=>setDurationRepairDraft(null)}><View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}><Text style={S.modalTitle}>Potwierdź naprawę całego tygodnia</Text><ScrollView style={{flexShrink:1}}><Text style={S.helpLine}>{durationRepairDraft?.message}</Text></ScrollView><TouchableOpacity style={S.generateFull} onPress={()=>{const pending=durationRepairDraft;setDurationRepairDraft(null);pending?.apply();}}><Text style={S.btnText}>POTWIERDŹ WSZYSTKIE ZMIANY</Text></TouchableOpacity><TouchableOpacity style={S.closeBtn} onPress={()=>setDurationRepairDraft(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View></View></Modal>}
           {templateDialogView}
           {conditionModalDialog}
           {offModalDialog}
