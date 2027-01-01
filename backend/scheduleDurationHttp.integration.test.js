@@ -123,4 +123,49 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
   const [first,second]=await ordered(()=>put(week,valid),()=>patch(week,{slots:{[a]:{...old.shifts[a],warehouse:'DC1'}},expectedSlots:{[a]:old.shifts[a]}}));
   check(first,200);check(second,409,'SCHEDULE_FIELD_CONFLICT');const after=await row(week);assert.equal(after.revision,8);assert.deepEqual(after.payload,valid);
  });
+
+ // B2a proposal approval exercises the same shared transaction boundary.
+ const proposal=(week,from='P',to='M',extra={})=>({status:'pending',weekKey:week,fromDay:0,fromShift:1,toDay:0,toShift:2,fromExpectedPerson:from,toExpectedPerson:to,...extra});
+ const seedProposal=async(week,p=proposal(week))=>{const id=randomUUID();await db.query("INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES('proposals',$1,$2,3,$3)",[id,p,admin]);return id;};
+ const proposalRow=async id=>(await db.query("SELECT payload,revision::int AS revision,updated_at,updated_by FROM documents WHERE collection_name='proposals' AND doc_id=$1",[id])).rows[0]??null;
+ const approve=(id,week,token=adminToken,extra={})=>api('/proposals/'+id+'/approve','POST',{weekId:week,fromKey:key(week),toKey:key(week,2),...extra},token);
+ const vacant={person:null,warehouse:'FIXTURE'};
+ await t.test('proposal authorization, stale and mismatch precedence; valid 8/10/12 swaps retain civil intervals and metadata',async()=>{
+  for(const [week,config,ends] of [['2027-03-01',cfg8,['14:00','06:00']],['2027-03-08',cfg10,['16:00','06:00']],['2027-03-15',{hours:12},['18:00','06:00']]]){
+   const {a,b}=fixtures(week),startB=({8:'22:00',10:'20:00',12:'18:00'})[config.hours],old=schedule(week,{[a]:{...slot('P','06:00',ends[0]),actualMinutes:30,locked:false},[b]:{...slot('M',startB,ends[1]),recovery:{fixture:true}}},config);await seed(week,old);
+   const id=await seedProposal(week),before=await row(week),beforeP=await proposalRow(id);
+   check(await approve(id,week,null),401,'AUTH_REQUIRED');check(await approve(id,week,empToken),403,'ADMIN_REQUIRED');
+   check(await approve(id,week,adminToken,{toKey:key('2027-03-22')}),400,'PROPOSAL_SLOT_MISMATCH');
+   assert.deepEqual(await row(week),before);assert.deepEqual(await proposalRow(id),beforeP);
+   const result=check(await approve(id,week),200),after=await row(week),afterP=await proposalRow(id);
+   assert.equal(after.revision,8);assert.equal(afterP.revision,4);assert.equal(afterP.payload.status,'approved');
+   assert.deepEqual(after.payload.shifts,{[a]:{...old.shifts[a],person:'M',manual:true},[b]:{...old.shifts[b],person:'P',manual:true}});
+   assert.deepEqual(result.schedule,after.payload);check(await approve(id,week),409,'PROPOSAL_NOT_PENDING');
+   assert.deepEqual(await row(week),after);assert.deepEqual(await proposalRow(id),afterP);
+  }
+ });
+ await t.test('proposal may preserve exact historical incompatible assignments, but cannot move a missing-system plan to a new slot',async()=>{
+  const w='2027-03-22',{a,b}=fixtures(w),old=mixed(w);await seed(w,old);
+  const approved=await seedProposal(w);check(await approve(approved,w),200);const after=await row(w);
+  assert.equal(after.payload.shifts[a].person,'M');assert.equal(after.payload.shifts[b].person,'P');
+  assert.equal(after.payload.shifts[a].endTime,'16:00');assert.equal(after.payload.shifts[b].endTime,'06:00');
+  const week='2027-03-29',keys=fixtures(week),missing={weekId:week,shifts:{[keys.a]:{person:'P',warehouse:'FIXTURE'},[keys.b]:vacant}};await seed(week,missing);
+  const id=await seedProposal(week,proposal(week,'P',null)),before=await row(week),beforeP=await proposalRow(id);
+  check(await approve(id,week),400,'SCHEDULE_SYSTEM_REQUIRED');assert.deepEqual(await row(week),before);assert.deepEqual(await proposalRow(id),beforeP);
+ });
+ await t.test('approval collision takes precedence and transaction rolls back schedule and suggestion',async()=>{
+  const week='2027-04-05',{a,b}=fixtures(week),old=schedule(week,{[a]:slot('P','06:00','14:00'),[b]:slot('M','18:00','04:00')},cfg10);
+  await seed(week,old);await db.query('INSERT INTO employee_availability(owner_id,id,person_key,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[emp,randomUUID(),'M',week+'T06:00:00Z',week+'T08:00:00Z']);
+  const id=await seedProposal(week),before=await row(week),beforeP=await proposalRow(id);
+  check(await approve(id,week),409,'KAMAG_COLLISION');assert.deepEqual(await row(week),before);assert.deepEqual(await proposalRow(id),beforeP);
+ });
+ await t.test('queued PUT/PATCH and two approvals cannot overwrite fresh state',async()=>{
+  for(const [index,week] of ['2027-04-12','2027-04-19','2027-04-26'].entries()){
+   const {a,b}=fixtures(week),old=repaired(week);await seed(week,old);
+   const id=await seedProposal(week),same=await seedProposal(week),beforeP=await proposalRow(id);
+   const changed={...old.shifts[a],person:'Q'},first=index===0?()=>put(week,{...old,shifts:{...old.shifts,[a]:changed}}):index===1?()=>patch(week,{slots:{[a]:changed},expectedSlots:{[a]:old.shifts[a]}}):()=>approve(same,week);
+   const [one,two]=await ordered(first,()=>approve(id,week));check(one,200);check(two,409,'PROPOSAL_STALE');
+   assert.deepEqual(await proposalRow(id),beforeP);const after=await row(week);assert.equal(after.revision,8);assert.equal(after.payload.shifts[a].person,index===2?'M':'Q');
+  }
+ });
 });
