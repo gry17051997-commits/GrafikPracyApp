@@ -419,3 +419,30 @@ test('actual weekly system switch requires confirmation and preserves assignment
 test('actual weekly and generator handlers block mixed planned lengths before atomic commit',()=>{
  const draft={...dTimes[8],e1:'16:00'};const h=durationHandlers({draft});h.handlers.changeWeekTimes();h.handlers.regenerate();assert.equal(h.events.commits.length,0);assert.equal(h.events.generation,0);assert.ok(h.events.alerts.length);
 });
+
+test('actual atomic commit admission validates retained remote candidate and preserves collision gate',async()=>{
+ const wk='2027-01-04',cfg={hours:8,times:dTimes[8],warehouse:'SP3',rotation:'P'},visible=generateWeek('P','SP3');
+ const mapCode=durationRuntime.slice(durationRuntime.indexOf('  const shiftMapToWeek ='),durationRuntime.indexOf('  useEffect(',durationRuntime.indexOf('  const weekToShiftMap =')));
+ const commitCode=durationRuntime.slice(durationRuntime.indexOf('  const commitMainWeek='),durationRuntime.indexOf('  const setWeek ='));
+ const date=(k,i)=>{const x=new Date(k+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+i);return x.toISOString().slice(0,10)};
+ for(const scenario of ['remote-mismatch','collision','valid']){
+  const events=[],ref=x=>({current:x}),weeks={[wk]:visible},map=new Function('cloneWeek','weekDateKey','warehouse',mapCode+';return weekToShiftMap;')(cloneWeek,date,'SP3');
+  const prior=map(visible,wk);if(scenario==='remote-mismatch')prior['shift_2027-01-05_1']={...prior['shift_2027-01-05_1'],startTime:'06:00',endTime:'16:00'};
+  const next=cloneWeek(visible);Object.assign(next[0].shifts[0],{startTime:'22:00',endTime:'06:00'});
+  const bindings={...weeklyDuration,weekDateKey:date,warehouse:'SP3',currentWeekWarehouse:'SP3',canViewKamag:true,cloudSettingsReady:true,mainWriteLockRef:ref(false),scheduleExportOwnerRef:ref('fixture'),cloudUser:{uid:'fixture'},currentCloudUidRef:ref('fixture'),remoteShiftMapByWeekRef:ref({[wk]:prior}),remoteWeekConfigByWeekRef:ref({[wk]:cfg}),weeksRef:ref(weeks),weeks,hours:8,DEFAULT_TIMES:dTimes,weekTimeValidationMessage:()=> 'duration mismatch',setMainBlock:x=>events.push('blocked:'+x),showMainBlock:e=>events.push(e.message),setMainWriteBusy:()=>{},setScheduleConfirmation:()=>{},setCloudError:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},committedRevisionByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
+   openKamagSession:async()=>{events.push('open');return {patchMain:async(key,patch)=>{events.push('patch');return {ok:true,revision:1,data:{shifts:{...prior,...patch.slots},config:cfg}};}};},freshMainAvailability:async()=>{events.push('availability');if(scenario==='collision')throw Error('KAMAG_COLLISION');}};
+  const run=new Function(...Object.keys(bindings),mapCode+commitCode+';return commitMainWeek;')(...Object.values(bindings));const result=await run(wk,next,cfg);
+  if(scenario==='remote-mismatch'){assert.equal(result,false);assert.deepEqual(events,['blocked:duration mismatch']);}
+  if(scenario==='collision'){assert.equal(result,false);assert.deepEqual(events,['open','availability','KAMAG_COLLISION']);}
+  if(scenario==='valid'){assert.equal(result,true);assert.deepEqual(events,['open','availability','patch']);}
+ }
+});
+test('central backup import remains blocked before parsing or any local mutation',()=>{
+ const code=durationRuntime.slice(durationRuntime.indexOf('  const restoreBackup ='),durationRuntime.indexOf('  const shareFile ='));
+ const messages=[];new Function('CENTRAL_API_ENABLED','readOnly','setMainBlock',code+';restoreBackup();')(true,false,x=>messages.push(x));assert.equal(messages.length,1);assert.match(messages[0],/zatwierdzenia na serwerze/);
+});
+test('weekly settings keep draft inputs in both modes and advertise all supported systems without rate changes',()=>{
+ assert.match(durationRuntime,/System tygodnia: 8 h, 10 h albo 12 h/);
+ assert.doesNotMatch(durationRuntime,/onChangeText=\{v=>CENTRAL_API_ENABLED\?setWeekTimesDraft/);
+ assert.match(durationRuntime,/Stawka: 300 zł przy 10 h i 360 zł przy 12 h/);
+});
