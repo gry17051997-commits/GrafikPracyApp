@@ -252,4 +252,27 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
   check(await storePost('schedules',old),400,'SCHEDULE_LEGACY_DOCUMENT_INVALID');
   check(await storePost('schedules',{config:cfg8,shifts:{[key(w1)]:slot('Q','06:00','14:00')}}),400,'SCHEDULE_WEEK_REQUIRED');
  });
+
+ await t.test('generic schedule raw malformed or missing replacement payload cannot erase or create a plan',async()=>{
+  const week='2027-07-12',valid=repaired(week);await seed(week,valid);const before=await row(week);
+  const url='/store/schedules/'+week;
+  check(await api(url+'?merge=false','PUT',{payload:null,expectedRevision:6}),409,'REVISION_CONFLICT');
+  assert.deepEqual(await row(week),before);
+  for(const payload of [null,false,0,'invalid',[],42]){
+   for(const merge of [true,false]){
+    check(await api(url+'?merge='+merge,'PUT',{payload,expectedRevision:7}),400,'SCHEDULE_PAYLOAD_INVALID');
+    assert.deepEqual(await row(week),before);
+   }
+   check(await storePost('schedules',payload),400,'SCHEDULE_PAYLOAD_INVALID');
+  }
+  check(await api(url+'?merge=false','PUT',{expectedRevision:7}),400,'SCHEDULE_PAYLOAD_INVALID');
+  assert.deepEqual(await row(week),before);
+  const fresh='2027-07-19';check(await api('/store/schedules/'+fresh+'?merge=true','PUT',{expectedRevision:0}),400,'SCHEDULE_PAYLOAD_INVALID');assert.equal(await row(fresh),null);
+  const beforeCount=(await db.query("SELECT count(*)::int AS n FROM documents WHERE collection_name='schedules'")).rows[0].n;
+  check(await api('/store/schedules','POST',{}),400,'SCHEDULE_PAYLOAD_INVALID');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM documents WHERE collection_name='schedules'")).rows[0].n,beforeCount);
+  // Missing merge payload on an existing valid plan retains prior meaning.
+  check(await api(url+'?merge=true','PUT',{expectedRevision:7}),200);
+  assert.deepEqual((await row(week)).payload,valid);
+ });
 });
