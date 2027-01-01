@@ -65,3 +65,180 @@ test('getLastReportForStatus uses a shared report when no person-specific report
   ];
   assert.equal(getLastReportForStatus(history,'Załadunek','P')?.id,'shared');
 });
+
+import {readFileSync} from 'node:fs';
+import {timestampMillis} from '../scheduleDates.js';
+
+const reportsClientSource=()=>readFileSync(new URL('../apiClient.js',import.meta.url),'utf8');
+const reportsRuntimeSource=()=>readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+const flushReports=()=>new Promise(resolve=>setImmediate(resolve));
+function reportPollingHarness({holdToken=false,abortController=undefined}={}){
+ const ticks=new Map(),fetches=[],tokenReads=[];
+ let timerId=0;
+ const source=reportsClientSource().replace(/^import AsyncStorage from [^;]+;\s*/,'').replace(/^export /gm,'');
+ const storage={getItem:()=>holdToken?new Promise(resolve=>tokenReads.push(resolve)):Promise.resolve('fixture-token')};
+ const transport=(url,options)=>new Promise((resolve,reject)=>fetches.push({url,options,resolve,reject,body:null}));
+ const api=Function('AsyncStorage','fetch','process','setInterval','clearInterval','AbortController',source+'\nreturn {onSnapshot,getDocs,collection,doc,query,where,orderBy,limit};')(
+  storage,transport,{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},
+  (fn,ms)=>{const id=++timerId;ticks.set(id,{fn,ms});return id;},id=>ticks.delete(id),abortController
+ );
+ const headers=async(index,{ok=true,status=200}={})=>{
+  const request=fetches[index];assert.ok(request,'physical request '+index);
+  request.resolve({ok,status,json:()=>new Promise((resolve,reject)=>{request.body={resolve,reject};})});
+  await flushReports();assert.ok(request.body,'body reader entered');
+  return request.body;
+ };
+ const respond=async(index,data,options)=>{const body=await headers(index,options);body.resolve(data);await flushReports();};
+ const tick=async()=>{for(const t of [...ticks.values()]){assert.equal(t.ms,4000);t.fn();}await flushReports();};
+ const reportTarget=(uid='fixture-user')=>api.query(api.collection(null,'whatsappReports'),api.where('uid','==',uid),api.limit(50));
+ const subscribe=(target=reportTarget(),current=()=>true)=>{
+  const values=[],errors=[];
+  const unsubscribe=api.onSnapshot(target,{reportReadSingleFlight:true,reportScopeCurrent:current},snapshot=>values.push(snapshot.docs.map(d=>({id:d.id,...d.data()}))),err=>errors.push(err));
+  return {values,errors,unsubscribe};
+ };
+ return {api,ticks,fetches,tokenReads,headers,respond,tick,reportTarget,subscribe};
+}
+const reportRow=(id,createdAt='2026-12-30T12:00:00.000Z')=>({id,createdAt,status:'W drodze',person:'P'});
+test('reports opt-in sends immediate first read and skips ticks until both physical fetch and JSON body settle',async()=>{
+ for(const abortController of [undefined,class IgnoredAbort{constructor(){this.signal={};}abort(){}}]){
+  const h=reportPollingHarness({abortController}),s=h.subscribe();
+  await flushReports();assert.equal(h.fetches.length,1);assert.equal(h.ticks.size,1);
+  assert.match(h.fetches[0].url,/\/api\/store\/whatsappReports\?whereField=uid&whereValue=fixture-user&limit=50$/);
+  for(let i=0;i<4;i++)await h.tick();assert.equal(h.fetches.length,1,'waiting on physical headers');
+  const body=await h.headers(0);
+  for(let i=0;i<4;i++)await h.tick();assert.equal(h.fetches.length,1,'waiting on physical JSON body');
+  body.resolve({docs:[reportRow('one')]});await flushReports();
+  assert.equal(s.values.length,1);assert.equal(h.fetches.length,1,'no extra read on settlement');
+  await h.tick();assert.equal(h.fetches.length,2);
+  await h.respond(1,{docs:[reportRow('one')]});assert.equal(s.values.length,1,'unchanged report snapshot must not re-deliver');
+  await h.tick();assert.equal(h.fetches.length,3);
+  await h.respond(2,{docs:[reportRow('two')]});assert.equal(s.values.at(-1)[0].id,'two');
+  assert.equal(s.errors.length,0);s.unsubscribe();assert.equal(h.ticks.size,0);
+ }
+});
+test('unsubscribe while token is pending prevents a physical reports request',async()=>{
+ const h=reportPollingHarness({holdToken:true}),s=h.subscribe();assert.equal(h.tokenReads.length,1);
+ await h.tick();assert.equal(h.tokenReads.length,1,'no overlapping token read');
+ s.unsubscribe();h.tokenReads[0]('retired-token');await flushReports();assert.equal(h.fetches.length,0);
+ assert.deepEqual(s.values,[]);assert.deepEqual(s.errors,[]);assert.equal(h.ticks.size,0);
+});
+test('reports scope retirement before cleanup prevents physical dispatch after pending token',async()=>{
+ const h=reportPollingHarness({holdToken:true});let active=true;
+ const s=h.subscribe(h.reportTarget(),()=>active);assert.equal(h.tokenReads.length,1);
+ active=false;h.tokenReads[0]('retired-token');await flushReports();assert.equal(h.fetches.length,0);
+ await h.tick();assert.equal(h.tokenReads.length,1);
+ assert.deepEqual(s.errors,[]);assert.deepEqual(s.values,[]);s.unsubscribe();
+});
+for(const [label,bodyResult,status] of [['success',{docs:[reportRow('retired')]},200],['ordinary HTTP error',{error:'TEST_ERROR'},500],['JSON rejection',null,200]]){
+ test('unsubscribe during physical reports JSON suppresses late '+label,async()=>{
+  const h=reportPollingHarness(),s=h.subscribe();await flushReports();const body=await h.headers(0,{ok:status===200,status});
+  s.unsubscribe();if(label==='JSON rejection')body.reject(Error('synthetic JSON failure'));else body.resolve(bodyResult);
+  await flushReports();assert.deepEqual(s.values,[]);assert.deepEqual(s.errors,[]);assert.equal(h.ticks.size,0);
+ });
+}
+test('retired A→B→A subscriptions never deliver success or error to new report scope',async()=>{
+ const h=reportPollingHarness();const firstA={id:'a'},b={id:'b'},secondA={id:'a'};let current=firstA;
+ const a=h.subscribe(h.reportTarget('a'),()=>current===firstA);await flushReports();const oldA=await h.headers(0);
+ current=b;
+ const other=h.subscribe(h.reportTarget('b'),()=>current===b);await flushReports();const oldB=await h.headers(1,{ok:false,status:500});
+ current=secondA;
+ const next=h.subscribe(h.reportTarget('a'),()=>current===secondA);await flushReports();
+ oldA.resolve({docs:[reportRow('old-a')]});oldB.resolve({error:'RETIRED'});await flushReports();
+ assert.deepEqual(a.values,[]);assert.deepEqual(a.errors,[]);assert.deepEqual(other.values,[]);assert.deepEqual(other.errors,[]);
+ await h.respond(2,{docs:[reportRow('new-a')]});assert.equal(next.values.at(-1)[0].id,'new-a');
+ a.unsubscribe();other.unsubscribe();next.unsubscribe();
+});
+test('genuine empty reports array is delivered; HTTP and malformed envelopes never masquerade as empty',async()=>{
+ const h=reportPollingHarness(),s=h.subscribe();await flushReports();
+ await h.respond(0,{docs:[reportRow('last-good')]});
+ await h.tick();await h.respond(1,{error:'TEST_ERROR'},{ok:false,status:500});
+ assert.equal(s.errors.length,1);assert.equal(s.values.length,1);
+ for(const malformed of [{},null,{docs:null},{docs:'not-an-array'}]){
+  await h.tick();await h.respond(h.fetches.length-1,malformed);
+  assert.equal(s.values.length,1);
+ }
+ assert.equal(s.errors.length,5);assert.equal(s.values[0][0].id,'last-good');
+ await h.tick();await h.respond(h.fetches.length-1,{docs:[]});
+ assert.deepEqual(s.values.at(-1),[]);s.unsubscribe();
+});
+test('report-only opt-in rejects non-report targets without dispatching',async()=>{
+ const h=reportPollingHarness();
+ for(const target of [h.api.doc(null,'settings','main'),h.api.collection(null,'proposals'),h.api.doc(null,'whatsappReports','one')]){
+  const s=h.subscribe(target);await flushReports();assert.equal(h.fetches.length,0);assert.equal(h.ticks.size,0);
+  assert.equal(s.values.length,0);assert.equal(s.errors.length,1);s.unsubscribe();
+ }
+});
+test('default schedule/settings/warehouse/proposals polling remains on existing cadence and decoder without report opt-in',async()=>{
+ for(const spec of [['schedules','collection'],['settings','doc'],['warehouseZones','doc'],['proposals','collection']]){
+  const h=reportPollingHarness();const [name,kind]=spec;
+  const target=kind==='doc'?h.api.doc(null,name,'main'):name==='proposals'?h.api.query(h.api.collection(null,name),h.api.where('fromUid','==','fixture-user')):h.api.collection(null,name);
+  const values=[],errors=[];
+  const callback=s=>values.push(kind==='doc'?s.data():s.docs.map(d=>d.data()));
+  const stop=name==='schedules'?h.api.onSnapshot(target,{includeMetadataChanges:true},callback,error=>errors.push(error)):h.api.onSnapshot(target,callback,error=>errors.push(error));await flushReports();assert.equal(h.fetches.length,1);
+  await h.tick();assert.equal(h.fetches.length,2,'legacy default retains existing independent ticks');
+  assert.equal(h.fetches[0].url,'https://fixture.invalid/api/store/'+name+(kind==='doc'?'/main':name==='proposals'?'?whereField=fromUid&whereValue=fixture-user':''));
+  for(let i=0;i<2;i++)await h.respond(i,kind==='doc'?{exists:true,data:{x:i},revision:i}:{docs:[{id:'one',x:i}]});
+  assert.equal(values.length,2);assert.equal(errors.length,0);stop();
+ }
+ const h=reportPollingHarness();const direct=h.api.getDocs(h.api.collection(null,'proposals'));await flushReports();
+ await h.respond(0,{});assert.deepEqual((await direct).docs,[],'legacy getDocs default decoding preserved');
+});
+function mountedReportConsumerHarness(){
+ const source=reportsRuntimeSource(),qIndex=source.indexOf("? query(collection(db,'whatsappReports')");
+ assert.ok(qIndex>=0);
+ const start=source.lastIndexOf('  useEffect(() => {',qIndex),end=source.indexOf('\n  },[cloudUser,cloudRole]);',qIndex);
+ assert.ok(start>=0&&end>start,'actual reports useEffect boundary');
+ const consumer=source.slice(start,end)+'\n  },[cloudUser,cloudRole]);';
+ const marker='  const reportReadScopeRef=useRef(null);',scopeAt=source.indexOf(marker);
+ const scopeEnd=scopeAt<0?-1:source.indexOf('  const reportReadScope=reportReadScopeRef.current;',scopeAt);
+ const scope=scopeAt<0?'':source.slice(scopeAt,scopeEnd)+'  const reportReadScope=reportReadScopeRef.current;';
+ const subscriptions=[],history=[],errors=[],refs=[],rangeLogoutPendingRef={current:0};
+ return {
+  subscriptions,history,errors,rangeLogoutPendingRef,
+  render(cloudUser,cloudRole){
+   let effect,cursor=0;
+   const args={
+    CENTRAL_API_ENABLED:true,db:{},cloudUser,cloudRole,rangeLogoutPendingRef,
+    useRef:value=>{const i=cursor++;return refs[i]??={current:value};},useEffect:fn=>{effect=fn;},
+    collection:(_db,name)=>({kind:'collection',name}),query:(base,...constraints)=>({...base,constraints}),
+    where:(field,op,value)=>({type:'where',field,op,value}),orderBy:(field,direction)=>({type:'orderBy',field,direction}),limit:value=>({type:'limit',value}),
+    onSnapshot:(q,options,callback,errorCallback)=>{
+     if(typeof options==='function'){errorCallback=callback;callback=options;options={};}
+     const sub={q,options,callback,errorCallback,stopped:false};subscriptions.push(sub);return()=>{sub.stopped=true;};
+    },timestampMillis,setReportHistory:rows=>history.push(rows),setCloudError:error=>errors.push(error)
+   };
+   Function(...Object.keys(args),scope+'\n'+consumer)(...Object.values(args));
+   return {commit:()=>effect()};
+  }
+ };
+}
+const reportSnapshot=rows=>({docs:rows.map(row=>({id:row.id,data:()=>({...row})}))});
+test('actual report consumer opts in, preserves admin/employee query and sorting, accepts genuine empty',()=>{
+ const h=mountedReportConsumerHarness(),a=h.render({uid:'a'},'admin'),cleanup=a.commit(),s=h.subscriptions[0];
+ assert.equal(s.options.reportReadSingleFlight,true);
+ assert.deepEqual(s.q,{kind:'collection',name:'whatsappReports',constraints:[{type:'orderBy',field:'createdAt',direction:'desc'},{type:'limit',value:100}]});
+ const rows=[reportRow('first','2026-12-30T08:00:00Z'),reportRow('second','2026-12-30T09:00:00Z')];
+ s.callback(reportSnapshot(rows));assert.deepEqual(h.history.at(-1).map(x=>x.id),['second','first']);assert.deepEqual(rows.map(x=>x.id),['first','second']);
+ s.errorCallback({code:'NETWORK'});assert.match(h.errors.at(-1),/NETWORK/);assert.equal(h.history.length,1);
+ s.callback(reportSnapshot([]));assert.deepEqual(h.history.at(-1),[]);cleanup();
+ const employee=h.render({uid:'a'},'employee').commit();const t=h.subscriptions.at(-1);
+ assert.deepEqual(t.q.constraints,[{type:'where',field:'uid',op:'==',value:'a'},{type:'limit',value:50}]);employee();
+});
+test('actual report effect retires stale callbacks before cleanup on A→B→A and after duplicate-effect cleanup',()=>{
+ const h=mountedReportConsumerHarness(),userA={uid:'a'},userB={uid:'b'};
+ const cleanupA=h.render(userA,'employee').commit(),oldA=h.subscriptions[0];
+ const nextB=h.render(userB,'admin'); // render is newer; old effect cleanup not yet executed.
+ oldA.callback(reportSnapshot([reportRow('retired')]));oldA.errorCallback({code:'RETIRED'});
+ assert.equal(h.history.length,0);assert.equal(h.errors.length,0);
+ assert.equal(oldA.options.reportScopeCurrent(),false);
+ cleanupA();const cleanupB=nextB.commit(),oldB=h.subscriptions[1];
+ const nextA=h.render(userA,'employee');
+ oldB.callback(reportSnapshot([reportRow('retired-b')]));oldB.errorCallback({code:'RETIRED'});assert.equal(h.history.length,0);assert.equal(h.errors.length,0);
+ cleanupB();const cleanupNewA=nextA.commit(),newA=h.subscriptions[2];
+ oldA.callback(reportSnapshot([reportRow('retired-old-a')]));assert.equal(h.history.length,0);
+ newA.callback(reportSnapshot([reportRow('fresh-a')]));assert.equal(h.history.at(-1)[0].id,'fresh-a');
+ h.rangeLogoutPendingRef.current=1;newA.callback(reportSnapshot([reportRow('pending-logout')]));newA.errorCallback({code:'RETIRED'});assert.equal(h.history.length,1);assert.equal(h.errors.length,0);
+ h.rangeLogoutPendingRef.current=0;cleanupNewA();const duplicate=h.render(userA,'employee').commit(),fresh=h.subscriptions[3];
+ newA.callback(reportSnapshot([reportRow('cleaned-up')]));newA.errorCallback({code:'STALE'});assert.equal(h.history.length,1);assert.equal(h.errors.length,0);
+ fresh.callback(reportSnapshot([reportRow('fresh-duplicate')]));assert.equal(h.history.at(-1)[0].id,'fresh-duplicate');duplicate();
+});
