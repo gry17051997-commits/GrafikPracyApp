@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -274,5 +275,89 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
   // Missing merge payload on an existing valid plan retains prior meaning.
   check(await api(url+'?merge=true','PUT',{expectedRevision:7}),200);
   assert.deepEqual((await row(week)).payload,valid);
+ });
+
+ // C1 has its own synthetic state, after the previous isolated B1/B2a/B2b cases.
+ const settingsRow=()=>generic('settings','main');
+ const settingsPut=(payload,merge=true,expectedRevision)=>storePut('settings','main',payload,merge,expectedRevision);
+ const baseSettings={hours:10,times:{8:cfg8.times,10:cfg10.times,12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}},note:'fixture'};
+ const resetPlans=async()=>{
+  await db.query("DELETE FROM documents WHERE collection_name IN ('schedules','settings')");
+  await db.query('DELETE FROM schedules');await db.query('DELETE FROM kamag_schedule_tombstones');
+  await db.query("INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES('settings','main',$1,7,$2)",[baseSettings,admin]);
+ };
+ const unresolved=week=>({weekId:week,shifts:{[key(week)]:{person:'Q',warehouse:'FIXTURE'}}});
+ const customTimes={...baseSettings.times,10:{s1:'07:00',e1:'17:00',s2:'17:00',e2:'03:00'}};
+ const assertSettingsSame=async before=>assert.deepEqual(await settingsRow(),before);
+ await t.test('settings global hours/times cannot silently change an occupied unresolved plan; unchanged metadata and unused defaults allowed',async()=>{
+  await resetPlans();const week='2027-08-02',old=unresolved(week);await seed(week,old);const planBefore=await row(week);
+  const initial=await settingsRow();
+  check(await settingsPut({hours:12},true,6),409,'REVISION_CONFLICT');
+  check(await settingsPut({hours:12},true,7),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(initial);
+  check(await settingsPut({times:customTimes},true,7),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(initial);
+  check(await settingsPut({hours:12},false,7),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(initial);
+  check(await settingsPut({note:'unrelated'},true,7),200);
+  const nonactive={...baseSettings.times,12:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
+  check(await settingsPut({times:nonactive},true,8),200);
+  assert.deepEqual(await row(week),planBefore);
+ });
+ await t.test('fully explicit and empty weeks allow global change; missing config.times dashboard fallback remains protected',async()=>{
+  await resetPlans();const week='2027-08-09',a=key(week);await seed(week,{weekId:week,config:{hours:10},shifts:{[a]:slot('Q','06:00','16:00')}});
+  const before=await settingsRow();check(await settingsPut({times:customTimes},true,7),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(before);
+  const explicit=schedule(week,{[a]:slot('Q','06:00','16:00')},cfg10);
+  check(await put(week,explicit),200);const plan=await row(week);
+  await seed('2027-08-16',{shifts:{'shift_2027-08-16_1':{person:null}}});
+  check(await settingsPut({hours:12,times:customTimes},true,7),200);assert.deepEqual(await row(week),plan);
+ });
+ await t.test('settings delete and legacy SQL/main precedence/tombstones preserve historical effective signatures',async()=>{
+  await resetPlans();const week='2027-08-23',old=unresolved(week);await db.query("UPDATE documents SET payload=$1 WHERE collection_name='settings' AND doc_id='main'",[{...baseSettings,hours:12}]);
+  await db.query('INSERT INTO schedules(week_id,payload,revision,updated_by) VALUES($1,$2,7,$3)',[week,old,admin]);const before=await settingsRow();
+  check(await storeDelete('settings','main'),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(before);
+  await seed(week,schedule(week,{[key(week)]:slot('Q','06:00','18:00')},{hours:12,times:baseSettings.times[12]}));
+  check(await storeDelete('settings','main'),200);assert.equal(await settingsRow(),null);
+  await resetPlans();await db.query('INSERT INTO schedules(week_id,payload,revision,updated_by) VALUES($1,$2,7,$3)',[week,old,admin]);
+  await db.query('INSERT INTO kamag_schedule_tombstones(week_id) VALUES($1)',[week]);
+  check(await settingsPut({hours:12},true,7),200);
+  await resetPlans();await seed('main',{hours:10,times:baseSettings.times,weeks:{[week]:[{shifts:[{person:'Q'}]}]},weekConfigs:{}});
+  const mainBefore=await row('main'),before2=await settingsRow();
+  check(await settingsPut({hours:12},true,7),409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');await assertSettingsSame(before2);assert.deepEqual(await row('main'),mainBefore);
+  await seed(week,schedule(week,{[key(week)]:slot('Q','06:00','16:00')},cfg10));
+  check(await settingsPut({hours:12},true,7),200);
+ });
+ await t.test('settings and concurrent primary week repair see fresh serialized state, no history rewrite',async()=>{
+  await resetPlans();const week='2027-09-06',old=unresolved(week);await seed(week,old);
+  const verified=schedule(week,{[key(week)]:slot('Q','06:00','16:00')},cfg10);
+  const [first,second]=await ordered(()=>put(week,verified),()=>settingsPut({hours:12},true,7));check(first,200);check(second,200);
+  assert.equal((await settingsRow()).payload.hours,12);assert.deepEqual((await row(week)).payload,verified);
+  await resetPlans();await seed(week,old);
+  const [one,two]=await ordered(()=>settingsPut({hours:12},true,7),()=>put(week,verified));
+  check(one,409,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');check(two,200);assert.equal((await settingsRow()).payload.hours,10);assert.deepEqual((await row(week)).payload,verified);
+ });
+
+ await t.test('actual settings prior SQL uses one conditional read; unrelated and stale CAS never execute plan relation scans',async()=>{
+  await resetPlans();const week='2027-09-13';await seed(week,unresolved(week));
+  const source=await readFile(new URL('./server.js',import.meta.url),'utf8');
+  const sql=/const SETTINGS_DURATION_SNAPSHOT_SQL=`([\s\S]*?)`;/.exec(source)?.[1];
+  assert.ok(sql,'settings snapshot SQL missing');
+  async function inspect(payload,revision){
+   const params=['settings','main',false,true,JSON.stringify(payload),revision];
+   const actual=await db.query(sql,params);
+   const report=await db.query('EXPLAIN (ANALYZE,FORMAT JSON) '+sql,params);
+   const aliases=new Map();
+   const walk=node=>{if(node.Alias)aliases.set(node.Alias,Math.max(aliases.get(node.Alias)??0,node['Actual Loops']??0));for(const child of node.Plans??[])walk(child);};
+   walk(report.rows[0]['QUERY PLAN'][0].Plan);
+   for(const name of ['duration_docs','duration_legacy','duration_tombstones'])assert.ok(aliases.has(name),'missing conditional relation '+name);
+   return {state:actual.rows[0].duration_state,loops:['duration_docs','duration_legacy','duration_tombstones'].map(name=>aliases.get(name))};
+  }
+  const irrelevant=await inspect({note:'metadata'},7);assert.equal(irrelevant.state,null);assert.deepEqual(irrelevant.loops,[0,0,0]);
+  const stale=await inspect({hours:12},6);assert.equal(stale.state,null);assert.deepEqual(stale.loops,[0,0,0]);
+  const changed=await inspect({hours:12},7);assert.ok(changed.state.documents.some(x=>x.doc_id===week));assert.ok(changed.loops.every(n=>n>0));
+ });
+
+ await t.test('existing KAMAG collision takes precedence over settings duration repair guard',async()=>{
+  await resetPlans();const week='2027-09-20';await seed(week,{weekId:week,shifts:{[key(week,2)]:{person:'M'}}});
+  await db.query('INSERT INTO employee_availability(owner_id,id,person_key,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[emp,randomUUID(),'M','2027-09-21T02:00:00Z','2027-09-21T03:00:00Z']);
+  const before=await settingsRow(),plan=await row(week);
+  check(await settingsPut({hours:12},true,7),409,'KAMAG_COLLISION');await assertSettingsSame(before);assert.deepEqual(await row(week),plan);
  });
 });

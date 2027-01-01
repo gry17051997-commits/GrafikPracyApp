@@ -142,3 +142,32 @@ test('generic legacy main transition rejects partial week repair, mixed new inva
  assert.deepEqual(f('main',old,{...old,weeks:{[weekId]:good,[w2]:good}}),{ok:true});
  assert.equal(f('main',null,old).reason,'SCHEDULE_SHIFT_DURATION_MISMATCH');
 });
+
+test('global settings transition compares each occupied unresolved planner clock and nominal without rewriting history',()=>{
+ const f=transition.validateScheduleSettingsTransition,global={hours:10,times:defaults};
+ const state={documents:[{doc_id:weekId,payload:{weekId,shifts:{[a]:{person:'A'}}}}],legacySchedules:[],tombstones:[]};
+ const before=JSON.stringify(state);
+ assert.deepEqual(f(state,global,{...global,note:'fixture'}),{ok:true});
+ assert.equal(f(state,global,{...global,hours:12}).reason,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+ const changed={...global,times:{...defaults,10:{s1:'07:00',e1:'17:00',s2:'17:00',e2:'03:00'}}};
+ assert.equal(f(state,global,changed).reason,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+ assert.deepEqual(f(state,global,{...global,times:{...defaults,12:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}}}),{ok:true});
+ const explicit={...state,documents:[{doc_id:weekId,payload:{weekId,config:{hours:10,times:defaults[10]},shifts:{[a]:E}}}]};
+ assert.deepEqual(f(explicit,global,changed),{ok:true});
+ const hoursOnly={...explicit,documents:[{doc_id:weekId,payload:{weekId,config:{hours:10},shifts:{[a]:{person:'A',startTime:'06:00',endTime:'16:00'}}}}]};
+ assert.equal(f(hoursOnly,global,changed).reason,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+ assert.equal(JSON.stringify(state),before);
+});
+test('settings transition canonical/legacy precedence, tombstones, missing system and delete defaults',()=>{
+ const f=transition.validateScheduleSettingsTransition,old={hours:12,times:defaults};
+ const plan={weekId,shifts:{[a]:E}},full={...plan,config:{hours:12,times:defaults[12]}};
+ const legacy={documents:[],legacySchedules:[{week_id:weekId,payload:plan}],tombstones:[]};
+ assert.equal(f(legacy,old,null).reason,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+ assert.deepEqual(f({...legacy,documents:[{doc_id:weekId,payload:full}]},old,null),{ok:true});
+ assert.deepEqual(f({...legacy,tombstones:[{week_id:weekId}]},old,null),{ok:true});
+ const aggregate={documents:[{doc_id:'main',payload:{hours:12,times:defaults,weeks:{[weekId]:[{shifts:[E]}]},weekConfigs:{}}}],legacySchedules:[],tombstones:[]};
+ assert.equal(f(aggregate,{hours:10,times:defaults},{hours:8,times:defaults}).reason,'SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+ assert.deepEqual(f(aggregate,null,{hours:12,times:defaults}),{ok:true});
+ const empty={...legacy,legacySchedules:[{week_id:weekId,payload:{shifts:{[a]:{person:null}}}}]};
+ assert.deepEqual(f(empty,old,null),{ok:true});
+});
