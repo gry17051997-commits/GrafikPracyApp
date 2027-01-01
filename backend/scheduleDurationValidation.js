@@ -138,3 +138,77 @@ export function validateScheduleDurationTransition(previous,next,weekId){
   if(before&&after&&stable(before)===stable(after))return {ok:true,legacyUnchanged:true};
   return result;
 }
+
+
+// Generic schedule writes may address either canonical civil-week documents
+// or UUID records produced by POST. Legacy multiweek main is validated per
+// effective week; global settings never supply an implicit week system.
+function civilWeek(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const d=new Date(value+'T00:00:00Z');
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value&&d.getUTCDay()===1;
+}
+const isUuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const multiweek=value=>object(value)&&(has(value,'weeks')||has(value,'weekConfigs'));
+function weekShape(payload,weekId){
+  if(!object(payload))return invalid('SCHEDULE_PAYLOAD_INVALID');
+  if(has(payload,'weekId')&&payload.weekId!==weekId)return invalid('SCHEDULE_WEEK_INVALID');
+  if(has(payload,'shifts')){
+    if(!object(payload.shifts))return invalid('SCHEDULE_SLOT_INVALID');
+    const end=new Date(weekId+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+6);
+    const last=end.toISOString().slice(0,10);
+    for(const key of Object.keys(payload.shifts)){
+      const match=/^shift_(\d{4}-\d{2}-\d{2})_[12]$/.exec(key);
+      if(!match||match[1]<weekId||match[1]>last)return invalid('SCHEDULE_SLOT_INVALID');
+      const d=new Date(match[1]+'T00:00:00Z');
+      if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==match[1])return invalid('SCHEDULE_SLOT_INVALID');
+    }
+  }else if(has(payload,'week')&&(!Array.isArray(payload.week)||payload.week.length>7)){
+    return invalid('SCHEDULE_SLOT_INVALID');
+  }
+  return {ok:true};
+}
+function storeWeekTransition(previous,next,weekId){
+  const shape=weekShape(next,weekId);
+  if(!shape.ok)return shape;
+  const before=weekShape(previous,weekId).ok?previous:null;
+  return validateScheduleDurationTransition(before,next,weekId);
+}
+function legacyMaps(payload){
+  if(!object(payload))return null;
+  const weeks=has(payload,'weeks')?payload.weeks:{};
+  const configs=has(payload,'weekConfigs')?payload.weekConfigs:{};
+  if(!object(weeks)||!object(configs))return null;
+  return {weeks,configs};
+}
+export function validateScheduleStoreTransition(docId,previous,next){
+  if(!object(next))return invalid('SCHEDULE_PAYLOAD_INVALID');
+  if(docId==='main'){
+    if(has(next,'week')||has(next,'shifts')||has(next,'weekId'))return invalid('SCHEDULE_LEGACY_DOCUMENT_INVALID');
+    const maps=legacyMaps(next);
+    if(!maps)return invalid('SCHEDULE_PAYLOAD_INVALID');
+    const before=object(previous)&&!has(previous,'week')&&!has(previous,'shifts')&&!has(previous,'weekId')?legacyMaps(previous):null;
+    if(previous!=null&&!before&&!multiweek(next))return invalid('SCHEDULE_LEGACY_DOCUMENT_INVALID');
+    for(const weekId of new Set([...Object.keys(maps.weeks),...Object.keys(maps.configs)])){
+      if(!civilWeek(weekId))return invalid('SCHEDULE_WEEK_INVALID',{weekId});
+      const prior=before&&(has(before.weeks,weekId)||has(before.configs,weekId))
+        ? {week:has(before.weeks,weekId)?before.weeks[weekId]:[],config:before.configs[weekId]??null}:null;
+      const candidate={week:has(maps.weeks,weekId)?maps.weeks[weekId]:[],config:maps.configs[weekId]??null};
+      const result=storeWeekTransition(prior,candidate,weekId);
+      if(!result.ok)return {...result,weekId};
+    }
+    return {ok:true};
+  }
+  if(multiweek(next))return invalid('SCHEDULE_LEGACY_DOCUMENT_INVALID');
+  if(civilWeek(docId))return storeWeekTransition(multiweek(previous)?null:previous,next,docId);
+  if(!isUuid(docId))return invalid('SCHEDULE_WEEK_INVALID');
+  if(!has(next,'weekId')||next.weekId==null)return invalid('SCHEDULE_WEEK_REQUIRED');
+  if(!civilWeek(next.weekId))return invalid('SCHEDULE_WEEK_INVALID');
+  // A UUID record has no civil week in its document ID. A complete explicit
+  // identity, one plan representation and explicit system are required.
+  if(has(next,'shifts')===has(next,'week'))return invalid('SCHEDULE_LEGACY_DOCUMENT_INVALID');
+  const before=object(previous)&&previous.weekId===next.weekId&&!multiweek(previous)
+    &&has(previous,'shifts')!==has(previous,'week')?previous:null;
+  if(next.config==null&&!before)return invalid('SCHEDULE_SYSTEM_REQUIRED');
+  return storeWeekTransition(before,next,next.weekId);
+}

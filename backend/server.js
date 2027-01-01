@@ -15,7 +15,7 @@ import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {validateWarehouseGeoPayload} from './warehouseZoneValidation.js';
-import {validateScheduleDurationTransition} from './scheduleDurationValidation.js';
+import {validateScheduleDurationTransition,validateScheduleStoreTransition} from './scheduleDurationValidation.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -861,7 +861,14 @@ async function storeMutation(collection,docId,operation){
   try{
     return await scheduleTransaction(pool,async client=>{
       const result=await operation((sql,params)=>client.query(sql,params),client);
-      if(result.status<400)await validateKamagAgainstMain(client);
+      if(result.status<400){
+        await validateKamagAgainstMain(client);
+        if(collection==='schedules'&&result.durationCandidate){
+          const {previous,next}=result.durationCandidate;
+          const validation=validateScheduleStoreTransition(docId,previous,next);
+          if(!validation.ok)throw new KamagError(validation.reason,400);
+        }
+      }
       return result;
     });
   }catch(e){
@@ -912,7 +919,7 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
           : 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *';
         r=await query(sql,[collection,docId,payload,req.user.id]);
       }
-      return {status:200,data:{ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at}};
+      return {status:200,data:{ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at},...(collection==='schedules'?{durationCandidate:{previous:existingResult.rows[0]?.payload??null,next:r.rows[0].payload}}:{})};
     });
     storeReply(res,result);
   }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
@@ -926,7 +933,7 @@ app.post('/api/store/:collection',auth,async(req,res)=>{
     if(!canStoreWrite(collection,req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
     const result=await storeMutation(collection,docId,async(query)=>{
       const r=await query('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) RETURNING *',[collection,docId,payload,req.user.id]);
-      return {status:201,data:{ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at}};
+      return {status:201,data:{ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at},...(collection==='schedules'?{durationCandidate:{previous:null,next:r.rows[0].payload}}:{})};
     });
     storeReply(res,result);
   }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
