@@ -113,6 +113,13 @@ export function planAutomaticWeeks({keys,weeks,configs,baseKey,baseConfig,defaul
 
 // Build an explicit, non-mutating proposal. Never silently clear overrides or
 // invent an invalid start. Existing non-time fields are carried through unchanged.
+export function advanceDurationConfirmationContext(previous,next) {
+  const {session,epoch:ignoredEpoch,fingerprint:ignoredFingerprint,...data}=next;
+  const fingerprint=canonicalScheduleJson(data);
+  const same=previous?.session===session&&previous?.fingerprint===fingerprint;
+  return {...data,session,fingerprint,epoch:same?previous.epoch:{}};
+}
+
 export function planWeeklyDurationRepair({week,oldTimes,newTimes,hours}) {
   const valid=validateWeeklyTimes(newTimes,hours);
   if(!valid.ok)return valid;

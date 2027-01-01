@@ -47,7 +47,7 @@ import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap,
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
-import {canExportConfirmedSchedule,validateShiftLength,validateWeeklyTimes,validateWeekPlan,validateBackupWeekTimes,backupDefaultTimes,hasSupportedWeekSystem,hasPlannedShifts,planAutomaticWeeks,planWeeklyDurationRepair} from './scheduleHelpers';
+import {canExportConfirmedSchedule,validateShiftLength,validateWeeklyTimes,validateWeekPlan,validateBackupWeekTimes,backupDefaultTimes,hasSupportedWeekSystem,hasPlannedShifts,planAutomaticWeeks,planWeeklyDurationRepair,advanceDurationConfirmationContext} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -443,7 +443,7 @@ function AppContent() {
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
   const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
-  durationContextRef.current={key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null};
+  durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null});
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -1729,15 +1729,15 @@ function AppContent() {
   const captureDurationGuard=()=>{
     const base=durationContextRef.current;
     if(!base)return ()=>false;
-    const session=base.session,key=base.key,uid=base.uid;
-    const fingerprint=JSON.stringify({...base,session:null});
+    const session=base.session,key=base.key,uid=base.uid,epoch=base.epoch;
+    const saved=JSON.parse(JSON.stringify({...base,session:null,epoch:null,fingerprint:null}));
     return ()=>{
       const live=durationContextRef.current;
-      if(!live||live.readOnly||live.session!==session||JSON.stringify({...live,session:null})!==fingerprint)return false;
+      if(!live||live.readOnly||live.session!==session||live.epoch!==epoch||!equalMainJson(saved,{...live,session:null,epoch:null,fingerprint:null}))return false;
       if(!CENTRAL_API_ENABLED)return true;
       return !!session&&exportSessionRef.current===session&&currentCloudUidRef.current===uid&&
-        equalMainJson(base.config,base.remoteConfig)&&equalMainJson(base.remoteConfig,remoteWeekConfigByWeekRef.current[key]||null)&&
-        equalMainJson(base.remoteMap,remoteShiftMapByWeekRef.current[key]||{})&&base.revision===(committedRevisionByWeekRef.current[key]??null);
+        equalMainJson(saved.config,saved.remoteConfig)&&equalMainJson(saved.remoteConfig,remoteWeekConfigByWeekRef.current[key]||null)&&
+        equalMainJson(saved.remoteMap,remoteShiftMapByWeekRef.current[key]||{})&&saved.revision===(committedRevisionByWeekRef.current[key]??null);
     };
   };
   const requireDurationGuard=guard=>{
