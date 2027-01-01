@@ -30,6 +30,8 @@ def ui():
    if dump.returncode==0 and read.returncode==0:
     root=ET.fromstring(read.stdout)
     nodes=list(root.iter('node'))
+    redbox=[n for n in nodes if n.attrib.get('resource-id','').endswith(':id/catalyst_redbox_title')]
+    if redbox:raise AssertionError('fixture React redbox: '+redbox[0].attrib.get('text',''))
     # Only the unrelated stock launcher ANR actually observed in failed evidence.
     # Never dismiss an ANR from the fixture, System UI or an unknown process.
     title=[n for n in nodes if n.attrib.get('package')=='android' and n.attrib.get('resource-id')=='android:id/alertTitle' and n.attrib.get('text')=="Pixel Launcher isn't responding"]

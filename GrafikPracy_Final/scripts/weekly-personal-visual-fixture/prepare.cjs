@@ -13,7 +13,7 @@ function exact(start,end){
 }
 const legacyExport=exact('  const exportJpg =','  const escapeHtml');
 const legacyViews=exact('  const listExport =','  const savePin =');
-const style=exact('const S = StyleSheet.create({','export default function App()');
+const style=exact('const modalSurface =','export default function App()');
 fs.mkdirSync(fixture);for(const file of files)fs.copyFileSync(path.join(root,file),path.join(fixture,file));
 for(const file of ['App.js','apiClient.js','index.js','app.json','check_android.py'])fs.copyFileSync(path.join(__dirname,file),path.join(fixture,file));
 const prefix="import React,{useRef} from 'react';\nimport {View,Text,TouchableOpacity,ScrollView,StyleSheet,Dimensions,Alert} from 'react-native';\nimport {captureRef} from 'react-native-view-shot';\nimport {SlotMarks} from './ScheduleLayers';\nimport {iso,addDays,shortDate,fullDate} from './scheduleDates';\nimport {shiftTime,contrastText} from './scheduleHelpers';\nimport {project,windows,makeLayerSnapshot,layerExportReady} from './scheduleLayers.mjs';\nimport {fixturePeople as PEOPLE,fixtureDays,fixtureKamag,fixtureTimes} from './apiClient';\n";
