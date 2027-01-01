@@ -104,3 +104,127 @@ test('selector exposes pressed state on web and native selected state',async()=>
  const dashboard=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
  assert.match(dashboard,/accessibilityState=\{\{selected\}\} aria-pressed=\{Platform\.OS==='web'\?selected:undefined\}/);
 });
+
+
+// Mount the actual transpiled component with deterministic hook lifecycle and
+// execute its generated inline Leaflet renderer. No network, native device,
+// production credentials or real coordinates are needed for these fixtures.
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import * as historySelection from '../historyVehicleSelection.mjs';
+const require=createRequire(import.meta.url),babel=require('@babel/core');
+const dashboardSource=readFileSync(new URL('../LiveLocationDashboard.js',import.meta.url),'utf8');
+const dashboardCode=babel.transformSync(dashboardSource,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+function leafRenderer(html){
+ let markers=[],clears=0;
+ const map={setView(){return this;},fitBounds(){},invalidateSize(){},whenReady(fn){fn();},removeLayer(){}};
+ const group={addTo(){return this;},clearLayers(){clears++;markers=[];}};
+ const L={map:()=>map,canvas:()=>({}),tileLayer:()=>({addTo(){return this;},on(){}}),layerGroup:()=>group,
+  circleMarker:(xy,opts)=>{const marker={xy,opts};return {addTo(){markers.push(marker);return this;},bindTooltip(label){marker.label=label;return this;},bindPopup(){return this;}};},
+  polygon:()=>({addTo(){return this;}}),polyline:()=>({addTo(){return this;}})};
+ const window={addEventListener(){}};
+ const script=html.match(/<script>([\s\S]*)<\/script>/)?.[1];
+ assert.ok(script,'actual inline map renderer');
+ new Function('L','window','document','requestAnimationFrame','setTimeout',script)(L,window,{getElementById:()=>({style:{}})},fn=>fn(),()=>{});
+ return {labels:()=>markers.map(x=>x.label).sort(),positions:()=>markers.map(x=>x.xy),clears:()=>clears,inject:js=>new Function('window',js)(window)};
+}
+function mountDashboard(platform='web',initial=[]){
+ let cursor=0,dirty=false,tick=0,tree,answer=initial,effects=[],priorNativeRef=null,networkCalls=0;
+ const cells=[],gpsCalls=[],matchedCalls=[],injections=[];
+ const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+ const react={
+  Fragment:'Fragment',
+  useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{const next=typeof v==='function'?v(cells[i]):v;if(!Object.is(next,cells[i])){cells[i]=next;dirty=true;}}];},
+  useRef(value){const i=cursor++;return cells[i]??={current:value};},
+  useMemo(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps))cells[i]={deps,value:fn()};return cells[i].value;},
+  useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){const next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
+  createElement(type,props,...children){return {type,props:props||{},children};}
+ };
+ const native={Platform:{OS:platform},Alert:{alert(){}},Linking:{openURL(){networkCalls++;throw Error('unexpected external launch');}}};
+ for(const n of ['Modal','ScrollView','Text','TextInput','TouchableOpacity','View'])native[n]=n;
+ const modules={react,'react-native':native,'react-native-webview':{WebView:'WebView'},'./TripHistoryPanel':{__esModule:true,default:'TripHistoryPanel'},
+  './warehouseLocations':{getWarehouseLocations:()=>[]},'./hooks/useSecondTicker':{__esModule:true,default:ms=>ms===10000?tick:0},
+  './historyVehicleSelection.mjs':historySelection,
+  './apiClient':{api(){networkCalls++;throw Error('unexpected generic API');},async apiGetGps(){gpsCalls.push(answer);if(answer instanceof Error)throw answer;return answer;},async apiGetMatchedHistory(id){matchedCalls.push(id);return {history:[],matched:false,matchedSegments:[]};}}};
+ const out={};
+ new Function('exports','require','setTimeout','clearTimeout','fetch','process',dashboardCode)(out,id=>{
+  assert.ok(Object.hasOwn(modules,id),'unexpected module '+id);return modules[id];
+ },()=>({fixtureTimer:true}),()=>{},()=>{networkCalls++;throw Error('unexpected geocoder/network');},{env:{}});
+ const props={vehicleRegistration:'FIX-A',warehouseGeo:{},reportHistory:[],personColors:{},times:{},weeks:{},weekConfigs:{},hours:10,cloudUser:{uid:'fixture',role:'employee',personKey:'P'}};
+ const find=(node,predicate)=>{if(!node)return null;if(Array.isArray(node)){for(const child of node){const hit=find(child,predicate);if(hit)return hit;}return null;}if(typeof node!=='object')return null;if(predicate(node))return node;return find(node.children,predicate);};
+ const textContent=node=>Array.isArray(node)?node.map(textContent).join(''):node&&typeof node==='object'?textContent(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
+ function render(){
+  cursor=0;dirty=false;
+  const outer=out.default(props);tree=typeof outer.type==='function'?outer.type(outer.props):outer;
+  const nativeNode=find(tree,n=>n.type==='WebView');
+  if(!nativeNode&&priorNativeRef){priorNativeRef.current=null;priorNativeRef=null;}
+  const pending=effects;effects=[];pending.forEach(fn=>fn());
+  return tree;
+ }
+ async function settle(){
+  for(let i=0;i<30;i++){
+   await Promise.resolve();await Promise.resolve();
+   if(dirty)render();
+   else{await Promise.resolve();if(!dirty&&!effects.length)return tree;}
+  }
+  throw Error('dashboard fixture did not settle');
+ }
+ async function refresh(next){answer=next;tick++;render();await settle();}
+ function attachNative(){
+  const n=find(tree,x=>x.type==='WebView');assert.ok(n);
+  const renderer=leafRenderer(n.props.source.html);priorNativeRef=n.props.ref;
+  priorNativeRef.current={injectJavaScript(js){injections.push(js);renderer.inject(js);}};
+  n.props.onLoadEnd();return renderer;
+ }
+ const markers=()=>{const n=find(tree,x=>x.type==='iframe');return n?leafRenderer(n.props.srcDoc):null;};
+ return {render,settle,refresh,attachNative,markers,find:p=>find(tree,p),text:()=>textContent(tree),gpsCalls,matchedCalls,injections,networkCalls:()=>networkCalls};
+}
+const fix=(id,lat,lon,timestamp='2027-01-01T08:00:00Z')=>({id,registration:'FIX-'+id,latitude:lat,longitude:lon,observed_at:timestamp});
+const fixA=fix('A',51,16),fixB=fix('B',51.1,16.1,'2027-01-01T08:01:00Z'),fixC=fix('C',null,null),fixBad=fix('BAD',100,16);
+
+test('mounted WWW fleet map renders zero, one and every authorized valid fix without changing selected history',async()=>{
+ const app=mountDashboard('web',[]);
+ app.render();await app.settle();
+ assert.equal(app.markers(),null);assert.match(app.text(),/Mapa pojawi się po odebraniu lokalizacji/);
+ await app.refresh([fixA,fixC,fixBad]);
+ assert.deepEqual(app.markers().labels(),['FIX-A']);
+ await app.refresh([fixA,fixB,fixC,fixBad]);
+ assert.deepEqual(app.markers().labels(),['FIX-A','FIX-B']);
+ assert.deepEqual(app.markers().positions().sort((x,y)=>x[0]-y[0]),[[51,16],[51.1,16.1]]);
+ const history=()=>app.find(n=>n.type==='TripHistoryPanel')?.props.vehicleId;
+ assert.equal(history(),'A');const matchedBefore=app.matchedCalls.slice();
+ const choose=app.find(n=>n.props.accessibilityLabel==='Historia tras: FIX-C');
+ assert.ok(choose);choose.props.onPress();app.render();await app.settle();
+ assert.equal(history(),'C');assert.deepEqual(app.markers().labels(),['FIX-A','FIX-B']);
+ assert.deepEqual(app.matchedCalls,matchedBefore);
+ await app.refresh([fixB,fixC,fixBad]);
+ assert.deepEqual(app.markers().labels(),['FIX-B']);assert.equal(history(),'C');
+ await app.refresh([fixC,fixBad]);
+ assert.equal(app.markers(),null);assert.match(app.text(),/Mapa pojawi się po odebraniu lokalizacji/);assert.equal(history(),'C');
+ await app.refresh([]);assert.equal(app.markers(),null);assert.equal(history(),undefined);
+ assert.equal(app.networkCalls(),0);
+});
+test('mounted WWW fleet transient errors retain last good markers; deny/malformed clears, successful refresh replaces stale markers',async()=>{
+ const app=mountDashboard('web',[fixA,fixB]);
+ app.render();await app.settle();assert.deepEqual(app.markers().labels(),['FIX-A','FIX-B']);
+ const transient=Object.assign(new Error('fixture transient'),{status:503});
+ await app.refresh(transient);assert.deepEqual(app.markers().labels(),['FIX-A','FIX-B']);assert.match(app.text(),/Nie udało się pobrać listy pojazdów/);
+ await app.refresh([fix('B',52,17)]);
+ assert.deepEqual(app.markers().labels(),['FIX-B']);assert.deepEqual(app.markers().positions(),[[52,17]]);
+ const denied=Object.assign(new Error('fixture denied'),{status:403});
+ await app.refresh(denied);assert.equal(app.markers(),null);assert.equal(app.find(n=>n.type==='TripHistoryPanel'),null);
+ await app.refresh([fixA]);assert.deepEqual(app.markers().labels(),['FIX-A']);
+ await app.refresh([fixA,fixA]);assert.equal(app.markers(),null);assert.match(app.text(),/Nieprawidłowa lista pojazdów/);
+ assert.equal(app.networkCalls(),0);
+});
+test('mounted Android keeps existing WebView and actual renderer receives the full fleet, replaces markers on refresh',async()=>{
+ const app=mountDashboard('android',[fixA,fixB,fixC,fixBad]);app.render();await app.settle();
+ assert.equal(app.markers(),null);
+ const view=app.find(n=>n.type==='WebView');assert.ok(view);assert.equal(view.props.key,'gps-live-map');
+ const renderer=app.attachNative();assert.deepEqual(renderer.labels(),['FIX-A','FIX-B']);
+ const before=renderer.clears(),originalHtml=view.props.source.html;
+ await app.refresh([fix('B',52,17),fixC]);assert.deepEqual(renderer.labels(),['FIX-B']);assert.deepEqual(renderer.positions(),[[52,17]]);assert.ok(renderer.clears()>before);
+ const after=app.find(n=>n.type==='WebView');assert.equal(after.props.key,'gps-live-map');assert.equal(after.props.source.html,originalHtml);
+ await app.refresh([]);assert.equal(app.find(n=>n.type==='WebView'),null);assert.match(app.text(),/Mapa pojawi się po odebraniu lokalizacji/);
+ assert.equal(app.networkCalls(),0);
+});
