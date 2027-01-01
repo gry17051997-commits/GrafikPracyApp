@@ -2142,7 +2142,7 @@ test('GP 1.83 PR195 runs every E3 gate against the pinned official 1.82/85 and m
   assert.match(release,/1\.83\) RELEASE_PR=195 ;;/);
   assert.equal(release.split('1.83) RELEASE_PR=195 ;;').length,2);
   assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.83" ]; then\n            test "$LATEST_TAG" = "v1.82"\n            test "${{ steps.app_version.outputs.code }}" = "86"\n            echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check\n          fi'));
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.83" \]; then\s+test "\$OLD_VERSION" = "1\.82"\s+test "\$OLD_CODE" = "85"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.84" \]; then\s+test "\$OLD_VERSION" = "1\.83"\s+test "\$OLD_CODE" = "86"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.83" \]; then\s+test "\$OLD_VERSION" = "1\.82"\s+test "\$OLD_CODE" = "85"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.84" \]; then\s+test "\$OLD_VERSION" = "1\.83"\s+test "\$OLD_CODE" = "86"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.86" \]; then\s+test "\$OLD_VERSION" = "1\.85"\s+test "\$OLD_CODE" = "88"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
@@ -2181,7 +2181,7 @@ test('GP 1.84 PR196 runs every E3 gate against the pinned official 1.83/86 and m
   assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.84" ]; then\n            test "$LATEST_TAG" = "v1.83"\n            test "${{ steps.app_version.outputs.code }}" = "87"'));
   assert.ok(release.includes('test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59781455"'));
   assert.ok(release.includes('echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check'));
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.84" \]; then\s+test "\$OLD_VERSION" = "1\.83"\s+test "\$OLD_CODE" = "86"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.84" \]; then\s+test "\$OLD_VERSION" = "1\.83"\s+test "\$OLD_CODE" = "86"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.86" \]; then\s+test "\$OLD_VERSION" = "1\.85"\s+test "\$OLD_CODE" = "88"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
@@ -2196,8 +2196,7 @@ test('GP 1.85 PR267 runs every E3 gate against the pinned official 1.84/87 and m
   const pr = await read('../../.github/workflows/pr-validation.yml');
   const release = await read('../../.github/workflows/build-apk.yml');
   const app = JSON.parse(await read('../app.json')).expo;
-  assert.equal(app.version,'1.85');
-  assert.equal(app.android.versionCode,88);
+  // Historical mapping retained; current version and package tested by PR268 below.
   assert.equal(app.android.package,'pl.grafikpracy.app');
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/history-vehicle-selection\.test\.mjs/);
   const notes=await read('../RELEASE_NOTES_v1.85.md');
@@ -2219,11 +2218,49 @@ test('GP 1.85 PR267 runs every E3 gate against the pinned official 1.84/87 and m
   assert.match(release,/1\.85\) RELEASE_PR=267 ;;/);
   assert.equal(release.split('1.85) RELEASE_PR=267 ;;').length,2);
   assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.85" ]; then\n            test "$LATEST_TAG" = "v1.84"\n            test "${{ steps.app_version.outputs.code }}" = "88"\n            # Official baseline asset 982624182, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59781455"\n            echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check\n          fi'));
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.85" \]; then\s+test "\$OLD_VERSION" = "1\.84"\s+test "\$OLD_CODE" = "87"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.86" \]; then\s+test "\$OLD_VERSION" = "1\.85"\s+test "\$OLD_CODE" = "88"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
   assert.match(pr,/if \[ "\$PR_NUMBER" = "267" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=88" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.85"; fi/);
+  assert.doesNotMatch(pr,/gh release create|gh release upload/);
+  assert.match(release,/gh release create "v\$VERSION"/);
+});
+
+test('GP 1.86 PR268 runs every E3 gate against the pinned official 1.85/88 and maps exact release approval', async () => {
+  const fs = await import('node:fs/promises');
+  const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
+  const pr = await read('../../.github/workflows/pr-validation.yml');
+  const release = await read('../../.github/workflows/build-apk.yml');
+  const app = JSON.parse(await read('../app.json')).expo;
+  assert.equal(app.version,'1.86');
+  assert.equal(app.android.versionCode,89);
+  assert.equal(app.android.package,'pl.grafikpracy.app');
+  assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/history-vehicle-selection\.test\.mjs/);
+  const notes=await read('../RELEASE_NOTES_v1.86.md');
+  assert.match(notes,/1\.85\/88/);
+  assert.match(notes,/Ślad bieżącej zmiany na mapie live WWW i Android/);
+  assert.match(notes,/06:00–14:00 i 14:00–22:00/);
+  assert.match(notes,/Bez zmian API, uprawnień, bazy, KAMAG/);
+  const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
+  assert.equal(conditions.length,8);
+  const all=[199,201,202,203,208,209,212,217,218,221,222,223,229,232,240,241,242,252,253,254,257,259,261,263,264,265,195,196,267,268];
+  for (const line of conditions) for (const number of all) assert.ok(line.includes('github.event.pull_request.number == '+number));
+  assert.match(conditions[0],/ubuntu-24\.04/);
+  const checksum='3698dc41adade2eb6b27aae6b6bce052a19225f6d90247db4d1b8968521f617e';
+  assert.ok(pr.includes('268) tag=v1.85; checksum='+checksum+' ;;'));
+  assert.ok(pr.includes('if [ "$PR_NUMBER" = "268" ]; then\n            # Official baseline asset 982815838, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/e3-baseline/app-release.apk")" = "59781447"\n          fi'));
+  assert.match(pr,/268\) OLD_VERSION=1\.85; OLD_CODE=88; NEW_VERSION=1\.86; NEW_CODE=89 ;;/);
+  assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
+  assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
+  assert.match(release,/1\.86\) RELEASE_PR=268 ;;/);
+  assert.equal(release.split('1.86) RELEASE_PR=268 ;;').length,2);
+  assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.86" ]; then\n            test "$LATEST_TAG" = "v1.85"\n            test "${{ steps.app_version.outputs.code }}" = "89"\n            # Official baseline asset 982815838, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59781447"\n            echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check\n          fi'));
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.86" \]; then\s+test "\$OLD_VERSION" = "1\.85"\s+test "\$OLD_CODE" = "88"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
+  assert.match(release,/\.body == \$expected/);
+  assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
+  assert.match(pr,/if \[ "\$PR_NUMBER" = "268" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=89" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.86"; fi/);
   assert.doesNotMatch(pr,/gh release create|gh release upload/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });
