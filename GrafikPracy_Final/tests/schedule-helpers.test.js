@@ -499,3 +499,13 @@ test('duration confirmation context epoch retires A→B→A and same-data render
  ref.current=weeklyDuration.advanceDurationConfirmationContext(ref.current,initial);
  h.events.nativeConfirm();assert.equal(h.events.commits.length,0);assert.ok(h.events.alerts.length);
 });
+
+test('stale repair draft is no longer authorized for display or apply after session retirement',async()=>{
+ const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
+ const h=durationHandlers({week:w});h.handlers.changeHours(8);const draft=h.events.repair;
+ assert.equal(draft.authorize(),true);h.bindings.exportSessionRef.current={uid:'fixture'};
+ assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
+ assert.match(durationRuntime,/const durationRepairVisible=durationRepairDraft\?\.authorize\(\)===true/);
+ assert.match(durationRuntime,/if\(durationRepairDraft&&!durationRepairVisible\)setDurationRepairDraft\(current=>current===durationRepairDraft\?null:current\)/);
+ assert.match(durationRuntime,/\{durationRepairVisible&&<Modal visible/);
+});
