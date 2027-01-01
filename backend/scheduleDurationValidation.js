@@ -212,3 +212,111 @@ export function validateScheduleStoreTransition(docId,previous,next){
   if(next.config==null&&!before)return invalid('SCHEDULE_SYSTEM_REQUIRED');
   return storeWeekTransition(before,next,next.weekId);
 }
+
+
+// A settings write must not reinterpret a historical occupied week which has
+// not yet persisted its own complete week defaults. Match the independent
+// clock consumers: AppRuntime/KAMAG prefer week-system defaults and slot
+// overrides, while NowDashboard falls back directly to the global active
+// times even when the week has explicit hours (and displays default times,
+// not per-slot overrides). Public read has a fixed fallback, no dependency.
+const settingsRepair=()=>invalid('SCHEDULE_SETTINGS_REPAIR_REQUIRED');
+const knownHours=value=>[8,10,12,'8','10','12'].includes(value)?Number(value):null;
+const settingsInputs=value=>[value?.hours??null,value?.times??null];
+function globalHours(settings){
+  if(settings!=null&&!object(settings))return null;
+  return knownHours(settings?.hours||10);
+}
+function globalTimes(settings){
+  const hours=globalHours(settings);
+  if(hours==null)return null;
+  const times=settings?.times;
+  if(times!=null&&!object(times))return null;
+  const active=times?.[hours]||DEFAULT_TIMES[hours];
+  return object(active)?active:null;
+}
+function clockPair(times,number,shift=null){
+  if(!object(times))return null;
+  const start=minute(shift?.startTime||times['s'+number]),end=minute(shift?.endTime||times['e'+number]);
+  if(start==null||end==null)return null;
+  return [start,end,(end-start+1440)%1440||1440];
+}
+function explicitWeekDefaults(config){
+  if(!object(config)||knownHours(config.hours)==null||!object(config.times))return false;
+  return [1,2].every(n=>clockPair(config.times,n)!=null);
+}
+function plannerSignature(config,shift,number,settings){
+  if(config!=null&&!object(config))return null;
+  const cfg=config??{};
+  const hours=cfg.hours?knownHours(cfg.hours):globalHours(settings);
+  if(hours==null)return null;
+  const weekTimes=cfg.times||DEFAULT_TIMES[hours];
+  const dashboardTimes=cfg.times||globalTimes(settings);
+  const planned=clockPair(weekTimes,number,shift),dashboard=clockPair(dashboardTimes,number);
+  if(!planned||!dashboard)return null;
+  // KAMAG explicitly marks a legacy fallback uncertain if the active custom
+  // times disagree with system defaults at a non-overridden clock. A known,
+  // unchanged discrepancy is a stable signature, not a new reinterpretation.
+  let kamagAmbiguous=false;
+  if(!cfg.hours&&!cfg.times&&object(settings?.times?.[hours])){
+    const fallback=clockPair(settings.times[hours],number);
+    if(!fallback)return null;
+    const nominal=clockPair(DEFAULT_TIMES[hours],number);
+    kamagAmbiguous=(!shift.startTime&&fallback[0]!==nominal[0])||(!shift.endTime&&fallback[1]!==nominal[1]);
+  }
+  return {hours,planned,dashboard,kamagAmbiguous};
+}
+function effectiveHistoricalWeeks(state,previous,next){
+  if(!object(state)||!Array.isArray(state.documents)||!Array.isArray(state.legacySchedules)||!Array.isArray(state.tombstones))return null;
+  const docs=new Map();
+  for(const row of state.documents){
+    if(!object(row)||typeof row.doc_id!=='string')return null;
+    docs.set(row.doc_id,row.payload);
+  }
+  const deleted=new Set();
+  for(const row of state.tombstones){if(!object(row)||typeof row.week_id!=='string')return null;deleted.add(row.week_id);}
+  for(const row of state.legacySchedules){
+    if(!object(row)||typeof row.week_id!=='string')return null;
+    if(!docs.has(row.week_id)&&!deleted.has(row.week_id))docs.set(row.week_id,row.payload);
+  }
+  const legacy=docs.get('main');docs.delete('main');
+  if(!docs.size&&legacy!=null){
+    if(!object(legacy))return null;
+    if(legacy.weeks!=null){
+      if(!object(legacy.weeks)||legacy.weekConfigs!=null&&!object(legacy.weekConfigs))return null;
+      for(const [key,week] of Object.entries(legacy.weeks)){
+        if(!deleted.has(key))docs.set(key,{week,config:legacy.weekConfigs?.[key]??null});
+      }
+      // Exact old SQL/KAMAG fallback merge; current settings takes precedence.
+      if(previous!=null&&!object(previous)||next!=null&&!object(next))return null;
+      previous={...legacy,...previous};next={...legacy,...next};
+    }
+  }
+  return {docs,previous,next};
+}
+export function validateScheduleSettingsTransition(state,previous,next){
+  // Unrelated settings/recovery are never a duration change. Do not require
+  // even a plan snapshot when there is no effective default input change.
+  if(stable(settingsInputs(previous))===stable(settingsInputs(next)))return {ok:true};
+  const historical=effectiveHistoricalWeeks(state,previous,next);
+  if(!historical)return settingsRepair();
+  for(const [id,payload] of historical.docs){
+    if(!object(payload))return settingsRepair();
+    const config=payload.config;
+    // Fully explicit week clocks/nominal are independent of global defaults,
+    // including occupied historical weeks with independent per-slot metadata.
+    if(explicitWeekDefaults(config))continue;
+    const slots=slotsFrom(payload);
+    if(!slots)return settingsRepair();
+    const occupied=slots.filter(({shift})=>Boolean(shift.person));
+    if(!occupied.length)continue;
+    const weekId=civilWeek(id)?id:isUuid(id)&&civilWeek(payload.weekId)?payload.weekId:null;
+    if(!weekId||!weekShape(payload,weekId).ok)return settingsRepair();
+    for(const {number,shift} of occupied){
+      const before=plannerSignature(config,shift,number,historical.previous);
+      const after=plannerSignature(config,shift,number,historical.next);
+      if(!before||!after||stable(before)!==stable(after))return settingsRepair();
+    }
+  }
+  return {ok:true};
+}
