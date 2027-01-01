@@ -87,6 +87,17 @@ const COLOR_PALETTE = [
 ];
 const WAREHOUSES = ['PNT B','PNT C','UNICO','SP3','DC2','DC1','DC3','ECE','PNT A','GLP B','GLP C'];
 const DAYS = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
+const formatProposalDay = (weekKey, day) => {
+  if (!Number.isInteger(day) || day < 0 || day > 6) return 'data nieznana';
+  const unknown = DAYS[day] + ' (data nieznana)';
+  if (typeof weekKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(weekKey) || weekKey.startsWith('0000-')) return unknown;
+  const date = new Date(weekKey + 'T00:00:00.000Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== weekKey || date.getUTCDay() !== 1) return unknown;
+  date.setUTCDate(date.getUTCDate() + day);
+  if (date.getUTCFullYear() > 9999) return unknown;
+  const [year, month, dayOfMonth] = date.toISOString().slice(0,10).split('-');
+  return `${DAYS[day]} ${dayOfMonth}.${month}.${year}`;
+};
 const RATES = {10: 300, 12: 360};
 // The central API is authoritative. Never expose private conflict details in the
 // shared main schedule: only a neutral unavailability / validation message.
@@ -3214,7 +3225,7 @@ function AppContent() {
         <Text style={S.section}>🔔 Propozycje zamian {proposals.filter(p=>p.status==='pending').length ? `(${proposals.filter(p=>p.status==='pending').length})` : ''}</Text>
         {proposals.filter(p=>p.status==='pending').slice(0,10).map(p=><View key={p.id} style={S.proposalCard}>
           <Text style={S.optionText}>{PEOPLE[p.fromPerson]?.name || p.fromEmail} ↔ {PEOPLE[p.toPerson]?.name || 'pracownik'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} → {DAYS[p.toDay]} · zm. {p.toShift}</Text>
+          <Text style={S.helpLine}>{formatProposalDay(p.weekKey,p.fromDay)} · zm. {p.fromShift} → {formatProposalDay(p.weekKey,p.toDay)} · zm. {p.toShift}</Text>
           <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>approveProposal(p)}><Text style={S.btnText}>✅ ZATWIERDŹ</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>rejectProposal(p.id)}><Text style={S.btnText}>❌ ODRZUĆ</Text></TouchableOpacity></View>
         </View>)}
       </>}
@@ -3223,7 +3234,7 @@ function AppContent() {
         <Text style={S.section}>🔄 Moje propozycje zamian</Text>
         {proposals.slice(0,8).map(p=><View key={p.id} style={S.proposalCard}>
           <Text style={S.optionText}>{p.status==='pending'?'🟡 Oczekuje':p.status==='approved'?'🟢 Zatwierdzona':'🔴 Odrzucona'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} ↔ {DAYS[p.toDay]} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
+          <Text style={S.helpLine}>{formatProposalDay(p.weekKey,p.fromDay)} · zm. {p.fromShift} ↔ {formatProposalDay(p.weekKey,p.toDay)} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
         </View>)}
       </>}
         </View>
@@ -3523,7 +3534,7 @@ const settings = (
         <Text style={S.section}>🔔 Propozycje zamian {proposals.filter(p=>p.status==='pending').length ? `(${proposals.filter(p=>p.status==='pending').length})` : ''}</Text>
         {proposals.filter(p=>p.status==='pending').slice(0,10).map(p=><View key={p.id} style={S.proposalCard}>
           <Text style={S.optionText}>{PEOPLE[p.fromPerson]?.name || p.fromEmail} ↔ {PEOPLE[p.toPerson]?.name || 'pracownik'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} → {DAYS[p.toDay]} · zm. {p.toShift}</Text>
+          <Text style={S.helpLine}>{formatProposalDay(p.weekKey,p.fromDay)} · zm. {p.fromShift} → {formatProposalDay(p.weekKey,p.toDay)} · zm. {p.toShift}</Text>
           <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>approveProposal(p)}><Text style={S.btnText}>✅ ZATWIERDŹ</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>rejectProposal(p.id)}><Text style={S.btnText}>❌ ODRZUĆ</Text></TouchableOpacity></View>
         </View>)}
       </>}
@@ -3532,7 +3543,7 @@ const settings = (
         <Text style={S.section}>🔄 Moje propozycje zamian</Text>
         {proposals.slice(0,8).map(p=><View key={p.id} style={S.proposalCard}>
           <Text style={S.optionText}>{p.status==='pending'?'🟡 Oczekuje':p.status==='approved'?'🟢 Zatwierdzona':'🔴 Odrzucona'}</Text>
-          <Text style={S.helpLine}>{DAYS[p.fromDay]} · zm. {p.fromShift} ↔ {DAYS[p.toDay]} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
+          <Text style={S.helpLine}>{formatProposalDay(p.weekKey,p.fromDay)} · zm. {p.fromShift} ↔ {formatProposalDay(p.weekKey,p.toDay)} · zm. {p.toShift} · {PEOPLE[p.toPerson]?.name || ''}</Text>
         </View>)}
       </>}
 
