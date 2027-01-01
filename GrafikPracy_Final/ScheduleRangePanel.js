@@ -5,7 +5,7 @@ import {captureRef} from 'react-native-view-shot';
 import {api,API_TOKEN_KEY} from './apiClient';
 import {plusDays} from './kamagViewModel.mjs';
 import {planScheduleRange,readScheduleRange} from './scheduleRange.mjs';
-import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages} from './scheduleExportPresentation.mjs';
+import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages,renderSchedulePrintHtml} from './scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
 
 const modes=[['weekly','Tydzień · edycja'],['week',Platform.OS==='web'?'Podgląd tygodnia':'JPG tygodnia'],['two','2 tygodnie'],['month','Miesiąc']];
@@ -72,9 +72,9 @@ function Page({page,model,register,measure,selection,showKamag}){
  </View>;
 }
 
-export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile,forgetFolder}){
+export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile,forgetFolder,initialPerson=null,shareFile,printPdf}){
  const [anchor,setAnchor]=useState(initialAnchor),[preset,setPreset]=useState('print-modern');
- const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:'all');
+ const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:mode==='week'&&typeof initialPerson==='string'&&initialPerson&&initialPerson!=='all'?initialPerson:'all');
  const [layerState,setLayerState]=useState(null),[state,setState]=useState(null);
  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[measurements,setMeasurements]=useState(null),[partition,setPartition]=useState(null);
  const generation=useRef(0),preferenceGeneration=useRef(0),viewGeneration=useRef(0),mounted=useRef(false),foreground=useRef(true),exporting=useRef(false),layerBusy=useRef(false),pickerRef=useRef(null);
@@ -165,15 +165,18 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   return pages.every(p=>p.ref&&p.ok)?pages:null;
  };
  const pages=capturePages(),saveEnabled=Platform.OS==='android'&&!!pages&&!busy&&!!model&&parentCurrent();
- const save=async()=>{
-  if(exporting.current||!saveEnabled)return;
+ const personalWeekly=mode==='week'&&model?.personal===true;
+ const runExport=async(kind='jpg',destination='device')=>{
+  if(exporting.current||!saveEnabled||(kind==='pdf'||destination==='share')&&!personalWeekly||
+    kind==='pdf'&&typeof printPdf!=='function'||destination==='share'&&(typeof shareFile!=='function'||kind==='jpg'&&pages?.length!==1))return;
+  const pdf=kind==='pdf',sharing=destination==='share',mime=pdf?'application/pdf':'image/jpeg',label=pdf?'PDF':'JPG';
   exporting.current=true;setBusy(true);setNotice('');
   const captured=viewRef.current,geometry=JSON.stringify(measurementRef.current),epoch=viewGeneration.current;
   const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&viewGeneration.current===epoch&&viewRef.current.session===session&&
     viewRef.current.renderKey===captured.renderKey&&viewRef.current.data===captured.data&&JSON.stringify(measurementRef.current)===geometry;
   const beforePicker=()=>{
    if(!current()||pickerRef.current)return false;
-   pickerRef.current={resume:null};setNotice('Wybierz folder zapisu JPG. Po powrocie grafik zostanie ponownie sprawdzony.');return true;
+   pickerRef.current={resume:null};setNotice('Wybierz folder zapisu '+label+'. Po powrocie grafik zostanie ponownie sprawdzony.');return true;
   };
   const afterPicker=async()=>{
    const operation=pickerRef.current;
@@ -195,12 +198,16 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
    return current();
   };
   try{
-   const result=await captureVerifiedScheduleRange({snapshot:data,pages,viewCurrent:current,fresh:()=>read(current),
-    capture:page=>captureRef(page.ref,{format:'jpg',quality:0.95,result:'tmpfile',width:page.width,height:page.height}),
-    save:(uri,fileName,guard)=>saveFile(uri,'image/jpeg',fileName,{silent:true,...guard,pickerLifecycle:{beforePicker,afterPicker}}),
+   const result=await captureVerifiedScheduleRange({snapshot:data,pages:pdf?[model]:pages,viewCurrent:current,fresh:()=>read(current),
+    capture:page=>pdf?printPdf(renderSchedulePrintHtml(page)):captureRef(page.ref,{format:'jpg',quality:0.95,result:'tmpfile',width:page.width,height:page.height}),
+    save:async(uri,fileName,guard)=>{
+     if(sharing)return await shareFile(uri,mime,'Udostępnij osobisty grafik '+label,guard.authorize,guard.authorizeFresh)===true;
+     return saveFile(uri,mime,pdf?fileName.replace(/\.jpg$/,'.pdf'):fileName,{silent:true,...guard,pickerLifecycle:{beforePicker,afterPicker}});
+    },
     name:'Grafik_'+plan.start+'_'+lastDay(plan)+'_'+Date.now()});
    if(!mounted.current||!parentCurrent())return;
-   setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików JPG.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego JPG. Odśwież grafik i spróbuj ponownie.');
+   if(sharing)setNotice(result.status==='saved'?'Otwarto udostępnianie '+label+'.':result.saved>0?'Nie ukończono udostępniania wszystkich stron.':'Nie potwierdzono udostępniania '+label+'. Odśwież grafik i spróbuj ponownie.');
+   else setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików '+label+'.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego '+label+'. Odśwież grafik i spróbuj ponownie.');
   }finally{pickerRef.current?.resume?.(false);pickerRef.current=null;exporting.current=false;if(mounted.current)setBusy(false);}
  };
  return <ScrollView removeClippedSubviews={false} style={S.root} contentContainerStyle={S.content}>
@@ -220,7 +227,9 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:model.personal?'#ffffff':SCHEDULE_PRINT_PRESETS[preset].background}}>
    {pagePlan.map(page=><Page key={page.chunkId} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.chunkId]=node;}} measure={event=>updateMeasurement(renderKey,page.chunkId,event)}/>)}
   </View>}
-  {Platform.OS==='web'?null:Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={save}/>{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
+  {Platform.OS==='web'?null:Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={()=>runExport()}/>{personalWeekly&&typeof shareFile==='function'&&<Chip label="Udostępnij osobisty JPG" disabled={!saveEnabled||pages?.length!==1} onPress={()=>runExport('jpg','share')}/>}
+  {personalWeekly&&pages?.length>1&&typeof shareFile==='function'&&<Text style={S.muted}>Arkusz ma kilka stron. Zapisz komplet JPG i udostępnij z folderu albo wybierz osobisty PDF.</Text>}
+  {personalWeekly&&typeof printPdf==='function'&&<><Chip label="Zapisz osobisty PDF" disabled={!saveEnabled} onPress={()=>runExport('pdf')}/>{typeof shareFile==='function'&&<Chip label="Udostępnij osobisty PDF" disabled={!saveEnabled} onPress={()=>runExport('pdf','share')}/>}</>}{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
   {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
  </ScrollView>;
 }
