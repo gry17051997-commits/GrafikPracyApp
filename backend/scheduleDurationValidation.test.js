@@ -81,3 +81,39 @@ test('legacy multiweek batch validates each explicit weekly config without using
  assert.equal(validateScheduleStorePayload(weekId,doc).reason,'SCHEDULE_LEGACY_DOCUMENT_INVALID');
  assert.equal(validateScheduleStorePayload('main',{weeks:[]}).reason,'SCHEDULE_PAYLOAD_INVALID');
 });
+
+import * as transition from './scheduleDurationValidation.js';
+test('historical invalid complete candidate only permits unrelated changes, complete repair; no partial interval change',()=>{
+ const old=freeze(payload(8,{[a]:{person:'A',startTime:'06:00',endTime:'16:00',locked:true},[b]:{person:'B',startTime:'22:00',endTime:'10:00',warehouse:'SP3'}})),before=JSON.stringify(old);
+ const unrelated={...old,shifts:{...old.shifts,[a]:{...old.shifts[a],person:'C',warehouse:'DC2',actualMinutes:1000,off:true}}};
+ assert.deepEqual(transition.validateScheduleDurationTransition(old,unrelated,weekId),{ok:true,legacyUnchanged:true});
+ const partial={...old,shifts:{...old.shifts,[a]:{...old.shifts[a],endTime:'14:00'}}};
+ assert.equal(transition.validateScheduleDurationTransition(old,partial,weekId).reason,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+ const repaired={...partial,shifts:{...partial.shifts,[b]:{...old.shifts[b],endTime:'06:00'}}};
+ assert.deepEqual(transition.validateScheduleDurationTransition(old,repaired,weekId),{ok:true});
+ assert.equal(transition.validateScheduleDurationTransition(null,old,weekId).ok,false);
+ assert.equal(transition.validateScheduleDurationTransition(repaired,old,weekId).ok,false);
+ const third='shift_2027-01-06_1',extra={...old,shifts:{...old.shifts,[third]:{person:'D',startTime:'06:00',endTime:'16:00'}}};
+ assert.equal(transition.validateScheduleDurationTransition(old,extra,weekId).ok,false);
+ assert.equal(JSON.stringify(old),before);
+});
+test('historical invalid config detects all incompatible intervals, even when first error is identical',()=>{
+ const badTimes={...defaults[8],e1:'16:00'},old=freeze(payload(8,{[a]:E,[b]:F},badTimes));
+ const added={...old,shifts:{...old.shifts,'shift_2027-01-06_1':{person:'C'}}};
+ assert.equal(transition.validateScheduleDurationTransition(old,added,weekId).ok,false);
+ const validAddition={...old,shifts:{...old.shifts,'shift_2027-01-06_2':{person:'C'}}};
+ assert.deepEqual(transition.validateScheduleDurationTransition(old,validAddition,weekId),{ok:true,legacyUnchanged:true});
+ const oldUnknown=freeze({weekId,shifts:{[a]:E}}),changed={...oldUnknown,shifts:{[a]:{person:'B',warehouse:'DC2'}}};
+ assert.deepEqual(transition.validateScheduleDurationTransition(oldUnknown,changed,weekId),{ok:true,legacyUnchanged:true});
+ assert.equal(transition.validateScheduleDurationTransition(oldUnknown,{...changed,shifts:{...changed.shifts,[b]:F}},weekId).reason,'SCHEDULE_SYSTEM_REQUIRED');
+});
+test('legacy canonical conversion retains exact incompatibility; malformed source cannot receive waiver',()=>{
+ const old={weekId,config:{hours:8,times:defaults[8]},week:[{shifts:[{person:'A',startTime:'06:00',endTime:'16:00'}]}]};
+ const next={...old,shifts:{[a]:{...old.week[0].shifts[0],warehouse:'SP3'}}};
+ assert.deepEqual(transition.validateScheduleDurationTransition(old,next,weekId),{ok:true,legacyUnchanged:true});
+ const bad={...old,shifts:{[a]:null}};
+ assert.equal(transition.validateScheduleDurationTransition(bad,bad,weekId).reason,'SCHEDULE_SLOT_INVALID');
+ const third='shift_2027-01-06_1',before={...next,shifts:{...next.shifts,[third]:{person:'C',startTime:'06:00',endTime:'14:00'}}};
+ const durationChanged={...before,shifts:{...before.shifts,[third]:{...before.shifts[third],startTime:'07:00',endTime:'15:00'}}};
+ assert.equal(transition.validateScheduleDurationTransition(before,durationChanged,weekId).ok,false);
+});

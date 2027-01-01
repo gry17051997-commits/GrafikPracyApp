@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
+
+// Never accept a generic DATABASE_URL or connection-string overrides; the
+// fixture creates and removes only its own random schema on the local test DB.
+const safeDb=(()=>{
+ try{
+  const raw=process.env.GPS_TEST_DATABASE_URL;if(!raw)return null;const u=new URL(raw);
+  if(!['postgres:','postgresql:'].includes(u.protocol)||!['localhost','127.0.0.1','[::1]'].includes(u.hostname)||u.pathname!=='/grafik_pracy_test'||u.search||u.hash)return null;
+  if(u.hostname==='localhost')u.hostname='127.0.0.1';
+  return u;
+ }catch{return null;}
+})();
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const cfg8={hours:8,times:{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'}};
+const cfg10={hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}};
+const slot=(person,startTime,endTime)=>({person,startTime,endTime,warehouse:'FIXTURE'});
+const key=(date,n=1)=>'shift_'+date+'_'+n;
+const schedule=(week,shifts,config=cfg8)=>({weekId:week,shifts,config});
+const fixtures=week=>({a:key(week),b:key(week,2)});
+test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate, history and concurrency', {skip:!safeDb,timeout:120000},async t=>{
+ const {default:pg}=await import('pg');
+ const pool=new pg.Pool({connectionString:safeDb.toString(),ssl:false});
+ const schema='duration_test_'+randomUUID().replaceAll('-','');
+ await pool.query('CREATE SCHEMA '+schema);
+ const local=new URL(safeDb);local.searchParams.set('sslmode','disable');local.searchParams.set('options','-c search_path='+schema);local.searchParams.set('application_name',schema);
+ const db=new pg.Pool({connectionString:local.toString(),ssl:false});
+ let child;
+ t.after(async()=>{
+  if(child&&child.exitCode===null){child.kill();await Promise.race([new Promise(r=>child.once('exit',r)),delay(4000)]);}
+  await db.end();await pool.query('DROP SCHEMA '+schema+' CASCADE');await pool.end();
+ });
+ const port=await new Promise((resolve,reject)=>{const s=createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+ let log='',started=false;
+ child=spawn(process.execPath,['server.js'],{cwd:new URL('.',import.meta.url),env:{PATH:process.env.PATH,DATABASE_URL:local.toString(),PORT:String(port),TZ:'UTC'}});
+ child.stdout.on('data',v=>log+=v);child.stderr.on('data',v=>log+=v);
+ for(let i=0;i<150;i++){if(child.exitCode!==null)throw Error('local fixture server exited '+log);try{if((await fetch('http://127.0.0.1:'+port+'/api/health')).ok){started=true;break;}}catch{}await delay(60);}
+ assert.ok(started,'local fixture did not start '+log);
+ const admin=randomUUID(),emp=randomUUID(),adminToken=randomUUID(),empToken=randomUUID();
+ for(const [id,role,person,token] of [[admin,'admin','',adminToken],[emp,'employee','M',empToken]]){
+  await db.query('INSERT INTO users(id,email,password_hash,display_name,role,person_key) VALUES($1,$2,$3,$4,$5,$6)',[id,id+'@fixture.invalid','fixture',role,role,person]);
+  await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day')",[hash(token),id]);
+ }
+ async function api(path,method='GET',body,token=adminToken){
+  const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
+  const r=await fetch('http://127.0.0.1:'+port+'/api'+path,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,json:await r.json()};
+ }
+ const check=(r,status,error)=>{assert.equal(r.status,status,JSON.stringify(r.json));if(error)assert.equal(r.json.error,error);return r.json;};
+ const put=(week,payload,token=adminToken)=>api('/schedules/'+week,'PUT',{payload},token);
+ const patch=(week,body,token=adminToken)=>api('/schedules/'+week+'/patch','PATCH',body,token);
+ const row=async week=>(await db.query("SELECT payload,revision,updated_at,updated_by FROM documents WHERE collection_name='schedules' AND doc_id=$1",[week])).rows[0]??null;
+ const seed=async(week,p)=>db.query("INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES('schedules',$1,$2,7,$3)",[week,p,admin]);
+ const mixed=week=>{const {a,b}=fixtures(week);return schedule(week,{[a]:slot('P','06:00','16:00'),[b]:slot('M','18:00','06:00')});};
+ const repaired=week=>{const {a,b}=fixtures(week);return schedule(week,{[a]:slot('P','06:00','14:00'),[b]:slot('M','22:00','06:00')});};
+ await t.test('authorization, new documents, and invalid PUT rollback',async()=>{
+  const week='2027-01-04',bad=mixed(week),valid=repaired(week);
+  check(await put(week,bad,null),401,'AUTH_REQUIRED');check(await put(week,bad,empToken),403,'ADMIN_REQUIRED');
+  check(await put(week,bad),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.equal(await row(week),null);
+  const missing={weekId:week,shifts:valid.shifts};check(await put(week,missing),400,'SCHEDULE_SYSTEM_REQUIRED');assert.equal(await row(week),null);
+  check(await put(week,valid),200);const before=await row(week);assert.equal(before.revision,1);
+  check(await put(week,bad),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.deepEqual(await row(week),before);
+ });
+ await t.test('PATCH expected conflicts before validation, placeholder and complete rollback',async()=>{
+  const week='2027-01-11',{a,b}=fixtures(week),valid=repaired(week),bad=mixed(week);
+  check(await patch(week,{createIfMissing:true,slots:bad.shifts,expectedSlots:{},config:cfg8}),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.equal(await row(week),null);
+  check(await patch(week,{createIfMissing:true,slots:valid.shifts,expectedSlots:{}}),400,'SCHEDULE_SYSTEM_REQUIRED');assert.equal(await row(week),null);
+  check(await patch(week,{createIfMissing:true,slots:valid.shifts,expectedSlots:{},config:cfg8}),200);
+  const before=await row(week);
+  check(await patch(week,{slots:{[a]:bad.shifts[a]},expectedSlots:{[a]:{person:'STALE'}}}),409,'SCHEDULE_FIELD_CONFLICT');
+  check(await patch(week,{slots:{[a]:bad.shifts[a]},expectedSlots:{[a]:valid.shifts[a]}}),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  assert.deepEqual(await row(week),before);
+ });
+ await t.test('historic read unchanged; unrelated PUT/PATCH allowed, partial repair rejected, complete atomic repair accepted',async()=>{
+  const week='2027-01-18',{a,b}=fixtures(week),old=mixed(week);await seed(week,old);
+  assert.deepEqual(check(await api('/schedules/'+week),200).schedule.payload,old);
+  const unrelated={...old,shifts:{...old.shifts,[a]:{...old.shifts[a],warehouse:'DC2',actualMinutes:1000,locked:true}}};
+  check(await put(week,unrelated),200);
+  const changed={...unrelated.shifts[b],warehouse:'DC1',manual:true};
+  check(await patch(week,{slots:{[b]:changed},expectedSlots:{[b]:unrelated.shifts[b]}}),200);
+  const before=await row(week),fixedA={...unrelated.shifts[a],endTime:'14:00'},fixedB={...changed,startTime:'22:00',endTime:'06:00'};
+  check(await patch(week,{slots:{[a]:fixedA},expectedSlots:{[a]:unrelated.shifts[a]}}),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  check(await put(week,{...unrelated,shifts:{[a]:fixedA,[b]:changed}}),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  assert.deepEqual(await row(week),before);
+  check(await patch(week,{slots:{[a]:fixedA,[b]:fixedB},expectedSlots:{[a]:unrelated.shifts[a],[b]:changed}}),200);
+  const after=await row(week);assert.equal(after.revision,before.revision+1);assert.deepEqual(after.payload.shifts,{[a]:fixedA,[b]:fixedB});
+ });
+ await t.test('existing availability collision still rolls back valid-duration PUT and PATCH',async()=>{
+  const week='2027-01-25',a=key(week);await db.query('INSERT INTO employee_availability(owner_id,id,person_key,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[emp,randomUUID(),'M',week+'T06:00:00Z',week+'T08:00:00Z']);
+  const conflict=schedule(week,{[a]:slot('M','06:00','14:00')});
+  check(await put(week,conflict),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+  check(await patch(week,{createIfMissing:true,slots:conflict.shifts,expectedSlots:{},config:cfg8}),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+ });
+ // Queue actual HTTP calls behind the same transaction advisory lock, with
+ // wait observation restricted to this random schema's application name.
+ async function ordered(first,second){
+  const hold=await db.connect();let p1,p2,committed=false;
+  async function waitFor(n){for(let i=0;i<200;i++){
+    const r=await db.query("SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.locktype='advisory' AND NOT l.granted AND l.objid=824756130 AND a.application_name=$1",[schema]);
+    if(r.rows[0].n>=n)return;await delay(25);
+   }throw Error('expected local HTTP advisory lock queue not observed');}
+  try{
+   await hold.query('BEGIN');await hold.query('SELECT pg_advisory_xact_lock($1)',[824756130]);
+   p1=first();await waitFor(1);p2=second();await waitFor(2);
+   await hold.query('COMMIT');committed=true;return await Promise.all([p1,p2]);
+  }finally{if(!committed){try{await hold.query('ROLLBACK');}catch{}}hold.release();if(p1||p2)await Promise.allSettled([p1,p2].filter(Boolean));}
+ }
+ await t.test('queued PUT then historical-invalid PUT sees freshly repaired prior, rejects regression',async()=>{
+  const week='2027-02-01',old=mixed(week),valid=repaired(week);await seed(week,old);
+  const [first,second]=await ordered(()=>put(week,valid),()=>put(week,{...old,comment:'unrelated historic edit'}));
+  check(first,200);check(second,400,'SCHEDULE_SHIFT_DURATION_MISMATCH');const after=await row(week);assert.equal(after.revision,8);assert.deepEqual(after.payload,valid);
+ });
+ await t.test('queued PUT then PATCH sees fresh revision/conflict rather than stale legacy allowance',async()=>{
+  const week='2027-02-08',{a}=fixtures(week),old=mixed(week),valid=repaired(week);await seed(week,old);
+  const [first,second]=await ordered(()=>put(week,valid),()=>patch(week,{slots:{[a]:{...old.shifts[a],warehouse:'DC1'}},expectedSlots:{[a]:old.shifts[a]}}));
+  check(first,200);check(second,409,'SCHEDULE_FIELD_CONFLICT');const after=await row(week);assert.equal(after.revision,8);assert.deepEqual(after.payload,valid);
+ });
+});
