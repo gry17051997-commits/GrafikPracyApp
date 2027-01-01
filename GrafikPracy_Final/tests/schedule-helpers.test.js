@@ -425,16 +425,18 @@ test('actual atomic commit admission validates retained remote candidate and pre
  const mapCode=durationRuntime.slice(durationRuntime.indexOf('  const shiftMapToWeek ='),durationRuntime.indexOf('  useEffect(',durationRuntime.indexOf('  const weekToShiftMap =')));
  const commitCode=durationRuntime.slice(durationRuntime.indexOf('  const commitMainWeek='),durationRuntime.indexOf('  const setWeek ='));
  const date=(k,i)=>{const x=new Date(k+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+i);return x.toISOString().slice(0,10)};
- for(const scenario of ['remote-mismatch','collision','valid']){
-  const events=[],ref=x=>({current:x}),weeks={[wk]:visible},map=new Function('cloneWeek','weekDateKey','warehouse',mapCode+';return weekToShiftMap;')(cloneWeek,date,'SP3');
+ for(const scenario of ['remote-mismatch','collision','valid','retired-open','retired-availability']){
+  let authorized=true;const events=[],ref=x=>({current:x}),weeks={[wk]:visible},map=new Function('cloneWeek','weekDateKey','warehouse',mapCode+';return weekToShiftMap;')(cloneWeek,date,'SP3');
   const prior=map(visible,wk);if(scenario==='remote-mismatch')prior['shift_2027-01-05_1']={...prior['shift_2027-01-05_1'],startTime:'06:00',endTime:'16:00'};
   const next=cloneWeek(visible);Object.assign(next[0].shifts[0],{startTime:'22:00',endTime:'06:00'});
   const bindings={...weeklyDuration,weekDateKey:date,warehouse:'SP3',currentWeekWarehouse:'SP3',canViewKamag:true,cloudSettingsReady:true,mainWriteLockRef:ref(false),scheduleExportOwnerRef:ref('fixture'),cloudUser:{uid:'fixture'},currentCloudUidRef:ref('fixture'),remoteShiftMapByWeekRef:ref({[wk]:prior}),remoteWeekConfigByWeekRef:ref({[wk]:cfg}),weeksRef:ref(weeks),weeks,hours:8,DEFAULT_TIMES:dTimes,weekTimeValidationMessage:()=> 'duration mismatch',setMainBlock:x=>events.push('blocked:'+x),showMainBlock:e=>events.push(e.message),setMainWriteBusy:()=>{},setScheduleConfirmation:()=>{},setCloudError:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},committedRevisionByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
-   openKamagSession:async()=>{events.push('open');return {patchMain:async(key,patch)=>{events.push('patch');return {ok:true,revision:1,data:{shifts:{...prior,...patch.slots},config:cfg}};}};},freshMainAvailability:async()=>{events.push('availability');if(scenario==='collision')throw Error('KAMAG_COLLISION');}};
-  const run=new Function(...Object.keys(bindings),mapCode+commitCode+';return commitMainWeek;')(...Object.values(bindings));const result=await run(wk,next,cfg);
+   openKamagSession:async()=>{events.push('open');if(scenario==='retired-open')authorized=false;return {patchMain:async(key,patch)=>{events.push('patch');return {ok:true,revision:1,data:{shifts:{...prior,...patch.slots},config:cfg}};}};},freshMainAvailability:async()=>{events.push('availability');if(scenario==='retired-availability')authorized=false;if(scenario==='collision')throw Error('KAMAG_COLLISION');}};
+  const run=new Function(...Object.keys(bindings),mapCode+commitCode+';return commitMainWeek;')(...Object.values(bindings));const result=await run(wk,next,cfg,()=>authorized);
   if(scenario==='remote-mismatch'){assert.equal(result,false);assert.deepEqual(events,['blocked:duration mismatch']);}
   if(scenario==='collision'){assert.equal(result,false);assert.deepEqual(events,['open','availability','KAMAG_COLLISION']);}
   if(scenario==='valid'){assert.equal(result,true);assert.deepEqual(events,['open','availability','patch']);}
+  if(scenario==='retired-open'){assert.equal(result,false);assert.deepEqual(events,['open','REVISION_CONFLICT']);}
+  if(scenario==='retired-availability'){assert.equal(result,false);assert.deepEqual(events,['open','availability','REVISION_CONFLICT']);}
  }
 });
 test('central backup import remains blocked before parsing or any local mutation',()=>{
@@ -484,4 +486,16 @@ test('actual local setWeek rejects assigning into missing system, accepts explic
   const set=new Function(...Object.keys(b),code+';return setWeek;')(...Object.values(b));assert.equal(await set(next),explicit);
   assert.equal(writes.length,explicit?1:0);if(!explicit)assert.equal(alerts.length,1);
  }
+});
+
+test('duration confirmation context epoch retires A→B→A and same-data renders do not retire',()=>{
+ const session={uid:'fixture'},start={key:'2027-01-04',uid:'fixture',session,readOnly:false,config:{hours:8},week:[],remoteConfig:{hours:8},remoteMap:{},revision:1};
+ const a=weeklyDuration.advanceDurationConfirmationContext(null,start),same=weeklyDuration.advanceDurationConfirmationContext(a,{...start,config:{hours:8}});
+ assert.equal(same.epoch,a.epoch);
+ const b=weeklyDuration.advanceDurationConfirmationContext(same,{...start,key:'2027-01-11'});
+ const again=weeklyDuration.advanceDurationConfirmationContext(b,start);assert.notEqual(again.epoch,a.epoch);
+ const h=durationHandlers({platform:'android'});const ref=h.bindings.durationContextRef,initial=weeklyDuration.advanceDurationConfirmationContext(null,ref.current);ref.current=initial;
+ h.handlers.changeHours(12);ref.current=weeklyDuration.advanceDurationConfirmationContext(initial,{...initial,key:'2027-01-11'});
+ ref.current=weeklyDuration.advanceDurationConfirmationContext(ref.current,initial);
+ h.events.nativeConfirm();assert.equal(h.events.commits.length,0);assert.ok(h.events.alerts.length);
 });
