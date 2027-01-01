@@ -1,0 +1,120 @@
+name: Weekly personal actual JPG fixture QA (test only)
+on:
+  pull_request:
+    branches: ['majlo/personal-weekly-jpg-20270101']
+    paths:
+      - 'GrafikPracy_Final/scripts/weekly-personal-visual-fixture/**'
+      - '.github/workflows/weekly-personal-visual-qa.yml'
+permissions:
+  contents: read
+concurrency:
+  group: weekly-personal-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: GrafikPracy_Final
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: GrafikPracy_Final/package-lock.json
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify pinned stacked base and reviewed runtime blobs
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = '731e062e2c61fd8886afeb290ed69e11f632baf4'
+          test "$(git rev-parse "$FIXTURE_SOURCE_BASE^{tree}")" = '4c4328ee5981b46472c174e9cdc7a8da836aca60'
+          test "$(git hash-object 'AppRuntime.js')" = '7f27a40531d50c5a70fc9759c0aaf3afe7a76aa8'
+          test "$(git hash-object 'ScheduleRangePanel.js')" = '45672f67a0aeab94b49cf73802e13d7e532cac6d'
+          test "$(git hash-object 'scheduleRange.mjs')" = '25c9e52cc2f35cccf3df4e7d828121ff86f71caa'
+          test "$(git hash-object 'scheduleRangeCapture.mjs')" = '19099bf87f1e8576cdc51685d14ec9acf50fd75e'
+          test "$(git hash-object 'scheduleExportPresentation.mjs')" = '2ab96400831280ffc60b0c36b6f3af2ae0c08879'
+          test "$(git hash-object 'kamagViewModel.mjs')" = '7224a0feb7ae13c313486b7a18ce66ea734fcc06'
+          test "$(git hash-object 'kamagCalendar.mjs')" = 'b8578af71731b973e64ecc642af88971e2f3f795'
+          test "$(git hash-object 'scheduleLayers.mjs')" = 'cc11c98256beb10ee1347e44c2394f4eec66abf6'
+          test "$(git hash-object 'ScheduleLayers.js')" = 'acf86496093df7d5cf1fc96749c5fd115692db56'
+          test "$(git hash-object 'scheduleDates.js')" = 'd01439bd8b46ccfa006fe1080cac8284b846895d'
+          test "$(git hash-object 'scheduleHelpers.js')" = '80e04520946ae9676bc1ef41ca99e8ded823d94f'
+          test "$(git hash-object 'scheduleEngine.js')" = 'ad1bfe48b57806b2a3b6c2b1092b6d1ec15acd1a'
+          test "$(git hash-object 'package-lock.json')" = 'e26484d31d4c7a9cead5460601a12929dabe6ab7'
+          test "$(git rev-parse 456d82074de3629e352e7bb971852a6e240d5f4a:GrafikPracy_Final/AppRuntime.js)" = '332f79c541e96444e92e3fa4bc8a36fab6b0fd9c'
+          git diff --name-status "$FIXTURE_SOURCE_BASE" HEAD
+      - run: npm ci --ignore-scripts
+      - name: Prepare isolated synthetic Android fixture
+        run: |
+          node scripts/weekly-personal-visual-fixture/prepare.cjs "$PWD/weekly-personal-fixture-disposable"
+          cd weekly-personal-fixture-disposable
+          CI=1 EXPO_NO_TELEMETRY=1 ./node_modules/.bin/expo prebuild --platform android --no-install --non-interactive
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle');s=p.read_text();assert 'com.example.gpweeklyfixture' in s and s.count('react {')==1
+          # Bundle JS in disposable debug APK; never build/replace production app or contact Metro.
+          p.write_text(s.replace('react {','react {\n    debuggableVariants = []',1))
+          PY
+          cd android
+          ./gradlew assembleDebug --no-daemon --console=plain --max-workers=2
+      - name: Record synthetic APK provenance and hash
+        env:
+          FIXTURE_SOURCE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$FIXTURE_SOURCE_BASE" = '731e062e2c61fd8886afeb290ed69e11f632baf4'
+          cd weekly-personal-fixture-disposable
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          mkdir fixture-apk-evidence
+          cp "$APK" fixture-apk-evidence/app-debug.apk
+          cp source-provenance.json fixture-apk-evidence/
+          unzip -t "$APK" >/dev/null
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.example.gpweeklyfixture'"
+          printf 'source-base=%s\ncheckout=%s\npackage=com.example.gpweeklyfixture\n' "$FIXTURE_SOURCE_BASE" "$(git rev-parse HEAD)" > fixture-apk-evidence/provenance.txt
+          sha256sum ScheduleRangePanel.js scheduleRange.mjs scheduleRangeCapture.mjs scheduleExportPresentation.mjs kamagViewModel.mjs kamagCalendar.mjs scheduleLayers.mjs ScheduleLayers.js scheduleDates.js scheduleHelpers.js scheduleEngine.js LegacyWeekly.js App.js apiClient.js index.js app.json check_android.py >> fixture-apk-evidence/provenance.txt
+          (cd fixture-apk-evidence && sha256sum app-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-weekly-fixture-apk
+          path: GrafikPracy_Final/weekly-personal-fixture-disposable/fixture-apk-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Python image and OCR dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/range-py"
+          "$RUNNER_TEMP/range-py/bin/pip" install Pillow==13.0.0
+          if ! command -v tesseract; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr; fi
+          command -v tesseract
+      - name: Enable KVM with least privilege
+        run: |
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then command -v setfacl; sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          test -r /dev/kvm && test -w /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            env -u BASH_ENV bash --noprofile --norc -euo pipefail -c 'cd "$GITHUB_WORKSPACE/GrafikPracy_Final/weekly-personal-fixture-disposable"; APK=android/app/build/outputs/apk/debug/app-debug.apk; test -s "$APK"; adb install "$APK"; adb shell pm path com.example.gpweeklyfixture; "$RUNNER_TEMP/range-py/bin/python" check_android.py'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: weekly-native-jpg-evidence
+          path: GrafikPracy_Final/weekly-personal-fixture-disposable/weekly-native-evidence/
+          if-no-files-found: warn
+          retention-days: 7
