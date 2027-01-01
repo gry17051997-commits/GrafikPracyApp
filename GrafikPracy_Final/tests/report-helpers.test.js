@@ -194,7 +194,7 @@ function mountedReportConsumerHarness(){
  const scope=scopeAt<0?'':source.slice(scopeAt,scopeEnd)+'  const reportReadScope=reportReadScopeRef.current;';
  const subscriptions=[],history=[],errors=[],refs=[],rangeLogoutPendingRef={current:0};
  return {
-  subscriptions,history,errors,rangeLogoutPendingRef,
+  subscriptions,history,errors,rangeLogoutPendingRef,reportReadScopeRef:()=>refs[0],
   render(cloudUser,cloudRole){
    let effect,cursor=0;
    const args={
@@ -241,4 +241,44 @@ test('actual report effect retires stale callbacks before cleanup on A→B→A a
  h.rangeLogoutPendingRef.current=0;cleanupNewA();const duplicate=h.render(userA,'employee').commit(),fresh=h.subscriptions[3];
  newA.callback(reportSnapshot([reportRow('cleaned-up')]));newA.errorCallback({code:'STALE'});assert.equal(h.history.length,1);assert.equal(h.errors.length,0);
  fresh.callback(reportSnapshot([reportRow('fresh-duplicate')]));assert.equal(h.history.at(-1)[0].id,'fresh-duplicate');duplicate();
+});
+
+function actualReportLogout(h,{stopFailure=false,apiFailure=false,holdApi=false}={}){
+ const app=reportsRuntimeSource(),start=app.indexOf('  const cloudLogout = async () => {'),end=app.indexOf('\n  useEffect(',start);
+ assert.ok(start>=0&&end>start,'actual logout source boundary');
+ const calls=[];let releaseApi;
+ const args={rangeLogoutPendingRef:h.rangeLogoutPendingRef,rangeAuthRef:{current:{}},reportReadScopeRef:h.reportReadScopeRef(),
+  setRangeLogoutPending:v=>calls.push(['pending',v]),setScheduleRangeSelection:()=>{},
+  stopVehicleLocationTracking:async()=>{calls.push(['STOP']);if(stopFailure)throw Error('STOP failed');},
+  AsyncStorage:{setItem:async()=>{calls.push(['remember disk']);}},REMEMBER_LOGIN_KEY:'fixture-remember',
+  setRememberLogin:()=>{},apiLogout:async()=>{calls.push(['logout']);if(apiFailure)throw Error('logout failed');if(holdApi)await new Promise(resolve=>{releaseApi=resolve;});},
+  setCloudUser:v=>calls.push(['user',v]),setCloudRole:()=>{},setCloudReady:()=>{},setScheduleConfirmation:()=>{},setSettingsConfirmation:()=>{},setScheduleExportWarning:()=>{},
+  setExportModal:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},receiveLayerSnapshot:()=>{},setMainBlock:()=>{},setCloudError:error=>calls.push(['logout error',error])
+ };
+ const logout=Function(...Object.keys(args),app.slice(start,end)+'\nreturn cloudLogout;')(...Object.values(args));
+ return {logout,calls,release:()=>releaseApi()};
+}
+test('successful actual logout retires report admission even before the null-user render',async()=>{
+ const h=mountedReportConsumerHarness(),cleanup=h.render({uid:'a'},'employee').commit(),s=h.subscriptions[0];
+ const transport=reportPollingHarness({holdToken:true}),old=transport.subscribe(transport.reportTarget('a'),s.options.reportScopeCurrent);
+ assert.equal(transport.tokenReads.length,1);const l=actualReportLogout(h,{holdApi:true}),work=l.logout();await flushReports();
+ assert.equal(h.rangeLogoutPendingRef.current,1);assert.equal(s.options.reportScopeCurrent(),false);
+ l.release();await work;
+ assert.equal(h.rangeLogoutPendingRef.current,0);assert.deepEqual(l.calls.filter(x=>['STOP','remember disk','logout','user'].includes(x[0])),[['STOP'],['remember disk'],['logout'],['user',null]]);
+ // No render/cleanup yet: both consumer callback and the deferred token admission must still be retired.
+ assert.equal(s.options.reportScopeCurrent(),false);s.callback(reportSnapshot([reportRow('old')]));s.errorCallback({code:'OLD'});
+ assert.deepEqual(h.history,[]);assert.deepEqual(h.errors,[]);
+ transport.tokenReads[0]('retired-token');await flushReports();assert.equal(transport.fetches.length,0);
+ cleanup();old.unsubscribe();
+});
+test('failed actual logout preserves the same report scope and original retry cadence without clearing report history',async()=>{
+ for(const failure of [{stopFailure:true},{apiFailure:true}]){
+  const h=mountedReportConsumerHarness(),cleanup=h.render({uid:'a'},'employee').commit(),s=h.subscriptions[0];
+  s.callback(reportSnapshot([reportRow('last-good')]));const l=actualReportLogout(h,failure);await l.logout();
+  assert.equal(h.rangeLogoutPendingRef.current,0);assert.equal(s.options.reportScopeCurrent(),true);
+  assert.equal(l.calls.some(x=>x[0]==='user'),false);assert.equal(h.history.length,1);
+  assert.equal(l.calls.some(x=>x[0]==='logout error'),true);
+  if(failure.stopFailure)assert.equal(l.calls.some(x=>x[0]==='logout'),false);
+  s.callback(reportSnapshot([reportRow('fresh')]));assert.equal(h.history.at(-1)[0].id,'fresh');cleanup();
+ }
 });
