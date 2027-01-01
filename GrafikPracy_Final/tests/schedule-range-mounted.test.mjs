@@ -334,3 +334,63 @@ test('personal weekly PDF rejects a retired or revised export while native print
   resolve();await pending;assert.equal(h.shared.length,0);assert.equal(h.captures.length,0);
  }
 });
+
+/* Actual AppRuntime proposal-card JSX, both existing views. Execute only
+ * the card maps with synthetic proposals and mocked callback targets. */
+const proposalSource=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+function proposalCards(view,role,proposals){
+ const views=[proposalSource.slice(proposalSource.indexOf('const schedule = ('),proposalSource.indexOf('const settings = (')),
+  proposalSource.slice(proposalSource.indexOf('const locatorSettings = ('),proposalSource.indexOf('const conditionModalDialog = ('))];
+ const body=views[view];
+ const start=body.indexOf(role==='admin'?"{proposals.filter(p=>p.status==='pending').slice(0,10).map(p=>":"{proposals.slice(0,8).map(p=>");
+ const end=body.indexOf('</View>)}',start)+9;
+ assert.ok(start>=0&&end>start,'actual proposal card map expected');
+ const jsx=body.slice(start,end),dayStart=proposalSource.indexOf('const DAYS = '),dayEnd=proposalSource.indexOf(';',dayStart)+1;
+ const helperStart=proposalSource.indexOf('const formatProposalDay = ');
+ const helperEnd=helperStart<0?0:proposalSource.indexOf('\n};',helperStart)+3;
+ const helper=helperStart<0?'':proposalSource.slice(helperStart,helperEnd);
+ const rendered=babel.transformSync('<>'+jsx+'</>',{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
+ const calls=[],React={Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:props||{},children})};
+ const elements=new Function('React','proposals','calls',`
+ const View='View',Text='Text',TouchableOpacity='TouchableOpacity',S={optionText:'optionText',helpLine:'helpLine'};
+ const PEOPLE={P:{name:'FIX-A'},R:{name:'FIX-B'}},wkKey='2030-07-01';
+ const approveProposal=p=>calls.push(['approve',p]),rejectProposal=id=>calls.push(['reject',id]);
+ ${proposalSource.slice(dayStart,dayEnd)}
+ ${helper}
+ return ${rendered}`)(React,proposals,calls);
+ const flatten=n=>Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...flatten(n.children)]:[];
+ const nodes=flatten(elements);
+ return {labels:nodes.filter(n=>n.type==='Text'&&n.props.style==='helpLine').map(n=>n.children.join('')),
+  titles:nodes.filter(n=>n.type==='Text'&&n.props.style==='optionText').map(n=>n.children.join('')),
+  buttons:nodes.filter(n=>n.type==='TouchableOpacity'),calls};
+}
+const proposalFixture=(id,weekKey,fromDay=0,toDay=6,status='pending')=>({id,weekKey,fromDay,toDay,status,fromPerson:'P',toPerson:'R',fromShift:1,toShift:2,createdAt:'2031-02-13T23:00:00Z'});
+test('actual proposal card maps distinguish equal weekdays by their own week in both views and roles',()=>{
+ const fixtures=[proposalFixture('a','2026-12-28'),proposalFixture('b','2027-01-04'),proposalFixture('c','2026-12-28',4,6),proposalFixture('d','2027-03-22',5,6),proposalFixture('e','2027-10-25',5,6)];
+ const oldTZ=process.env.TZ;
+ try{for(const zone of ['UTC','Europe/Warsaw','America/Los_Angeles']){
+  process.env.TZ=zone;
+  for(const view of [0,1])for(const role of ['admin','employee']){
+   const {labels,titles,buttons,calls}=proposalCards(view,role,fixtures);
+   assert.equal(labels.length,5);
+   for(const [i,dates] of [['28.12.2026','03.01.2027'],['04.01.2027','10.01.2027'],['01.01.2027','03.01.2027'],['27.03.2027','28.03.2027'],['30.10.2027','31.10.2027']].entries()){
+    assert.ok(labels[i].includes(dates[0])&&labels[i].includes(dates[1]),`${zone} view=${view} role=${role}: ${labels[i]}`);
+    assert.match(labels[i],/zm\. 1.*zm\. 2/);
+    assert.doesNotMatch(labels[i],/2030|2031/);
+   }
+   if(role==='admin'){assert.match(titles[0],/FIX-A.*FIX-B/);assert.equal(buttons.length,10);
+    buttons[2].props.onPress();buttons[3].props.onPress();assert.deepEqual(calls,[['approve',fixtures[1]],['reject','b']]);
+   }else{assert.match(titles[0],/Oczekuje/);assert.equal(buttons.length,0);assert.match(labels[0],/FIX-B/);}
+  }
+ }}finally{if(oldTZ===undefined)delete process.env.TZ;else process.env.TZ=oldTZ;}
+});
+test('actual cards never guess missing, rolled or non-Monday week and invalid day; existing status and controls unchanged',()=>{
+ const fixtures=[proposalFixture('missing',undefined),proposalFixture('rolled','2027-02-30'),proposalFixture('non-monday','2027-01-05'),proposalFixture('not-iso','2027-1-4'),proposalFixture('bad-days','2027-01-04',-1,7),proposalFixture('fraction','2027-01-04',1.5,null),proposalFixture('ok','2027-01-04',0,6,'approved'),proposalFixture('rejected','2027-01-04',0,6,'rejected')];
+ for(const view of [0,1])for(const role of ['admin','employee']){
+  const {labels,titles,buttons}=proposalCards(view,role,fixtures);
+  assert.equal(labels.length,role==='admin'?6:8);
+  for(const label of labels.slice(0,6)){assert.equal((label.match(/data nieznana/g)||[]).length,2,label);assert.doesNotMatch(label,/\d{2}\.\d{2}\.\d{4}/);}
+  if(role==='admin')assert.equal(buttons.length,12);
+  else{assert.equal(buttons.length,0);assert.match(titles[6],/Zatwierdzona/);assert.match(titles[7],/Odrzucona/);}
+ }
+});
