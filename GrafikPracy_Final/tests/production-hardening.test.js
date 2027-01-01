@@ -2142,7 +2142,7 @@ test('GP 1.83 PR195 runs every E3 gate against the pinned official 1.82/85 and m
   assert.match(release,/1\.83\) RELEASE_PR=195 ;;/);
   assert.equal(release.split('1.83) RELEASE_PR=195 ;;').length,2);
   assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.83" ]; then\n            test "$LATEST_TAG" = "v1.82"\n            test "${{ steps.app_version.outputs.code }}" = "86"\n            echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check\n          fi'));
-  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.83" \]; then\s+test "\$OLD_VERSION" = "1\.82"\s+test "\$OLD_CODE" = "85"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
+  assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.83" \]; then\s+test "\$OLD_VERSION" = "1\.82"\s+test "\$OLD_CODE" = "85"\s+fi\s+if \[ "\$CURRENT_VERSION" = "1\.84" \]; then\s+test "\$OLD_VERSION" = "1\.83"\s+test "\$OLD_CODE" = "86"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
