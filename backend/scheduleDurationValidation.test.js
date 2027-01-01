@@ -117,3 +117,28 @@ test('legacy canonical conversion retains exact incompatibility; malformed sourc
  const durationChanged={...before,shifts:{...before.shifts,[third]:{...before.shifts[third],startTime:'07:00',endTime:'15:00'}}};
  assert.equal(transition.validateScheduleDurationTransition(before,durationChanged,weekId).ok,false);
 });
+
+test('generic store transition requires explicit week identity for noncanonical IDs and rejects wrong-week/ambiguous plans',()=>{
+ const valid=payload(8,{[a]:{person:'A'}});
+ const id='12345678-0000-4000-8000-012345678901';
+ const f=transition.validateScheduleStoreTransition;
+ assert.deepEqual(f(id,null,{...valid,weekId}),{ok:true});
+ const {weekId:omitted,...noId}={...valid,weekId};
+ assert.equal(f(id,null,noId).reason,'SCHEDULE_WEEK_REQUIRED');
+ assert.equal(f(id,null,{...valid,weekId:'2027-01-05'}).reason,'SCHEDULE_WEEK_INVALID');
+ assert.equal(f(weekId,null,{...valid,weekId:'2027-01-11'}).reason,'SCHEDULE_WEEK_INVALID');
+ assert.equal(f(weekId,null,{...valid,shifts:{'shift_2027-01-11_1':{person:'A'}}}).reason,'SCHEDULE_SLOT_INVALID');
+ assert.equal(f(id,null,{weeks:{[weekId]:[]},weekConfigs:{}}).reason,'SCHEDULE_LEGACY_DOCUMENT_INVALID');
+});
+test('generic legacy main transition rejects partial week repair, mixed new invalid plan, permits whole week removal and preserves metadata',()=>{
+ const f=transition.validateScheduleStoreTransition,w2='2027-01-11',w3='2027-01-18';
+ const badA={person:'A',startTime:'06:00',endTime:'16:00'},badB={person:'B',startTime:'18:00',endTime:'06:00'};
+ const bad=[{shifts:[badA,badB]}],good=[{shifts:[{person:'A',startTime:'06:00',endTime:'14:00'},{person:'B',startTime:'22:00',endTime:'06:00'}]}];
+ const old=freeze({weeks:{[weekId]:bad,[w2]:good},weekConfigs:{[weekId]:{hours:8},[w2]:{hours:8}},hours:10});
+ assert.deepEqual(f('main',old,{...old,note:'fixture'}),{ok:true});
+ assert.equal(f('main',old,{...old,weeks:{...old.weeks,[weekId]:[{shifts:[good[0].shifts[0],badB]}]}}).reason,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+ assert.equal(f('main',old,{...old,weeks:{...old.weeks,[w3]:good}}).reason,'SCHEDULE_SYSTEM_REQUIRED');
+ assert.deepEqual(f('main',old,{...old,weeks:{[w2]:good},weekConfigs:{[w2]:{hours:8}}}),{ok:true});
+ assert.deepEqual(f('main',old,{...old,weeks:{[weekId]:good,[w2]:good}}),{ok:true});
+ assert.equal(f('main',null,old).reason,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+});

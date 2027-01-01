@@ -168,4 +168,88 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
    assert.deepEqual(await proposalRow(id),beforeP);const after=await row(week);assert.equal(after.revision,8);assert.equal(after.payload.shifts[a].person,index===2?'M':'Q');
   }
  });
+
+ const storePut=(collection,id,payload,merge=false,expectedRevision,token=adminToken)=>api('/store/'+collection+'/'+id+'?merge='+String(merge),'PUT',{payload,...(expectedRevision===undefined?{}:{expectedRevision})},token);
+ const storePost=(collection,payload,token=adminToken)=>api('/store/'+collection,'POST',{payload},token);
+ const storeDelete=(collection,id,token=adminToken)=>api('/store/'+collection+'/'+id,'DELETE',undefined,token);
+ const generic=async(collection,id)=>(await db.query("SELECT payload,revision::int AS revision,updated_at,updated_by FROM documents WHERE collection_name=$1 AND doc_id=$2",[collection,id])).rows[0]??null;
+ await t.test('generic schedule PUT authorization, replacement, merge, explicit revision, creation and rollback',async()=>{
+  const week='2027-05-03',old=repaired(week),bad=mixed(week),{a}=fixtures(week);
+  check(await storePut('schedules',week,bad,false,undefined,null),401,'AUTH_REQUIRED');
+  check(await storePut('schedules',week,bad,false,undefined,empToken),403,'STORE_WRITE_FORBIDDEN');
+  check(await storePut('schedules',week,bad,false,0),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.equal(await row(week),null);
+  check(await storePut('schedules',week,{weekId:week,shifts:old.shifts},false,0),400,'SCHEDULE_SYSTEM_REQUIRED');assert.equal(await row(week),null);
+  check(await storePut('schedules',week,old,false,0),200);const before=await row(week);
+  check(await storePut('schedules',week,bad,false,7),409,'REVISION_CONFLICT');
+  check(await storePut('schedules',week,bad,false,-1),400,'INVALID_REVISION');
+  check(await storePut('schedules',week,bad),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  check(await storePut('schedules',week,{shifts:{...old.shifts,[a]:bad.shifts[a]}},true,1),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  assert.deepEqual(await row(week),before);
+  check(await storePut('schedules',week,{comment:'fixture'},true,1),200);assert.deepEqual((await row(week)).payload,{...old,comment:'fixture'});
+ });
+ await t.test('generic schedule historical unchanged and full repair; deletion/recreation never inherits waiver',async()=>{
+  const week='2027-05-10',old=mixed(week),valid=repaired(week),{a,b}=fixtures(week);await seed(week,old);
+  check(await storePut('schedules',week,{comment:'historic'},true,7),200);
+  const after=await row(week);
+  check(await storePut('schedules',week,{shifts:{[a]:valid.shifts[a],[b]:old.shifts[b]}},true,8),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  assert.deepEqual(await row(week),after);
+  check(await storePut('schedules',week,valid,false,8),200);assert.deepEqual((await row(week)).payload,valid);
+  check(await storeDelete('schedules',week),200);assert.equal(await row(week),null);
+  check(await storePut('schedules',week,old,false,0),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.equal(await row(week),null);
+  check(await storePut('schedules',week,valid,false,0),200);assert.deepEqual((await row(week)).payload,valid);
+ });
+ await t.test('generic POST valid plan and missing/invalid plan rollback; unrelated store unchanged',async()=>{
+  const week='2027-05-17',a=key(week),valid=schedule(week,{[a]:slot('Q','06:00','14:00')});
+  const bad={...valid,shifts:{[a]:slot('Q','06:00','16:00')}};
+  const count=async()=>(await db.query("SELECT count(*)::int AS n FROM documents WHERE collection_name='schedules'")).rows[0].n;
+  const before=await count();check(await storePost('schedules',bad,empToken),403,'STORE_WRITE_FORBIDDEN');
+  check(await storePost('schedules',bad),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  check(await storePost('schedules',{weekId:week,shifts:valid.shifts}),400,'SCHEDULE_SYSTEM_REQUIRED');assert.equal(await count(),before);
+  const created=check(await storePost('schedules',valid),201);assert.deepEqual((await row(created.id)).payload,valid);assert.equal(await count(),before+1);
+  check(await storeDelete('schedules',created.id),200);
+  const unrelated={...bad,uid:emp};const rec=check(await storePost('whatsappReports',unrelated,empToken),201);
+  assert.deepEqual((await generic('whatsappReports',rec.id)).payload,unrelated);
+  check(await storePut('whatsappReports',rec.id,{note:'fixture'},true,1,empToken),403,'STORE_WRITE_FORBIDDEN');
+  check(await storePut('whatsappReports',rec.id,{note:'fixture'},true,1),200);
+  assert.deepEqual((await generic('whatsappReports',rec.id)).payload,{...unrelated,note:'fixture'});
+  check(await storeDelete('whatsappReports',rec.id,empToken),403,'STORE_WRITE_FORBIDDEN');
+  check(await storeDelete('whatsappReports',rec.id),200);
+ });
+ await t.test('generic collision priority and concurrent primary PUT/PATCH/approval see latest committed week',async()=>{
+  const w='2027-05-24',a=key(w);await db.query('INSERT INTO employee_availability(owner_id,id,person_key,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[emp,randomUUID(),'M',w+'T06:00:00Z',w+'T08:00:00Z']);
+  const conflict=schedule(w,{[a]:slot('M','06:00','14:00')},cfg10);
+  check(await storePut('schedules',w,conflict),409,'KAMAG_COLLISION');assert.equal(await row(w),null);
+  for(const [index,week] of ['2027-05-31','2027-06-07','2027-06-14'].entries()){
+   const old=mixed(week),valid=repaired(week),{a,b}=fixtures(week);await seed(week,old);
+   const id=await seedProposal(week),beforeP=await proposalRow(id);
+   const first=index===0?()=>put(week,valid):index===1?()=>patch(week,{slots:valid.shifts,expectedSlots:old.shifts}):()=>approve(id,week);
+   const second=()=>storePut('schedules',week,{...old,comment:'historic'},false,index===2?7:undefined);
+   const [one,two]=await ordered(first,second);check(one,200);
+   check(two,index===2?409:400,index===2?'REVISION_CONFLICT':'SCHEDULE_SHIFT_DURATION_MISMATCH');
+   const after=await row(week);assert.equal(after.revision,8);
+   if(index===2){assert.equal(after.payload.shifts[a].person,'M');assert.equal(after.payload.shifts[b].person,'P');assert.equal((await proposalRow(id)).payload.status,'approved');}
+   else{assert.equal(after.payload.shifts[a].endTime,'14:00');assert.deepEqual(await proposalRow(id),beforeP);}
+  }
+ });
+
+ await t.test('legacy multiweek generic main preserves only exact history and atomically rejects one invalid changed week',async()=>{
+  const w1='2027-06-21',w2='2027-06-28',w3='2027-07-05',old={weeks:{[w1]:[{shifts:[slot('Q','06:00','16:00'),slot('R','18:00','06:00')]}],[w2]:[{shifts:[slot('Q','06:00','14:00')]}]},weekConfigs:{[w1]:cfg8,[w2]:cfg8},hours:10,comment:'history'};
+  await seed('main',old);const first=await row('main');
+  check(await storePut('schedules','main',{comment:'readable'},true,7),200);const before=await row('main');
+  assert.deepEqual(before.payload,{...old,comment:'readable'});
+  const repair={...before.payload.weeks,[w1]:[{shifts:[slot('Q','06:00','14:00'),slot('R','22:00','06:00')]}]};
+  const bad={...repair,[w2]:[{shifts:[slot('Q','06:00','16:00')]}]};
+  check(await storePut('schedules','main',{weeks:bad},true,8),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');
+  assert.deepEqual(await row('main'),before);
+  check(await storePut('schedules','main',{weeks:{...repair,[w3]:[{shifts:[{person:'Q'}]}]}},true,8),400,'SCHEDULE_SYSTEM_REQUIRED');assert.deepEqual(await row('main'),before);
+  check(await storePut('schedules','main',{weeks:[]},true,8),400,'SCHEDULE_PAYLOAD_INVALID');assert.deepEqual(await row('main'),before);
+  check(await storePut('schedules','main',{weeks:repair},true,8),200);
+  const repairedMain=await row('main');assert.equal(repairedMain.revision,9);assert.deepEqual(repairedMain.payload.weeks,repair);assert.equal(repairedMain.payload.hours,10);
+  check(await storePut('schedules','main',{weeks:{[w2]:repair[w2]},weekConfigs:{[w2]:cfg8}},true,9),200);
+  assert.deepEqual((await row('main')).payload.weeks,{[w2]:repair[w2]});
+  check(await storeDelete('schedules','main'),200);assert.equal(await row('main'),null);
+  check(await storePut('schedules','main',old,false,0),400,'SCHEDULE_SHIFT_DURATION_MISMATCH');assert.equal(await row('main'),null);
+  check(await storePost('schedules',old),400,'SCHEDULE_LEGACY_DOCUMENT_INVALID');
+  check(await storePost('schedules',{config:cfg8,shifts:{[key(w1)]:slot('Q','06:00','14:00')}}),400,'SCHEDULE_WEEK_REQUIRED');
+ });
 });
