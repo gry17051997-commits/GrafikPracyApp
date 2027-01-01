@@ -2536,19 +2536,22 @@ function AppContent() {
     }
   };
 
-  const shareFile = async (uri, mimeType, title, authorize=()=>true) => {
+  const shareFile = async (uri, mimeType, title, authorize=()=>true,authorizeFresh=null) => {
     try {
       const available = await Sharing.isAvailableAsync();
       if (!available) {
         Alert.alert('Udostępnianie niedostępne','Na tym urządzeniu nie można otworzyć menu udostępniania.');
-        return;
+        return false;
       }
-      if(!authorize())return;
+      if(!authorize()||authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
       await Sharing.shareAsync(uri, {mimeType, dialogTitle:title});
+      return true;
     } catch(e) {
       Alert.alert('Błąd','Nie udało się udostępnić pliku.');
+      return false;
     }
   };
+  const printSchedulePdf=async html=>(await Print.printToFileAsync({html,width:595,height:842})).uri;
 
   const requestExportDirectory = async (authorize,pickerLifecycle=null,authorizeFresh=null) => {
     if(pickerLifecycle&&!pickerLifecycle.beforePicker())return null;
@@ -3003,25 +3006,38 @@ function AppContent() {
   // Temporary synchronization can suspend it, never transfer it to a new session.
   const scheduleRangeMode=canViewMine&&rangeSessionReady&&scheduleRangeSelection?.session===rangeSession&&scheduleRangeSelection.scope===rangeScopeKey
     ?scheduleRangeSelection.mode:'weekly';
+  const rangeInitialPerson=scheduleRangeMode==='week'?scheduleRangeSelection?.person??null:null;
   const rangeBlockedReason=rangeLogoutPending||rangeLogoutPendingRef.current?'Trwa wylogowywanie.':!rangeSessionReady?'Oczekiwanie na potwierdzenie sesji.':
     !ready||!cloudSettingsReady?'Wczytywanie ustawień i grafiku z serwera.':
     mainWriteBusy||mainWriteLockRef.current||offSaveLockRef.current?'Trwa zapis grafiku.':
     cloudDirtyRef.current||cloudSettingsDirtyRef.current||scheduleConfirmation?'Grafik lub ustawienia oczekują potwierdzenia serwera.':'';
   const previousRangeAuth=rangeAuthRef.current;
   if(!previousRangeAuth||previousRangeAuth.session!==rangeSession||previousRangeAuth.scope!==rangeScopeKey||
-    previousRangeAuth.eligible!==rangeEligible||previousRangeAuth.mode!==scheduleRangeMode)
-    rangeAuthRef.current={session:rangeSession,scope:rangeScopeKey,eligible:rangeEligible,mode:scheduleRangeMode};
+    previousRangeAuth.eligible!==rangeEligible||previousRangeAuth.mode!==scheduleRangeMode||previousRangeAuth.person!==rangeInitialPerson)
+    rangeAuthRef.current={session:rangeSession,scope:rangeScopeKey,eligible:rangeEligible,mode:scheduleRangeMode,person:rangeInitialPerson};
   const rangeContext=rangeAuthRef.current;
   const rangeAuthorized=()=>!rangeLogoutPendingRef.current&&rangeAuthRef.current===rangeContext&&rangeContext.eligible===true&&
     exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
     !mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
-  const selectScheduleRangeMode=next=>{
+  const selectScheduleRangeMode=(next,person=null)=>{
     if(!canViewMine||rangeLogoutPendingRef.current||rangeAuthRef.current!==rangeContext||exportSessionRef.current!==rangeSession||
       currentCloudUidRef.current!==rangeScope.uid||!['weekly','week','two','month'].includes(next))return;
+    if(person!==null&&(next!=='week'||!Object.prototype.hasOwnProperty.call(PEOPLE,person)||person==='all'||
+      (!canViewKamag&&person!==rangeScope.personKey)))return;
     if(next!=='weekly'&&!rangeAuthorized())return;
-    if(next===scheduleRangeMode&&(next!=='weekly'||scheduleRangeSelection===null))return;
+    if(next===scheduleRangeMode&&person===rangeInitialPerson&&(next!=='weekly'||scheduleRangeSelection===null))return;
     rangeAuthRef.current=null;
-    setScheduleRangeSelection(next==='weekly'?null:{session:rangeSession,scope:rangeScopeKey,mode:next});
+    setScheduleRangeSelection(next==='weekly'?null:{session:rangeSession,scope:rangeScopeKey,mode:next,person});
+    return true;
+  };
+  // The legacy weekly snapshot contains slot intersections, not whole KAMAG
+  // intervals. Personal Android JPG/PDF uses the existing confirmed range
+  // reader instead of inferring a plan from clipped or DST-ambiguous badges.
+  const personalWeeklyExportAvailable=Platform.OS==='android'&&canViewMine&&sharePerson!=='all'&&
+    Object.prototype.hasOwnProperty.call(PEOPLE,sharePerson)&&(canViewKamag||sharePerson===rangeScope.personKey);
+  const openPersonalWeeklyExport=()=>{
+    if(!personalWeeklyExportAvailable||!rangeAuthorized()||!requireConfirmedLayerExport(layerExportState))return;
+    if(selectScheduleRangeMode('week',sharePerson))setExportModal(false);
   };
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
@@ -3867,15 +3883,23 @@ const settings = (
           <TouchableOpacity style={[S.chip,sharePerson==='all'&&S.active]} onPress={()=>setSharePerson('all')}><Text style={S.btnText}>👥 Cały grafik</Text></TouchableOpacity>
           {PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,sharePerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSharePerson(k)}><Text style={S.btnText}>👤 {PEOPLE[k].name}</Text></TouchableOpacity>)}
         </ScrollView>
+        {!personalWeeklyExportAvailable&&<>
         <Text style={S.section}>Forma</Text>
         <View style={S.row}><TouchableOpacity style={[S.btn,shareFormat==='table'&&S.active]} onPress={()=>setShareFormat('table')}><Text style={S.btnText}>📊 Tabela</Text></TouchableOpacity><TouchableOpacity style={[S.btn,shareFormat==='list'&&S.active]} onPress={()=>setShareFormat('list')}><Text style={S.btnText}>📋 Lista</Text></TouchableOpacity></View>
+        </>}
         {!layerReady&&<Text accessibilityRole="alert" style={S.helpLine}>Oczekiwanie na potwierdzenie widocznych oznaczeń. Nie można jeszcze eksportować grafiku.</Text>}
-        <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
-          {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
-        </ScrollView>
-        <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
-        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        {personalWeeklyExportAvailable?<>
+          <Text style={S.helpLine}>Osobisty arkusz tygodnia: pełne godziny zmian, czytelne oznaczenia KAMAG i zapis lub udostępnienie JPG/PDF po ponownym potwierdzeniu zakresu.</Text>
+          <TouchableOpacity accessibilityRole="button" disabled={!rangeEligible||!layerReady} style={[S.generateFull,(!rangeEligible||!layerReady)&&{opacity:0.45}]} onPress={openPersonalWeeklyExport}><Text style={S.btnText}>OTWÓRZ OSOBISTY ARKUSZ JPG / PDF</Text></TouchableOpacity>
+          <TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity>
+        </>:<>
+          <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
+            {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
+          </ScrollView>
+          <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
+          <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
+          <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        </>}
         <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
         </>}
@@ -4194,7 +4218,7 @@ const settings = (
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify(rangeScope)} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify([rangeScope,rangeInitialPerson])} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} initialPerson={rangeInitialPerson} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder} shareFile={shareFile} printPdf={printSchedulePdf}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>

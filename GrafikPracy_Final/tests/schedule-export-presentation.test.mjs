@@ -69,3 +69,15 @@ test('personal fridge print suppresses unrelated tiles and repeats the name only
  assert.match(html,/KAMAG N/);assert.match(html,/2027-01-04 18:00/);assert.match(html,/2027-01-05 06:00/);
  assert.equal(m.pages.flatMap(p=>p.days).length,14);
 });
+
+test('seven-day personal export uses full own intervals with one ordered row per calendar day',()=>{
+ const f=fixture('2027-01-04',7,'week');f.layerSelection.kamag=true;
+ for(const [i,d] of f.weeks[0].days.entries()){
+  d.shifts[1]={...d.shifts[1],person:'R',name:'FOREIGN_PRIVATE',warehouse:'FOREIGN_WAREHOUSE'};
+  if(i<2)d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:i?'00:00–06:00':'18:00–00:00 +1',continued:!!i,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
+ }
+ const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Fixture personal'});const rows=initialScheduleExportPages(m).flatMap(p=>p.days);
+ assert.deepEqual(rows.map(d=>d.date),Array.from({length:7},(_,i)=>date('2027-01-04',i)));
+ assert.equal(rows[0].layers.at(-1).intervalText,'2027-01-04 18:00 – 2027-01-05 06:00');assert.equal(rows[1].layers.at(-1).continued,true);
+ const html=renderSchedulePrintHtml(m);assert.equal((html.match(/<tr>/g)||[]).length,7);assert.match(html,/KAMAG N/);assert.doesNotMatch(html,/FOREIGN_PRIVATE|FOREIGN_WAREHOUSE|18:00–00:00/);
+});
