@@ -47,7 +47,7 @@ import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap,
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
-import {canExportConfirmedSchedule,validateShiftLength,validateWeeklyTimes,validateWeekPlan,validateBackupWeekTimes,backupDefaultTimes,hasSupportedWeekSystem,hasPlannedShifts,planAutomaticWeeks} from './scheduleHelpers';
+import {canExportConfirmedSchedule,validateShiftLength,validateWeeklyTimes,validateWeekPlan,validateBackupWeekTimes,backupDefaultTimes,hasSupportedWeekSystem,hasPlannedShifts,planAutomaticWeeks,planWeeklyDurationRepair} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -277,6 +277,8 @@ function AppContent() {
   const localDirtyShiftKeysRef = useRef({});
   const localDirtyWeekConfigRef = useRef({});
   const weeksRef = useRef({});
+  const durationContextRef=useRef(null);
+  const [durationRepairDraft,setDurationRepairDraft]=useState(null);
   const localSaveQueueRef = useRef(Promise.resolve());
   const legacyScheduleCacheRef=useRef(null);
   const cloudSettingsApplyingRef = useRef(false);
@@ -441,6 +443,7 @@ function AppContent() {
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
   const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
+  durationContextRef.current={key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null};
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -1667,7 +1670,8 @@ function AppContent() {
     if(replies.some(r=>!Array.isArray(r?.unavailable)))throw new Error('AVAILABILITY_UNAVAILABLE');
     checkMainAvailability(slots,{...config,hours:config?.hours??hours},replies.flatMap(r=>r.unavailable));
   };
-  const commitMainWeek=async(key,next,config)=>{
+  const commitMainWeek=async(key,next,config,authorize=()=>true)=>{
+    if(!authorize()){showMainBlock(new Error('REVISION_CONFLICT'));return false;}
     if(!canViewKamag||!cloudSettingsReady||mainWriteLockRef.current||scheduleExportOwnerRef.current!==cloudUser.uid){showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));return false;}
     const uid=cloudUser.uid,prior=remoteShiftMapByWeekRef.current[key]||{},priorConfig=remoteWeekConfigByWeekRef.current[key]||null;
     const visible=weeksRef.current[key];
@@ -1687,7 +1691,9 @@ function AppContent() {
     mainWriteLockRef.current=true;setMainWriteBusy(true);setScheduleConfirmation('Grafik oczekuje potwierdzenia serwera.');
     try{
       const session=await openKamagSession(uid);
+      if(!authorize())throw new Error('REVISION_CONFLICT');
       await freshMainAvailability(session,key,candidate,config||priorConfig||{hours});
+      if(!authorize())throw new Error('REVISION_CONFLICT');
       if(currentCloudUidRef.current!==uid)throw new Error('KAMAG_SESSION_CHANGED');
       const saved=await session.patchMain(key,patch),server=saved?.data,committed=server?.shifts;
       if(saved?.ok!==true||!committed||Object.entries(patch.slots).some(([slot,v])=>!equalMainJson(committed[slot]??null,v))||Object.hasOwn(patch,'config')&&!equalMainJson(server.config,patch.config))throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
@@ -1703,7 +1709,10 @@ function AppContent() {
   };
   const setWeek = updater => {
     if(CENTRAL_API_ENABLED){const next=typeof updater==='function'?updater(cloneWeek(weeksRef.current[wkKey]||currentWeek)):updater;return commitMainWeek(wkKey,next,weekConfigs[wkKey]||null);}
-    setWeeks(prev=>({...prev,[wkKey]:typeof updater==='function'?updater(cloneWeek(prev[wkKey]||currentWeek)):updater}));return Promise.resolve(true);
+    const prior=weeksRef.current[wkKey]||currentWeek,next=typeof updater==='function'?updater(cloneWeek(prior)):updater;
+    const validation=validateWeekPlan({config:weekConfigs[wkKey],week:next,hours:currentWeekHours,times:currentWeekTimes});
+    if(!validation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(validation,currentWeekHours));return Promise.resolve(false);}
+    setWeeks(prev=>({...prev,[wkKey]:next}));return Promise.resolve(true);
   };
 
   const notifyScheduleTime = (title,message) => {
@@ -1717,17 +1726,49 @@ function AppContent() {
     const where=Number.isInteger(validation.dayIndex)?' (dzień '+(validation.dayIndex+1)+', zmiana '+validation.slot+')':'';
     return 'Każda zmiana planowana w tym tygodniu musi trwać '+system+' h. Sprawdź godziny'+where+'. Dane nie zostały zmienione.';
   };
-  const changeHours = h => {
-    if(readOnly||(hasSupportedWeekSystem(currentWeekConfig.hours)&&h===Number(currentWeekHours)))return;
-    const proposed=DEFAULT_TIMES[h],validation=validateWeeklyTimes(proposed,h,currentWeek);
-    if(!validation.ok){notifyScheduleTime('Niespójny system godzinowy',weekTimeValidationMessage(validation,h));return;}
-    const cfg={...currentWeekConfig,hours:h,times:proposed,rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse};
-    const apply=()=>{
-      if(CENTRAL_API_ENABLED){commitMainWeek(wkKey,currentWeek,cfg);return;}
-      setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),...cfg}}));
-      setWeekTimesDraft({...proposed});
+  const captureDurationGuard=()=>{
+    const base=durationContextRef.current;
+    if(!base)return ()=>false;
+    const session=base.session,key=base.key,uid=base.uid;
+    const fingerprint=JSON.stringify({...base,session:null});
+    return ()=>{
+      const live=durationContextRef.current;
+      if(!live||live.readOnly||live.session!==session||JSON.stringify({...live,session:null})!==fingerprint)return false;
+      if(!CENTRAL_API_ENABLED)return true;
+      return !!session&&exportSessionRef.current===session&&currentCloudUidRef.current===uid&&
+        equalMainJson(base.config,base.remoteConfig)&&equalMainJson(base.remoteConfig,remoteWeekConfigByWeekRef.current[key]||null)&&
+        equalMainJson(base.remoteMap,remoteShiftMapByWeekRef.current[key]||{})&&base.revision===(committedRevisionByWeekRef.current[key]??null);
     };
-    const message='Tydzień '+wkKey+': '+(hasSupportedWeekSystem(currentWeekConfig.hours)?'zmiana systemu z '+currentWeekHours+' h na '+h+' h':'potwierdzenie brakującego systemu '+h+' h')+' dla wszystkich pracowników. Domyślne godziny planu ulegną zmianie; indywidualne godziny, obsada i magazyny pozostaną bez zmian. Potwierdzasz?';
+  };
+  const requireDurationGuard=guard=>{
+    if(guard())return true;
+    notifyScheduleTime('Grafik zmienił się','Odświeżony tydzień, sesja lub konfiguracja wymaga ponownego potwierdzenia. Niczego nie zapisano.');
+    return false;
+  };
+  const changeHours = h => {
+    if(readOnly||!hasSupportedWeekSystem(h))return;
+    const same=hasSupportedWeekSystem(currentWeekConfig.hours)&&h===Number(currentWeekHours);
+    if(same&&validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:h,times:currentWeekTimes}).ok)return;
+    const proposed=same&&validateWeeklyTimes(currentWeekTimes,h).ok?currentWeekTimes:DEFAULT_TIMES[h];
+    const plan=planWeeklyDurationRepair({week:currentWeek,oldTimes:currentWeekTimes,newTimes:proposed,hours:h});
+    if(!plan.ok){notifyScheduleTime('Niespójny system godzinowy',weekTimeValidationMessage(plan,h));return;}
+    const guard=captureDurationGuard();
+    if(!requireDurationGuard(guard))return;
+    const cfg={...currentWeekConfig,hours:h,times:{...proposed},rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse};
+    const apply=async()=>{
+      if(!requireDurationGuard(guard))return false;
+      if(CENTRAL_API_ENABLED)return commitMainWeek(wkKey,plan.week,cfg,guard);
+      setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),...cfg}}));
+      if(plan.repairs.length)setWeeks(prev=>({...prev,[wkKey]:plan.week}));
+      setWeekTimesDraft({...proposed});return true;
+    };
+    const heading='Tydzień '+wkKey+' · wspólny system '+h+' h dla wszystkich pracowników. Obsada, magazyny, blokady, dni wolne i rozliczenia nie są zmieniane przez naprawę godzin.';
+    const defaults=[1,2].filter(slot=>currentWeekTimes['s'+slot]!==proposed['s'+slot]||currentWeekTimes['e'+slot]!==proposed['e'+slot]).map(slot=>'Domyślna zmiana '+slot+': '+currentWeekTimes['s'+slot]+'–'+currentWeekTimes['e'+slot]+' → '+proposed['s'+slot]+'–'+proposed['e'+slot]);
+    const changes=plan.changes.map(x=>'Dzień '+(x.dayIndex+1)+', zmiana '+x.slot+(x.locked?' (blokada zachowana)':'')+': '+x.oldStart+'–'+x.oldEnd+' → '+x.start+'–'+x.end);
+    if(plan.repairs.length||same){
+      setDurationRepairDraft({message:[heading,...defaults,...changes,'Zatwierdzenie zapisze cały poprawiony tydzień atomowo.'].join('\n'),apply});return;
+    }
+    const message=[heading,...defaults,...changes,'Potwierdzasz zmianę systemu?'].join('\n');
     if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){if(window.confirm(message))apply();}
     else Alert.alert('Zmień system całego tygodnia',message,[{text:'Anuluj',style:'cancel'},{text:'Zmień',onPress:apply}]);
   };
@@ -1990,7 +2031,9 @@ function AppContent() {
     if (readOnly) return;
     const proposed={...weekTimesDraft},validation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:proposed});
     if(!validation.ok){notifyScheduleTime('Generator wstrzymany',weekTimeValidationMessage(validation,currentWeekHours));return;}
+    const guard=captureDurationGuard();
     const applyGenerated=()=>{
+      if(!requireDurationGuard(guard))return;
       const generated=generateAdvancedWeek();
       if(!generated) return;
       const errors=validateGeneratedWeek(generated,currentWeek);
@@ -2001,8 +2044,8 @@ function AppContent() {
       const result=validateWeeklyTimes(proposed,currentWeekHours,generated);
       if(!result.ok){notifyScheduleTime('Nieprawidłowy grafik',weekTimeValidationMessage(result,currentWeekHours));return;}
       const cfg={...currentWeekConfig,hours:currentWeekHours,rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse,times:proposed};
-      if(CENTRAL_API_ENABLED)commitMainWeek(wkKey,generated,cfg);
-      else{setWeekConfigs(prev=>({...prev,[wkKey]:cfg}));setWeek(generated);}
+      if(CENTRAL_API_ENABLED)commitMainWeek(wkKey,generated,cfg,guard);
+      else{setWeekConfigs(prev=>({...prev,[wkKey]:cfg}));setWeeks(prev=>({...prev,[wkKey]:generated}));}
     };
     const prompt='Generator uwzględni blokady, dni wolne oraz ustawione warunki. Zapis wymaga potwierdzenia serwera.';
     // react-native-web Alert.alert is a no-op; preserve explicit confirmation
@@ -2045,9 +2088,9 @@ function AppContent() {
     if(await updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end}))setEdit(null);
   };
 
-  const resetShiftTimes = () => {
+  const resetShiftTimes = async () => {
     if(!edit || readOnly) return;
-    updateShift(edit.dayIndex,edit.shiftIndex,{startTime:null,endTime:null});
+    if(!await updateShift(edit.dayIndex,edit.shiftIndex,{startTime:null,endTime:null}))return;
     const slot=edit.shiftIndex+1;
     setEditShiftTimesDraft({start:slot===1?currentWeekTimes.s1:currentWeekTimes.s2,end:slot===1?currentWeekTimes.e1:currentWeekTimes.e2});
   };
@@ -3045,7 +3088,7 @@ function AppContent() {
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
-      {!readOnly&&!weekPlanValidation.ok&&<Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem.</Text>}
+      {!readOnly&&!weekPlanValidation.ok&&<><Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem.</Text>{hasSupportedWeekSystem(currentWeekConfig.hours)&&<TouchableOpacity style={S.generateFull} onPress={()=>changeHours(Number(currentWeekHours))}><Text style={S.btnText}>SPRAWDŹ I NAPRAW GODZINY TYGODNIA</Text></TouchableOpacity>}</>}
       {canViewMine&&<ScheduleRangeSelector mode="weekly" onMode={selectScheduleRangeMode} blockedReason={rangeEligible?'':rangeBlockedReason||'Oczekiwanie na potwierdzenie grafiku.'}/>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
@@ -4274,6 +4317,7 @@ const settings = (
           {colorModal}
           {helpModal}
           {exportModalDialog}
+          <Modal visible={!!durationRepairDraft} transparent animationType="slide" onRequestClose={()=>setDurationRepairDraft(null)}><View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}><Text style={S.modalTitle}>Potwierdź naprawę całego tygodnia</Text><ScrollView style={{flexShrink:1}}><Text style={S.helpLine}>{durationRepairDraft?.message}</Text></ScrollView><TouchableOpacity style={S.generateFull} onPress={()=>{const pending=durationRepairDraft;setDurationRepairDraft(null);pending?.apply();}}><Text style={S.btnText}>POTWIERDŹ WSZYSTKIE ZMIANY</Text></TouchableOpacity><TouchableOpacity style={S.closeBtn} onPress={()=>setDurationRepairDraft(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View></View></Modal>
           {templateDialogView}
           {conditionModalDialog}
           {offModalDialog}

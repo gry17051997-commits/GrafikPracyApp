@@ -111,6 +111,31 @@ export function planAutomaticWeeks({keys,weeks,configs,baseKey,baseConfig,defaul
   return {ok:true,additions,nextConfigs};
 }
 
+// Build an explicit, non-mutating proposal. Never silently clear overrides or
+// invent an invalid start. Existing non-time fields are carried through unchanged.
+export function planWeeklyDurationRepair({week,oldTimes,newTimes,hours}) {
+  const valid=validateWeeklyTimes(newTimes,hours);
+  if(!valid.ok)return valid;
+  if(!Array.isArray(week))return {ok:false,reason:'INVALID_TIME'};
+  const next=cloneWeek(week),repairs=[],changes=[];
+  const minutes=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)?Number(value.slice(0,2))*60+Number(value.slice(3,5)):null;
+  const text=value=>String(value??'?');
+  const endAfter=start=>{const m=(minutes(start)+Number(hours)*60)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');};
+  for(const [di,day] of next.entries())for(const [si,shift] of (day.shifts||[]).entries()){
+    const slot=si+1,source=week[di].shifts[si],override=hasOverride(source.startTime)||hasOverride(source.endTime);
+    const oldStart=hasOverride(source.startTime)?source.startTime:oldTimes?.['s'+slot],oldEnd=hasOverride(source.endTime)?source.endTime:oldTimes?.['e'+slot];
+    let start=hasOverride(source.startTime)?source.startTime:newTimes['s'+slot],end=hasOverride(source.endTime)?source.endTime:newTimes['e'+slot];
+    if(override&&!validateShiftLength(start,end,hours).ok){
+      if(minutes(start)===null)return {ok:false,reason:'INVALID_TIME',dayIndex:di,slot};
+      end=endAfter(start);shift.startTime=start;shift.endTime=end;
+      repairs.push({dayIndex:di,slot});
+    }
+    if(oldStart!==start||oldEnd!==end)changes.push({dayIndex:di,slot,oldStart:text(oldStart),oldEnd:text(oldEnd),start,end,locked:source.locked===true});
+  }
+  const validation=validateWeeklyTimes(newTimes,hours,next);
+  return validation.ok?{ok:true,week:next,repairs,changes}:validation;
+}
+
 export function hexToRgb(hex) {
   const value=String(hex||'').replace('#','');
   const number=parseInt(value,16);
