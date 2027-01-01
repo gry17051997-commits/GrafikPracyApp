@@ -19,6 +19,8 @@ const weekLabel=d=>{
 };
 const objectMap=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const optionalString=value=>value==null||typeof value==='string';
+const PUBLIC_READ_DEADLINE_MS=20000;
+const viewerVisible=()=>typeof document==='undefined'||document.visibilityState!=='hidden';
 function checkedSchedule(data,weekStart,weekId){
   // The public API returns both identities, including for a verified empty week.
   if(!objectMap(data)||data.weekId!==weekId||!objectMap(data.schedule)||data.schedule.weekId!==weekId||
@@ -46,7 +48,7 @@ export default function PublicScheduleView({personKey}) {
   const [weekStart,setWeekStart]=useState(()=>monday(new Date()));
   const [showAll,setShowAll]=useState(false);
   const [result,setResult]=useState(null);
-  const scopeRef=useRef(null),sequence=useRef(0),active=useRef(false);
+  const scopeRef=useRef(null),sequence=useRef(0),active=useRef(false),pendingRef=useRef(null),loaderRef=useRef(null);
   const weekId=iso(weekStart);
   // A→B→A gets a new identity, not merely the same week string.
   if(scopeRef.current?.weekId!==weekId)scopeRef.current={weekId};
@@ -55,17 +57,43 @@ export default function PublicScheduleView({personKey}) {
   const payload=scoped?.payload??null;
   const loading=!scoped||scoped.phase==='loading';
   const error=scoped?.phase==='error'?scoped.error:'';
+  const waiting=scoped?.phase==='waiting'||(scoped?.phase==='error'&&scoped.waiting===true);
   const current=scoped?.phase==='current';
   const stale=!!payload&&!current;
   const load=useCallback(async()=>{
-    if(!active.current||scopeRef.current!==scope)return;
+    if(!active.current||scopeRef.current!==scope||!viewerVisible())return;
+    // One physical transport per mounted viewer, including across week
+    // changes. Neither an expired UI epoch nor abort() proves it settled.
+    const pending=pendingRef.current;
+    if(pending){
+      if(pending.retired||pending.scope!==scope)setResult(previous=>
+        previous?.scope===scope&&(previous.phase==='waiting'||(previous.phase==='error'&&previous.waiting))?previous:
+          {scope,phase:'waiting',payload:previous?.scope===scope?previous.payload:null,error:''});
+      return;
+    }
     const seq=++sequence.current;
-    const valid=()=>active.current&&scopeRef.current===scope&&sequence.current===seq;
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    let timer;
+    const request={scope,retired:false,cancel(){
+      if(request.retired)return;
+      request.retired=true;clearTimeout(timer);
+      try{controller?.abort();}catch{} // The physical latch remains held regardless.
+    }};
+    const valid=()=>!request.retired&&active.current&&scopeRef.current===scope&&sequence.current===seq&&viewerVisible();
+    pendingRef.current=request;
     setResult(previous=>({scope,phase:'loading',payload:previous?.scope===scope?previous.payload:null,error:''}));
+    // This deadline invalidates the UI result and asks the transport to stop.
+    // It does not release the physical read, even without effective abort.
+    timer=setTimeout(()=>{
+      if(valid())setResult(previous=>({scope,phase:'error',payload:previous?.scope===scope?previous.payload:null,
+        error:'Przekroczono czas pobierania grafiku.',waiting:true}));
+      request.cancel();
+    },PUBLIC_READ_DEADLINE_MS);
     try{
       if(!API_BASE_URL)throw new Error('Brak konfiguracji centralnego API.');
-      const response=await fetch(API_BASE_URL+'/public/schedule?weekId='+encodeURIComponent(scope.weekId));
-      if(!valid())return;
+      const response=await fetch(API_BASE_URL+'/public/schedule?weekId='+encodeURIComponent(scope.weekId),controller?{signal:controller.signal}:undefined);
+      // A fetch can resolve at headers. Retain the latch until its body or
+      // transport rejection also settles, even for a retired UI epoch.
       const data=await response.json();
       if(!valid())return;
       if(!response.ok)throw new Error(typeof data?.error==='string'?data.error:'Nie udało się pobrać grafiku.');
@@ -74,12 +102,48 @@ export default function PublicScheduleView({personKey}) {
     }catch(e){
       if(valid())setResult(previous=>({scope,phase:'error',payload:previous?.scope===scope?previous.payload:null,
         error:typeof e?.message==='string'&&e.message?e.message:'Błąd połączenia z serwerem.'}));
+    }finally{
+      clearTimeout(timer);
+      if(pendingRef.current===request){
+        pendingRef.current=null;
+        // Only a genuinely settled read opens the next slot. The installed
+        // loader checks visibility, active mount and current scope itself.
+        if(request.retired)loaderRef.current?.();
+      }
     }
   },[scope,weekStart]);
   useEffect(()=>{
-    active.current=true;load();
-    const timer=setInterval(load,15000);
-    return()=>{active.current=false;sequence.current++;clearInterval(timer);};
+    active.current=true;loaderRef.current=load;
+    const visibilityDocument=typeof document==='undefined'?null:document;
+    let timer=null,wasVisible=viewerVisible();
+    const stopPolling=()=>{if(timer!==null){clearInterval(timer);timer=null;}};
+    const retire=()=>{
+      sequence.current++;
+      const request=pendingRef.current;
+      if(request?.scope===scope)request.cancel();
+    };
+    const pause=()=>{
+      stopPolling();retire();
+      setResult(previous=>({scope,phase:'paused',payload:previous?.scope===scope?previous.payload:null,error:''}));
+    };
+    const resume=()=>{
+      load();
+      timer=setInterval(load,15000);
+    };
+    const visibilityChanged=()=>{
+      if(!active.current||scopeRef.current!==scope)return;
+      const visible=viewerVisible();
+      if(visible===wasVisible)return;
+      wasVisible=visible;
+      if(visible)resume();else pause();
+    };
+    if(wasVisible)resume();else pause();
+    visibilityDocument?.addEventListener?.('visibilitychange',visibilityChanged);
+    return()=>{
+      if(loaderRef.current===load)loaderRef.current=null;
+      active.current=false;stopPolling();retire();
+      visibilityDocument?.removeEventListener?.('visibilitychange',visibilityChanged);
+    };
   },[load]);
   const people=useMemo(()=>{const merged={...DEFAULT_PEOPLE,...(payload?.people||{})};for(const [key,color] of Object.entries(payload?.personColors||{})){if(merged[key])merged[key]={...merged[key],color};}return merged;},[payload]);
   const shifts=payload?.schedule?.shifts||{};
@@ -107,8 +171,10 @@ export default function PublicScheduleView({personKey}) {
         <Text style={styles.toggleText}>{showAll?'Pokaż tylko mój grafik':'Pokaż grafik wszystkich pracowników'}</Text>
       </TouchableOpacity>
       {loading&&!payload?<View style={styles.center}><ActivityIndicator size="large" color="#69a2ff"/><Text accessibilityLiveRegion="polite" style={styles.muted}>Ładowanie grafiku…</Text></View>:null}
-      {stale?<Text accessibilityLiveRegion="polite" style={styles.stale}>Poprzednie dane tego tygodnia są nieaktualne. {loading?'Odświeżanie…':'Sprawdź połączenie i ponów odczyt.'}</Text>:null}
-      {error?<View style={styles.error}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text><TouchableOpacity accessibilityRole="button" onPress={load}><Text style={styles.retry}>SPRÓBUJ PONOWNIE</Text></TouchableOpacity></View>:null}
+      {scoped?.phase==='paused'&&!payload?<Text accessibilityLiveRegion="polite" style={styles.muted}>Odświeżanie wstrzymane do powrotu do widoku.</Text>:null}
+      {waiting&&!error&&!payload?<Text accessibilityLiveRegion="polite" style={styles.muted}>Oczekiwanie na zakończenie poprzedniego odczytu.</Text>:null}
+      {stale?<Text accessibilityLiveRegion="polite" style={styles.stale}>Poprzednie dane tego tygodnia są nieaktualne. {scoped?.phase==='paused'?'Odświeżanie po powrocie do widoku.':waiting?'Oczekiwanie na zakończenie poprzedniego odczytu.':loading?'Odświeżanie…':'Sprawdź połączenie i ponów odczyt.'}</Text>:null}
+      {error?<View style={styles.error}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text>{waiting?<Text style={styles.muted}>Oczekiwanie na zakończenie poprzedniego odczytu.</Text>:null}<TouchableOpacity accessibilityRole="button" disabled={waiting} accessibilityState={{disabled:waiting}} onPress={load}><Text style={styles.retry}>SPRÓBUJ PONOWNIE</Text></TouchableOpacity></View>:null}
       {payload&&rows.map(({di,date,slots})=><View key={date} style={styles.day}>
         <View style={styles.dayHead}><Text style={styles.dayName}>{DAYS[di]}</Text><Text style={styles.dayDate}>{dateLabel(addDays(weekStart,di))}</Text></View>
         {slots.length?slots.map((shift,index)=>{
