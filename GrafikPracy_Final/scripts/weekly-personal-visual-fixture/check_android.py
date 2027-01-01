@@ -164,29 +164,7 @@ def check_legacy(f,img,text,rec,kind):
   # Full calendar-row date only (or exact weekday+date when OCR fits it on one line).
   # The year-bearing range header 04.01.2027 must never count as a day row.
   names={'poniedziałek':4,'poniedzialek':4,'poniedziatek':4,'wtorek':5,'środa':6,'sroda':6,'czwartek':7,'piątek':8,'piatek':8,'piqtek':8,'sobota':9,'niedziela':10}
-  matches=re.findall(r'(?im)^\s*(?:(Poniedziałek|Poniedzialek|Poniedziatek|Wtorek|Środa|Sroda|Czwartek|Piątek|Piatek|Piqtek|Sobota|Niedziela)[ \t]+)?(0[4-9]|10)[.,]01[ \t]*
-  rec['orderedDates']=7
- elif kind=='table':assert re.search(r'WOLNA',n,re.I),('baseline misleading empty cells not visible',text)
- rec['legacyFragmented']=True
-results=[]
-try:
- for width,pxw,pxh,density in [(320,960,1920,480),(360,1080,2160,480)]:
-  shell('wm','size',f'{pxw}x{pxh}');shell('wm','density',str(density));launch_fixture()
-  for kind,action,button in [('fixed','save','Zapisz JPG zakresu'),('fixed','share','Udostępnij osobisty JPG'),('table','save','CAPTURE LEGACY'),('list','save','CAPTURE LEGACY'),('all','save','CAPTURE LEGACY')]:
-   # Relaunch between captures so controls start at visible top and stale state cannot pass.
-   launch_fixture();_,case=wait_label('CASE '+kind);tap(case);root,_=wait_label('FIXTURE '+kind)
-   assert any(f'{width}dp' in n.attrib.get('text','') for n in label(root,'FIXTURE '+kind)),('viewport',width,kind)
-   f,img,text,rec=capture_file(kind,width,button,action,pxw,pxh)
-   if kind=='fixed':check_fixed(f,img,text,rec)
-   else:check_legacy(f,img,text,rec,kind)
-   results.append(rec);(OUT/'manifest.json').write_text(json.dumps(results,indent=2));print(json.dumps(rec),flush=True)
-except Exception:
- failure_evidence();raise
-finally:
- shell('wm','size','reset',check=False);shell('wm','density','reset',check=False)
-assert len(results)==10
-print('PASS: 4 fixed save/share JPEGs; 6 actual legacy/list/table/all-person JPEGs; 2 viewports; 28 fixed date rows, plus 14 legacy all-person rows',flush=True)
-,left)
+  matches=re.findall(r'(?im)^\s*(?:(Poniedziałek|Poniedzialek|Poniedziatek|Wtorek|Środa|Sroda|Czwartek|Piątek|Piatek|Piqtek|Sobota|Niedziela)[ \t]+)?(0[4-9]|10)[.,]01[ \t]*$',left)
   actual=[date for _,date in matches]
   assert actual==[f'{i:02d}' for i in range(4,11)],('all-person dates',left)
   assert all(not day or names[day.lower()]==int(date) for day,date in matches),('all-person weekday/date',left)
