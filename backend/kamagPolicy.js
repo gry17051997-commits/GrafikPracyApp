@@ -102,7 +102,28 @@ function hm(value){
   if(!m||+m[1]>23||+m[2]>59)throw uncertain();
   return +m[1]*60 + +m[2];
 }
-const DEFAULT_TIMES={10:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}};
+// Official Grafik Pracy 8h main schedule defaults; KAMAG itself remains 12h D/N.
+const DEFAULT_TIMES={8:{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'},10:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}};
+function main8Clock(value){
+  if(typeof value!=='string'||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))throw uncertain();
+  return hm(value);
+}
+function main8Pair(start,end){
+  const a=main8Clock(start),b=main8Clock(end);
+  if((b-a+1440)%1440!==480)throw uncertain();
+  return [a,b];
+}
+function explicitMain8(config,shift,number,times){
+  // Do not convert an unresolved historical global 8h fallback into an
+  // authoritative plan. The week itself must name the explicit system.
+  if(![8,'8'].includes(config.hours))throw uncertain();
+  if(config.times!=null&&(!config.times||typeof config.times!=='object'||Array.isArray(config.times)))throw uncertain();
+  for(const n of [1,2])main8Pair(times['s'+n],times['e'+n]);
+  const effective=(value,fallback)=>value!==null&&value!==undefined&&value!==''?value:fallback;
+  // Validate nominal civil minutes before the existing Warsaw conversion:
+  // a legal 8h wall-clock night may elapse 7h/9h across DST.
+  return main8Pair(effective(shift.startTime,times['s'+number]),effective(shift.endTime,times['e'+number]));
+}
 const assigned=(value,key)=>value&&typeof value==='object'&&value.person===key;
 function legacySlots(week,weekId){
   if(!Array.isArray(week))return {};
@@ -162,7 +183,8 @@ export function mainPlan({documents=[],legacySchedules=[],tombstones=[],settings
         if((!shift.startTime&&hm(fallback['s'+number])!==hm(times['s'+number]))||
            (!shift.endTime&&hm(fallback['e'+number])!==hm(times['e'+number])))throw uncertain();
       }
-      const startMin=hm(shift.startTime||times?.['s'+number]),endMin=hm(shift.endTime||times?.['e'+number]);
+      const [startMin,endMin]=hrs===8?explicitMain8(config,shift,number,times)
+        :[hm(shift.startTime||times?.['s'+number]),hm(shift.endTime||times?.['e'+number])];
       const start=wallEpoch(date,startMin),end=wallEpoch(endMin<=startMin?addDay(date,1):date,endMin,true);
       if(end<=start)throw uncertain();
       out.push({start,end,protection:[{start,end}],startsAt:new Date(start).toISOString(),endsAt:new Date(end).toISOString(),

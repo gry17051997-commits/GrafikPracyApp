@@ -15,6 +15,7 @@ import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {validateWarehouseGeoPayload} from './warehouseZoneValidation.js';
+import {validateScheduleDurationTransition,validateScheduleStoreTransition,validateScheduleSettingsTransition} from './scheduleDurationValidation.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -662,8 +663,20 @@ app.put('/api/schedules/:weekId',auth,admin,scheduleWriteLimit,async(req,res)=>{
   const payload=req.body?.payload&&typeof req.body.payload==='object'?req.body.payload:{};
   try{
     const row=await scheduleTransaction(pool,async client=>{
-      const r=await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING doc_id,payload,revision,updated_at,updated_by',['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
+      // The common advisory lock was obtained before this statement. Read the
+      // indexed prior row in the same round trip and statement snapshot; the
+      // UPSERT depends on the materialized CTE, then returns both versions.
+      const r=await client.query(`WITH prior AS MATERIALIZED (
+        SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2
+      ), saved AS (
+        INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by)
+        SELECT $1,$2,$3::jsonb,1,$4 FROM (SELECT count(*) AS n FROM prior) snapshot WHERE snapshot.n<=1
+        ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by
+        RETURNING doc_id,payload,revision,updated_at,updated_by
+      ) SELECT saved.*,(SELECT payload FROM prior) AS previous_payload FROM saved`,['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
       await validateKamagAgainstMain(client);
+      const validation=validateScheduleDurationTransition(r.rows[0].previous_payload,r.rows[0].payload,req.params.weekId);
+      if(!validation.ok)throw new KamagError(validation.reason,400);
       return r.rows[0];
     });
     res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
@@ -755,6 +768,7 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  await client.query('BEGIN');
  await lockKamagSchedule(client);
  let row=await lockDocument(client,'schedules',weekId);
+ const existedBeforeCreate=!!row;
  if(!row&&b.createIfMissing===true){
   const initial={weekId,shifts:{},config:b.expectedConfig??null};
   await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO NOTHING',['schedules',weekId,JSON.stringify(initial),req.user.id]);
@@ -775,6 +789,8 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  const next={...payload,weekId,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};if(hasConfig)next.config=b.config;
  const u=await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 RETURNING revision,payload,updated_at',['schedules',weekId,JSON.stringify(next),req.user.id]);
  await validateKamagAgainstMain(client);
+ const validation=validateScheduleDurationTransition(existedBeforeCreate?payload:null,u.rows[0].payload,weekId);
+ if(!validation.ok)throw new KamagError(validation.reason,400);
  const ledger=recovery?await applyAtomicRecovery(client,{previous:previousRecoverySlot,next:slots[recoveryKey],weekId,slotKey:recoveryKey,actorId:req.user.id}):{};
  await client.query('COMMIT');res.json({ok:true,revision:u.rows[0].revision,data:u.rows[0].payload,updatedAt:u.rows[0].updated_at,...ledger});
  }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Schedule patch failed',e);res.status(500).json({error:'SCHEDULE_PATCH_FAILED'});}finally{client.release();}
@@ -795,6 +811,8 @@ app.post('/api/proposals/:proposalId/approve',auth,admin,proposalWriteLimit,asyn
  await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['schedules',weekId,JSON.stringify(next),req.user.id]);
  const np={...p,status:'approved',approvedAt:new Date().toISOString(),approvedBy:req.user.id};await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['proposals',pid,JSON.stringify(np),req.user.id]);
  await validateKamagAgainstMain(client);
+ const validation=validateScheduleDurationTransition(data,next,weekId);
+ if(!validation.ok)throw new KamagError(validation.reason,400);
  await client.query('COMMIT');res.json({ok:true,schedule:next,proposal:np});
  }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Proposal approval failed',e);res.status(500).json({error:'PROPOSAL_APPROVAL_FAILED'});}finally{client.release();}
 });
@@ -838,12 +856,40 @@ app.get('/api/store/:collection/:id',auth,async(req,res)=>{
 });
 // Generic legacy paths share exactly the same transaction and final-state check
 // for schedules and settings/main. Other collections retain existing semantics.
+
+const SETTINGS_DURATION_SNAPSHOT_SQL=`WITH prior AS MATERIALIZED(
+ SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2
+), effective AS (
+ SELECT prior.payload,prior.revision,
+ CASE WHEN $3::boolean THEN NULL::jsonb WHEN $4::boolean AND prior.payload IS NOT NULL THEN prior.payload || $5::jsonb ELSE $5::jsonb END AS next_payload
+ FROM (VALUES(1)) anchor(n) LEFT JOIN prior ON true
+)
+SELECT payload,revision,CASE WHEN ($6::numeric IS NULL OR COALESCE(revision,0)=$6::numeric)
+ AND ((payload->'hours') IS DISTINCT FROM (next_payload->'hours') OR (payload->'times') IS DISTINCT FROM (next_payload->'times'))
+ THEN jsonb_build_object(
+ 'documents',(SELECT COALESCE(jsonb_agg(jsonb_build_object('doc_id',doc_id,'payload',payload)),'[]'::jsonb) FROM documents duration_docs WHERE collection_name='schedules'),
+ 'legacySchedules',(SELECT COALESCE(jsonb_agg(jsonb_build_object('week_id',week_id,'payload',payload)),'[]'::jsonb) FROM schedules duration_legacy),
+ 'tombstones',(SELECT COALESCE(jsonb_agg(jsonb_build_object('week_id',week_id)),'[]'::jsonb) FROM kamag_schedule_tombstones duration_tombstones)
+ ) ELSE NULL END AS duration_state FROM effective`;
 async function storeMutation(collection,docId,operation){
   if(!mainAffecting(collection,docId))return operation(q,null);
   try{
     return await scheduleTransaction(pool,async client=>{
       const result=await operation((sql,params)=>client.query(sql,params),client);
-      if(result.status<400)await validateKamagAgainstMain(client);
+      if(result.status<400){
+        await validateKamagAgainstMain(client);
+        if(collection==='schedules'&&result.durationCandidate){
+          const {previous,next,malformed}=result.durationCandidate;
+          if(malformed)throw new KamagError('SCHEDULE_PAYLOAD_INVALID',400);
+          const validation=validateScheduleStoreTransition(docId,previous,next);
+          if(!validation.ok)throw new KamagError(validation.reason,400);
+        }
+        if(collection==='settings'&&docId==='main'&&result.settingsDurationCandidate){
+          const {state,previous,next}=result.settingsDurationCandidate;
+          const validation=validateScheduleSettingsTransition(state,previous,next);
+          if(!validation.ok)throw new KamagError(validation.reason,409);
+        }
+      }
       return result;
     });
   }catch(e){
@@ -861,12 +907,18 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
     if(mainAffecting(collection,docId)&&req.user.role!=='admin')return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
     const result=await storeMutation(collection,docId,async(query)=>{
       const merge=req.query.merge!=='false';
-      const payload=req.body?.payload||{};
+      const rawPayload=req.body?.payload;
+      const payloadSupplied=Object.prototype.hasOwnProperty.call(req.body||{},'payload');
+      const invalidRaw=collection==='schedules'&&payloadSupplied&&(!rawPayload||typeof rawPayload!=='object'||Array.isArray(rawPayload));
+      const payload=invalidRaw?{}:(rawPayload||{});
       const expectedRevision=Number(req.body?.expectedRevision);
       const explicitRevision=Object.prototype.hasOwnProperty.call(req.body||{},'expectedRevision');
       const hasExpectedRevision=explicitRevision&&req.body.expectedRevision!==null&&req.body.expectedRevision!==''&&Number.isInteger(expectedRevision)&&expectedRevision>=0;
       if(explicitRevision&&!hasExpectedRevision)return storeFailure(400,'INVALID_REVISION');
-      const existingResult=await query('SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
+      const settingsMain=collection==='settings'&&docId==='main';
+      const existingResult=settingsMain
+        ?await query(SETTINGS_DURATION_SNAPSHOT_SQL,[collection,docId,false,merge,JSON.stringify(payload),hasExpectedRevision?expectedRevision:null])
+        :await query('SELECT payload,revision FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
       const existing=existingResult.rows[0]?.payload||null;
       const currentRevision=existingResult.rows[0]?.revision||null;
       const effective=merge&&existing?{...existing,...payload}:payload;
@@ -894,7 +946,7 @@ app.put('/api/store/:collection/:id',auth,async(req,res)=>{
           : 'INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING *';
         r=await query(sql,[collection,docId,payload,req.user.id]);
       }
-      return {status:200,data:{ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at}};
+      return {status:200,data:{ok:true,id:r.rows[0].doc_id,data:r.rows[0].payload,revision:r.rows[0].revision,updatedAt:r.rows[0].updated_at},...(collection==='schedules'?{durationCandidate:{previous:existingResult.rows[0]?.payload??null,next:r.rows[0].payload,malformed:invalidRaw||(!payloadSupplied&&(!merge||!existingResult.rows[0]))}}:{}),...(settingsMain?{settingsDurationCandidate:{state:existingResult.rows[0]?.duration_state??null,previous:existingResult.rows[0]?.payload??null,next:r.rows[0].payload}}:{})};
     });
     storeReply(res,result);
   }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
@@ -904,11 +956,13 @@ app.post('/api/store/:collection',auth,async(req,res)=>{
     const collection=req.params.collection;
     assertCollectionName(collection);
     const docId=crypto.randomUUID();
-    const payload=req.body?.payload||{};
+    const rawPayload=req.body?.payload;
+    const invalidRaw=collection==='schedules'&&(!rawPayload||typeof rawPayload!=='object'||Array.isArray(rawPayload));
+    const payload=invalidRaw?{}:(rawPayload||{});
     if(!canStoreWrite(collection,req.user,payload,null))return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
     const result=await storeMutation(collection,docId,async(query)=>{
       const r=await query('INSERT INTO documents(collection_name,doc_id,payload,updated_by) VALUES($1,$2,$3,$4) RETURNING *',[collection,docId,payload,req.user.id]);
-      return {status:201,data:{ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at}};
+      return {status:201,data:{ok:true,id:docId,data:r.rows[0].payload,revision:1,updatedAt:r.rows[0].updated_at},...(collection==='schedules'?{durationCandidate:{previous:null,next:r.rows[0].payload,malformed:invalidRaw}}:{})};
     });
     storeReply(res,result);
   }catch(e){if(e instanceof KamagError)return res.status(e.status).json({error:e.code});res.status(400).json({error:e.message});}
@@ -919,12 +973,15 @@ app.delete('/api/store/:collection/:id',auth,async(req,res)=>{
     const collection=req.params.collection,docId=req.params.id;
     if(mainAffecting(collection,docId)&&req.user.role!=='admin')return res.status(403).json({error:'STORE_WRITE_FORBIDDEN'});
     const result=await storeMutation(collection,docId,async(query,client)=>{
-      const existing=await query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
+      const settingsMain=collection==='settings'&&docId==='main';
+      const existing=settingsMain
+        ?await query(SETTINGS_DURATION_SNAPSHOT_SQL,[collection,docId,true,false,null,null])
+        :await query('SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
       if(existing.rows[0]&&!canStoreWrite(collection,req.user,existing.rows[0].payload||{},existing.rows[0].payload||{}))return storeFailure(403,'STORE_WRITE_FORBIDDEN');
       if(collection==='settings'&&docId==='main')await protectAtomicRecovery(query,existing.rows[0]?.payload,null,false);
       if(client)await recordScheduleDeletion(client,collection,docId);
       await query('DELETE FROM documents WHERE collection_name=$1 AND doc_id=$2',[collection,docId]);
-      return {status:200,data:{ok:true}};
+      return {status:200,data:{ok:true},...(settingsMain?{settingsDurationCandidate:{state:existing.rows[0]?.duration_state??null,previous:existing.rows[0]?.payload??null,next:null}}:{})};
     });
     storeReply(res,result);
   }catch(e){res.status(400).json({error:e.message});}

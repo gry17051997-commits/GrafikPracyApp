@@ -71,3 +71,55 @@ test('planned KAMAG D/N Warsaw wall times include DST nights and year/decade bou
   const fixed=make('2027-01-10T06:00+01:00','2027-01-10T18:00+01:00');
   assert.doesNotThrow(()=>validateKamagPlan(make('2027-01-10T18:00+01:00','2027-01-11T06:00+01:00'),{starts_at:new Date(fixed.start),ends_at:new Date(fixed.end)}));
 });
+
+
+const main8={s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'};
+test('explicit 8h main projection uses official defaults and respects half-open adjacency; 10/12 rates unchanged',()=>{
+  const week='2027-01-04',a='shift_'+week+'_1',b='shift_'+week+'_2';
+  for(const hours of [8,'8']){
+    const plan=mainPlan(state([doc(week,{config:{hours},shifts:{[a]:{person:'P'},[b]:{person:'P'}}})]),'P');
+    assert.equal(plan.length,2);
+    assert.deepEqual(plan.map(x=>[x.hours,x.startsAt,x.endsAt]),[
+      [8,'2027-01-04T05:00:00.000Z','2027-01-04T13:00:00.000Z'],
+      [8,'2027-01-04T13:00:00.000Z','2027-01-04T21:00:00.000Z']
+    ]);
+    assert.equal(overlaps(plan[0],plan[1]),false);
+    assert.equal(overlaps(plan[0],{start:plan[0].end-60000,end:plan[0].end+60000}),true);
+  }
+  for(const hours of [10,12]){
+    const x=mainPlan(state([doc(week,{config:{hours},shifts:{[a]:{person:'P'}}})]),'P')[0];
+    assert.equal(x.shiftGrosz,hours===12?36000:30000);
+  }
+});
+test('8h main custom civil and slot overrides protect DST nights, repeated hour and nonexistent time',()=>{
+  const custom={s1:'22:00',e1:'06:00',s2:'06:00',e2:'14:00'};
+  for(const [week,date,elapsed,start,end] of [
+    ['2027-03-22','2027-03-27',7,'2027-03-27T21:00:00.000Z','2027-03-28T04:00:00.000Z'],
+    ['2027-10-25','2027-10-30',9,'2027-10-30T20:00:00.000Z','2027-10-31T05:00:00.000Z']
+  ]){
+    const key='shift_'+date+'_1',first=mainPlan(state([doc(week,{config:{hours:8,times:custom},shifts:{[key]:{person:'P'}}})]),'P')[0];
+    assert.deepEqual([first.startsAt,first.endsAt,(first.end-first.start)/3600000],[start,end,elapsed]);
+    const override=mainPlan(state([doc(week,{config:{hours:8,times:main8},shifts:{[key]:{person:'P',startTime:'22:00',endTime:'06:00'}}})]),'P')[0];
+    assert.deepEqual(override,first);
+  }
+  const spring=state([doc('2027-03-22',{config:{hours:8},shifts:{'shift_2027-03-28_1':{person:'P',startTime:'02:30',endTime:'10:30'}}})]);
+  assert.throws(()=>mainPlan(spring,'P'),/KAMAG_MAIN_UNAVAILABLE/);
+  const fall=state([doc('2027-10-25',{config:{hours:8},shifts:{'shift_2027-10-31_1':{person:'P',startTime:'02:00',endTime:'10:00'}}})]);
+  const x=mainPlan(fall,'P')[0];assert.equal(x.startsAt,'2027-10-31T00:00:00.000Z');assert.equal(x.endsAt,'2027-10-31T09:00:00.000Z');
+});
+test('8h unresolved, malformed and incompatible historical projections fail closed without relaxing KAMAG D/N',()=>{
+  const week='2027-01-04',key='shift_'+week+'_1';
+  const base={person:'P'};
+  for(const [config,shift] of [
+    [null,base],[{},base],[{hours:'08'},base],[{hours:8,times:[]},base],
+    [{hours:8,times:{...main8,e2:'23:00'}},base],
+    [{hours:8}, {...base,startTime:'06:00',endTime:'16:00'}],
+    [{hours:8}, {...base,startTime:'invalid',endTime:'14:00'}]
+  ]){
+    const st=state([doc(week,{config,shifts:{[key]:shift}})],{hours:8,times:{8:main8}});
+    assert.throws(()=>mainPlan(st,'P'),/KAMAG_MAIN_UNAVAILABLE/);
+    assert.deepEqual(mainPlan(st,'P',[{start:Date.parse('2027-02-01T00:00Z'),end:Date.parse('2027-02-01T01:00Z')}]),[]);
+  }
+  const p={start:parseInstant('2027-01-04T06:00+01:00'),end:parseInstant('2027-01-04T14:00+01:00')};
+  assert.throws(()=>validateKamagPlan(p),/INVALID_KAMAG_PLAN/);
+});
