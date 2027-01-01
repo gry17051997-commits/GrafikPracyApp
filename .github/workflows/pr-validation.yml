@@ -33,7 +33,7 @@ jobs:
   validate:
     name: Validate Web + Android + Stage 3
     # E3 browser version supports the stable 24.04 image, not ubuntu-latest (26.04).
-    runs-on: ${{ github.event.pull_request.number == 188 && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195) && 'ubuntu-24.04' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:16
@@ -113,7 +113,7 @@ jobs:
         id: e3_web
         # Run Android even if web fails; both outcomes are required below.
         continue-on-error: true
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
         run: |
@@ -139,29 +139,157 @@ jobs:
           test -s android/app/build/outputs/apk/release/app-release.apk
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
-      - name: Download v1.55 baseline APK
-        if: github.event.pull_request.number == 188
+      - name: Download and verify official baseline APK
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh release download v1.55 --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
-          echo "56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+          set -euo pipefail
+          case "$PR_NUMBER" in
+            188) tag=v1.55; checksum=56ba925165552e1c7b98d372e997c666f453a6b32caa4bdd0bfb6c51e4a4c2f4 ;;
+            199) tag=v1.56; checksum=d9eb32358993793fb497205d5d9d61cb8f4b368c93b9a5738b485c5276fc15e1 ;;
+            201) tag=v1.57; checksum=88d0cf0fb0d4aca1b68000badee55ac619d7f1ac0801b227b4cefa1ec9ee2ffc ;;
+            202) tag=v1.58; checksum=12ac36ab270ec76e20aee06f801ddb3ef5d7f350d3054836b0ddbcbdf1af7ea0 ;;
+            203) tag=v1.59; checksum=8fa60ad48dc01b4c0ab74e3dd5a5e6dc352397c8fb193f3c90a95ba9d5c1f4f5 ;;
+            208) tag=v1.60; checksum=e69a554f7641bd4686148ebd02278b0d1d8074a86c5fa60eb8ecc9c433f2d5b8 ;;
+            209) tag=v1.61; checksum=8281e445ef8966dba1517b7d7714b6ef857ed4f99c84a2e89989f1be6bad077d ;;
+            212) tag=v1.62; checksum=48b3acdd14565e0978bae791170626920c8e90f96e1fab41cbd8938b28ea11be ;;
+            217) tag=v1.63; checksum=42ada61f1051628eb90f94a465954c821fb101ee44f995a8b9356f31ed872cee ;;
+            218) tag=v1.64; checksum=cfe19632f83b670b92ff2572495308891644b64f53d749574a0c304eb08245e4 ;;
+            221) tag=v1.65; checksum=ba36547bc860399ec961103a44a1a4556e7445354b82de401ca817f3e542c0bd ;;
+            222) tag=v1.66; checksum=301814fefa9d538fae63c9c955191a1100934a1b835ee62aeee45f81fa586550 ;;
+            223) tag=v1.67; checksum=0b62e2ff136fb36edc8bc20afa3bc5eb3a5d29fd4c352654da33b404ef0ca4fa ;;
+            229) tag=v1.68; checksum=af67c86f7b09a64ed8653cb48431d7801718591ca5c2e9c7890216c79de34792 ;;
+            232) tag=v1.69; checksum=b46bab4151a87301a483920acaf903832c0282d7c6a6b00de73e71d5c87fea9d ;;
+            240) tag=v1.70; checksum=a822a14fba413a97e84edacb1d69d8a140bf080e8ce4d0837a4efc66fa65d468 ;;
+            241) tag=v1.71; checksum=bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819 ;;
+            # Workflow-only official release candidate; E3 rehearsal remains nonpublishing.
+            242) tag=v1.72; checksum=c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5 ;;
+            252) tag=v1.73; checksum=93bdfe939d4400a0eee2a2c525c30cc4cf938866eacacfce8a6ba575d3f27444 ;;
+            253) tag=v1.74; checksum=02a8ccf5a5507a760677a7acdc523ba748e15282bc115db7bc575f553f86342d ;;
+            254) tag=v1.75; checksum=1e7a740f5e6e401ea6687d45cc1ce98ba678575c174628409dbc67096388d975 ;;
+            257) tag=v1.76; checksum=811af2fbf75f5fb29f59c0eb0b9735e01aa2856a014adbb95ec267e0916cf850 ;;
+            259) tag=v1.77; checksum=581d028bbe33064d1f9dc6141b0d8cf4b8d3e3d9ccc37adc3dc4c9053a4b5a5b ;;
+            261) tag=v1.78; checksum=bfb7437aadecea90037c23effaac2350f4b41a5f0114fc9e6ce7802fa98a3cd8 ;;
+            263) tag=v1.79; checksum=e2fd55239368a01d4f7e9b14845eb04796e6586f81911901637c27c60cadfb6b ;;
+            264) tag=v1.80; checksum=8ef5bb01b55883c2f2739c198dc0c8c2bf8a74c70022a0f5754b3656b360c817 ;;
+            265) tag=v1.81; checksum=9b1788635d85111cc0ff1eb88e4d6e87a99643f1bdcaff6eb81cae4bea58ff87 ;;
+            195) tag=v1.82; checksum=47363582ae736e9fa488c2bababf1e607e43bec35bc0d5611e442c422b27b629 ;;
+            *) exit 1 ;;
+          esac
+          gh release download "$tag" --pattern app-release.apk --dir "$RUNNER_TEMP/e3-baseline"
+          echo "$checksum  $RUNNER_TEMP/e3-baseline/app-release.apk" | sha256sum -c -
+
+      - name: Verify official upgrade APK metadata and signing certificate set
+        if: github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "$PR_NUMBER" in
+            199) OLD_VERSION=1.56; OLD_CODE=59; NEW_VERSION=1.57; NEW_CODE=60 ;;
+            201) OLD_VERSION=1.57; OLD_CODE=60; NEW_VERSION=1.58; NEW_CODE=61 ;;
+            202) OLD_VERSION=1.58; OLD_CODE=61; NEW_VERSION=1.59; NEW_CODE=62 ;;
+            203) OLD_VERSION=1.59; OLD_CODE=62; NEW_VERSION=1.60; NEW_CODE=63 ;;
+            208) OLD_VERSION=1.60; OLD_CODE=63; NEW_VERSION=1.61; NEW_CODE=64 ;;
+            209) OLD_VERSION=1.61; OLD_CODE=64; NEW_VERSION=1.62; NEW_CODE=65 ;;
+            212) OLD_VERSION=1.62; OLD_CODE=65; NEW_VERSION=1.63; NEW_CODE=66 ;;
+            217) OLD_VERSION=1.63; OLD_CODE=66; NEW_VERSION=1.64; NEW_CODE=67 ;;
+            218) OLD_VERSION=1.64; OLD_CODE=67; NEW_VERSION=1.65; NEW_CODE=68 ;;
+            221) OLD_VERSION=1.65; OLD_CODE=68; NEW_VERSION=1.66; NEW_CODE=69 ;;
+            222) OLD_VERSION=1.66; OLD_CODE=69; NEW_VERSION=1.67; NEW_CODE=70 ;;
+            223) OLD_VERSION=1.67; OLD_CODE=70; NEW_VERSION=1.68; NEW_CODE=71 ;;
+            229) OLD_VERSION=1.68; OLD_CODE=71; NEW_VERSION=1.69; NEW_CODE=72 ;;
+            232) OLD_VERSION=1.69; OLD_CODE=72; NEW_VERSION=1.70; NEW_CODE=73 ;;
+            240) OLD_VERSION=1.70; OLD_CODE=73; NEW_VERSION=1.71; NEW_CODE=74 ;;
+            241) OLD_VERSION=1.71; OLD_CODE=74; NEW_VERSION=1.72; NEW_CODE=75 ;;
+            242) OLD_VERSION=1.72; OLD_CODE=75; NEW_VERSION=1.73; NEW_CODE=76 ;;
+            252) OLD_VERSION=1.73; OLD_CODE=76; NEW_VERSION=1.74; NEW_CODE=77 ;;
+            253) OLD_VERSION=1.74; OLD_CODE=77; NEW_VERSION=1.75; NEW_CODE=78 ;;
+            254) OLD_VERSION=1.75; OLD_CODE=78; NEW_VERSION=1.76; NEW_CODE=79 ;;
+            257) OLD_VERSION=1.76; OLD_CODE=79; NEW_VERSION=1.77; NEW_CODE=80 ;;
+            259) OLD_VERSION=1.77; OLD_CODE=80; NEW_VERSION=1.78; NEW_CODE=81 ;;
+            261) OLD_VERSION=1.78; OLD_CODE=81; NEW_VERSION=1.79; NEW_CODE=82 ;;
+            263) OLD_VERSION=1.79; OLD_CODE=82; NEW_VERSION=1.80; NEW_CODE=83 ;;
+            264) OLD_VERSION=1.80; OLD_CODE=83; NEW_VERSION=1.81; NEW_CODE=84 ;;
+            265) OLD_VERSION=1.81; OLD_CODE=84; NEW_VERSION=1.82; NEW_CODE=85 ;;
+            195) OLD_VERSION=1.82; OLD_CODE=85; NEW_VERSION=1.83; NEW_CODE=86 ;;
+            *) exit 1 ;;
+          esac
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          OLD="$RUNNER_TEMP/e3-baseline/app-release.apk"
+          NEW="android/app/build/outputs/apk/release/app-release.apk"
+          echo "Android Build Tools: $(basename "$BUILD_TOOLS")"
+          "$BUILD_TOOLS/apksigner" version
+          # Build Tools 37 labels v2 signing certificates differently from older SDKs.
+          # Parse complete, numbered signer sets only; never use source stamp or lineage.
+          extract_apk_certs() {
+            local report="$1" output="$2"
+            if ! awk '
+              /^Number of signers:/ {
+                if ($0 !~ /^Number of signers: [1-9][0-9]*$/ || ++count_lines != 1) bad=1
+                expected=$NF+0
+                next
+              }
+              /^Verified using / {
+                if ($0 !~ /^Verified using v[0-9]+([.][0-9]+)? scheme .*: (true|false)$/ || scheme_seen[$3]++) bad=1
+                if ($3=="v2" && $NF=="true") v2++
+                if ($3!="v1" && $3!="v2" && $NF=="true") bad=1
+                next
+              }
+              /^Source Stamp Signer:? certificate SHA-256 digest:/ { stamps++; next }
+              /certificate SHA-256 digest:/ {
+                if ($0 ~ /^Signer #[1-9][0-9]* certificate SHA-256 digest: /) {
+                  kind="legacy"; index_text=$2; sub(/^#/, "", index_text)
+                } else if ($0 ~ /^V2 Signer: certificate SHA-256 digest: /) {
+                  kind="v2-single"; index_text=1
+                } else if ($0 ~ /^V2 Signer #[1-9][0-9]*: certificate SHA-256 digest: /) {
+                  kind="v2-numbered"; index_text=$3; sub(/^#/, "", index_text); sub(/:$/, "", index_text)
+                } else { bad=1; next }
+                if (mode != "" && mode != kind) bad=1
+                mode=kind
+                if (seen[index_text]++ || length($NF)!=64 || $NF !~ /^[[:xdigit:]]+$/ ||
+                    split($0, parts, "certificate SHA-256 digest: ")!=2 || parts[2]!=$NF ||
+                    digest_seen[tolower($NF)]++) bad=1
+                else { digests[index_text]=tolower($NF); actual++ }
+              }
+              END {
+                if (v2!=1 || count_lines!=1 || expected!=actual || expected<1 ||
+                    (mode=="v2-single" && expected!=1) ||
+                    (mode=="v2-numbered" && expected<2)) bad=1
+                for (i in digests) if (i<1 || i>expected) bad=1
+                printf "APK signer report: format=%s declared=%d parsed=%d sourceStamp=%d v2=%d\n",
+                  mode, expected, actual, stamps, v2 > "/dev/stderr"
+                if (bad) exit 1
+                for (i in digests) print digests[i]
+              }
+            ' "$report" | sort > "$output"; then
+              echo "::error::APK signing certificate set is missing, malformed or unsupported."
+              return 1
+            fi
+          }
+          for label in OLD NEW; do
+            apk="${!label}"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/$label-apksigner.txt"
+            extract_apk_certs "$RUNNER_TEMP/$label-apksigner.txt" "$RUNNER_TEMP/$label-certs.txt"
+            "$BUILD_TOOLS/aapt" dump badging "$apk" > "$RUNNER_TEMP/$label-badging.txt"
+            grep -F "package: name='pl.grafikpracy.app'" "$RUNNER_TEMP/$label-badging.txt"
+          done
+          diff -u "$RUNNER_TEMP/OLD-certs.txt" "$RUNNER_TEMP/NEW-certs.txt"
+          grep -F "versionCode='$OLD_CODE' versionName='$OLD_VERSION'" "$RUNNER_TEMP/OLD-badging.txt"
+          grep -F "versionCode='$NEW_CODE' versionName='$NEW_VERSION'" "$RUNNER_TEMP/NEW-badging.txt"
+          echo "Verified same signing certificate(s), package and versions $OLD_VERSION/$OLD_CODE -> $NEW_VERSION/$NEW_CODE"
       - name: Enable KVM for E3 Android emulator
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195
         run: |
           set -euo pipefail
           id
           test -c /dev/kvm || { echo "::error::KVM character device missing"; exit 1; }
           ls -l /dev/kvm
           if ! test -r /dev/kvm || ! test -w /dev/kvm; then
-            if command -v setfacl >/dev/null; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-            else
-              echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-              sudo udevadm control --reload-rules
-              sudo udevadm trigger --name-match=kvm
-              sudo udevadm settle
-            fi
+            command -v setfacl >/dev/null || { echo "::error::setfacl required for least-privilege KVM access"; exit 1; }
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           ls -l /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm || { echo "::error::Runner lacks KVM read/write access"; exit 1; }
@@ -174,10 +302,11 @@ jobs:
           fi
       - name: E3 Android emulator UI and persistence smoke
         id: e3_android
-        if: github.event.pull_request.number == 188
+        if: github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
           E3_EVIDENCE: ${{ runner.temp }}/e3-evidence
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         with:
           api-level: 35
           target: google_apis
@@ -186,9 +315,21 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
+          script: |
+            python3 "$GITHUB_WORKSPACE/GrafikPracy_Final/scripts/e3-android-smoke.py" "$RUNNER_TEMP/e3-baseline/app-release.apk" "$GITHUB_WORKSPACE/GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk"
+            if [ "$PR_NUMBER" = "242" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=76" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.73"; fi
+            if [ "$PR_NUMBER" = "252" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=77" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.74"; fi
+            if [ "$PR_NUMBER" = "253" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=78" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.75"; fi
+            if [ "$PR_NUMBER" = "254" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=79" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.76"; fi
+            if [ "$PR_NUMBER" = "257" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=80" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.77"; fi
+            if [ "$PR_NUMBER" = "259" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=81" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.78"; fi
+            if [ "$PR_NUMBER" = "261" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=82" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.79"; fi
+            if [ "$PR_NUMBER" = "263" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=83" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.80"; fi
+            if [ "$PR_NUMBER" = "264" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=84" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.81"; fi
+            if [ "$PR_NUMBER" = "265" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=85" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.82"; fi
+            if [ "$PR_NUMBER" = "195" ]; then adb shell dumpsys package pl.grafikpracy.app | grep -F "versionCode=86" && adb shell dumpsys package pl.grafikpracy.app | grep -F "versionName=1.83"; fi
       - name: Upload E3 UI evidence
-        if: always() && github.event.pull_request.number == 188
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: e3-ui-evidence
@@ -196,7 +337,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Require both E3 smoke test outcomes
-        if: always() && github.event.pull_request.number == 188
+        if: always() && (github.event.pull_request.number == 188 || github.event.pull_request.number == 199 || github.event.pull_request.number == 201 || github.event.pull_request.number == 202 || github.event.pull_request.number == 203 || github.event.pull_request.number == 208 || github.event.pull_request.number == 209 || github.event.pull_request.number == 212 || github.event.pull_request.number == 217 || github.event.pull_request.number == 218 || github.event.pull_request.number == 221 || github.event.pull_request.number == 222 || github.event.pull_request.number == 223 || github.event.pull_request.number == 229 || github.event.pull_request.number == 232 || github.event.pull_request.number == 240 || github.event.pull_request.number == 241 || github.event.pull_request.number == 242 || github.event.pull_request.number == 252 || github.event.pull_request.number == 253 || github.event.pull_request.number == 254 || github.event.pull_request.number == 257 || github.event.pull_request.number == 259 || github.event.pull_request.number == 261 || github.event.pull_request.number == 263 || github.event.pull_request.number == 264 || github.event.pull_request.number == 265 || github.event.pull_request.number == 195)
         env:
           WEB_RESULT: ${{ steps.e3_web.outcome }}
           ANDROID_RESULT: ${{ steps.e3_android.outcome }}

@@ -1,0 +1,150 @@
+import {localIso,plusDays,validateKamag,warsawFields,kamagPlanKind} from './kamagViewModel.mjs';
+import {validateAvailability} from './kamagCalendar.mjs';
+
+export function windows(rows,owner){
+  if(!Array.isArray(rows))throw new Error('INVALID_LAYER');
+  return rows.filter(r=>r?.cancelledAt==null).map(r=>{
+    const person=owner??r.personKey;
+    const start=Date.parse(r.startsAt),end=Date.parse(r.endsAt);
+    const zoned=value=>typeof value==='string'&&/T.*(Z|[+-]\d\d:\d\d)$/.test(value);
+    if(typeof person!=='string'||!person.trim()||!zoned(r.startsAt)||!zoned(r.endsAt)||!(start<end))throw new Error('INVALID_LAYER');
+    return {start,end,person};
+  }).sort((a,b)=>a.start-b.start);
+}
+
+export async function readLayer(kind,{uid,admin,personKey,week},openAdmin,openEmployee){
+  if(!uid)throw new Error('NO_PROFILE');
+  if(!admin){
+    if(kind!=='availability'||!personKey)throw new Error('NO_ACCESS');
+    const session=await openEmployee(uid,personKey);
+    const range={from:week,to:plusDays(week,7)};
+    return windows(validateAvailability(await session.read(range),personKey,range),personKey);
+  }
+  const session=await openAdmin(uid);
+  if(kind==='kamag'){
+    const {shifts,personKey:ownerKey}=validateKamag(await session.read());
+    const actual=shifts.filter(r=>r.actualStartsAt).map(r=>({
+      startsAt:r.actualStartsAt,endsAt:r.actualEndsAt,cancelledAt:r.cancelledAt
+    }));
+    return [...windows(shifts,'KAMAG'),...windows(actual,'KAMAG · fakt')].map(row=>({...row,ownerKey}));
+  }
+  // Admin windows are clipped by the API at Monday midnight.
+  const [previous,current,next]=await Promise.all([plusDays(week,-7),week,plusDays(week,7)].map(async key=>{
+    const rows=windows((await session.unavailability(key)).unavailable);
+    const start=Date.parse(localIso(key,'00:00')),end=Date.parse(localIso(plusDays(key,7),'00:00'));
+    if(rows.some(r=>r.start<start||r.end>end))throw new Error('WRONG_WEEK');
+    return rows;
+  }));
+  // Rejoin neutral occupancy only across week boundaries, never invent a shift.
+  const joined=previous.map(row=>({...row}));
+  for(const row of [...current,...next]){
+    const prior=joined.find(r=>r.person===row.person&&r.end===row.start&&
+      [week,plusDays(week,7)].some(key=>row.start===Date.parse(localIso(key,'00:00'))));
+    if(prior)prior.end=row.end;
+    else joined.push({...row});
+  }
+  return joined;
+}
+
+// Half-open intersections. Keep time outside both shifts on its calendar day.
+export function project(week,days,times,rows){
+  const marks={};
+  if(!rows.length)return marks;
+  const slots=[];
+  const midnight=date=>Date.parse(localIso(date,'00:00'));
+  const weekStart=midnight(week), mondayEnd=midnight(plusDays(week,1));
+  const carryRows=rows.filter(row=>row.start<weekStart&&row.end>weekStart);
+  const ordinaryRows=rows.map(row=>carryRows.includes(row)?{...row,start:mondayEnd}:row);
+  const dayLabel=date=>date.slice(8,10)+'.'+date.slice(5,7);
+  function mark(key,date,start,end,source=ordinaryRows){
+    for(const row of source){
+      const a=Math.max(start,row.start),b=Math.min(end,row.end);
+      if(a>=b)continue;
+      const from=warsawFields(a),to=warsawFields(b);
+      const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
+      const badge={person:row.person,time};
+      if(Object.prototype.hasOwnProperty.call(row,'ownerKey'))badge.ownerKey=row.ownerKey;
+      if(key==='0:carry')badge.continuation=dayLabel(warsawFields(row.start).date)+'/'+dayLabel(week);
+      (marks[key]??=[]).push(badge);
+    }
+  }
+  if(carryRows.length)mark('0:carry',week,weekStart,mondayEnd,carryRows);
+  days.forEach((day,i)=>{
+    const date=plusDays(week,i);
+    day.shifts.forEach((shift,j)=>{
+      const a=shift.startTime||times['s'+(j+1)],b=shift.endTime||times['e'+(j+1)];
+      if(!a||!b||a===b)throw new Error('INVALID_SLOT');
+      const start=Date.parse(localIso(date,a)),end=Date.parse(localIso(b<a?plusDays(date,1):date,b));
+      slots.push({start,end});
+      mark(i+':'+j,date,start,end);
+    });
+  });
+  slots.sort((a,b)=>a.start-b.start);
+  days.forEach((_,i)=>{
+    const date=plusDays(week,i),end=midnight(plusDays(date,1));
+    let cursor=midnight(date);
+    for(const slot of slots){
+      if(slot.start>=end)break;
+      if(slot.start>cursor)mark(i+':gap',date,cursor,slot.start);
+      cursor=Math.max(cursor,slot.end);
+    }
+    if(cursor<end)mark(i+':gap',date,cursor,end);
+  });
+  return marks;
+}
+
+// Presentation only: keep the strict projection exception. A confirmed
+// private plan is still readable as its original interval without placing
+// it into an ambiguous main schedule cell or changing collision/pay logic.
+const dstReasons=new Set(['NONEXISTENT_LOCAL_TIME','AMBIGUOUS_LOCAL_TIME']);
+export function confirmedOwnKamagIntervals(scope,rows){
+ if(!scope?.admin||!scope.uid||!Array.isArray(rows))return [];
+ try{
+  const start=Date.parse(localIso(scope.week,'00:00')),end=Date.parse(localIso(plusDays(scope.week,7),'00:00'));
+  return rows.filter(r=>r?.person==='KAMAG'&&typeof r.ownerKey==='string'&&!!r.ownerKey.trim()&&(!scope.personKey||scope.personKey===r.ownerKey)&&
+   Number.isSafeInteger(r.start)&&Number.isSafeInteger(r.end)&&r.start%60000===0&&r.end%60000===0&&r.start<r.end&&r.start<end&&r.end>start)
+   .map(r=>{
+    const elapsedMinutes=(r.end-r.start)/60000;if(!Number.isSafeInteger(elapsedMinutes)||elapsedMinutes<=0||elapsedMinutes>1440)return null;
+    const startsAt=new Date(r.start).toISOString(),endsAt=new Date(r.end).toISOString();
+    const from=warsawFields(startsAt),to=warsawFields(endsAt),kind=kamagPlanKind(startsAt,endsAt);
+    return {startDate:from.date,startTime:from.time,endDate:to.date,endTime:to.time,kind:kind==='day'?'D':kind==='night'?'N':null,nominalWallMinutes:kind?720:null,elapsedMinutes};
+   }).filter(Boolean);
+ }catch{return [];}
+}
+export function layerPresentation(kind,scope,days,times,rows){
+ try{return {marks:project(scope.week,days,times,rows),reason:null,intervals:[]};}
+ catch(error){
+  const reason=dstReasons.has(error?.message)?error.message:'INVALID_LAYER_PROJECTION';
+  return {marks:null,reason,intervals:dstReasons.has(reason)&&kind==='kamag'?confirmedOwnKamagIntervals(scope,rows):[]};
+ }
+}
+export function layerProjectionMessage(reason){
+ if(!dstReasons.has(reason))return 'Nie udało się potwierdzić danych';
+ const description=reason==='NONEXISTENT_LOCAL_TIME'?'godzina w głównym grafiku nie istnieje':'godzina w głównym grafiku występuje dwa razy i jest dwuznaczna';
+ return 'Zmiana czasu (Europe/Warsaw): '+description+'. Nie rozmieszczono oznaczeń w komórkach. Eksport z tą włączoną warstwą jest zablokowany. Wyłączenie warstwy pomija ją w eksporcie; nie wyłącza blokady kolizji.';
+}
+
+// Scope and schedule geometry are part of the export contract; a view from a
+// previous identity/week or an unfinished refresh must never be exported.
+export const layerScopeKey=scope=>JSON.stringify([scope.uid??null,!!scope.admin,scope.personKey??null,scope.week]);
+export const layerGeometryKey=(days,times)=>JSON.stringify([days.map(day=>day.shifts.map(s=>[s.startTime??null,s.endTime??null])),times.s1,times.e1,times.s2,times.e2]);
+export function makeLayerSnapshot(scope,days,times,layers){
+  const kinds=scope.admin?['kamag','availability']:['availability'];
+  const selected=kinds.map(kind=>layers.find(layer=>layer.kind===kind));
+  const ready=selected.every(layer=>layer&&(layer.enabled===false||layer.enabled===true&&layer.ready===true));
+  const projected=selected.filter(layer=>layer?.enabled===true&&layer.ready===true).map(layer=>({kind:layer.kind,marks:Object.fromEntries(Object.entries(layer.marks||{}).map(([key,rows])=>[key,rows.filter(row=>scope.admin||row.person===scope.personKey).map(row=>({person:row.person,time:row.time,...(layer.kind==='kamag'?{ownerKey:row.ownerKey??null}:{}),...(row.continuation?{continuation:row.continuation}:{})}))]))}));
+  return {scope:layerScopeKey(scope),geometry:layerGeometryKey(days,times),ready,projected};
+}
+export function layerExportReady(snapshot,scope,days,times){
+  return !!snapshot&&snapshot.ready===true&&snapshot.scope===layerScopeKey(scope)&&snapshot.geometry===layerGeometryKey(days,times);
+}
+export function layerBadges(snapshot,day,slot,people,personFilter='all'){
+  if(!snapshot)return [];
+  return snapshot.projected.flatMap(layer=>(layer.marks[day+':'+slot]||[]).filter(row=>personFilter==='all'||(layer.kind==='kamag'?row.ownerKey:row.person)===personFilter).map(row=>({
+    kind:layer.kind,label:layer.kind==='kamag'?row.person:'N · '+(people[row.person]?.name||'Niedostępność'),time:row.time,
+    ...(row.continuation?{continuation:row.continuation}:{})
+  })));
+}
+export function layerBadgeText(badge){
+ return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':'');
+}

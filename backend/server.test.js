@@ -39,13 +39,17 @@ test('vehicle deletion reports missing and referenced vehicles safely', async ()
   assert.match(route,/VEHICLE_IN_USE/);
 });
 
-test('GPS trip detail query has a bounded time window and point count', async () => {
+test('GPS trip detail uses the shared bounded snapshot and materializes only the selected route', async () => {
   const server=await readFile(new URL('./server.js',import.meta.url),'utf8');
   const start=server.indexOf("app.get('/api/gps/:vehicleId/trips/:tripId'");
   const end=server.indexOf("app.get('/api/gps/:vehicleId/history'",start);
   const route=server.slice(start,end);
   assert.ok(route.includes('tripId.match'));
-  assert.match(route,/INTERVAL '18 hours'/);
-  assert.match(route,/LIMIT 40000/);
+  assert.match(route,/readTripHistoryRows\(vehicle.id,\{tripAnchorId:match\[1\]\},query\)/);
+  assert.match(route,/detailTripId:tripId,maxDetailPoints:MAX_TRIP_DETAIL_POINTS/);
+  assert.match(route,/trip.pointsOmitted.*status\(413\)/);
+  assert.match(server,/const MAX_TRIP_DETAIL_POINTS=40000/);
+  assert.match(server,/WITH history_window AS/);
+  assert.match(server,/ORDER BY observed_at DESC,id DESC LIMIT 120000/);
   assert.doesNotMatch(route,/LIMIT 300000/);
 });

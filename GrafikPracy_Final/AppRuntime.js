@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {SafeAreaProvider, SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   View,
@@ -33,11 +33,21 @@ import {getVehicleLocationConfig, saveVehicleLocationAssignment, startVehicleLoc
 import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
+import KamagPanel from './KamagPanel';
+import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
+import ScheduleRangePanel,{ScheduleRangeSelector} from './ScheduleRangePanel';
+import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText} from './scheduleLayers.mjs';
+import AvailabilityPanel from './AvailabilityPanel';
+import {openKamagSession} from './apiClient';
+import {plusDays} from './kamagViewModel.mjs';
+import {confirmedMainPatch,checkMainAvailability,equalMainJson} from './scheduleHelpers';
+import OwnerRead from './OwnerRead';
 import AdminUsersPanel from './AdminUsersPanel';
 import {canAssignPersonToDay, isValidScheduleConditions, isValidScheduleWeekMap, isValidWeekIdMap, maxAdditionalAssignments} from './scheduleEngine';
 import {normalizeRecoveryBalances, normalizeRecoveryLedger} from './recoveryLedger';
 import {monday, addDays, iso, shortDate, fullDate, timestampMillis, weekDateKey} from './scheduleDates';
 import {emptyWeek, generateWeek, cloneWeek, shiftTime, hexToRgb, contrastText} from './scheduleHelpers';
+import {canExportConfirmedSchedule,validateShiftLength,validateWeeklyTimes,validateWeekPlan,validateBackupWeekTimes,backupDefaultTimes,hasSupportedWeekSystem,hasPlannedShifts,planAutomaticWeeks,planWeeklyDurationRepair,advanceDurationConfirmationContext} from './scheduleHelpers';
 import {isNewerAppVersion} from './appUpdate';
 import {compactWarehouse,parseReportDurationMinutes,formatReportDuration,parseHM,getLastReportForStatus as getLastReportForStatusFromHistory} from './reportHelpers';
 
@@ -78,7 +88,17 @@ const COLOR_PALETTE = [
 const WAREHOUSES = ['PNT B','PNT C','UNICO','SP3','DC2','DC1','DC3','ECE','PNT A','GLP B','GLP C'];
 const DAYS = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
 const RATES = {10: 300, 12: 360};
+// The central API is authoritative. Never expose private conflict details in the
+// shared main schedule: only a neutral unavailability / validation message.
+const mainCollisionMessage = code => code==='KAMAG_COLLISION'
+  ? 'Nie zapisano zmiany: pracownik jest niedostępny w tym przedziale. Sprawdź grafik przed ponowną edycją.'
+  : code==='KAMAG_MAIN_UNAVAILABLE'||code==='KAMAG_BINDING_REQUIRED'
+    ? 'Nie zapisano zmiany: serwer nie może potwierdzić dostępności pracownika. Odśwież grafik.'
+    : code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'
+      ? 'Nie zapisano zmiany: serwer wymaga aktualnego, wspólnego zapisu grafiku i rozliczenia. Odśwież dane.' : '';
+
 const DEFAULT_TIMES = {
+  8: {s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'},
   10: {s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
   12: {s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
 };
@@ -188,6 +208,10 @@ function AppContent() {
   const [rotation,setRotation] = useState('P');
   const [warehouse,setWarehouse] = useState('PNT B');
   const [weekStart,setWeekStart] = useState(monday(new Date()));
+  const [scheduleRangeSelection,setScheduleRangeSelection] = useState(null);
+  const rangeAuthRef=useRef(null);
+  const rangeLogoutPendingRef=useRef(0);
+  const [rangeLogoutPending,setRangeLogoutPending]=useState(false);
   const [weekConfigs,setWeekConfigs] = useState({});
   const [autoGenerateWeeks,setAutoGenerateWeeks] = useState(false);
   const [allow24h,setAllow24h] = useState(false);
@@ -220,6 +244,15 @@ function AppContent() {
   const [templateDraft,setTemplateDraft] = useState({table:'classic',list:'simple',cards:'calendar',summary:'classic'});
   const [summaryTemplate,setSummaryTemplate] = useState('classic');
   const [exportModal,setExportModal] = useState(false);
+  const [scheduleExportWarning,setScheduleExportWarning] = useState('');
+  const scheduleExportOwnerRef = useRef(null);
+  const exportSettingsRef = useRef(null);
+  const exportSessionRef = useRef(null);
+  const scheduleExportGuardRef = useRef(null);
+  const [layerSnapshotText,setLayerSnapshotText]=useState(null);
+  const layerSnapshotRef=useRef(null);
+  const layerExportStateRef=useRef(null);
+  const receiveLayerSnapshot=useCallback(value=>{layerSnapshotRef.current=value;setLayerSnapshotText(value);},[]);
   const [weeklySummaryAutoSharePending,setWeeklySummaryAutoSharePending] = useState(false);
   const [weeklySummaryOverride,setWeeklySummaryOverride] = useState(null);
   const [weeklySummaryDateDraft,setWeeklySummaryDateDraft] = useState(() => {
@@ -234,30 +267,35 @@ function AppContent() {
   const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
   const cloudUpdatedAtRef = useRef(null);
-  const cloudSaveTimerRef = useRef(null);
-  const cloudSaveRetryAttemptRef = useRef(0);
   const cloudDirtyRef = useRef(false);
   const scheduleHydratedRef = useRef(false);
-  const scheduleDirtyTrackingStartedRef = useRef(false);
   const legacyMigrationRef = useRef(false);
   const cloudUpdatedAtByWeekRef = useRef({});
   const remoteShiftMapByWeekRef = useRef({});
+  const committedRevisionByWeekRef=useRef({});
   const remoteWeekConfigByWeekRef = useRef({});
   const localDirtyShiftKeysRef = useRef({});
   const localDirtyWeekConfigRef = useRef({});
   const weeksRef = useRef({});
+  const durationContextRef=useRef(null);
+  const [durationRepairDraft,setDurationRepairDraft]=useState(null);
   const localSaveQueueRef = useRef(Promise.resolve());
+  const legacyScheduleCacheRef=useRef(null);
   const cloudSettingsApplyingRef = useRef(false);
   const cloudSettingsDirtyRef = useRef(false);
   const cloudSettingsDirtyTrackingStartedRef = useRef(false);
+  const cloudSettingsLocalKeyRef = useRef(null);
+  const cloudSettingsReadRefreshRef = useRef(null);
+  const cloudSettingsConflictRef = useRef(false);
   const settingsHydratedRef = useRef(false);
   const cloudSettingsRevisionRef = useRef(0);
+  const remoteSettingsRevisionRef = useRef(null);
   const cloudSettingsSaveTimerRef = useRef(null);
   const cloudSettingsRetryAttemptRef = useRef(0);
   weeksRef.current = weeks;
-  const [cloudRetryTick,setCloudRetryTick] = useState(0);
-  const [cloudUser,setCloudUser] = useState(null);
-  const [cloudRole,setCloudRole] = useState('employee');
+  const [cloudUser,setCloudUserState] = useState(null);
+  const [cloudRole,setCloudRoleState] = useState('employee');
+  const cloudRoleRef=useRef(cloudRole);
   const [cloudReady,setCloudReady] = useState(!CENTRAL_API_ENABLED);
   const [authEmail,setAuthEmail] = useState('');
   const [authPassword,setAuthPassword] = useState('');
@@ -294,6 +332,10 @@ function AppContent() {
   const [locationDeviceToken,setLocationDeviceTokenState] = useState('');
   const locationConfigLoaded = useRef(false);
   const [cloudUpdated,setCloudUpdated] = useState(false);
+  const [scheduleConfirmation,setScheduleConfirmation] = useState('');
+  const [mainBlock,setMainBlock]=useState(''),[mainWriteBusy,setMainWriteBusy]=useState(false);
+  const mainWriteLockRef=useRef(false),autoAttemptRef=useRef(new Set());
+  const [settingsConfirmation,setSettingsConfirmation] = useState('');
   const [sharePerson,setSharePerson] = useState('all');
   const [shareFormat,setShareFormat] = useState('table');
   const [conditionModal,setConditionModal] = useState(false);
@@ -307,6 +349,10 @@ function AppContent() {
   const [conditionShift,setConditionShift] = useState(1);
   const [conditionValue,setConditionValue] = useState('');
   const [offModal,setOffModal] = useState(null);
+  const [offSaveBusy,setOffSaveBusy] = useState(false);
+  const offSaveLockRef=useRef(false);
+  const currentCloudUidRef=useRef(null);
+  currentCloudUidRef.current=cloudUser?.uid||null;
   const [offMode,setOffMode] = useState('plain');
   const [offReplacement,setOffReplacement] = useState('');
   const [recoveryCorrection,setRecoveryCorrection] = useState(null);
@@ -318,9 +364,16 @@ function AppContent() {
   const [swapTargetShift,setSwapTargetShift] = useState(1);
   const [proposals,setProposals] = useState([]);
   const [myPerson,setMyPerson] = useState('P');
-  const [guestMode,setGuestMode] = useState(false);
+  const [guestMode,setGuestModeState] = useState(false);
+  const guestModeRef=useRef(guestMode);
 
   const readOnly = guestMode || (CENTRAL_API_ENABLED && !!cloudUser && cloudRole !== 'admin');
+  const personalAccess = CENTRAL_API_ENABLED && cloudReady && !guestMode && !!cloudUser?.uid && !cloudUser?.disabled;
+  const canViewKamag = personalAccess && cloudUser.role==='admin' && cloudRole==='admin';
+  const canViewAvailability = personalAccess && cloudUser.role==='employee' && cloudRole==='employee' && !!cloudUser.personKey;
+  const canViewMine=canViewKamag||canViewAvailability;
+  useEffect(()=>setScheduleRangeSelection(null),[canViewMine,cloudUser?.uid,cloudRole,guestMode,cloudUser?.personKey]);
+  useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
   const DEFAULT_BUSINESS_CONDITIONS = [
@@ -333,18 +386,20 @@ function AppContent() {
     const base=monday(weekStart);
     const baseKey=iso(base);
     const baseCfg=weekConfigs[baseKey]||{hours,rotation,warehouse,times};
-    const additions={};
-    for(let i=1;i<=4;i++){
-      const d=addDays(base,i*7),key=iso(d);
-      if(!weeks[key]){
-        additions[key]=generateWeek(baseCfg.rotation||rotation,baseCfg.warehouse||warehouse).map(day=>({...day,shifts:day.shifts.map(s=>({...s,warehouse:s.warehouse||baseCfg.warehouse||warehouse}))}));
+    const keys=Array.from({length:4},(_,i)=>iso(addDays(base,(i+1)*7)));
+    const plan=planAutomaticWeeks({keys,weeks,configs:weekConfigs,baseKey,baseConfig:{...baseCfg,rotation:baseCfg.rotation||rotation,warehouse:baseCfg.warehouse||warehouse},defaults:DEFAULT_TIMES});
+    if(!plan.ok){setCloudError('Generator wstrzymany: niepotwierdzony lub niespójny system godzinowy w tygodniu '+plan.weekId+'.');return;}
+    if(Object.keys(plan.additions).length){
+      if(CENTRAL_API_ENABLED){
+        if(!canViewKamag||!cloudSettingsReady||mainWriteLockRef.current||scheduleExportOwnerRef.current!==cloudUser.uid)return;
+        const key=Object.keys(plan.additions).find(k=>!autoAttemptRef.current.has(cloudUser.uid+':'+k));
+        if(key){const cfg=weekConfigs[key]||plan.nextConfigs[key];autoAttemptRef.current.add(cloudUser.uid+':'+key);commitMainWeek(key,plan.additions[key],{...cfg,times:cfg.times??DEFAULT_TIMES[cfg.hours]});}
+        return;
       }
+      setWeeks(prev=>{const next={...prev};Object.keys(plan.additions).forEach(k=>{if(!next[k])next[k]=plan.additions[k];});return next;});
+      setWeekConfigs(prev=>{const next={...prev};Object.keys(plan.nextConfigs).forEach(k=>{if(!next[k])next[k]=plan.nextConfigs[k];});return next;});
     }
-    if(Object.keys(additions).length){
-      setWeeks(prev=>{const next={...prev};Object.keys(additions).forEach(k=>{if(!next[k])next[k]=additions[k];});return next;});
-      setWeekConfigs(prev=>{const next={...prev};Object.keys(additions).forEach(k=>{if(!next[k])next[k]={hours:baseCfg.hours||hours,rotation:baseCfg.rotation||rotation,warehouse:baseCfg.warehouse||warehouse,times:DEFAULT_TIMES[baseCfg.hours||hours]};});return next;});
-    }
-  },[ready,autoGenerateWeeks,cloudRole,readOnly,weekStart,weeks,weekConfigs,hours,rotation,warehouse,times]);
+  },[ready,autoGenerateWeeks,cloudRole,readOnly,weekStart,weeks,weekConfigs,hours,rotation,warehouse,times,mainWriteBusy]);
 
   const clearCurrentWeek = () => {
     if (readOnly) return;
@@ -352,7 +407,7 @@ function AppContent() {
       {text:'Anuluj',style:'cancel'},
       {text:'Wyczyść cały tydzień',style:'destructive',onPress:()=>{
         const wh=weekConfigs[wkKey]?.warehouse || warehouse;
-        setWeeks(prev=>({...prev,[wkKey]:emptyWeek(wh)}));
+        setWeek(emptyWeek(wh));
       }}
     ]);
   };
@@ -366,9 +421,7 @@ function AppContent() {
       [
         {text:'Anuluj',style:'cancel'},
         {text:'Wyczyść zmianę',style:'destructive',onPress:()=>{
-          setWeeks(prev=>{
-            const source = prev[wkKey] || emptyWeek(weekConfigs[wkKey]?.warehouse || warehouse);
-            const next = cloneWeek(source);
+          setWeek(next=>{
             next.forEach(day=>{
               const index = shiftNumber - 1;
               if (day.shifts?.[index]) {
@@ -380,7 +433,7 @@ function AppContent() {
                 };
               }
             });
-            return {...prev,[wkKey]:next};
+            return next;
           });
         }}
       ]
@@ -391,6 +444,8 @@ function AppContent() {
   const currentWeekTimes = currentWeekConfig.times || DEFAULT_TIMES[currentWeekHours] || times;
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
+  const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
+
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -454,8 +509,8 @@ function AppContent() {
           setHours(data.hours || 10);
           setRotation(data.rotation || 'P');
           setWarehouse(data.warehouse || 'PNT B');
-          setWeeks(data.weeks || {});
-          setWeekConfigs(data.weekConfigs || {});
+          if(!CENTRAL_API_ENABLED){setWeeks(data.weeks || {});setWeekConfigs(data.weekConfigs || {});}
+          else legacyScheduleCacheRef.current={weeks:data.weeks||{},weekConfigs:data.weekConfigs||{},cloudPending:data.cloudPending===true};
           setAutoGenerateWeeks(!!data.autoGenerateWeeks);
           setAllow24h(!!data.allow24h);
           setPin(data.pin || '');
@@ -484,7 +539,7 @@ function AppContent() {
           setWarehouseGeo(data.warehouseGeo || {});
           const h = data.hours || 10;
           setTimes(data.times?.[h] || DEFAULT_TIMES[h]);
-          cloudDirtyRef.current = data.cloudPending === true;
+          cloudDirtyRef.current = !CENTRAL_API_ENABLED && data.cloudPending === true;
           cloudUpdatedAtRef.current = data.cloudBaseUpdatedAt ?? null;
         }
       } catch(e) {
@@ -512,12 +567,17 @@ function AppContent() {
   useEffect(() => {
     if (!ready) return;
     const data = {hours,rotation,warehouse,weeks,weekConfigs,customPeople,autoGenerateWeeks,allow24h,pin,pinEnabled,dark,vehicleRegistration,reportGroupLink,reportsEnabled,warehouseGeo,reportHistory,recoveryBalances,recoveryLedger,cloudPending:cloudDirtyRef.current,cloudBaseUpdatedAt:cloudUpdatedAtRef.current,times:{
+      8: DEFAULT_TIMES[8],
       10: DEFAULT_TIMES[10],
       12: DEFAULT_TIMES[12],
       [hours]: times
     },personColors,conditions,proposals,myPerson};
+    const quarantined=CENTRAL_API_ENABLED&&scheduleExportOwnerRef.current!==currentCloudUidRef.current?legacyScheduleCacheRef.current:null;
+    const offlineCache=CENTRAL_API_ENABLED&&!scheduleExportOwnerRef.current?legacyScheduleCacheRef.current:quarantined;
+    // Preserve pre-upgrade disk cache until an authenticated snapshot replaces it; never render or replay it.
+    const persisted=offlineCache?{...data,...offlineCache}:data;
     localSaveQueueRef.current = localSaveQueueRef.current
-      .then(() => AsyncStorage.setItem(KEY,JSON.stringify(data)))
+      .then(() => AsyncStorage.setItem(KEY,JSON.stringify(persisted)))
       .then(() => setLocalStorageError(''))
       .catch(error => {
         console.error('Nie udało się zapisać lokalnego grafiku:', error);
@@ -601,18 +661,61 @@ function AppContent() {
   },[ready,reportHistory]);
 
 
+  // A fresh object retires callbacks from the previous report scope before
+  // its React cleanup, including A→B→A even when A is the same user object.
+  const reportReadScopeRef=useRef(null);
+  const reportIdentityFor=user=>user?JSON.stringify([user.uid??null,user.role??null,user.personKey??null,user.disabled===true]):null;
+  const reportIdentity=reportIdentityFor(cloudUser);
+  const reportIdentityRef=useRef(reportIdentity);
+  const [reportReadEpoch,setReportReadEpoch]=useState(0);
+  // Preserve the existing auth setter; only report admissions retire
+  // synchronously on a real identity transition. A report-only epoch also
+  // handles batched A→B→A when the final user object has not changed.
+  const setCloudUser=next=>{
+    const identity=reportIdentityFor(next);
+    if(reportIdentityRef.current!==identity){
+      reportIdentityRef.current=identity;reportReadScopeRef.current=null;
+      reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;
+      reportIdentityRef.durationRetire?.();
+      setReportReadEpoch(value=>value+1);
+    }
+    setCloudUserState(next);
+  };
+  const setCloudRole=next=>{
+    if(cloudRoleRef.current!==next){cloudRoleRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    setCloudRoleState(next);
+  };
+  const setGuestMode=next=>{
+    if(guestModeRef.current!==next){guestModeRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    setGuestModeState(next);
+  };
+  if(!reportReadScopeRef.current||reportReadScopeRef.current.user!==cloudUser||reportReadScopeRef.current.role!==cloudRole)
+    reportReadScopeRef.current={user:cloudUser,role:cloudRole};
+  const reportReadScope=reportReadScopeRef.current;
+  // Shared lifecycle notification retires only the pending duration review.
+  const retireDurationReview=()=>{durationContextRef.current=null;setDurationRepairDraft(null);};
+  reportIdentityRef.durationRetire=retireDurationReview;
+  rangeLogoutPendingRef.durationRetire=retireDurationReview;
+  durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null,authGeneration:reportIdentityRef.durationGeneration??0,logoutGeneration:rangeLogoutPendingRef.durationGeneration??0});
+  const durationRepairVisible=durationRepairDraft?.authorize()===true;
+  useEffect(()=>{
+    if(durationRepairDraft&&!durationRepairVisible)setDurationRepairDraft(current=>current===durationRepairDraft?null:current);
+  },[durationRepairDraft,durationRepairVisible]);
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
+    let active=true;
+    const current=()=>active&&reportReadScopeRef.current===reportReadScope&&reportIdentityRef.current===reportIdentity&&!rangeLogoutPendingRef.current;
     const q = cloudRole === 'admin'
       ? query(collection(db,'whatsappReports'), orderBy('createdAt','desc'), limit(100))
       : query(collection(db,'whatsappReports'), where('uid','==',cloudUser.uid), limit(50));
-    const unsub = onSnapshot(q, snap => {
+    const unsub = onSnapshot(q, {reportReadSingleFlight:true,reportScopeCurrent:current}, snap => {
+      if(!current())return;
       const rows=snap.docs.map(d=>({id:d.id,...d.data()}));
       rows.sort((a,b)=>timestampMillis(b.createdAt)-timestampMillis(a.createdAt));
       setReportHistory(rows);
-    }, err => setCloudError('Brak dostępu do raportów WhatsApp. Kod: ' + (err?.code || 'unknown')));
-    return unsub;
-  },[cloudUser,cloudRole]);
+    }, err => {if(current())setCloudError('Brak dostępu do raportów WhatsApp. Kod: ' + (err?.code || 'unknown'));});
+    return()=>{active=false;unsub();};
+  },[cloudUser,cloudRole,reportReadEpoch]);
 
 
 
@@ -649,6 +752,10 @@ function AppContent() {
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode) || !ready || !scheduleHydratedRef.current) return;
 
+    const ownerUid=cloudUser?.uid||null;
+    let active=true;
+    scheduleExportOwnerRef.current=null;
+    committedRevisionByWeekRef.current={};
     const unsub = onSnapshot(
       collection(db,'schedules'),
       {includeMetadataChanges:true},
@@ -693,14 +800,21 @@ function AppContent() {
           }
         }
 
+        if(!active||currentCloudUidRef.current!==ownerUid)return;
         const remoteWeeks = {};
         const remoteConfigs = {};
+        const previousMaps=remoteShiftMapByWeekRef.current,previousConfigs=remoteWeekConfigByWeekRef.current;
         remoteShiftMapByWeekRef.current = {};
         remoteWeekConfigByWeekRef.current = {};
 
         weekDocs.forEach(d => {
           if (d.metadata.hasPendingWrites) return;
           const data = d.data() || {};
+          if(Number.isSafeInteger(committedRevisionByWeekRef.current[d.id])&&(!Number.isSafeInteger(d.revision)||d.revision<committedRevisionByWeekRef.current[d.id])){
+            if(previousMaps[d.id])remoteShiftMapByWeekRef.current[d.id]=previousMaps[d.id];
+            if(previousConfigs[d.id]){remoteConfigs[d.id]=previousConfigs[d.id];remoteWeekConfigByWeekRef.current[d.id]=previousConfigs[d.id];}return;
+          }
+          if(Number.isSafeInteger(d.revision))committedRevisionByWeekRef.current[d.id]=d.revision;
           const shiftMap = data.shifts && typeof data.shifts === 'object'
             ? data.shifts
             : weekToShiftMap(data.week || [], d.id);
@@ -712,59 +826,76 @@ function AppContent() {
           cloudUpdatedAtByWeekRef.current[d.id] = data.updatedAt?.toMillis?.() ?? null;
         });
 
+        if(mainWriteLockRef.current)for(const [key,map] of Object.entries(previousMaps))if(!Object.hasOwn(remoteShiftMapByWeekRef.current,key)&&Number.isSafeInteger(committedRevisionByWeekRef.current[key])){remoteShiftMapByWeekRef.current[key]=map;if(previousConfigs[key]){remoteConfigs[key]=previousConfigs[key];remoteWeekConfigByWeekRef.current[key]=previousConfigs[key];}}
         cloudApplying.current = true;
         Object.entries(remoteShiftMapByWeekRef.current).forEach(([key, shiftMap]) => {
-          const fallback = weeks[key] || generateWeek(
-            remoteWeekConfigByWeekRef.current[key]?.rotation || rotation,
-            remoteWeekConfigByWeekRef.current[key]?.warehouse || warehouse
-          );
-          const remoteWeek = shiftMapToWeek(shiftMap, fallback, key);
-          const dirtyKeys = new Set(localDirtyShiftKeysRef.current[key] || []);
-          if (dirtyKeys.size > 0 && weeksRef.current[key]) {
-            const preserved = cloneWeek(remoteWeek);
-            weeksRef.current[key].forEach((day, di) => {
-              (day.shifts || []).forEach((shift, si) => {
-                const slotKey = `shift_${weekDateKey(key, di)}_${si + 1}`;
-                if (dirtyKeys.has(slotKey) && preserved[di]?.shifts?.[si]) {
-                  preserved[di].shifts[si] = {...shift};
-                }
-              });
-            });
-            remoteWeeks[key] = preserved;
-          } else {
-            remoteWeeks[key] = remoteWeek;
-          }
+          const fallback = emptyWeek(remoteWeekConfigByWeekRef.current[key]?.warehouse || warehouse);
+          remoteWeeks[key] = shiftMapToWeek(shiftMap, fallback, key);
         });
-
-        if (Object.keys(remoteWeeks).length) setWeeks(prev => ({...prev,...remoteWeeks}));
-        if (Object.keys(remoteConfigs).length) setWeekConfigs(prev => {
-          const next = {...prev};
-          Object.entries(remoteConfigs).forEach(([key, remoteConfig]) => {
-            if (!localDirtyWeekConfigRef.current[key]) next[key] = remoteConfig;
-          });
-          return next;
-        });
+        scheduleExportOwnerRef.current=ownerUid;
+        if(ownerUid)legacyScheduleCacheRef.current=null;
+        localDirtyShiftKeysRef.current={};localDirtyWeekConfigRef.current={};cloudDirtyRef.current=false;
+        setWeeks(remoteWeeks);setWeekConfigs(remoteConfigs);
         setCloudUpdated(true);
         if (Object.keys(remoteWeeks).length === 0 && Object.keys(remoteConfigs).length === 0) {
           cloudApplying.current = false;
         }
         setTimeout(() => setCloudUpdated(false), 2500);
       },
-      err => setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'))
+      err => {if(active){scheduleExportOwnerRef.current=null;setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
     );
-    return unsub;
+    return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
   },[cloudUser,guestMode,cloudRole,ready]);
-  useEffect(() => {
-    if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
-    const unsub = onSnapshot(doc(db,'settings','main'), snap => {
-      if (snap.metadata.hasPendingWrites || cloudSettingsDirtyRef.current) return;
-      if (!snap.exists()) {
-        settingsHydratedRef.current = true;
-        setCloudSettingsReady(true);
-        setCloudSettingsSnapshotTick(value => value + 1);
-        return;
+  const recordExportSettings = (session,revision,data) => {
+    session.floor=revision;
+    exportSettingsRef.current=data?{
+      uid:session.uid,hours:data.hours,warehouse:data.warehouse,customPeople:data.customPeople
+    }:null;
+  };
+  const settingsReadUnavailable='Ustawienia grafiku niedostępne – oczekujemy na aktualny odczyt serwera.';
+  const settingsUnsavedConflict='Nowsze zmiany lokalne nie zostały zapisane. Zapis wstrzymany bez ponawiania. Zanotuj zmiany, wyloguj się i zaloguj ponownie, a następnie wprowadź je na aktualnych ustawieniach.';
+  const plainSettingsObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+  // PostgreSQL BIGINT arrives as a decimal string in the generic store DTO.
+  const sharedSettingsRevision=value=>{
+    const n=typeof value==='number'?value:typeof value==='string'&&/^[1-9][0-9]{0,15}$/.test(value)?Number(value):null;
+    return Number.isSafeInteger(n)&&n>0?n:null;
+  };
+  // Core settings are required; legacy optional fields may be absent, but may
+  // not masquerade as confirmed malformed objects.
+  const validSharedSettings=data=>plainSettingsObject(data)&&[8,10,12].includes(data.hours)&&
+    typeof data.warehouse==='string'&&!!data.warehouse.trim()&&
+    ['times','personColors','customPeople','recoveryBalances'].every(key=>data[key]===undefined||plainSettingsObject(data[key]))&&
+    ['conditions','recoveryLedger'].every(key=>data[key]===undefined||Array.isArray(data[key]))&&
+    ['autoGenerateWeeks','allow24h'].every(key=>data[key]===undefined||typeof data[key]==='boolean')&&
+    (data.rotation===undefined||typeof data.rotation==='string'&&!!data.rotation.trim());
+  const markSettingsUnavailable=()=>{
+    exportSettingsRef.current=null;
+    rangeAuthRef.current=null;
+    setCloudSettingsReady(false);
+    // Never manufacture a local edit, discard one already pending, or lower
+    // its original CAS revision just because a read was unavailable.
+    if(!cloudSettingsDirtyRef.current)setSettingsConfirmation(previous=>previous&&previous!==settingsReadUnavailable?previous:settingsReadUnavailable);
+  };
+  const applySharedSettings = snap => {
+      const session=exportSessionRef.current;
+      if(!session||session.uid!==currentCloudUidRef.current)return false;
+      const data=snap.exists()===true?snap.data():null;
+      const revision=sharedSettingsRevision(snap.revision);
+      if(snap.id!=='main'||revision===null||!validSharedSettings(data)){
+        markSettingsUnavailable();return false;
       }
-      const data = snap.data() || {};
+      if(revision<Math.max(session.floor,remoteSettingsRevisionRef.current||0))return false;
+      // A dirty form must not supply evidence, but can receive a new valid
+      // read. Keep its original expected revision; never rebase its write.
+      recordExportSettings(session,revision,data);
+      setCloudSettingsReady(true);
+      setSettingsConfirmation(previous=>previous===settingsReadUnavailable?'':previous);
+      if(cloudSettingsDirtyRef.current){
+        if(cloudSettingsConflictRef.current)setSettingsConfirmation(settingsUnsavedConflict);
+        return true;
+      }
+      cloudSettingsConflictRef.current=false;
+      remoteSettingsRevisionRef.current=revision;
       cloudSettingsApplyingRef.current = true;
       if (data.hours) setHours(data.hours);
       if (data.rotation) setRotation(data.rotation);
@@ -781,8 +912,51 @@ function AppContent() {
       settingsHydratedRef.current = true;
       setCloudSettingsReady(true);
       setCloudSettingsSnapshotTick(value => value + 1);
-    }, err => setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany')));
-    return unsub;
+      return true;
+  };
+  useEffect(() => {
+    exportSettingsRef.current=null;
+    rangeAuthRef.current=null;
+    // Confirmation and pending CAS edits belong to this exact account session.
+    setCloudSettingsReady(false);setSettingsConfirmation('');
+    cloudSettingsApplyingRef.current=false;cloudSettingsDirtyRef.current=false;
+    cloudSettingsDirtyTrackingStartedRef.current=false;cloudSettingsLocalKeyRef.current=null;
+    settingsHydratedRef.current=false;cloudSettingsRetryAttemptRef.current=0;cloudSettingsConflictRef.current=false;
+    remoteSettingsRevisionRef.current=null;
+    if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
+    const session={uid:cloudUser?.uid||null,floor:0};
+    exportSessionRef.current=session;
+    let unsub,retry,generation=0;
+    const current=()=>exportSessionRef.current===session&&currentCloudUidRef.current===session.uid;
+    const refresh=()=>{
+      if(!current())return;
+      clearTimeout(retry);generation++;unsub?.();
+      retry=setTimeout(subscribe,4000);
+    };
+    const subscribe=()=>{
+      if(!current())return;
+      const id=++generation;
+      const active=()=>current()&&id===generation;
+      unsub=onSnapshot(doc(db,'settings','main'),snap=>{
+        if(active()&&!snap.metadata.hasPendingWrites)applySharedSettings(snap);
+      },err=>{
+        if(!active())return;
+        markSettingsUnavailable();
+        setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany'));
+        // The polling adapter deduplicates identical documents, even after errors.
+        refresh();
+      });
+    };
+    cloudSettingsReadRefreshRef.current=refresh;
+    subscribe();
+    return ()=>{
+      clearTimeout(retry);
+      unsub?.();
+      if(cloudSettingsReadRefreshRef.current===refresh)cloudSettingsReadRefreshRef.current=null;
+      exportSessionRef.current=null;
+      exportSettingsRef.current=null;
+      rangeAuthRef.current=null;
+    };
   },[cloudUser,guestMode]);
 
   // Wspólne strefy GPS są przechowywane niezależnie od ustawień grafiku,
@@ -835,45 +1009,95 @@ function AppContent() {
   },[warehouseGeo,ready,cloudUser?.uid,cloudRole]);
 
   useEffect(() => {
-    if (!ready || !cloudSettingsReady || !settingsHydratedRef.current) return;
+    if (!ready || !settingsHydratedRef.current) return;
+    const localKey=JSON.stringify([hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
     if (cloudSettingsApplyingRef.current) {
       cloudSettingsApplyingRef.current = false;
       cloudSettingsDirtyTrackingStartedRef.current = true;
+      cloudSettingsLocalKeyRef.current=localKey;
       return;
     }
     if (!cloudSettingsDirtyTrackingStartedRef.current) {
       cloudSettingsDirtyTrackingStartedRef.current = true;
+      cloudSettingsLocalKeyRef.current=localKey;
       return;
     }
+    if(cloudSettingsLocalKeyRef.current===localKey)return;
+    cloudSettingsLocalKeyRef.current=localKey;
     cloudSettingsDirtyRef.current = true;
+    if(CENTRAL_API_ENABLED&&cloudRole==='admin'&&cloudUser)setSettingsConfirmation(cloudSettingsConflictRef.current?settingsUnsavedConflict:'Ustawienia lokalne – oczekują potwierdzenia serwera.');
     cloudSettingsRevisionRef.current += 1;
   },[ready,cloudSettingsReady,cloudSettingsSnapshotTick,hours,rotation,warehouse,autoGenerateWeeks,allow24h,times,personColors,customPeople,conditions,recoveryBalances,recoveryLedger]);
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser || cloudRole !== 'admin' || !ready
-      || !cloudSettingsReady || !cloudSettingsDirtyRef.current) return;
+      || !cloudSettingsReady || !cloudSettingsDirtyRef.current || cloudSettingsConflictRef.current) return;
 
+    const session=exportSessionRef.current;
+    const active=()=>session&&session===exportSessionRef.current&&currentCloudUidRef.current===cloudUser.uid;
     if (cloudSettingsSaveTimerRef.current) clearTimeout(cloudSettingsSaveTimerRef.current);
     cloudSettingsSaveTimerRef.current = setTimeout(async () => {
+      if(!active()||cloudSettingsConflictRef.current)return;
       const revision = cloudSettingsRevisionRef.current;
       const settings = {
         hours,rotation,warehouse,autoGenerateWeeks,allow24h,
-        times:{10:DEFAULT_TIMES[10],12:DEFAULT_TIMES[12],[hours]:times},
+        times:{8:DEFAULT_TIMES[8],10:DEFAULT_TIMES[10],12:DEFAULT_TIMES[12],[hours]:times},
         personColors,customPeople,
         conditions,recoveryBalances,recoveryLedger,
         updatedAt:serverTimestamp(),
         updatedBy:cloudUser.uid
       };
       try {
-        await setDoc(doc(db,'settings','main'),settings,{merge:true});
+        const expectedRevision=remoteSettingsRevisionRef.current;
+        if(!Number.isSafeInteger(expectedRevision)||expectedRevision<=0)throw new Error('REVISION_CONFLICT');
+        const saved=await setDoc(doc(db,'settings','main'),settings,{merge:true,expectedRevision});
+        if(!active())return;
+        const savedRevision=sharedSettingsRevision(saved?.revision);
+        if(saved?.id!=='main'||savedRevision===null||savedRevision!==expectedRevision+1||
+          savedRevision<session.floor||savedRevision<(remoteSettingsRevisionRef.current||0)||!validSharedSettings(saved.data))throw new Error('SETTINGS_SAVE_RESPONSE_INCOMPLETE');
+        recordExportSettings(session,savedRevision,saved.data);
+        remoteSettingsRevisionRef.current=Math.max(savedRevision,remoteSettingsRevisionRef.current||0);
         cloudSettingsRetryAttemptRef.current = 0;
         if (revision === cloudSettingsRevisionRef.current) {
           cloudSettingsDirtyRef.current = false;
+          setSettingsConfirmation('');
         } else {
           setCloudSettingsRetryTick(value => value + 1);
         }
       } catch (error) {
+        if(!active())return;
+        const code=error?.code||error?.message;
+        if(code==='REVISION_CONFLICT'||code==='RECOVERY_STALE'||code==='RECOVERY_ATOMIC_REQUIRED'||code==='SETTINGS_SAVE_RESPONSE_INCOMPLETE'){
+          const newerLocalEdit=revision!==cloudSettingsRevisionRef.current;
+          cloudSettingsConflictRef.current=true;
+          cloudSettingsRetryAttemptRef.current=0;
+          clearTimeout(cloudSettingsSaveTimerRef.current);cloudSettingsSaveTimerRef.current=null;
+          if(!newerLocalEdit)cloudSettingsDirtyRef.current=false;
+          markSettingsUnavailable();
+          if(newerLocalEdit){
+            // Preserve a newer unsaved edit. Never adopt the remote revision
+            // as its base, and never retry it without explicit re-entry.
+            setSettingsConfirmation(settingsUnsavedConflict);
+            cloudSettingsReadRefreshRef.current?.();
+            return;
+          }
+          remoteSettingsRevisionRef.current=null;
+          setSettingsConfirmation('Nie potwierdzono zapisu ustawień. Serwer mógł zapisać nowsze dane; lokalny zapis nie będzie sam ponawiany.');
+          try{
+            const fresh=await getDoc(doc(db,'settings','main'));
+            if(active()&&(revision!==cloudSettingsRevisionRef.current||!applySharedSettings(fresh)))cloudSettingsReadRefreshRef.current?.();
+          }catch{if(active())cloudSettingsReadRefreshRef.current?.();}
+          return;
+        }
+        const neutral=mainCollisionMessage(code);
+        if(neutral){
+          cloudSettingsDirtyRef.current=false;
+          cloudSettingsRetryAttemptRef.current=0;
+          setSettingsConfirmation(neutral);
+          return;
+        }
         console.error('Nie udało się zapisać wspólnych ustawień grafiku:', error);
+        setSettingsConfirmation('Nie potwierdzono zapisu wspólnych ustawień na serwerze.');
         setCloudError('Nie udało się zapisać wspólnych ustawień. Kod: ' + (error?.code || 'unknown'));
         const delay = Math.min(30000,1000 * (2 ** Math.min(cloudSettingsRetryAttemptRef.current,5)));
         cloudSettingsRetryAttemptRef.current += 1;
@@ -907,139 +1131,8 @@ function AppContent() {
     if(key && PERSON_KEYS.includes(key) && !customPeople[key]?.archived) setMyPerson(key);
   },[cloudUser?.personKey,customPeople]);
 
-  useEffect(() => {
-    if (!ready || !scheduleHydratedRef.current) return;
-    if (!scheduleDirtyTrackingStartedRef.current) {
-      scheduleDirtyTrackingStartedRef.current = true;
-      return;
-    }
-    if (cloudApplying.current) {
-      cloudApplying.current = false;
-      return;
-    }
-
-    Object.keys(weeks || {}).forEach(key => {
-      const localMap = weekToShiftMap(weeks[key], key);
-      const remoteMap = remoteShiftMapByWeekRef.current[key] || {};
-      const dirty = new Set();
-      Object.keys(localMap).forEach(shiftKey => {
-        if (JSON.stringify(localMap[shiftKey]) !== JSON.stringify(remoteMap[shiftKey])) dirty.add(shiftKey);
-      });
-      Object.keys(remoteMap).forEach(shiftKey => {
-        if (!Object.prototype.hasOwnProperty.call(localMap, shiftKey)) dirty.add(shiftKey);
-      });
-      localDirtyShiftKeysRef.current[key] = Array.from(dirty);
-
-      const localConfig = weekConfigs[key] || null;
-      const remoteConfig = remoteWeekConfigByWeekRef.current[key] || null;
-      if (JSON.stringify(localConfig) !== JSON.stringify(remoteConfig)) localDirtyWeekConfigRef.current[key] = true;
-      else delete localDirtyWeekConfigRef.current[key];
-    });
-
-    cloudDirtyRef.current =
-      Object.values(localDirtyShiftKeysRef.current).some(keys => keys.length > 0)
-      || Object.keys(localDirtyWeekConfigRef.current).length > 0;
-  },[ready,weeks,weekConfigs]);
-
-  useEffect(() => {
-    if (!CENTRAL_API_ENABLED || !db || !cloudUser || cloudRole !== 'admin' || !ready) return;
-    if (!cloudDirtyRef.current) return;
-
-    if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
-    cloudSaveTimerRef.current=setTimeout(async()=> {
-      const weekKeyAtSave=wkKey;
-      const weeksAtSave=weeks;
-      const configsAtSave=weekConfigs;
-      const scheduleRef=doc(db,'schedules',weekKeyAtSave);
-      const localWeek=weeksAtSave[weekKeyAtSave] || currentWeek;
-      const localMap=weekToShiftMap(localWeek,weekKeyAtSave);
-      const dirtyAtSave=new Set(localDirtyShiftKeysRef.current[weekKeyAtSave] || []);
-
-      const config=configsAtSave[weekKeyAtSave] || {hours,rotation,warehouse,times};
-      const configDirtyAtSave = localDirtyWeekConfigRef.current[weekKeyAtSave] === true;
-      try {
-        if (dirtyAtSave.size === 0 && !configDirtyAtSave) {
-          cloudDirtyRef.current=false;
-          return;
-        }
-
-        const slots={},expectedSlots={},remoteMap=remoteShiftMapByWeekRef.current[weekKeyAtSave]||{};
-        dirtyAtSave.forEach(key=>{slots[key]=Object.prototype.hasOwnProperty.call(localMap,key)?localMap[key]:null;if(Object.prototype.hasOwnProperty.call(remoteMap,key))expectedSlots[key]=remoteMap[key];});
-        const patchPayload={slots,expectedSlots,createIfMissing:true};
-        if(configDirtyAtSave){patchPayload.config=config;patchPayload.expectedConfig=remoteWeekConfigByWeekRef.current[weekKeyAtSave]??null;}
-        const saved=await apiPatchSchedule(weekKeyAtSave,patchPayload);
-
-        // Use the committed transaction response as the new baseline. A second
-        // GET could fail after the write committed and cause an unsafe stale retry.
-        const latestData=saved?.data && typeof saved.data==='object' ? saved.data : {};
-        let serverShifts=latestData.shifts && typeof latestData.shifts === 'object' ? latestData.shifts : null;
-        let serverData=latestData;
-        if(!serverShifts){
-          const refreshed=await getDoc(scheduleRef);
-          if(refreshed.exists()){
-            serverData=refreshed.data()||{};
-            serverShifts=serverData.shifts && typeof serverData.shifts==='object' ? serverData.shifts : null;
-          }
-        }
-        if(!serverShifts)throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
-        remoteShiftMapByWeekRef.current[weekKeyAtSave]=serverShifts;
-        if(Object.prototype.hasOwnProperty.call(serverData,'config'))remoteWeekConfigByWeekRef.current[weekKeyAtSave]=serverData.config??null;
-        const savedAt=serverData.updatedAt||saved?.updatedAt;
-        cloudUpdatedAtByWeekRef.current[weekKeyAtSave]=typeof savedAt==='string'?(Date.parse(savedAt)||null):(savedAt?.toMillis?.()??null);
-
-        const currentMap=weekToShiftMap(
-          weeksRef.current[weekKeyAtSave] || currentWeek,
-          weekKeyAtSave
-        );
-        const remaining=new Set(localDirtyShiftKeysRef.current[weekKeyAtSave] || []);
-        dirtyAtSave.forEach(key => {
-          if (JSON.stringify(currentMap[key]) === JSON.stringify(localMap[key])) {
-            remaining.delete(key);
-          }
-        });
-        localDirtyShiftKeysRef.current[weekKeyAtSave]=Array.from(remaining);
-        if (configDirtyAtSave && JSON.stringify(weekConfigs[weekKeyAtSave] || null) === JSON.stringify(config)) delete localDirtyWeekConfigRef.current[weekKeyAtSave];
-        cloudDirtyRef.current=
-          Object.values(localDirtyShiftKeysRef.current).some(keys => keys.length > 0)
-          || Object.keys(localDirtyWeekConfigRef.current).length > 0;
-        cloudSaveRetryAttemptRef.current = 0;
-        setCloudError('');
-      } catch(e) {
-        const code=e?.code||e?.message||'unknown';
-        if(code==='SCHEDULE_FIELD_CONFLICT'){
-          try{
-            const refreshed=await getDoc(scheduleRef);
-            if(refreshed.exists()){
-              const data=refreshed.data()||{};
-              if(data.shifts&&typeof data.shifts==='object')remoteShiftMapByWeekRef.current[weekKeyAtSave]=data.shifts;
-              if(Object.prototype.hasOwnProperty.call(data,'config'))remoteWeekConfigByWeekRef.current[weekKeyAtSave]=data.config??null;
-              const stamp=data.updatedAt||refreshed.updatedAt;
-              cloudUpdatedAtByWeekRef.current[weekKeyAtSave]=typeof stamp==='string'?(Date.parse(stamp)||null):(stamp?.toMillis?.()??null);
-            }
-          }catch(refreshError){
-            console.error('Nie udało się odświeżyć grafiku po konflikcie:',refreshError);
-          }
-          // Do not auto-retry a conflicting slot: that would silently overwrite
-          // the other device's newer value. Keep local dirty values for review.
-          cloudDirtyRef.current=false;
-          cloudSaveRetryAttemptRef.current=0;
-          setCloudError('Konflikt synchronizacji. Serwer ma nowszą zmianę w tym samym polu. Lokalna edycja pozostała na urządzeniu i nie została nadpisana. Zmień ją ponownie po sprawdzeniu grafiku.');
-          return;
-        }
-        setCloudError('Nie udało się zapisać zmiany grafiku online. Kod: ' + code);
-        const delay = Math.min(30000,1000 * (2 ** Math.min(cloudSaveRetryAttemptRef.current,5)));
-        cloudSaveRetryAttemptRef.current += 1;
-        cloudSaveTimerRef.current = setTimeout(() => setCloudRetryTick(value => value + 1),delay);
-      }
-    },250);
-
-    return () => {
-      if (cloudSaveTimerRef.current) {
-        clearTimeout(cloudSaveTimerRef.current);
-        cloudSaveTimerRef.current=null;
-      }
-    };
-  },[ready,wkKey,weeks,weekConfigs,hours,rotation,warehouse,times,cloudUser,cloudRole,cloudRetryTick]);
+  // Central schedule mutations use commitMainWeek, saveOff and approveProposal.
+  // No background retry or persisted optimistic main schedule mutations.
 
   const getLastReportForStatus = status => getLastReportForStatusFromHistory(reportHistory,status,myPerson);
 
@@ -1561,6 +1654,10 @@ function AppContent() {
   };
 
   const cloudLogout = async () => {
+    // Retire only range read/export admission before awaiting the existing STOP/logout.
+    // Already admitted device writes are not retracted.
+    rangeLogoutPendingRef.current++;rangeLogoutPendingRef.durationGeneration=(rangeLogoutPendingRef.durationGeneration??0)+1;rangeLogoutPendingRef.durationRetire?.();rangeAuthRef.current=null;
+    setRangeLogoutPending(true);setScheduleRangeSelection(null);
     try{
       await stopVehicleLocationTracking();
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'0');
@@ -1569,11 +1666,17 @@ function AppContent() {
       setCloudUser(null);
       setCloudRole('employee');
       setCloudReady(true);
+      setScheduleConfirmation('');
+      setSettingsConfirmation('');
+      setScheduleExportWarning('');
+      setExportModal(false);setWeeks({});setWeekConfigs({});receiveLayerSnapshot(null);setMainBlock('');
     }catch(e){setCloudError('Nie udało się bezpiecznie wylogować. Spróbuj ponownie.');}
+    finally{rangeLogoutPendingRef.current--;setRangeLogoutPending(rangeLogoutPendingRef.current>0);}
   };
 
   useEffect(() => {
     if (!ready || cloudRole !== 'admin' || readOnly) return;
+    if(CENTRAL_API_ENABLED&&(!canViewKamag||scheduleExportOwnerRef.current!==cloudUser.uid))return;
     if (!weeks[wkKey] && !weekConfigs[wkKey] && !weekSetup && dismissedWeekSetupKey !== wkKey) {
       setWeekSetup(weekStart);
       setWeekSetupHours(hours);
@@ -1582,53 +1685,131 @@ function AppContent() {
     }
   },[ready,cloudRole,readOnly,wkKey,weeks,weekConfigs,weekSetup,dismissedWeekSetupKey,hours,rotation,warehouse]);
 
+  const showMainBlock=error=>{const code=error?.code||error?.message;setMainBlock(code==='KAMAG_COLLISION'?'Nie można przypisać zmiany – pracownik jest zajęty w tym terminie.':'Nie można potwierdzić dostępności lub zapisu grafiku. Odśwież dane i spróbuj ponownie.');setScheduleConfirmation('');};
+  const freshMainAvailability=async(session,key,slots,config)=>{
+    const replies=await Promise.all([session.unavailability(key),session.unavailability(plusDays(key,7))]);
+    if(replies.some(r=>!Array.isArray(r?.unavailable)))throw new Error('AVAILABILITY_UNAVAILABLE');
+    checkMainAvailability(slots,{...config,hours:config?.hours??hours},replies.flatMap(r=>r.unavailable));
+  };
+  const commitMainWeek=async(key,next,config,authorize=()=>true)=>{
+    if(rangeLogoutPendingRef.current||!authorize()){showMainBlock(new Error('REVISION_CONFLICT'));return false;}
+    if(!canViewKamag||!cloudSettingsReady||mainWriteLockRef.current||scheduleExportOwnerRef.current!==cloudUser.uid){showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));return false;}
+    const uid=cloudUser.uid,prior=remoteShiftMapByWeekRef.current[key]||{},priorConfig=remoteWeekConfigByWeekRef.current[key]||null;
+    const visible=weeksRef.current[key];
+    if(!equalMainJson(visible, weeks[key])){showMainBlock(new Error('REVISION_CONFLICT'));return false;}
+    const visibleMap=visible?weekToShiftMap(visible,key):{};
+    const intended=weekToShiftMap(next,key),candidate={...prior};
+    for(const slot of new Set([...Object.keys(visibleMap),...Object.keys(intended)])){
+      if(!visible||!equalMainJson(visibleMap[slot],intended[slot])){if(intended[slot])candidate[slot]=intended[slot];else delete candidate[slot];}
+    }
+    const effectiveConfig=config??priorConfig;
+    const candidateWeek=shiftMapToWeek(candidate,emptyWeek(effectiveConfig?.warehouse||currentWeekWarehouse),key);
+    const system=effectiveConfig?.hours??hours;
+    const validation=validateWeekPlan({config:effectiveConfig,week:candidateWeek,hours:system,times:effectiveConfig?.times??DEFAULT_TIMES[system]});
+    if(!validation.ok){const message=weekTimeValidationMessage(validation,system);setMainBlock(message);return false;}
+    const patch=confirmedMainPatch(prior,candidate,priorConfig,effectiveConfig);
+    if(!Object.keys(patch.slots).length&&!Object.hasOwn(patch,'config'))return true;
+    mainWriteLockRef.current=true;setMainWriteBusy(true);setScheduleConfirmation('Grafik oczekuje potwierdzenia serwera.');
+    try{
+      const session=await openKamagSession(uid);
+      if(rangeLogoutPendingRef.current||!authorize())throw new Error('REVISION_CONFLICT');
+      await freshMainAvailability(session,key,candidate,config||priorConfig||{hours});
+      if(rangeLogoutPendingRef.current||!authorize())throw new Error('REVISION_CONFLICT');
+      if(currentCloudUidRef.current!==uid)throw new Error('KAMAG_SESSION_CHANGED');
+      const saved=await session.patchMain(key,patch),server=saved?.data,committed=server?.shifts;
+      if(saved?.ok!==true||!committed||Object.entries(patch.slots).some(([slot,v])=>!equalMainJson(committed[slot]??null,v))||Object.hasOwn(patch,'config')&&!equalMainJson(server.config,patch.config))throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
+      if(currentCloudUidRef.current!==uid)return false;
+      if(Number.isSafeInteger(saved.revision))committedRevisionByWeekRef.current[key]=saved.revision;
+      remoteShiftMapByWeekRef.current[key]=committed;remoteWeekConfigByWeekRef.current[key]=server.config??null;
+      const savedAt=server.updatedAt||saved.updatedAt;cloudUpdatedAtByWeekRef.current[key]=typeof savedAt==='string'?(Date.parse(savedAt)||null):null;
+      setWeeks(prev=>({...prev,[key]:shiftMapToWeek(committed,emptyWeek(server.config?.warehouse||currentWeekWarehouse),key)}));
+      if(server.config)setWeekConfigs(prev=>({...prev,[key]:server.config}));
+      setScheduleConfirmation('');setCloudError('');return true;
+    }catch(error){if(currentCloudUidRef.current===uid)showMainBlock(error);return false;}
+    finally{mainWriteLockRef.current=false;setMainWriteBusy(false);}
+  };
   const setWeek = updater => {
-    setWeeks(prev => ({
-      ...prev,
-      [wkKey]: typeof updater === 'function' ? updater(cloneWeek(prev[wkKey] || currentWeek)) : updater
-    }));
+    if(CENTRAL_API_ENABLED){const next=typeof updater==='function'?updater(cloneWeek(weeksRef.current[wkKey]||currentWeek)):updater;return commitMainWeek(wkKey,next,weekConfigs[wkKey]||null);}
+    const prior=weeksRef.current[wkKey]||currentWeek,next=typeof updater==='function'?updater(cloneWeek(prior)):updater;
+    const validation=validateWeekPlan({config:weekConfigs[wkKey],week:next,hours:currentWeekHours,times:currentWeekTimes});
+    if(!validation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(validation,currentWeekHours));return Promise.resolve(false);}
+    setWeeks(prev=>({...prev,[wkKey]:next}));return Promise.resolve(true);
   };
 
+  const notifyScheduleTime = (title,message) => {
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.alert==='function')window.alert(title+'\n'+message);
+    else Alert.alert(title,message);
+  };
+  const weekTimeValidationMessage = (validation,system) => {
+    if(validation.reason==='SYSTEM_REQUIRED')return 'Ten tydzień nie ma potwierdzonego wspólnego systemu. Wybierz 8 h, 10 h lub 12 h i potwierdź zgodny plan. Dane nie zostały zmienione.';
+    if(validation.reason==='INVALID_SYSTEM')return 'Wybierz system 8 h, 10 h lub 12 h.';
+    if(validation.reason==='INVALID_TIME')return 'Wpisz poprawne godziny w formacie HH:MM.';
+    const where=Number.isInteger(validation.dayIndex)?' (dzień '+(validation.dayIndex+1)+', zmiana '+validation.slot+')':'';
+    return 'Każda zmiana planowana w tym tygodniu musi trwać '+system+' h. Sprawdź godziny'+where+'. Dane nie zostały zmienione.';
+  };
+  const captureDurationGuard=()=>{
+    const base=durationContextRef.current;
+    if(!base||rangeLogoutPendingRef.current)return ()=>false;
+    const session=base.session,key=base.key,uid=base.uid,epoch=base.epoch;
+    const authGeneration=reportIdentityRef.durationGeneration??0,logoutGeneration=rangeLogoutPendingRef.durationGeneration??0;
+    if(base.authGeneration!==authGeneration||base.logoutGeneration!==logoutGeneration)return ()=>false;
+    const saved=JSON.parse(JSON.stringify({...base,session:null,epoch:null,fingerprint:null}));
+    return ()=>{
+      const live=durationContextRef.current;
+      if(rangeLogoutPendingRef.current||(reportIdentityRef.durationGeneration??0)!==authGeneration||(rangeLogoutPendingRef.durationGeneration??0)!==logoutGeneration||!live||live.readOnly||live.session!==session||live.epoch!==epoch||!equalMainJson(saved,{...live,session:null,epoch:null,fingerprint:null}))return false;
+      if(!CENTRAL_API_ENABLED)return true;
+      return !!session&&exportSessionRef.current===session&&currentCloudUidRef.current===uid&&
+        equalMainJson(saved.config,saved.remoteConfig)&&equalMainJson(saved.remoteConfig,remoteWeekConfigByWeekRef.current[key]||null)&&
+        equalMainJson(saved.remoteMap,remoteShiftMapByWeekRef.current[key]||{})&&saved.revision===(committedRevisionByWeekRef.current[key]??null);
+    };
+  };
+  const requireDurationGuard=guard=>{
+    if(guard())return true;
+    notifyScheduleTime('Grafik zmienił się','Odświeżony tydzień, sesja lub konfiguracja wymaga ponownego potwierdzenia. Niczego nie zapisano.');
+    return false;
+  };
   const changeHours = h => {
-    if (readOnly || h === currentWeekHours) return;
-    setWeekConfigs(prev=>({...prev,[wkKey]:{
-      ...(prev[wkKey]||{}),
-      hours:h,
-      times:DEFAULT_TIMES[h],
-      rotation:prev[wkKey]?.rotation||rotation,
-      warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
-    }}));
-    setWeekTimesDraft({...DEFAULT_TIMES[h]});
+    if(readOnly||!hasSupportedWeekSystem(h))return;
+    const same=hasSupportedWeekSystem(currentWeekConfig.hours)&&h===Number(currentWeekHours);
+    if(same&&validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:h,times:currentWeekTimes}).ok)return;
+    const proposed=same&&validateWeeklyTimes(currentWeekTimes,h).ok?currentWeekTimes:DEFAULT_TIMES[h];
+    const plan=planWeeklyDurationRepair({week:currentWeek,oldTimes:currentWeekTimes,newTimes:proposed,hours:h});
+    if(!plan.ok){notifyScheduleTime('Niespójny system godzinowy',weekTimeValidationMessage(plan,h));return;}
+    const guard=captureDurationGuard();
+    if(!requireDurationGuard(guard))return;
+    const cfg={...currentWeekConfig,hours:h,times:{...proposed},rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse};
+    const apply=async()=>{
+      if(!requireDurationGuard(guard))return false;
+      if(CENTRAL_API_ENABLED)return commitMainWeek(wkKey,plan.week,cfg,guard);
+      setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),...cfg}}));
+      if(plan.repairs.length)setWeeks(prev=>({...prev,[wkKey]:plan.week}));
+      setWeekTimesDraft({...proposed});return true;
+    };
+    const heading='Tydzień '+wkKey+' · wspólny system '+h+' h dla wszystkich pracowników. Obsada, magazyny, blokady, dni wolne i rozliczenia nie są zmieniane przez naprawę godzin.';
+    const defaults=[1,2].filter(slot=>currentWeekTimes['s'+slot]!==proposed['s'+slot]||currentWeekTimes['e'+slot]!==proposed['e'+slot]).map(slot=>'Domyślna zmiana '+slot+': '+currentWeekTimes['s'+slot]+'–'+currentWeekTimes['e'+slot]+' → '+proposed['s'+slot]+'–'+proposed['e'+slot]);
+    const changes=plan.changes.map(x=>'Dzień '+(x.dayIndex+1)+', zmiana '+x.slot+(x.locked?' (blokada zachowana)':'')+': '+x.oldStart+'–'+x.oldEnd+' → '+x.start+'–'+x.end);
+    if(plan.repairs.length||same){
+      setDurationRepairDraft({message:[heading,...defaults,...changes,'Zatwierdzenie zapisze cały poprawiony tydzień atomowo.'].join('\n'),authorize:guard,apply});return;
+    }
+    const message=[heading,...defaults,...changes,'Potwierdzasz zmianę systemu?'].join('\n');
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){if(window.confirm(message))apply();}
+    else Alert.alert('Zmień system całego tygodnia',message,[{text:'Anuluj',style:'cancel'},{text:'Zmień',onPress:apply}]);
   };
 
   const changeWeekTimes = () => {
-    if (readOnly) return;
-    const next={...weekTimesDraft};
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!['s1','e1','s2','e2'].every(field=>validTime(next[field]))){
-      Alert.alert('Nieprawidłowe godziny','Wpisz wszystkie godziny w formacie HH:MM, np. 06:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(start,end)=>(minutes(end)-minutes(start)+1440)%1440;
-    if([['s1','e1'],['s2','e2']].some(([start,end])=>duration(next[start],next[end])<60||duration(next[start],next[end])>16*60)){
-      Alert.alert('Nieprawidłowy przedział','Każda zmiana musi trwać od 1 do 16 godzin.');
-      return;
-    }
-    setWeekConfigs(prev=>({...prev,[wkKey]:{
-      ...(prev[wkKey]||{}),
-      hours:currentWeekHours,
-      times:next,
-      rotation:prev[wkKey]?.rotation||rotation,
-      warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse
-    }}));
+    if(readOnly)return;
+    const next={...weekTimesDraft},validation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:next});
+    if(!validation.ok){notifyScheduleTime('Niespójne godziny tygodnia',weekTimeValidationMessage(validation,currentWeekHours));return;}
+    if(CENTRAL_API_ENABLED){commitMainWeek(wkKey,currentWeek,{...currentWeekConfig,hours:currentWeekHours,times:next,rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse});return;}
+    setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:currentWeekHours,times:next,rotation:prev[wkKey]?.rotation||rotation,warehouse:prev[wkKey]?.warehouse||currentWeekWarehouse}}));
     setWeekTimesDraft(next);
-    Alert.alert('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
+    notifyScheduleTime('Zapisano','Godziny obu zmian zostały zastosowane do całego tygodnia. Obsada i blokady pozostały bez zmian.');
   };
 
   // Zmiana magazynu tygodnia nie ingeruje w obsadę ani blokady zmian.
   const changeWeekWarehouse = nextWarehouse => {
     if (readOnly || !WAREHOUSES.includes(nextWarehouse) || nextWarehouse === currentWeekWarehouse) return;
+    if(CENTRAL_API_ENABLED){const next=cloneWeek(currentWeek);next.forEach(day=>{day.warehouse=nextWarehouse;day.shifts=day.shifts.map(shift=>({...shift,warehouse:nextWarehouse}));});commitMainWeek(wkKey,next,{...currentWeekConfig,hours:currentWeekHours,times:currentWeekTimes,rotation:currentWeekConfig.rotation||rotation,warehouse:nextWarehouse});return;}
     setWeekConfigs(prev=>({...prev,[wkKey]:{
       ...(prev[wkKey]||{}),
       hours:currentWeekHours,
@@ -1871,24 +2052,37 @@ function AppContent() {
 
   const regenerate = () => {
     if (readOnly) return;
-    Alert.alert('Wygenerować grafik?', 'Generator uwzględni blokady, dni wolne oraz ustawione warunki.', [
-      {text:'Anuluj',style:'cancel'},
-      {text:'Generuj',onPress:()=>{
-        const generated=generateAdvancedWeek();
-        if(!generated) return;
-        const errors=validateGeneratedWeek(generated,currentWeek);
-        if(errors.length){
-          Alert.alert('Nieprawidłowy grafik',errors.join('\n'));
-          return;
-        }
-        setWeek(generated);
-      }}
-    ]);
+    const proposed={...weekTimesDraft},validation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:proposed});
+    if(!validation.ok){notifyScheduleTime('Generator wstrzymany',weekTimeValidationMessage(validation,currentWeekHours));return;}
+    const guard=captureDurationGuard();
+    const applyGenerated=()=>{
+      if(!requireDurationGuard(guard))return;
+      const generated=generateAdvancedWeek();
+      if(!generated) return;
+      const errors=validateGeneratedWeek(generated,currentWeek);
+      if(errors.length){
+        Alert.alert('Nieprawidłowy grafik',errors.join('\n'));
+        return;
+      }
+      const result=validateWeeklyTimes(proposed,currentWeekHours,generated);
+      if(!result.ok){notifyScheduleTime('Nieprawidłowy grafik',weekTimeValidationMessage(result,currentWeekHours));return;}
+      const cfg={...currentWeekConfig,hours:currentWeekHours,rotation:currentWeekConfig.rotation||rotation,warehouse:currentWeekWarehouse,times:proposed};
+      if(CENTRAL_API_ENABLED)commitMainWeek(wkKey,generated,cfg,guard);
+      else{setWeekConfigs(prev=>({...prev,[wkKey]:cfg}));setWeeks(prev=>({...prev,[wkKey]:generated}));}
+    };
+    const prompt='Generator uwzględni blokady, dni wolne oraz ustawione warunki. Zapis wymaga potwierdzenia serwera.';
+    // react-native-web Alert.alert is a no-op; preserve explicit confirmation
+    // rather than bypassing the generator's collision validation path on WWW.
+    if(Platform.OS==='web'&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+      if(window.confirm('Wygenerować grafik? '+prompt))applyGenerated();
+      return;
+    }
+    Alert.alert('Wygenerować grafik?',prompt,[{text:'Anuluj',style:'cancel'},{text:'Generuj',onPress:applyGenerated}]);
   };
 
   const updateShift = (dayIndex,shiftIndex,patch) => {
     if (readOnly) return;
-    setWeek(w => w.map((day,di) => di !== dayIndex ? day : ({
+    return setWeek(w => w.map((day,di) => di !== dayIndex ? day : ({
       ...day,
       shifts:(day.shifts || []).map((shift,si) => si !== shiftIndex ? shift : ({
         ...shift,
@@ -1909,34 +2103,24 @@ function AppContent() {
     setEdit({dayIndex,shiftIndex});
   };
 
-  const saveShiftTimes = () => {
+  const saveShiftTimes = async () => {
     if(!edit || readOnly) return;
-    const {start,end}=editShiftTimesDraft;
-    const validTime=value=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value||''));
-    if(!validTime(start)||!validTime(end)){
-      Alert.alert('Nieprawidłowe godziny','Wpisz godziny w formacie HH:MM, np. 07:00.');
-      return;
-    }
-    const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3,5));
-    const duration=(minutes(end)-minutes(start)+1440)%1440;
-    if(duration<60||duration>16*60){
-      Alert.alert('Nieprawidłowy przedział','Zmiana musi trwać od 1 do 16 godzin.');
-      return;
-    }
-    updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end});
-    setEdit(null);
+    if(hasPlannedShifts(currentWeek)&&!hasSupportedWeekSystem(currentWeekConfig.hours)){notifyScheduleTime('Brak potwierdzonego systemu',weekTimeValidationMessage({reason:'SYSTEM_REQUIRED'},currentWeekHours));return;}
+    const {start,end}=editShiftTimesDraft,validation=validateShiftLength(start,end,currentWeekHours);
+    if(!validation.ok){notifyScheduleTime('Niespójne godziny zmiany',weekTimeValidationMessage(validation,currentWeekHours));return;}
+    if(await updateShift(edit.dayIndex,edit.shiftIndex,{startTime:start,endTime:end}))setEdit(null);
   };
 
-  const resetShiftTimes = () => {
+  const resetShiftTimes = async () => {
     if(!edit || readOnly) return;
-    updateShift(edit.dayIndex,edit.shiftIndex,{startTime:null,endTime:null});
+    if(!await updateShift(edit.dayIndex,edit.shiftIndex,{startTime:null,endTime:null}))return;
     const slot=edit.shiftIndex+1;
     setEditShiftTimesDraft({start:slot===1?currentWeekTimes.s1:currentWeekTimes.s2,end:slot===1?currentWeekTimes.e1:currentWeekTimes.e2});
   };
 
   const removeShift = (dayIndex,shiftIndex) => {
     if (readOnly) return;
-    updateShift(dayIndex,shiftIndex,{person:null});
+    return updateShift(dayIndex,shiftIndex,{person:null});
   };
 
   const toggleLock = (dayIndex,shiftIndex) => {
@@ -1986,8 +2170,8 @@ function AppContent() {
     appendRecoveryLedger(person,applied,'manual-correction',{metaReason:reasonText});
   };
 
-  const saveOff = () => {
-    if(!offModal) return;
+  const saveOff = async () => {
+    if(!offModal||readOnly||offSaveLockRef.current||mainWriteLockRef.current) return;
     const {dayIndex,shiftIndex}=offModal;
     const previousShift=currentWeek[dayIndex]?.shifts?.[shiftIndex] || null;
     const previousRecoveryPerson = previousShift?.off === true && previousShift?.offMode === 'recover'
@@ -1998,6 +2182,57 @@ function AppContent() {
     const recoveryPerson = offMode === 'recover'
       ? (previousRecoveryPerson || previousShift?.person || null)
       : null;
+    if(CENTRAL_API_ENABLED&&db&&cloudUser){
+      // The central writer computes recovery deltas and checks KAMAG collision
+      // in the same transaction. Do not enqueue an optimistic schedule or
+      // mutate the ledger before the atomic response has been confirmed.
+      const weekKey=wkKey,ownerUid=cloudUser.uid;
+      const slotKey=`shift_${weekDateKey(weekKey,dayIndex)}_${shiftIndex+1}`;
+      const prior=remoteShiftMapByWeekRef.current[weekKey]?.[slotKey];
+      if(!prior||scheduleExportOwnerRef.current!==ownerUid||cloudDirtyRef.current||cloudSettingsDirtyRef.current||
+        Object.values(localDirtyShiftKeysRef.current).some(keys=>keys.length>0)||Object.keys(localDirtyWeekConfigRef.current).length){
+        showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));
+        setOffModal(null);
+        return;
+      }
+      const serverPreviousRecovery=prior.off===true&&prior.offMode==='recover'?(prior.offOriginalPerson||prior.recoverPerson||null):null;
+      const serverRecovery=offMode==='recover'?(serverPreviousRecovery||prior.person||null):null;
+      const offFields={person:offReplacement||null,off:true,offMode,replacement:offReplacement||null,
+        offOriginalPerson:serverRecovery,recoverPerson:serverRecovery,manual:true};
+      offSaveLockRef.current=true;mainWriteLockRef.current=true;setMainWriteBusy(true);setOffSaveBusy(true);
+      setScheduleConfirmation('Wolne oczekuje potwierdzenia serwera.');
+      try{
+        const session=await openKamagSession(ownerUid),candidate={...remoteShiftMapByWeekRef.current[weekKey],[slotKey]:{...prior,...offFields}};
+        await freshMainAvailability(session,weekKey,candidate,remoteWeekConfigByWeekRef.current[weekKey]||{hours});
+        if(currentCloudUidRef.current!==ownerUid)return;
+        const saved=await session.patchMain(weekKey,{slots:{[slotKey]:{...prior,...offFields}},expectedSlots:{[slotKey]:prior},createIfMissing:false,recoveryChange:true});
+        if(currentCloudUidRef.current!==ownerUid)return;
+        const serverData=saved?.data,serverShifts=serverData?.shifts,committed=serverShifts?.[slotKey];
+        if(!committed||!Object.entries(offFields).every(([key,value])=>committed[key]===value)||
+          !saved.recoveryBalances||typeof saved.recoveryBalances!=='object'||Array.isArray(saved.recoveryBalances)||!Array.isArray(saved.recoveryLedger)||
+          !Number.isSafeInteger(saved.settingsRevision)||saved.settingsRevision<0){
+          throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
+        }
+        if(Number.isSafeInteger(saved.revision))committedRevisionByWeekRef.current[weekKey]=saved.revision;
+        remoteShiftMapByWeekRef.current[weekKey]=serverShifts;
+        if(Object.prototype.hasOwnProperty.call(serverData,'config'))remoteWeekConfigByWeekRef.current[weekKey]=serverData.config??null;
+        cloudApplying.current=true;
+        setWeeks(prev=>({...prev,[weekKey]:shiftMapToWeek(serverShifts,emptyWeek(serverData?.config?.warehouse||currentWeekWarehouse),weekKey)}));
+        cloudSettingsApplyingRef.current=true;
+        remoteSettingsRevisionRef.current=saved.settingsRevision;
+        setRecoveryBalances(normalizeRecoveryBalances(saved.recoveryBalances,PERSON_KEYS));
+        setRecoveryLedger(normalizeRecoveryLedger(saved.recoveryLedger,PERSON_KEYS));
+        setScheduleConfirmation('');setCloudError('');setOffModal(null);
+      }catch(e){
+        if(currentCloudUidRef.current===ownerUid){
+          showMainBlock(e);
+          // Preserve no optimistic mutation on failure; close the dialog so the
+          // neutral warning remains visible on both Android and WWW.
+          setOffModal(null);
+        }
+      }finally{offSaveLockRef.current=false;mainWriteLockRef.current=false;setMainWriteBusy(false);setOffSaveBusy(false);}
+      return;
+    }
     setWeek(w=>{
       const sh=w[dayIndex].shifts[shiftIndex];
       sh.person=offReplacement || null;
@@ -2021,7 +2256,7 @@ function AppContent() {
       appendRecoveryLedger(recoveryPerson,1,'off-recover',{dayIndex,shiftIndex});
     }
     if(offReplacement){
-      Alert.alert('Zastępstwo zapisane', `${PEOPLE[offReplacement].name} zastępuje na tej zmianie.`);
+      Alert.alert(CENTRAL_API_ENABLED?'Zastępstwo lokalne':'Zastępstwo zapisane',CENTRAL_API_ENABLED?'Zastępstwo wymaga potwierdzenia serwera.':`${PEOPLE[offReplacement].name} zastępuje na tej zmianie.`);
     }
     setOffModal(null);
   };
@@ -2095,14 +2330,22 @@ function AppContent() {
       Alert.alert('Nie można','Jedna ze zmian jest zablokowana.');
       return;
     }
+    if(CENTRAL_API_ENABLED&&mainWriteLockRef.current){showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));return;}
+    if(CENTRAL_API_ENABLED){mainWriteLockRef.current=true;setMainWriteBusy(true);}
+    const swapOwner=cloudUser?.uid;
     try {
       if(CENTRAL_API_ENABLED && db) {
         const fromKey=`shift_${weekDateKey(proposalWeekKey,fromDay)}_${fromShift}`,toKey=`shift_${weekDateKey(proposalWeekKey,toDay)}_${toShift}`;
-        const approval=await apiApproveProposal(proposal.id,{weekId:proposalWeekKey,fromKey,toKey});
+        const session=await openKamagSession(swapOwner),prior=remoteShiftMapByWeekRef.current[proposalWeekKey]||{},x=prior[fromKey],y=prior[toKey];
+        if(!x||!y||x.person!==expectedA||y.person!==expectedB)throw new Error('REVISION_CONFLICT');
+        const candidate={...prior,[fromKey]:{...x,person:y.person},[toKey]:{...y,person:x.person}};
+        await freshMainAvailability(session,proposalWeekKey,candidate,remoteWeekConfigByWeekRef.current[proposalWeekKey]||{hours});
+        if(currentCloudUidRef.current!==swapOwner)return;
+        const approval=await session.approve(proposal.id,{weekId:proposalWeekKey,fromKey,toKey});
+        if(currentCloudUidRef.current!==swapOwner)return;
         const freshMap=approval?.schedule?.shifts&&typeof approval.schedule.shifts==='object'?approval.schedule.shifts:null;
-        if(!freshMap){
-          setCloudError('Serwer zatwierdził zamianę, ale nie zwrócił aktualnego grafiku. Odśwież grafik przed dalszą edycją.');
-        }else{
+        if(approval?.ok!==true||!freshMap||freshMap[fromKey]?.person!==y.person||freshMap[toKey]?.person!==x.person)throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
+        else{
           remoteShiftMapByWeekRef.current[proposalWeekKey]=freshMap;
           if(Object.prototype.hasOwnProperty.call(approval.schedule,'config'))remoteWeekConfigByWeekRef.current[proposalWeekKey]=approval.schedule.config??null;
           const stamp=approval.schedule.updatedAt||approval.updatedAt;
@@ -2128,7 +2371,7 @@ function AppContent() {
         setWeeks(prev=>({...prev,[proposalWeekKey]:next}));
         setProposals(p=>p.map(item=>item.id===proposal.id?{...item,status:'approved'}:item));
       }
-    } catch(e){setCloudError('Nie udało się zatwierdzić zamiany. Kod: ' + (e?.code || 'unknown'));}
+    } catch(e){showMainBlock(e);}finally{if(CENTRAL_API_ENABLED){mainWriteLockRef.current=false;setMainWriteBusy(false);}}
   };
 
   const rejectProposal = async id => {
@@ -2144,37 +2387,39 @@ function AppContent() {
   };
 
   const changeRotation = k => {
-    if (readOnly) return;
-    const currentRotation = weekConfigs[wkKey]?.rotation || rotation;
-    if (k === currentRotation) return;
+    if(readOnly||rangeLogoutPendingRef.current)return;
+    const existingConfig=weekConfigs[wkKey];
+    if(!hasSupportedWeekSystem(existingConfig?.hours)){openWeekSetup(weekStart);return;}
+    const currentRotation=existingConfig.rotation||rotation;
+    if(k===currentRotation)return;
+    const next=weeks[wkKey]?cloneWeek(currentWeek):generateWeek(k,currentWeekWarehouse);
+    if(weeks[wkKey])next.forEach(d=>d.shifts.forEach(s=>{if(!s.manual&&!s.locked&&s.person==='P')s.person='M';else if(!s.manual&&!s.locked&&s.person==='M')s.person='P';}));
+    const validation=validateWeekPlan({config:existingConfig,week:next,hours:existingConfig.hours,times:currentWeekTimes});
+    if(!validation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(validation,existingConfig.hours));return;}
+    const cfg={...existingConfig,rotation:k,times:currentWeekTimes,warehouse:existingConfig.warehouse||currentWeekWarehouse};
+    if(CENTRAL_API_ENABLED){commitMainWeek(wkKey,next,cfg);return;}
     setRotation(k);
-    setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:prev[wkKey]?.hours||hours,times:prev[wkKey]?.times||times,rotation:k,warehouse:prev[wkKey]?.warehouse||warehouse}}));
-    setWeeks(prev => {
-      const existing = prev[wkKey];
-      if (!existing) return {...prev,[wkKey]:generateWeek(k,warehouse)};
-      const next = cloneWeek(existing);
-      next.forEach(d => d.shifts.forEach(s => {
-        if (s.manual || s.locked || s.person === 'L') return;
-        if (s.person === 'P') s.person = 'M';
-        else if (s.person === 'M') s.person = 'P';
-      }));
-      return {...prev,[wkKey]:next};
-    });
+    setWeekConfigs(prev=>({...prev,[wkKey]:cfg}));
+    setWeeks(prev=>({...prev,[wkKey]:next}));
   };
 
   const openWeekSetup = next => {
+    if(CENTRAL_API_ENABLED&&(!canViewKamag||scheduleExportOwnerRef.current!==cloudUser.uid)){showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));return;}
     setWeekSetup(next);
     const key=iso(next), cfg=weekConfigs[key];
     setWeekSetupHours(cfg?.hours || 10);
     setWeekSetupRotation(cfg?.rotation || rotation);
     setWeekSetupWarehouse(cfg?.warehouse || warehouse);
   };
-  const confirmWeekSetup = () => {
+  const confirmWeekSetup = async () => {
     if(!weekSetup || readOnly) return;
     const setupDate = weekSetup instanceof Date ? weekSetup : new Date(weekSetup?.weekStart || weekSetup);
     if (Number.isNaN(setupDate.getTime())) return;
     const key=iso(setupDate);
     const cfg={hours:weekSetupHours,rotation:weekSetupRotation,warehouse:weekSetupWarehouse,times:DEFAULT_TIMES[weekSetupHours]};
+    const validation=validateWeeklyTimes(cfg.times,cfg.hours,weeks[key]||generateWeek(weekSetupRotation,weekSetupWarehouse));
+    if(!validation.ok){notifyScheduleTime('Nieprawidłowy tydzień',weekTimeValidationMessage(validation,cfg.hours));return;}
+    if(CENTRAL_API_ENABLED){if(await commitMainWeek(key,weeks[key]||generateWeek(weekSetupRotation,weekSetupWarehouse),cfg)){setWeekStart(setupDate);setDismissedWeekSetupKey(key);setWeekSetup(null);}return;}
     setWeekConfigs(prev=>({...prev,[key]:cfg}));
     setHours(weekSetupHours);
     setRotation(weekSetupRotation);
@@ -2210,6 +2455,7 @@ function AppContent() {
 
   const resetAll = () => {
     if (readOnly) return;
+    if(CENTRAL_API_ENABLED){setMainBlock('Wspólny grafik nie może zostać wyczyszczony lokalnym resetem.');return;}
     Alert.alert('Wyczyścić dane?','Usunie zapisane grafiki i ustawienia tej aplikacji.',[
       {text:'Anuluj',style:'cancel'},
       {text:'Wyczyść',style:'destructive',onPress:async()=>{
@@ -2286,9 +2532,11 @@ function AppContent() {
   };
 
   const restoreBackup = () => {
+    if(readOnly)return;
+    if(CENTRAL_API_ENABLED){setMainBlock('Import grafiku wymaga zatwierdzenia na serwerze. Nie przywrócono lokalnej kopii.');return;}
     try {
       const data = JSON.parse(backupText);
-      const validHours = value => value === 10 || value === 12;
+      const validHours = value => [8,10,12].includes(value);
       const validRotation = value => value === 'P' || value === 'M';
       const validWeekConfigs = value => isValidWeekIdMap(value) && Object.entries(value).every(([key,config]) => (
         config && typeof config === 'object' && !Array.isArray(config)
@@ -2315,6 +2563,8 @@ function AppContent() {
       if (!validHours(data.hours) || !validRotation(data.rotation) || !isValidScheduleWeekMap(data.weeks) || !validWeekConfigs(data.weekConfigs || {}) || !validCustomPeople(data.customPeople) || !isValidScheduleConditions(data.conditions || []) || !validBalances(data.recoveryBalances || {}) || !validLedger(data.recoveryLedger || [])) {
         throw new Error('bad-schema');
       }
+      const validation=validateBackupWeekTimes(data,DEFAULT_TIMES);
+      if(!validation.ok){notifyScheduleTime('Kopia nie została przywrócona','Tydzień/konfiguracja '+validation.weekId+': '+weekTimeValidationMessage(validation,data.weekConfigs?.[validation.weekId]?.hours||data.hours));return;}
       setHours(data.hours);
       setRotation(data.rotation || 'P');
       setWarehouse(data.warehouse || 'PNT B');
@@ -2344,7 +2594,7 @@ function AppContent() {
       setWarehouseGeo(data.warehouseGeo || {});
       setRecoveryBalances(normalizeRecoveryBalances(data.recoveryBalances,backupPersonKeys));
       setRecoveryLedger(normalizeRecoveryLedger(data.recoveryLedger,backupPersonKeys));
-      setTimes(data.times?.[data.hours || 10] || DEFAULT_TIMES[data.hours || 10]);
+      setTimes(backupDefaultTimes(data,DEFAULT_TIMES));
       setBackupModal(false);
       Alert.alert('Gotowe','Kopia została przywrócona.');
     } catch(e) {
@@ -2352,36 +2602,58 @@ function AppContent() {
     }
   };
 
-  const shareFile = async (uri, mimeType, title) => {
+  const shareFile = async (uri, mimeType, title, authorize=()=>true,authorizeFresh=null) => {
     try {
       const available = await Sharing.isAvailableAsync();
       if (!available) {
         Alert.alert('Udostępnianie niedostępne','Na tym urządzeniu nie można otworzyć menu udostępniania.');
-        return;
+        return false;
       }
+      if(!authorize()||authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
       await Sharing.shareAsync(uri, {mimeType, dialogTitle:title});
+      return true;
     } catch(e) {
       Alert.alert('Błąd','Nie udało się udostępnić pliku.');
+      return false;
     }
   };
+  const printSchedulePdf=async html=>(await Print.printToFileAsync({html,width:595,height:842})).uri;
 
-  const requestExportDirectory = async () => {
-    const permission = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-    if (!permission.granted || !permission.directoryUri) return null;
+  const requestExportDirectory = async (authorize,pickerLifecycle=null,authorizeFresh=null) => {
+    if(pickerLifecycle&&!pickerLifecycle.beforePicker())return null;
+    let permission,returned=true;
+    try{permission=await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();}
+    finally{if(pickerLifecycle)returned=await pickerLifecycle.afterPicker();}
+    if (!returned||!authorize() || !permission?.granted || !permission.directoryUri) return null;
+    if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return null;
     await AsyncStorage.setItem(EXPORT_DIRECTORY_KEY,permission.directoryUri);
     return permission.directoryUri;
   };
 
-  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false}={}) => {
+  const saveFileToDevice = async (uri,mimeType,fileName,{silent=false,authorize=()=>true,authorizeFresh=null,pickerLifecycle=null}={}) => {
+    if(!authorize())return false;
     if (Platform.OS !== 'android') {
-      await shareFile(uri,mimeType,'Zapisz plik na urządzeniu');
+      await shareFile(uri,mimeType,'Zapisz plik na urządzeniu',authorize);
       return false;
     }
     try {
       let directoryUri = await AsyncStorage.getItem(EXPORT_DIRECTORY_KEY);
       const base64 = await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
+      // Check a cached SAF folder before any create/write. Only a failed
+      // read-only probe may reopen the picker for a range export; never retry
+      // a create/write whose outcome could be uncertain.
+      if(authorizeFresh&&directoryUri){
+        try{await FileSystem.StorageAccessFramework.readDirectoryAsync(directoryUri);}
+        catch{
+          if(!authorize())return false;
+          await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
+          directoryUri=null;
+        }
+      }
       for (let attempt=0; attempt<2; attempt++) {
-        if (!directoryUri) directoryUri = await requestExportDirectory();
+        if(!authorize())return false;
+        if (!directoryUri) directoryUri = await requestExportDirectory(authorize,pickerLifecycle,authorizeFresh);
+        if(!authorize())return false;
         if (!directoryUri) {
           if (!silent) Alert.alert('Zapis anulowany','Nie wybrano folderu docelowego. Wybierz folder, np. Pobrane, aby zapisać plik.');
           return false;
@@ -2390,11 +2662,17 @@ function AppContent() {
           const extension = mimeType === 'application/pdf' ? '.pdf' : '.jpg';
           const safeName = String(fileName || 'Grafik').replace(/\\.(?:jpg|jpeg|pdf)$/i,'').replace(/[\\/:*?"<>|]/g,'_');
           const displayName = safeName + extension;
+          // Multi-week JPGs require an exact full-range reread immediately before each
+          // file creation/write. Weekly callers retain their existing synchronous guard.
+          if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
           const targetUri = await FileSystem.StorageAccessFramework.createFileAsync(directoryUri,safeName,mimeType);
+          if(!authorize())return false;
+          if(authorizeFresh&&(!await authorizeFresh()||!authorize()))return false;
           await FileSystem.writeAsStringAsync(targetUri,base64,{encoding:FileSystem.EncodingType.Base64});
           if (!silent) Alert.alert('Zapisano na urządzeniu',`Plik ${displayName} został zapisany w wybranym folderze.`);
           return true;
         } catch (writeError) {
+          if(!authorize()||authorizeFresh)return false;
           await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});
           directoryUri = null;
           if (attempt === 1) throw writeError;
@@ -2408,47 +2686,131 @@ function AppContent() {
     }
   };
 
+  const forgetRangeExportFolder = async authorize => {if(authorize())await AsyncStorage.removeItem(EXPORT_DIRECTORY_KEY).catch(()=>{});};
+
+  const centralAdminExport = CENTRAL_API_ENABLED && !!cloudUser && cloudRole==='admin' && !guestMode;
+  const exportWarningMessage = 'Nie można udostępnić ani zapisać grafiku bez potwierdzenia serwera. Odśwież grafik lub popraw niezatwierdzone zmiany.';
+  // Only shared values used by this week's output can invalidate its confirmation.
+  const exportSettingsMatch = () => {
+    const baseline=exportSettingsRef.current;
+    if(!baseline||baseline.uid!==cloudUser?.uid)return false;
+    const config=weekConfigs[wkKey];
+    if((config?.hours||baseline.hours)!==currentWeekHours||
+       (config?.warehouse||baseline.warehouse)!==currentWeekWarehouse)return false;
+    if(!config?.times&&!DEFAULT_TIMES[currentWeekHours])return false;
+    if(baseline.customPeople!==undefined&&(!baseline.customPeople||typeof baseline.customPeople!=='object'||Array.isArray(baseline.customPeople)))return false;
+    const confirmedPeople={...DEFAULT_PEOPLE,...baseline.customPeople};
+    const matches=key=>typeof confirmedPeople[key]?.name==='string'&&!!confirmedPeople[key].name.trim()&&confirmedPeople[key].name===PEOPLE[key]?.name;
+    return (sharePerson==='all'||matches(sharePerson))&&
+      currentWeek.every(day=>day.shifts.every(slot=>!slot.person||matches(slot.person)));
+  };
+  const checkScheduleExport = () => canExportConfirmedSchedule({
+    centralAdmin:centralAdminExport,ownerUid:cloudUser?.uid,baselineOwnerUid:scheduleExportOwnerRef.current,
+    localSlots:weekToShiftMap(currentWeek,wkKey),remoteSlots:remoteShiftMapByWeekRef.current[wkKey],
+    localConfig:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,
+    pending:!ready||!cloudSettingsReady||mainWriteBusy||mainWriteLockRef.current||!!scheduleConfirmation||offSaveLockRef.current||
+      (centralAdminExport&&!exportSettingsMatch())||
+      !!localDirtyShiftKeysRef.current[wkKey]?.length||!!localDirtyWeekConfigRef.current[wkKey]
+  });
+  const exportSession=exportSessionRef.current;
+  const authenticatedExport=!!cloudUser?.uid&&!guestMode;
+  scheduleExportGuardRef.current={centralAdminExport,guestMode,role:cloudRole,ownerUid:cloudUser?.uid||null,weekKey:wkKey,check:checkScheduleExport};
+  const requireConfirmedScheduleExport = () => {
+    const latest=scheduleExportGuardRef.current;
+    // A login can restore the same UID, week and layer snapshot. Only the
+    // session instance distinguishes a pending export from the previous login.
+    const sameSession=!authenticatedExport||
+      (exportSession&&exportSession===exportSessionRef.current&&latest?.ownerUid===cloudUser.uid&&
+       latest.role===cloudRole&&latest.weekKey===wkKey);
+    if (sameSession&&latest?.guestMode===guestMode&&(!centralAdminExport||latest.centralAdminExport)&&latest.check()) {
+      setScheduleExportWarning('');return true;
+    }
+    setScheduleExportWarning(exportWarningMessage);
+    if(Platform.OS!=='web')Alert.alert('Grafik niepotwierdzony',exportWarningMessage);
+    return false;
+  };
+  const layerScope={uid:cloudUser?.uid||null,admin:canViewKamag,personKey:cloudUser?.personKey||null,week:wkKey};
+  const layerSnapshot=useMemo(()=>layerSnapshotText?JSON.parse(layerSnapshotText):null,[layerSnapshotText]);
+  const layerReady=!canViewMine||layerExportReady(layerSnapshot,layerScope,currentWeek,currentWeekTimes);
+  const exportLayers=canViewMine&&layerReady?layerSnapshot:null;
+  // Overlay names may include people with no ordinary shifts this week. Keep
+  // the existing confirmed-settings invariant for those names as well.
+  const layerNamesConfirmed=()=>{
+    if(!centralAdminExport||!exportLayers)return true;
+    const confirmed={...DEFAULT_PEOPLE,...exportSettingsRef.current?.customPeople};
+    return exportLayers.projected.every(layer=>layer.kind!=='availability'||Object.values(layer.marks).flat().every(row=>
+      typeof confirmed[row.person]?.name==='string'&&!!confirmed[row.person].name.trim()&&confirmed[row.person].name===PEOPLE[row.person]?.name));
+  };
+  const layerStateKey=JSON.stringify([layerScopeKey(layerScope),cloudRole,guestMode,!!canViewMine,
+    layerGeometryKey(currentWeek,currentWeekTimes),weekToShiftMap(currentWeek,wkKey),currentWeekHours,currentWeekWarehouse,
+    PERSON_KEYS.map(key=>[key,PEOPLE[key]?.name]),sharePerson,shareFormat,viewMode]);
+  const layerExportState={key:layerStateKey,snapshot:canViewMine?layerSnapshotText:null,
+    needsLayers:canViewMine,ready:layerReady&&layerNamesConfirmed()};
+  layerExportStateRef.current=layerExportState;
+  const requireConfirmedLayerExport=guard=>{
+    const latest=layerExportStateRef.current;
+    if(!requireConfirmedScheduleExport())return false;
+    if(guard?.ready&&latest?.ready&&guard.key===latest.key&&guard.snapshot===latest.snapshot&&
+       (!latest.needsLayers||latest.snapshot===layerSnapshotRef.current))return true;
+    const message='Nie można zapisać grafiku, dopóki widoczne oznaczenia KAMAG i niedostępności nie zostaną potwierdzone. Poczekaj na odświeżenie.';
+    setScheduleExportWarning(message);
+    if(Platform.OS!=='web')Alert.alert('Oznaczenia niepotwierdzone',message);
+    return false;
+  };
+  const layerLines=(day,slot)=>layerBadges(exportLayers,day,slot,PEOPLE,sharePerson).map(layerBadgeText);
+  const openReadyScheduleExport = () => {if(requireConfirmedLayerExport(layerExportState))setExportModal(true);};
+
   const saveScheduleJpg = async () => {
-    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`); }
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
+    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedLayerExport(guard))return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`,{authorize:()=>requireConfirmedLayerExport(guard)}); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać grafiku JPG.');}
   };
   const saveWeeklySummaryJpg = async () => {
-    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`); }
+    if(!requireConfirmedScheduleExport())return;
+    try { if(!getWeeklySummaryLines().length){Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');return;} if(!summaryExportRef.current)throw new Error('Brak podsumowania.'); const uri=await captureRef(summaryExportRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedScheduleExport())return; const datePart=d=>`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`; await saveFileToDevice(uri,'image/jpeg',`Podsumowanie_tygodnia_${datePart(weekStart)}.jpg`,{authorize:requireConfirmedScheduleExport}); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać podsumowania tygodnia JPG.');}
   };
 
   const exportJpg = async (saveToDevice=false) => {
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       if (!exportRef.current) return;
       const uri = await captureRef(exportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
+      if(!requireConfirmedLayerExport(guard))return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.jpg`;
-      if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName);
-      else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG');
+      if (saveToDevice) await saveFileToDevice(uri,'image/jpeg',fileName,{authorize:()=>requireConfirmedLayerExport(guard)});
+      else await shareFile(uri, 'image/jpeg', 'Udostępnij grafik JPG',()=>requireConfirmedLayerExport(guard));
     } catch(e) { console.log(e); Alert.alert('Błąd','Nie udało się przygotować grafiku JPG.'); }
   };
 
   const escapeHtml = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');
 
   const exportPdf = async (saveToDevice=false) => {
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
+      const layerHtml=(day,slot)=>layerLines(day,slot).map(escapeHtml).join('<br>');
+      const rowLayer=(day,slot)=>{const contents=layerHtml(day,slot);return contents?`<tr><td colspan="3" style="height:auto;text-align:left;background:#e8eef5">${contents}</td></tr>`:'';};
       const rows=currentWeek.map((d,i)=>{
         const date=addDays(weekStart,i);
         const cells=d.shifts.map((s,si)=>{
           const visible=s.person && (sharePerson==='all'||s.person===sharePerson);
           const name=visible?PEOPLE[s.person].name:'WOLNA';
           const wh=visible?(s.warehouse||d.warehouse||currentWeekWarehouse):'';
-          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span></td>`;
+          return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span>${layerHtml(i,si)?'<br>'+layerHtml(i,si):''}</td>`;
         }).join('');
-        return `<tr><td><b>${DAYS[i]}</b><br><span>${shortDate(date)}</span></td>${cells}</tr>`;
+        return `${rowLayer(i,'carry')}<tr><td><b>${DAYS[i]}</b><br><span>${shortDate(date)}</span></td>${cells}</tr>${rowLayer(i,'gap')}`;
       }).join('');
       let body;
       if(shareFormat==='list'){
         body=currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
           const items=d.shifts.filter(s=>s.person && (sharePerson==='all'||s.person===sharePerson)).map(s=>`${PEOPLE[s.person].name} · ${shiftTime(currentWeekTimes,s.shift,s)} · ${s.warehouse||d.warehouse||warehouse}`);
-          return `<div style="border-bottom:1px solid #ccc;padding:7px 0"><b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}</div>`;
+          return `<div style="border-bottom:1px solid #ccc;padding:7px 0">${layerHtml(i,'carry')?layerHtml(i,'carry')+'<br>':''}<b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}${[0,1,'gap'].map(slot=>layerHtml(i,slot)).filter(Boolean).map(html=>'<br>'+html).join('')}</div>`;
         }).join('');
         body=`<div style="font-size:12px">${body}</div>`;
       } else {
@@ -2456,9 +2818,10 @@ function AppContent() {
       }
       const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4 landscape;margin:18px}body{font-family:Arial,sans-serif;color:#111;margin:0}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 14px;color:#555;font-size:12px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #555;padding:8px;text-align:center;font-size:11px;vertical-align:middle}th{background:#222;color:#fff}td:first-child{width:14%;text-align:left}td{height:55px}span{color:#666}</style></head><body><h1>GRAFIK PRACY</h1><p>${fullDate(weekStart)} – ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h · ${escapeHtml(personLabel)}</p>${body}</body></html>`;
       const {uri}=await Print.printToFileAsync({html,width:842,height:595});
+      if(!requireConfirmedLayerExport(guard))return;
       const fileName = `Grafik_${iso(weekStart)}_${sharePerson==='all'?'wszyscy':sharePerson}_${Date.now()}.pdf`;
-      if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName);
-      else await shareFile(uri,'application/pdf','Udostępnij grafik PDF');
+      if (saveToDevice) await saveFileToDevice(uri,'application/pdf',fileName,{authorize:()=>requireConfirmedLayerExport(guard)});
+      else await shareFile(uri,'application/pdf','Udostępnij grafik PDF',()=>requireConfirmedLayerExport(guard));
     } catch(e){console.log(e);Alert.alert('Błąd','Nie udało się przygotować grafiku PDF.');}
   };
 
@@ -2480,13 +2843,17 @@ function AppContent() {
             theme==='colorful'&&{backgroundColor:'#ffedd5',paddingHorizontal:12,paddingVertical:11,borderLeftWidth:5,borderLeftColor:'#ea580c',borderBottomWidth:0,borderRadius:8,marginTop:6},
             theme==='compact'&&{paddingVertical:4,paddingHorizontal:5,borderBottomColor:'#475569'}
           ]}>
+            {renderExportMarks(i,'carry',personFilter)}
             <Text style={[S.listExportDay,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:11}]}>{DAYS[i]} · {shortDate(date)}</Text>
             {items.length?items.map(s=><Text key={s.id} style={[S.listExportItem,theme==='colorful'&&{color:personColor(s.person),fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10,marginTop:1}]}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}
+            {[0,1,'gap'].map(slot=><React.Fragment key={slot}>{renderExportMarks(i,slot,personFilter)}</React.Fragment>)}
           </View>;
         })}
       </View>
     );
   };
+
+  const renderExportMarks=(day,slot,personFilter)=><SlotMarks day={day} slot={slot} snapshot={exportLayers} people={PEOPLE} personFilter={personFilter}/>;
 
   const compactTable = (forExport=false, personFilter='all') => {
     const theme=viewTemplates.table;
@@ -2520,10 +2887,10 @@ function AppContent() {
         </View>
         {currentWeek.map((d,i) => {
           const date = addDays(weekStart,i);
-          return <View key={d.dayIndex} style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
+          return <React.Fragment key={d.dayIndex}>{forExport?renderExportMarks(i,'carry',personFilter):<SlotMarks day={i} slot="carry"/>}<View style={[S.tableRow,theme==='dark'&&{backgroundColor:i%2?'#0b1c29':'#102636',borderTopColor:'#164e63'},theme==='colorful'&&{backgroundColor:i%2?'#fff7ed':'#ffedd5',borderTopColor:'#fed7aa'},theme==='compact'&&{borderTopColor:'#475569'},theme==='swiss'&&{backgroundColor:i%2?'#f1f5f9':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='matrix'&&{backgroundColor:i%2?'#052e16':'#022c22',borderTopColor:'#166534'},theme==='planner'&&{backgroundColor:i%2?'#fef9c3':'#fff',borderTopColor:'#eab308'},theme==='neon'&&{backgroundColor:i%2?'#0c2434':'#102f43',borderTopColor:'#155e75'},theme==='pastel'&&{backgroundColor:i%2?'#faf5ff':'#f3e8ff',borderTopColor:'#ddd6fe'},theme==='outline'&&{backgroundColor:i%2?'#f3f4f6':'#fff',borderTopColor:'#111827',borderTopWidth:2},theme==='industrial'&&{backgroundColor:i%2?'#283442':'#334155',borderTopColor:'#64748b'},theme==='pop'&&{backgroundColor:i%2?'#fff9a6':'#fff',borderTopColor:'#111',borderTopWidth:2},theme==='mint'&&{backgroundColor:i%2?'#ecfdf5':'#ccfbf1',borderTopColor:'#5eead4'}]}>
             <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
-              const sh=d.shifts[si]; const p=sh.person ? PEOPLE[sh.person] : null;
+              const original=d.shifts[si]; const sh=forExport&&personFilter!=='all'&&original.person!==personFilter?{...original,person:null}:original; const p=sh.person ? PEOPLE[sh.person] : null;
               return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[
                 S.tableCell,S.tableShiftCell,S.tableShift,
                 sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{},
@@ -2537,9 +2904,10 @@ function AppContent() {
                 <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
+                {forExport?renderExportMarks(i,si,personFilter):<SlotMarks day={i} slot={si}/>}
               </TouchableOpacity>;
             })}
-          </View>;
+          </View>{forExport?renderExportMarks(i,'gap',personFilter):<SlotMarks day={i}/>}</React.Fragment>;
         })}
       </View>
     );
@@ -2586,6 +2954,7 @@ function AppContent() {
           theme==='timeline'&&{backgroundColor:'#101827',borderColor:'#334155',borderLeftWidth:5,borderLeftColor:'#38bdf8',borderRadius:4,padding:13,marginBottom:12},
           theme==='magazine'&&{backgroundColor:'#fffdf7',borderColor:'#d6c6a5',borderWidth:1,borderRadius:2,padding:18,marginBottom:14},theme==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},theme==='pastel'&&{backgroundColor:'#f5f0ff',borderColor:'#c4b5fd',borderRadius:18,padding:16},theme==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:15},theme==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},theme==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:15},theme==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
         ]}>
+          <SlotMarks day={di} slot="carry"/>
           <View style={S.between}>
             <View>
               <View style={S.dayTitleRow}><Text style={[S.dayTitle,theme==='colorful'&&{color:'#9a3412',fontSize:23,letterSpacing:0.5},theme==='compact'&&{fontSize:16},['pastel','outline','pop','mint'].includes(theme)&&{color:theme==='pop'?'#111827':theme==='mint'?'#134e4a':theme==='pastel'?'#56334c':'#111827',fontSize:theme==='industrial'?19:18,letterSpacing:theme==='outline'||theme==='industrial'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
@@ -2610,16 +2979,137 @@ function AppContent() {
                 </View>
                 <Text style={S.lockText}>{s.locked?'🔒':'›'}</Text>
               </View>
+              <SlotMarks day={di} slot={si}/>
             </TouchableOpacity>;
           })}
+          <SlotMarks day={di}/>
         </View>;
       })}
     </View>
   );
 
+  const scheduleGrid = (
+    <View>
+      {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
+        const dateObj = addDays(weekStart,di);
+        return (
+          <View style={[
+            S.day,isTodayDay(di)&&S.dayToday,
+            viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
+            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
+            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
+            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
+          ]} key={d.dayIndex}>
+            <SlotMarks day={di} slot="carry"/>
+            <View style={S.between}>
+              <View>
+                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
+                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
+              </View>
+              <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
+            </View>
+
+            {d.shifts.map((s,si) => {
+              const p = s.person ? PEOPLE[s.person] : null;
+              return (
+                <View key={s.id} style={[
+                  S.shift,s.locked&&S.locked,
+                  viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
+                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
+                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
+                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10},viewTemplates.cards==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},viewTemplates.cards==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},viewTemplates.cards==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},viewTemplates.cards==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},viewTemplates.cards==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
+                ]}>
+                  <View style={S.between}>
+                    <View>
+                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':viewTemplates.cards==='ticket'?'#7c2d12':viewTemplates.cards==='modern'?'#312e81':'#111827'}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
+                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':viewTemplates.cards==='ticket'?'#9a3412':viewTemplates.cards==='modern'?'#6d28d9':'#374151'}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
+                    </View>
+                    <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4},
+                      viewTemplates.cards==='modern'&&{borderRadius:5,marginTop:7,padding:15},
+                      viewTemplates.cards==='compact'&&{borderRadius:5,marginTop:5,padding:7}
+                    ]}
+                    onPress={()=>!readOnly && openShiftEditor(di,si)}
+                  >
+                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))},viewTemplates.cards==='modern'&&{fontSize:18,letterSpacing:0.3},viewTemplates.cards==='compact'&&{fontSize:12}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
+                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.9},viewTemplates.cards==='compact'&&{fontSize:9}]}>{s.warehouse || warehouse}</Text>
+                  </TouchableOpacity>
+
+                  <SlotMarks day={di} slot={si}/>
+                  <View style={S.actions}>
+                    <TouchableOpacity onPress={()=>!readOnly && toggleLock(di,si)}>
+                      <Text style={S.actionText}>{s.locked?'Odblokuj':'Zablokuj'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={()=>!readOnly && openShiftEditor(di,si)}>
+                      <Text style={S.actionText}>Edytuj</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={()=>!readOnly && removeShift(di,si)}>
+                      <Text style={S.delete}>Usuń</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} onPress={()=>setSwapModal({dayIndex:di,shiftIndex:si,person:s.person})}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
+                  {!readOnly && <TouchableOpacity style={S.swapMini} onPress={()=>openOff(di,si)}><Text style={S.actionText}>🏖️ Ustaw wolne</Text></TouchableOpacity>}
+                </View>
+              );
+            })}
+            <SlotMarks day={di}/>
+          </View>
+        );
+      })}
+    </View>
+  );
+  const rangeSession=exportSessionRef.current;
+  const rangeScope={uid:cloudUser?.uid||null,role:cloudRole,personKey:cloudUser?.personKey||null};
+  const rangeScopeKey=JSON.stringify(rangeScope);
+  const rangeSessionReady=!!rangeSession&&rangeSession.uid===rangeScope.uid&&currentCloudUidRef.current===rangeScope.uid;
+  const rangeEligible=canViewMine&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&rangeSessionReady&&ready&&cloudSettingsReady&&
+    !mainWriteBusy&&!mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!scheduleConfirmation&&!offSaveLockRef.current;
+  // A mode belongs to one exact authenticated scope and subscription session.
+  // Temporary synchronization can suspend it, never transfer it to a new session.
+  const scheduleRangeMode=canViewMine&&rangeSessionReady&&scheduleRangeSelection?.session===rangeSession&&scheduleRangeSelection.scope===rangeScopeKey
+    ?scheduleRangeSelection.mode:'weekly';
+  const rangeInitialPerson=scheduleRangeMode==='week'?scheduleRangeSelection?.person??null:null;
+  const rangeBlockedReason=rangeLogoutPending||rangeLogoutPendingRef.current?'Trwa wylogowywanie.':!rangeSessionReady?'Oczekiwanie na potwierdzenie sesji.':
+    !ready||!cloudSettingsReady?'Wczytywanie ustawień i grafiku z serwera.':
+    mainWriteBusy||mainWriteLockRef.current||offSaveLockRef.current?'Trwa zapis grafiku.':
+    cloudDirtyRef.current||cloudSettingsDirtyRef.current||scheduleConfirmation?'Grafik lub ustawienia oczekują potwierdzenia serwera.':'';
+  const previousRangeAuth=rangeAuthRef.current;
+  if(!previousRangeAuth||previousRangeAuth.session!==rangeSession||previousRangeAuth.scope!==rangeScopeKey||
+    previousRangeAuth.eligible!==rangeEligible||previousRangeAuth.mode!==scheduleRangeMode||previousRangeAuth.person!==rangeInitialPerson)
+    rangeAuthRef.current={session:rangeSession,scope:rangeScopeKey,eligible:rangeEligible,mode:scheduleRangeMode,person:rangeInitialPerson};
+  const rangeContext=rangeAuthRef.current;
+  const rangeAuthorized=()=>!rangeLogoutPendingRef.current&&rangeAuthRef.current===rangeContext&&rangeContext.eligible===true&&
+    exportSessionRef.current===rangeSession&&currentCloudUidRef.current===rangeScope.uid&&
+    !mainWriteLockRef.current&&!cloudDirtyRef.current&&!cloudSettingsDirtyRef.current&&!offSaveLockRef.current;
+  const selectScheduleRangeMode=(next,person=null)=>{
+    if(!canViewMine||rangeLogoutPendingRef.current||rangeAuthRef.current!==rangeContext||exportSessionRef.current!==rangeSession||
+      currentCloudUidRef.current!==rangeScope.uid||!['weekly','week','two','month'].includes(next))return;
+    if(person!==null&&(next!=='week'||!Object.prototype.hasOwnProperty.call(PEOPLE,person)||person==='all'||
+      (!canViewKamag&&person!==rangeScope.personKey)))return;
+    if(next!=='weekly'&&!rangeAuthorized())return;
+    if(next===scheduleRangeMode&&person===rangeInitialPerson&&(next!=='weekly'||scheduleRangeSelection===null))return;
+    rangeAuthRef.current=null;
+    setScheduleRangeSelection(next==='weekly'?null:{session:rangeSession,scope:rangeScopeKey,mode:next,person});
+    return true;
+  };
+  // The legacy weekly snapshot contains slot intersections, not whole KAMAG
+  // intervals. Personal Android JPG/PDF uses the existing confirmed range
+  // reader instead of inferring a plan from clipped or DST-ambiguous badges.
+  const personalWeeklyExportAvailable=Platform.OS==='android'&&canViewMine&&sharePerson!=='all'&&
+    Object.prototype.hasOwnProperty.call(PEOPLE,sharePerson)&&(canViewKamag||sharePerson===rangeScope.personKey);
+  const openPersonalWeeklyExport=()=>{
+    if(!personalWeeklyExportAvailable||!rangeAuthorized()||!requireConfirmedLayerExport(layerExportState))return;
+    if(selectScheduleRangeMode('week',sharePerson))setExportModal(false);
+  };
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
+      {!readOnly&&!weekPlanValidation.ok&&<><Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem.</Text>{hasSupportedWeekSystem(currentWeekConfig.hours)&&<TouchableOpacity style={S.generateFull} onPress={()=>changeHours(Number(currentWeekHours))}><Text style={S.btnText}>SPRAWDŹ I NAPRAW GODZINY TYGODNIA</Text></TouchableOpacity>}</>}
+      {canViewMine&&<ScheduleRangeSelector mode="weekly" onMode={selectScheduleRangeMode} blockedReason={rangeEligible?'':rangeBlockedReason||'Oczekiwanie na potwierdzenie grafiku.'}/>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
         onPress={()=>setShowScheduleControls(value=>!value)}
@@ -2649,7 +3139,7 @@ function AppContent() {
   
         <Text style={S.section}>Godziny pracy w całym tygodniu</Text>
         <View style={S.row}>
-          {[10,12].map(h=>
+          {[8,10,12].map(h=>
             <TouchableOpacity key={h} style={[S.btn,currentWeekHours===h&&S.active]} onPress={()=>changeHours(h)}>
               <Text style={S.btnText}>{h} H</Text>
             </TouchableOpacity>
@@ -2680,7 +3170,7 @@ function AppContent() {
 
       <Text style={S.section}>Domyślny magazyn</Text>
       {WAREHOUSES.map(w=>
-        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
+        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>changeWeekWarehouse(w)}>
           <Text style={S.optionText}>{w}</Text>
           {warehouse===w&&<Text style={S.check}>✓</Text>}
         </TouchableOpacity>
@@ -2690,15 +3180,15 @@ function AppContent() {
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
@@ -2764,77 +3254,15 @@ function AppContent() {
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>☰ LISTA</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>▣ KARTY</Text></TouchableOpacity>
       </View>
-      <View ref={scheduleGraphicRef} collapsable={false}>
-      {viewMode==='table' ? compactTable(false) : viewMode==='list' ? scheduleListView : currentWeek.map((d,di) => {
-        const dateObj = addDays(weekStart,di);
-        return (
-          <View style={[
-            S.day,isTodayDay(di)&&S.dayToday,
-            viewTemplates.cards==='modern'&&{backgroundColor:'#f8fafc',borderColor:'#8b5cf6',borderWidth:2,borderRadius:8,padding:16},
-            viewTemplates.cards==='compact'&&{backgroundColor:'#111827',borderColor:'#475569',padding:8,marginBottom:6,borderRadius:8},
-            viewTemplates.cards==='bento'&&{backgroundColor:'#0f172a',borderColor:'#38bdf8',borderWidth:2,borderRadius:18,padding:18,marginBottom:16},
-            viewTemplates.cards==='ticket'&&{backgroundColor:'#fff7ed',borderColor:'#ea580c',borderWidth:1,borderStyle:'dashed',borderRadius:4,padding:14,marginBottom:12},viewTemplates.cards==='neon'&&{backgroundColor:'#082f49',borderColor:'#22d3ee',borderWidth:1,borderRadius:12,padding:15},viewTemplates.cards==='pastel'&&{backgroundColor:['#fce7f3','#ede9fe','#dbeafe','#dcfce7','#fef3c7','#ffedd5','#cffafe'][di],borderColor:'#fff',borderWidth:2,borderRadius:18,padding:16},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:3,borderRadius:2,padding:14},viewTemplates.cards==='industrial'&&{backgroundColor:'#273444',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,padding:13},viewTemplates.cards==='pop'&&{backgroundColor:'#fff21a',borderColor:'#111',borderWidth:3,borderRadius:3,padding:14},viewTemplates.cards==='mint'&&{backgroundColor:'#d9fff3',borderColor:'#0f766e',borderWidth:2,borderRadius:16,padding:15}
-          ]} key={d.dayIndex}>
-            <View style={S.between}>
-              <View>
-                <View style={S.dayTitleRow}><Text style={[S.dayTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:24,letterSpacing:0.5},viewTemplates.cards==='compact'&&{fontSize:16},viewTemplates.cards==='bento'&&{color:'#e0f2fe',fontSize:27,letterSpacing:1.2},viewTemplates.cards==='ticket'&&{color:'#9a3412',fontSize:21,fontWeight:'900'},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':'#111827',fontSize:19,letterSpacing:viewTemplates.cards==='outline'?1:0}]}>{DAYS[di]}</Text>{isTodayDay(di)&&<Text style={S.todayBadge}>DZISIAJ</Text>}</View>
-                <Text style={[S.muted,viewTemplates.cards==='modern'&&{color:'#64748b'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':'#374151'}]}>{shortDate(dateObj)} · {d.warehouse || warehouse}</Text>
-              </View>
-              <Text style={[S.dayBadge,viewTemplates.cards==='modern'&&{backgroundColor:'#312e81',color:'#fff',borderRadius:5},viewTemplates.cards==='compact'&&{paddingHorizontal:7,paddingVertical:4,fontSize:10}]}>{d.shifts.filter(s=>s.person).length}/2</Text>
-            </View>
-
-            {d.shifts.map((s,si) => {
-              const p = s.person ? PEOPLE[s.person] : null;
-              return (
-                <View key={s.id} style={[
-                  S.shift,s.locked&&S.locked,
-                  viewTemplates.cards==='modern'&&{backgroundColor:'#fff',borderColor:'#c4b5fd',borderRadius:6,padding:12},
-                  viewTemplates.cards==='compact'&&{backgroundColor:'#1f2937',borderColor:'#475569',borderRadius:6,padding:7,marginTop:5},
-                  viewTemplates.cards==='bento'&&{backgroundColor:'#1e293b',borderColor:'#334155',borderRadius:14,padding:14,marginTop:12},
-                  viewTemplates.cards==='ticket'&&{backgroundColor:'#ffedd5',borderColor:'#fdba74',borderStyle:'dashed',borderRadius:3,padding:12,marginTop:10},viewTemplates.cards==='neon'&&{backgroundColor:'#0e7490',borderColor:'#22d3ee',borderRadius:8},viewTemplates.cards==='pastel'&&{backgroundColor:'#fff',borderColor:'#ddd6fe',borderRadius:12},viewTemplates.cards==='outline'&&{backgroundColor:'#fff',borderColor:'#111827',borderWidth:2,borderRadius:2},viewTemplates.cards==='industrial'&&{backgroundColor:'#334155',borderColor:'#94a3b8',borderRadius:4},viewTemplates.cards==='pop'&&{backgroundColor:'#facc15',borderColor:'#111',borderWidth:2,borderRadius:2},viewTemplates.cards==='mint'&&{backgroundColor:'#99f6e4',borderColor:'#0f766e',borderRadius:10}
-                ]}>
-                  <View style={S.between}>
-                    <View>
-                      <Text style={[S.shiftTitle,viewTemplates.cards==='modern'&&{color:'#312e81',fontSize:15},viewTemplates.cards==='compact'&&{fontSize:12},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#134e4a':viewTemplates.cards==='pastel'?'#56334c':viewTemplates.cards==='ticket'?'#7c2d12':viewTemplates.cards==='modern'?'#312e81':'#111827'}]}>{viewTemplates.cards==='modern'?'ZMIANA '+s.shift:'Zmiana '+s.shift}</Text>
-                      <Text style={[S.time,viewTemplates.cards==='modern'&&{color:'#6d28d9',fontWeight:'900'},viewTemplates.cards==='compact'&&{fontSize:10},['pastel','outline','pop','mint','ticket','modern'].includes(viewTemplates.cards)&&{color:viewTemplates.cards==='mint'?'#0f766e':viewTemplates.cards==='pastel'?'#8b5b79':viewTemplates.cards==='ticket'?'#9a3412':viewTemplates.cards==='modern'?'#6d28d9':'#374151'}]}>{shiftTime(currentWeekTimes,s.shift,s)}</Text>
-                    </View>
-                    <Text style={S.lockText}>{s.locked?'🔒':' '}</Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={[
-                      S.person,p&&{backgroundColor:personColor(s.person),borderLeftColor:personColor(s.person),borderLeftWidth:4},
-                      viewTemplates.cards==='modern'&&{borderRadius:5,marginTop:7,padding:15},
-                      viewTemplates.cards==='compact'&&{borderRadius:5,marginTop:5,padding:7}
-                    ]}
-                    onPress={()=>!readOnly && openShiftEditor(di,si)}
-                  >
-                    <Text style={[S.personText,p&&{color:contrastText(personColor(s.person))},viewTemplates.cards==='modern'&&{fontSize:18,letterSpacing:0.3},viewTemplates.cards==='compact'&&{fontSize:12}]}>{p ? p.name : 'WOLNA ZMIANA'}</Text>
-                    <Text style={[S.personSub,p&&{color:contrastText(personColor(s.person)),opacity:0.9},viewTemplates.cards==='compact'&&{fontSize:9}]}>{s.warehouse || warehouse}</Text>
-                  </TouchableOpacity>
-
-                  <View style={S.actions}>
-                    <TouchableOpacity onPress={()=>!readOnly && toggleLock(di,si)}>
-                      <Text style={S.actionText}>{s.locked?'Odblokuj':'Zablokuj'}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={()=>!readOnly && openShiftEditor(di,si)}>
-                      <Text style={S.actionText}>Edytuj</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={()=>!readOnly && removeShift(di,si)}>
-                      <Text style={S.delete}>Usuń</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} onPress={()=>setSwapModal({dayIndex:di,shiftIndex:si,person:s.person})}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
-                  {!readOnly && <TouchableOpacity style={S.swapMini} onPress={()=>openOff(di,si)}><Text style={S.actionText}>🏖️ Ustaw wolne</Text></TouchableOpacity>}
-                </View>
-              );
-            })}
-          </View>
-        );
-      })}
-      </View>
+      {personalAccess && cloudRole==='employee' && cloudUser.role==='employee' && <OwnerRead key={cloudUser.uid+':'+wkKey} user={cloudUser} week={wkKey}/>}
+      {canViewMine ? <ScheduleLayers
+        key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
+        scope={layerScope}
+        days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef} onSnapshot={receiveLayerSnapshot}>
+        {scheduleGrid}
+      </ScheduleLayers> : <View ref={scheduleGraphicRef} collapsable={false}>{scheduleGrid}</View>}
       <View style={[S.row,{marginTop:4}]}>
-        <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={()=>setExportModal(true)}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={openReadyScheduleExport}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveWeeklySummaryJpg}><Text style={S.btnText}>📊 PODSUMOWANIE JPG</Text></TouchableOpacity>
       </View>
@@ -3045,7 +3473,7 @@ const settings = (
 
       <Text style={S.section}>Domyślny magazyn</Text>
       {WAREHOUSES.map(w=>
-        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>{if(readOnly)return; const wh=w; setWarehouse(wh); setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours,rotation:prev[wkKey]?.rotation||rotation,warehouse:wh,times}})); setWeek(prev=>prev.map(d=>({...d,warehouse:wh,shifts:d.shifts.map(s=>s.locked?s:{...s,warehouse:wh})})));}}>
+        <TouchableOpacity key={w} style={[S.option,warehouse===w&&S.optionActive]} onPress={()=>changeWeekWarehouse(w)}>
           <Text style={S.optionText}>{w}</Text>
           {warehouse===w&&<Text style={S.check}>✓</Text>}
         </TouchableOpacity>
@@ -3055,15 +3483,15 @@ const settings = (
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={times.s1} onChangeText={v=>setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e1} onChangeText={v=>setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={times.s2} onChangeText={v=>setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={times.e2} onChangeText={v=>setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
@@ -3177,7 +3605,7 @@ const settings = (
         <TouchableOpacity style={[S.option,offMode==='recover'&&S.optionActive]} onPress={()=>setOffMode('recover')}><Text style={S.optionText}>Wolne — generator ma uzupełnić inną zmianą</Text></TouchableOpacity>
         <Text style={S.section}>Zastępstwo</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,offReplacement===k&&{backgroundColor:personColor(k)}]} onPress={()=>setOffReplacement(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
-        <TouchableOpacity style={S.generateFull} onPress={saveOff}><Text style={S.btnText}>ZAPISZ WOLNE</Text></TouchableOpacity>
+        <TouchableOpacity style={[S.generateFull,offSaveBusy&&{opacity:0.45}]} disabled={offSaveBusy} onPress={saveOff}><Text style={S.btnText}>{offSaveBusy?'POTWIERDZANIE…':'ZAPISZ WOLNE'}</Text></TouchableOpacity>
         <TouchableOpacity style={S.closeBtn} onPress={()=>setOffModal(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
       </View></View>
     </Modal>
@@ -3244,15 +3672,13 @@ const settings = (
             <TouchableOpacity
               key={k}
               style={[S.modalOpt,currentWeek[edit?.dayIndex]?.shifts[edit?.shiftIndex]?.person===k&&S.optionActive]}
-              onPress={()=>{
-                updateShift(edit.dayIndex,edit.shiftIndex,{person:k});
-                setEdit(null);
-              }}
+              disabled={mainWriteBusy}
+              onPress={async()=>{if(await updateShift(edit.dayIndex,edit.shiftIndex,{person:k}))setEdit(null);}}
             >
               <Text style={S.optionText}>{PEOPLE[k].name}</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={S.modalOpt} onPress={()=>{removeShift(edit.dayIndex,edit.shiftIndex);setEdit(null)}}>
+          <TouchableOpacity style={S.modalOpt} onPress={async()=>{if(await removeShift(edit.dayIndex,edit.shiftIndex))setEdit(null);}}>
             <Text style={S.delete}>WOLNA ZMIANA</Text>
           </TouchableOpacity>
 
@@ -3292,7 +3718,7 @@ const settings = (
         <View style={S.modal}>
           <Text style={S.modalTitle}>Jak działa Grafik Pracy?</Text>
           <Text style={S.helpLine}>• Grafik ma 7 dni i 2 zmiany dziennie.</Text>
-          <Text style={S.helpLine}>• System tygodnia: 10 h albo 12 h.</Text>
+          <Text style={S.helpLine}>• System tygodnia: 8 h, 10 h albo 12 h.</Text>
           <Text style={S.helpLine}>• Stawka: 300 zł przy 10 h i 360 zł przy 12 h.</Text>
           <Text style={S.helpLine}>• Edycja zmiany pozwala niezależnie zmienić osobę, magazyn i godziny.</Text>
           <Text style={S.helpLine}>• Minione dni są automatycznie blokowane przed edycją.</Text>
@@ -3310,11 +3736,14 @@ const settings = (
   );
 
   const exportTextList = async () => {
+    const guard=layerExportState;
+    if(!requireConfirmedLayerExport(guard))return;
     try {
       const selectedKeys=sharePerson==='all'?PERSON_KEYS:[sharePerson];
       const personLabel=sharePerson==='all'?'CAŁY GRAFIK':selectedKeys.map(k=>PEOPLE[k].name).join(', ');
       const lines=['GRAFIK PRACY',`${fullDate(weekStart)} - ${fullDate(addDays(weekStart,6))} · ${currentWeekHours} h`,personLabel,''];
       currentWeek.forEach((d,i)=>{
+        lines.push(...layerLines(i,'carry'));
         lines.push(`${DAYS[i]} · ${shortDate(addDays(weekStart,i))}`);
         const shifts=sharePerson==='all'
           ? d.shifts.map((s,si)=>({s,si}))
@@ -3328,6 +3757,7 @@ const settings = (
             lines.push(`Zmiana ${si+1} (${shiftTime(currentWeekTimes,si+1,s)}): ${name}${wh?' · '+wh:''}`);
           });
         }
+        for(const slot of [0,1,'gap'])lines.push(...layerLines(i,slot));
         lines.push('');
       });
       await Share.share({title:'Grafik pracy',message:lines.join('\n')});
@@ -3336,6 +3766,7 @@ const settings = (
     }
   };
   const shareWeeklySummary = async () => {
+    if(!requireConfirmedScheduleExport())return;
     const summary = getWeeklySummaryLines();
     if(!summary.length){
       Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
@@ -3343,6 +3774,7 @@ const settings = (
     }
     Alert.alert('Podsumowanie tygodnia','Wybierz formę udostępnienia:',[
       {text:'TEKST DO SKOPIOWANIA',onPress:async()=>{
+        if(!requireConfirmedScheduleExport())return;
         try {
           await Share.share({title:'Podsumowanie tygodnia',message:summary.map(item=>item.label).join('\n')});
         } catch(error) {
@@ -3350,13 +3782,15 @@ const settings = (
         }
       }},
       {text:'OBRAZ JPG',onPress:async()=>{
+        if(!requireConfirmedScheduleExport())return;
         try {
           if (!summaryExportRef.current) {
             Alert.alert('Błąd','Nie udało się przygotować obrazu podsumowania.');
             return;
           }
           const uri = await captureRef(summaryExportRef, {format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width * 3, 1440)});
-          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+          if(!requireConfirmedScheduleExport())return;
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
         } catch(error) {
           console.log(error);
           Alert.alert('Błąd','Nie udało się przygotować podsumowania JPG.');
@@ -3383,6 +3817,7 @@ const settings = (
       if (weeklySummaryAutoShareStartedRef.current) return;
       weeklySummaryAutoShareStartedRef.current = true;
       try {
+        if(!requireConfirmedScheduleExport())return;
         const summary = getWeeklySummaryLines();
         if (!summary.length) {
           Alert.alert('Podsumowanie tygodnia','W tym tygodniu nie ma obsadzonych zmian.');
@@ -3395,8 +3830,10 @@ const settings = (
           result: 'tmpfile',
           width: Math.min(Dimensions.get('window').width * 3, 1440)
         });
+        if(!requireConfirmedScheduleExport())return;
         const summaryFileName = `Podsumowanie_tygodnia_${shortDate(weekStart)}-${shortDate(addDays(weekStart,6))}_${Date.now()}.jpg`;
-        const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true});
+        const saved = await saveFileToDevice(uri,'image/jpeg',summaryFileName,{silent:true,authorize:requireConfirmedScheduleExport});
+        if(!requireConfirmedScheduleExport())return;
         if (reportGroupLink.trim()) {
           try {
             await Linking.openURL(reportGroupLink.trim());
@@ -3405,11 +3842,11 @@ const settings = (
               : 'Otworzyłem docelową grupę WhatsApp, ale zapis JPG się nie powiódł. Wróć do aplikacji i spróbuj zapisać obraz ponownie.');
           } catch(openError) {
             console.log('Nie udało się otworzyć docelowej grupy WhatsApp:',openError);
-            await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+            await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
             Alert.alert('WhatsApp','Nie udało się otworzyć zapisanej grupy. Obraz jest gotowy do udostępnienia.');
           }
         } else {
-          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG');
+          await shareFile(uri,'image/jpeg','Podsumowanie tygodnia JPG',requireConfirmedScheduleExport);
           Alert.alert('Grupa WhatsApp','Nie ustawiono linku do docelowej grupy. Wklej link w ustawieniach, aby kolejne powiadomienie otwierało grupę bezpośrednio.');
         }
       } catch (error) {
@@ -3502,6 +3939,10 @@ const settings = (
   const exportModalDialog = (
     <Modal visible={exportModal} transparent animationType="slide" onRequestClose={()=>setExportModal(false)}>
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'94%'}]}><ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:12}} nestedScrollEnabled>
+        {!checkScheduleExport()? <>
+          <Text style={S.modalTitle}>Grafik niepotwierdzony</Text>
+          <Text testID="schedule-export-blocked" accessibilityRole="alert" style={S.helpLine}>{exportWarningMessage}</Text>
+        </>:<>
         <Text style={S.modalTitle}>Udostępnij gotowy grafik</Text>
         <Text style={S.helpLine}>Cały grafik jest domyślną opcją. Możesz też udostępnić tylko jedną osobę.</Text>
         <Text style={S.section}>Zakres</Text>
@@ -3509,16 +3950,26 @@ const settings = (
           <TouchableOpacity style={[S.chip,sharePerson==='all'&&S.active]} onPress={()=>setSharePerson('all')}><Text style={S.btnText}>👥 Cały grafik</Text></TouchableOpacity>
           {PERSON_KEYS.map(k=><TouchableOpacity key={k} style={[S.chip,sharePerson===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSharePerson(k)}><Text style={S.btnText}>👤 {PEOPLE[k].name}</Text></TouchableOpacity>)}
         </ScrollView>
+        {!personalWeeklyExportAvailable&&<>
         <Text style={S.section}>Forma</Text>
         <View style={S.row}><TouchableOpacity style={[S.btn,shareFormat==='table'&&S.active]} onPress={()=>setShareFormat('table')}><Text style={S.btnText}>📊 Tabela</Text></TouchableOpacity><TouchableOpacity style={[S.btn,shareFormat==='list'&&S.active]} onPress={()=>setShareFormat('list')}><Text style={S.btnText}>📋 Lista</Text></TouchableOpacity></View>
-        <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
-          {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
-        </ScrollView>
-        <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
-        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
-        <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        </>}
+        {!layerReady&&<Text accessibilityRole="alert" style={S.helpLine}>Oczekiwanie na potwierdzenie widocznych oznaczeń. Nie można jeszcze eksportować grafiku.</Text>}
+        {personalWeeklyExportAvailable?<>
+          <Text style={S.helpLine}>Osobisty arkusz tygodnia: pełne godziny zmian, czytelne oznaczenia KAMAG i zapis lub udostępnienie JPG/PDF po ponownym potwierdzeniu zakresu.</Text>
+          <TouchableOpacity accessibilityRole="button" disabled={!rangeEligible||!layerReady} style={[S.generateFull,(!rangeEligible||!layerReady)&&{opacity:0.45}]} onPress={openPersonalWeeklyExport}><Text style={S.btnText}>OTWÓRZ OSOBISTY ARKUSZ JPG / PDF</Text></TouchableOpacity>
+          <TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity>
+        </>:<>
+          <ScrollView style={{maxHeight:400}} contentContainerStyle={{paddingBottom:4}} nestedScrollEnabled>
+            {shareFormat==='table'?compactTable(true,sharePerson):listExport(true,sharePerson)}
+          </ScrollView>
+          <View style={S.row}><TouchableOpacity style={S.generate} onPress={()=>exportJpg(false)}><Text style={S.btnText}>🖼️ JPG</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={()=>exportPdf(false)}><Text style={S.btnText}>📄 PDF</Text></TouchableOpacity><TouchableOpacity style={S.btn} onPress={exportTextList}><Text style={S.btnText}>📝 TEKST</Text></TouchableOpacity></View>
+          <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportJpg(true)}><Text style={S.btnText}>💾 ZAPISZ JPG NA URZĄDZENIU</Text></TouchableOpacity>
+          <TouchableOpacity style={[S.generateFull,{marginTop:8}]} onPress={()=>exportPdf(true)}><Text style={S.btnText}>💾 ZAPISZ PDF NA URZĄDZENIU</Text></TouchableOpacity>
+        </>}
         <Text style={S.helpLine}>Przy pierwszym zapisie wybierz folder, np. Pobrane. Aplikacja zapamięta wybór na kolejne eksporty.</Text>
         <TouchableOpacity style={[S.generateFull,{marginTop:0,marginBottom:12,minHeight:52,justifyContent:'center'}]} onPress={shareWeeklySummary}><Text style={S.btnText}>📋 UDOSTĘPNIJ PODSUMOWANIE TYGODNIA</Text></TouchableOpacity>
+        </>}
         <TouchableOpacity style={S.closeBtn} onPress={()=>setExportModal(false)}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity>
       </ScrollView></View></View>
     </Modal>
@@ -3547,7 +3998,7 @@ const settings = (
             </Text>
             <Text style={S.section}>Długość zmian</Text>
             <View style={S.row}>
-              {[10,12].map(value => (
+              {[8,10,12].map(value => (
                 <TouchableOpacity key={value} style={[S.btn,{flex:1},weekSetupHours===value&&S.active]} onPress={()=>setWeekSetupHours(value)}>
                   <Text style={S.btnText}>{value} godzin</Text>
                 </TouchableOpacity>
@@ -3824,14 +4275,17 @@ const settings = (
       <View style={S.scrim}>
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
-          {cloudUpdated && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Grafik został zaktualizowany</Text></View></View>}
+          {cloudUpdated && !scheduleConfirmation && !settingsConfirmation && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Odczytano aktualizację grafiku z serwera</Text></View></View>}
+          {centralAdminExport && !!scheduleExportWarning && <View style={S.cloudBanner}><Text testID="schedule-export-warning" accessibilityRole="alert" style={S.cloudBannerText}>{scheduleExportWarning}</Text></View>}
+          {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!scheduleConfirmation && <View style={S.cloudBanner}><Text testID="main-schedule-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{scheduleConfirmation}</Text></View>}
+          {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && !guestMode && !!settingsConfirmation && <View style={S.cloudBanner}><Text testID="main-settings-confirmation" accessibilityLiveRegion="polite" style={S.cloudBannerText}>{settingsConfirmation}</Text></View>}
           {!!localStorageError && <View style={S.cloudBanner}><Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudBannerText}>⚠️ {localStorageError}</Text></View>}
           {CENTRAL_API_ENABLED && cloudUser && <View style={S.cloudStatus}>
             <Text style={S.cloudStatusText}>☁️ {cloudRole==='admin'?'Administrator':cloudRole==='locator'?'Lokalizator':'Pracownik'} · {cloudUser.email}</Text>
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? schedule : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify([rangeScope,rangeInitialPerson])} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} initialPerson={rangeInitialPerson} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder} shareFile={shareFile} printPdf={printSchedulePdf}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>
@@ -3871,7 +4325,7 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewMine ? [['moje','💼','MOJE']] : []),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
                 <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
@@ -3883,6 +4337,7 @@ const settings = (
           {colorModal}
           {helpModal}
           {exportModalDialog}
+          {durationRepairVisible&&<Modal visible={true} transparent animationType="slide" onRequestClose={()=>setDurationRepairDraft(null)}><View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}><Text style={S.modalTitle}>Potwierdź naprawę całego tygodnia</Text><ScrollView style={{flexShrink:1}}><Text style={S.helpLine}>{durationRepairDraft?.message}</Text></ScrollView><TouchableOpacity style={S.generateFull} onPress={()=>{const pending=durationRepairDraft;setDurationRepairDraft(null);pending?.apply();}}><Text style={S.btnText}>POTWIERDŹ WSZYSTKIE ZMIANY</Text></TouchableOpacity><TouchableOpacity style={S.closeBtn} onPress={()=>setDurationRepairDraft(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity></View></View></Modal>}
           {templateDialogView}
           {conditionModalDialog}
           {offModalDialog}
@@ -3893,6 +4348,7 @@ const settings = (
           {reportAlarmDialog}
           {recoveryLedgerDialog}
           {weekSetupDialog}
+          <Modal visible={!!mainBlock} transparent animationType="fade" onRequestClose={()=>setMainBlock('')}><View style={S.overlay}><View style={[S.modal,{borderWidth:2,borderColor:'#ef4444'}]}><Text style={S.modalTitle}>Nie zapisano grafiku</Text><Text testID="main-availability-block" accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{color:'#ffadad',fontWeight:'800',fontSize:16,marginVertical:14}}>{mainBlock}</Text><TouchableOpacity accessibilityRole="button" style={S.btn} onPress={()=>setMainBlock('')}><Text style={S.btnText}>ZAMKNIJ</Text></TouchableOpacity></View></View></Modal>
 
           {Platform.OS!=='web' && <View style={[S.nav,{paddingBottom:Math.max(insets.bottom,4)}]}>
             <View style={S.navDock}>
@@ -3901,6 +4357,7 @@ const settings = (
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
                 ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
+                ...(canViewMine ? [['moje','💼','MOJE']] : []),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}

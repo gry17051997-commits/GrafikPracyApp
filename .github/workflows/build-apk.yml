@@ -12,13 +12,19 @@ on:
       - "!GrafikPracy_Final/**/__tests__/**"
       - ".github/workflows/build-apk.yml"
 
+concurrency:
+  group: gp-official-apk-release
+  cancel-in-progress: false
+
 permissions:
   contents: write
+  issues: read
+  pull-requests: read
 
 jobs:
   build-apk:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       EXPO_NO_DOCTOR: "1"
@@ -73,6 +79,72 @@ jobs:
         run: |
           echo "value=$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
           echo "code=$(node -p 'require("./app.json").expo.android.versionCode')" >> "$GITHUB_OUTPUT"
+
+      - name: Require independent production deployment gate for official GP APK
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$VERSION" in
+            1.57) RELEASE_PR=199 ;;
+            1.58) RELEASE_PR=201 ;;
+            1.59) RELEASE_PR=202 ;;
+            1.60) RELEASE_PR=203 ;;
+            1.61) RELEASE_PR=208 ;;
+            1.62) RELEASE_PR=209 ;;
+            1.63) RELEASE_PR=212 ;;
+            1.64) RELEASE_PR=217 ;;
+            1.65) RELEASE_PR=218 ;;
+            1.66) RELEASE_PR=221 ;;
+            1.67) RELEASE_PR=222 ;;
+            1.68) RELEASE_PR=223 ;;
+            1.69) RELEASE_PR=229 ;;
+            1.70) RELEASE_PR=232 ;;
+            1.71) RELEASE_PR=240 ;;
+            1.72) RELEASE_PR=241 ;;
+            1.73) RELEASE_PR=242 ;;
+            1.74) RELEASE_PR=252 ;;
+            1.75) RELEASE_PR=253 ;;
+            1.76) RELEASE_PR=254 ;;
+            1.77) RELEASE_PR=257 ;;
+            1.78) RELEASE_PR=259 ;;
+            1.79) RELEASE_PR=261 ;;
+            1.80) RELEASE_PR=263 ;;
+            1.81) RELEASE_PR=264 ;;
+            1.82) RELEASE_PR=265 ;;
+            1.83) RELEASE_PR=195 ;;
+            *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
+          esac
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid release commit SHA."; exit 1
+          fi
+          # Require the exact final merge commit into this repository's main branch.
+          PR_JSON="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR")"
+          MERGED_AT="$(jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            select(.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and
+              .base.repo.full_name == $repo and (.merged_at | type == "string")) |
+            .merged_at | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+          ' <<< "$PR_JSON")"
+          expected="RELEASE-GATE $VERSION $GITHUB_SHA PASS"
+          for attempt in $(seq 1 36); do
+            if gh api "repos/$GITHUB_REPOSITORY/issues/$RELEASE_PR/comments" --paginate |
+                jq -s -e --arg expected "$expected" --arg merged "$MERGED_AT" '
+                  all(.[]; type == "array") and
+                  any(.[][]; .user.login == "gry17051997-commits" and .user.id == 320743144 and
+                    .body == $expected and (.created_at | type == "string") and
+                    (.created_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+                    .created_at > $merged and .updated_at == .created_at)
+                ' >/dev/null; then
+              echo "Exact production deployment gate confirmed for $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Missing independent production deployment confirmation for $GITHUB_SHA. Publication blocked."
+          exit 1
 
       - name: Verify release version is newer than latest official release
         env:
@@ -162,6 +234,86 @@ jobs:
           echo "Using installed baseline $LATEST_TAG"
           gh release download "$LATEST_TAG" --pattern app-release.apk --dir "$RUNNER_TEMP"
           test -s "$RUNNER_TEMP/app-release.apk"
+          if [ "${{ steps.app_version.outputs.value }}" = "1.68" ]; then
+            test "$LATEST_TAG" = "v1.67"
+            test "${{ steps.app_version.outputs.code }}" = "71"
+            echo "0b62e2ff136fb36edc8bc20afa3bc5eb3a5d29fd4c352654da33b404ef0ca4fa  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.69" ]; then
+            test "$LATEST_TAG" = "v1.68"
+            test "${{ steps.app_version.outputs.code }}" = "72"
+            echo "af67c86f7b09a64ed8653cb48431d7801718591ca5c2e9c7890216c79de34792  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.70" ]; then
+            test "$LATEST_TAG" = "v1.69"
+            test "${{ steps.app_version.outputs.code }}" = "73"
+            echo "b46bab4151a87301a483920acaf903832c0282d7c6a6b00de73e71d5c87fea9d  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.71" ]; then
+            test "$LATEST_TAG" = "v1.70"
+            test "${{ steps.app_version.outputs.code }}" = "74"
+            echo "a822a14fba413a97e84edacb1d69d8a140bf080e8ce4d0837a4efc66fa65d468  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.72" ]; then
+            test "$LATEST_TAG" = "v1.71"
+            test "${{ steps.app_version.outputs.code }}" = "75"
+            echo "bb8d10987450944b5aef133bde405010bd6dd50145a0e2a4d195d9dd8b8e9819  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.73" ]; then
+            test "$LATEST_TAG" = "v1.72"
+            test "${{ steps.app_version.outputs.code }}" = "76"
+            echo "c3dc1126b0dd81ffc9fe6e0ee918a9d63cefd1f51ef6fe2d4d9793217b24a3f5  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.74" ]; then
+            test "$LATEST_TAG" = "v1.73"
+            test "${{ steps.app_version.outputs.code }}" = "77"
+            echo "93bdfe939d4400a0eee2a2c525c30cc4cf938866eacacfce8a6ba575d3f27444  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.75" ]; then
+            test "$LATEST_TAG" = "v1.74"
+            test "${{ steps.app_version.outputs.code }}" = "78"
+            echo "02a8ccf5a5507a760677a7acdc523ba748e15282bc115db7bc575f553f86342d  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.76" ]; then
+            test "$LATEST_TAG" = "v1.75"
+            test "${{ steps.app_version.outputs.code }}" = "79"
+            echo "1e7a740f5e6e401ea6687d45cc1ce98ba678575c174628409dbc67096388d975  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.77" ]; then
+            test "$LATEST_TAG" = "v1.76"
+            test "${{ steps.app_version.outputs.code }}" = "80"
+            echo "811af2fbf75f5fb29f59c0eb0b9735e01aa2856a014adbb95ec267e0916cf850  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.78" ]; then
+            test "$LATEST_TAG" = "v1.77"
+            test "${{ steps.app_version.outputs.code }}" = "81"
+            echo "581d028bbe33064d1f9dc6141b0d8cf4b8d3e3d9ccc37adc3dc4c9053a4b5a5b  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.79" ]; then
+            test "$LATEST_TAG" = "v1.78"
+            test "${{ steps.app_version.outputs.code }}" = "82"
+            echo "bfb7437aadecea90037c23effaac2350f4b41a5f0114fc9e6ce7802fa98a3cd8  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.80" ]; then
+            test "$LATEST_TAG" = "v1.79"
+            test "${{ steps.app_version.outputs.code }}" = "83"
+            echo "e2fd55239368a01d4f7e9b14845eb04796e6586f81911901637c27c60cadfb6b  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.81" ]; then
+            test "$LATEST_TAG" = "v1.80"
+            test "${{ steps.app_version.outputs.code }}" = "84"
+            echo "8ef5bb01b55883c2f2739c198dc0c8c2bf8a74c70022a0f5754b3656b360c817  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.82" ]; then
+            test "$LATEST_TAG" = "v1.81"
+            test "${{ steps.app_version.outputs.code }}" = "85"
+            echo "9b1788635d85111cc0ff1eb88e4d6e87a99643f1bdcaff6eb81cae4bea58ff87  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.83" ]; then
+            test "$LATEST_TAG" = "v1.82"
+            test "${{ steps.app_version.outputs.code }}" = "86"
+            echo "47363582ae736e9fa488c2bababf1e607e43bec35bc0d5611e442c422b27b629  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
           OLD_APK="$RUNNER_TEMP/latest-grafik-pracy.apk"
           NEW_APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -178,12 +330,61 @@ jobs:
           NEW_REPORT="$RUNNER_TEMP/new-apksigner-report.txt"
           "$APKSIGNER" verify --verbose --print-certs "$OLD_APK" > "$OLD_REPORT" 2>&1
           "$APKSIGNER" verify --verbose --print-certs "$NEW_APK" > "$NEW_REPORT" 2>&1
-          CERT_OLD="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$OLD_REPORT")"
-          CERT_NEW="$(awk -F': ' '/certificate SHA-256 digest:/ {print $NF; exit}' "$NEW_REPORT")"
-          if [ -z "$CERT_OLD" ] || [ -z "$CERT_NEW" ] || [ "$CERT_OLD" != "$CERT_NEW" ]; then
-            echo "::error::APK signing certificate differs from the latest published release."
-            cat "$OLD_REPORT"
-            cat "$NEW_REPORT"
+          OLD_CERTS="$RUNNER_TEMP/old-apk-certs.txt"
+          NEW_CERTS="$RUNNER_TEMP/new-apk-certs.txt"
+          echo "Android Build Tools: $(basename "$BUILD_TOOLS")"
+          "$APKSIGNER" version
+          # Build Tools 37 labels v2 signing certificates differently from older SDKs.
+          # Parse complete, numbered signer sets only; never use source stamp or lineage.
+          extract_apk_certs() {
+            local report="$1" output="$2"
+            if ! awk '
+              /^Number of signers:/ {
+                if ($0 !~ /^Number of signers: [1-9][0-9]*$/ || ++count_lines != 1) bad=1
+                expected=$NF+0
+                next
+              }
+              /^Verified using / {
+                if ($0 !~ /^Verified using v[0-9]+([.][0-9]+)? scheme .*: (true|false)$/ || scheme_seen[$3]++) bad=1
+                if ($3=="v2" && $NF=="true") v2++
+                if ($3!="v1" && $3!="v2" && $NF=="true") bad=1
+                next
+              }
+              /^Source Stamp Signer:? certificate SHA-256 digest:/ { stamps++; next }
+              /certificate SHA-256 digest:/ {
+                if ($0 ~ /^Signer #[1-9][0-9]* certificate SHA-256 digest: /) {
+                  kind="legacy"; index_text=$2; sub(/^#/, "", index_text)
+                } else if ($0 ~ /^V2 Signer: certificate SHA-256 digest: /) {
+                  kind="v2-single"; index_text=1
+                } else if ($0 ~ /^V2 Signer #[1-9][0-9]*: certificate SHA-256 digest: /) {
+                  kind="v2-numbered"; index_text=$3; sub(/^#/, "", index_text); sub(/:$/, "", index_text)
+                } else { bad=1; next }
+                if (mode != "" && mode != kind) bad=1
+                mode=kind
+                if (seen[index_text]++ || length($NF)!=64 || $NF !~ /^[[:xdigit:]]+$/ ||
+                    split($0, parts, "certificate SHA-256 digest: ")!=2 || parts[2]!=$NF ||
+                    digest_seen[tolower($NF)]++) bad=1
+                else { digests[index_text]=tolower($NF); actual++ }
+              }
+              END {
+                if (v2!=1 || count_lines!=1 || expected!=actual || expected<1 ||
+                    (mode=="v2-single" && expected!=1) ||
+                    (mode=="v2-numbered" && expected<2)) bad=1
+                for (i in digests) if (i<1 || i>expected) bad=1
+                printf "APK signer report: format=%s declared=%d parsed=%d sourceStamp=%d v2=%d\n",
+                  mode, expected, actual, stamps, v2 > "/dev/stderr"
+                if (bad) exit 1
+                for (i in digests) print digests[i]
+              }
+            ' "$report" | sort > "$output"; then
+              echo "::error::APK signing certificate set is missing, malformed or unsupported."
+              return 1
+            fi
+          }
+          if ! extract_apk_certs "$OLD_REPORT" "$OLD_CERTS" ||
+             ! extract_apk_certs "$NEW_REPORT" "$NEW_CERTS" ||
+             ! cmp -s "$OLD_CERTS" "$NEW_CERTS"; then
+            echo "::error::APK signing certificate set differs from the latest published release or could not be verified."
             exit 1
           fi
           OLD_BADGING="$("$AAPT" dump badging "$OLD_APK" | sed -n '1p')"
@@ -192,6 +393,70 @@ jobs:
           OLD_CODE="$(printf '%s' "$OLD_BADGING" | sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p")"
           CURRENT_VERSION="${{ steps.app_version.outputs.value }}"
           CURRENT_CODE="${{ steps.app_version.outputs.code }}"
+          if [ "$CURRENT_VERSION" = "1.68" ]; then
+            test "$OLD_VERSION" = "1.67"
+            test "$OLD_CODE" = "70"
+          fi
+          if [ "$CURRENT_VERSION" = "1.69" ]; then
+            test "$OLD_VERSION" = "1.68"
+            test "$OLD_CODE" = "71"
+          fi
+          if [ "$CURRENT_VERSION" = "1.70" ]; then
+            test "$OLD_VERSION" = "1.69"
+            test "$OLD_CODE" = "72"
+          fi
+          if [ "$CURRENT_VERSION" = "1.71" ]; then
+            test "$OLD_VERSION" = "1.70"
+            test "$OLD_CODE" = "73"
+          fi
+          if [ "$CURRENT_VERSION" = "1.72" ]; then
+            test "$OLD_VERSION" = "1.71"
+            test "$OLD_CODE" = "74"
+          fi
+          if [ "$CURRENT_VERSION" = "1.73" ]; then
+            test "$OLD_VERSION" = "1.72"
+            test "$OLD_CODE" = "75"
+          fi
+          if [ "$CURRENT_VERSION" = "1.74" ]; then
+            test "$OLD_VERSION" = "1.73"
+            test "$OLD_CODE" = "76"
+          fi
+          if [ "$CURRENT_VERSION" = "1.75" ]; then
+            test "$OLD_VERSION" = "1.74"
+            test "$OLD_CODE" = "77"
+          fi
+          if [ "$CURRENT_VERSION" = "1.76" ]; then
+            test "$OLD_VERSION" = "1.75"
+            test "$OLD_CODE" = "78"
+          fi
+          if [ "$CURRENT_VERSION" = "1.77" ]; then
+            test "$OLD_VERSION" = "1.76"
+            test "$OLD_CODE" = "79"
+          fi
+          if [ "$CURRENT_VERSION" = "1.78" ]; then
+            test "$OLD_VERSION" = "1.77"
+            test "$OLD_CODE" = "80"
+          fi
+          if [ "$CURRENT_VERSION" = "1.79" ]; then
+            test "$OLD_VERSION" = "1.78"
+            test "$OLD_CODE" = "81"
+          fi
+          if [ "$CURRENT_VERSION" = "1.80" ]; then
+            test "$OLD_VERSION" = "1.79"
+            test "$OLD_CODE" = "82"
+          fi
+          if [ "$CURRENT_VERSION" = "1.81" ]; then
+            test "$OLD_VERSION" = "1.80"
+            test "$OLD_CODE" = "83"
+          fi
+          if [ "$CURRENT_VERSION" = "1.82" ]; then
+            test "$OLD_VERSION" = "1.81"
+            test "$OLD_CODE" = "84"
+          fi
+          if [ "$CURRENT_VERSION" = "1.83" ]; then
+            test "$OLD_VERSION" = "1.82"
+            test "$OLD_CODE" = "85"
+          fi
           HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
           if [ -z "$OLD_VERSION" ] || ! [[ "$OLD_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CURRENT_CODE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then
             echo "::error::New APK must increase versionName and versionCode over the latest release ($OLD_VERSION/$OLD_CODE)."
@@ -205,10 +470,27 @@ jobs:
           echo "$NEW_BADGING" | grep -q "versionName='$CURRENT_VERSION'"
           echo "Latest-release upgrade verified: $OLD_VERSION/$OLD_CODE -> $CURRENT_VERSION/$CURRENT_CODE"
 
+      - name: Enable KVM for official Android emulator
+        run: |
+          set -euo pipefail
+          id
+          test -c /dev/kvm || { echo "::error::KVM character device missing"; exit 1; }
+          ls -l /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            command -v setfacl >/dev/null || { echo "::error::setfacl required for least-privilege KVM access"; exit 1; }
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::Runner lacks KVM read/write access"; exit 1; }
+          if command -v emulator >/dev/null; then
+            emulator -accel-check
+          elif test -x "$ANDROID_HOME/emulator/emulator"; then
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          else
+            echo "Emulator binary not yet installed; KVM device access verified."
+          fi
       - name: Install latest release and upgrade to current version on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           target: google_apis
@@ -236,16 +518,37 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish APK as latest GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.app_version.outputs.value }}
-          name: Grafik Pracy v${{ steps.app_version.outputs.value }}
-          body: "Oficjalna wersja APK aplikacji Grafik Pracy. Pobierz plik APK i zatwierdź instalację na Androidzie."
-          files: GrafikPracy_Final/android/app/build/outputs/apk/release/app-release.apk
-          make_latest: true
-          overwrite_files: true
+      - name: Prepare release notes and recheck unused tag
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # An API error is not evidence that a release or tag is unused.
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases" --paginate |
+               jq -s -e --arg tag "v$VERSION" 'all(.[][]; .tag_name != $tag)' >/dev/null ||
+             ! gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" |
+               jq -e --arg ref "refs/tags/v$VERSION" 'all(.[]; .ref != $ref)' >/dev/null; then
+            echo "::error::Release/tag already exists or could not be verified; refusing publication."
+            exit 1
+          fi
+          notes="RELEASE_NOTES_v$VERSION.md"
+          if [ -f "$notes" ]; then
+            sed '/^Kandydat do wydania\./d' "$notes" > "$RUNNER_TEMP/gp-release-notes.md"
+          else
+            printf '%s\n' 'Oficjalna wersja APK aplikacji Grafik Pracy.' > "$RUNNER_TEMP/gp-release-notes.md"
+          fi
+          test -s "$RUNNER_TEMP/gp-release-notes.md"
 
-# Trigger fresh APK build after synchronization retry update.
+      - name: Publish APK as latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app_version.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Create only: unlike an upsert, gh release create refuses an existing release.
+          gh release create "v$VERSION" android/app/build/outputs/apk/release/app-release.apk \
+            --target "$GITHUB_SHA" --title "Grafik Pracy v$VERSION" \
+            --notes-file "$RUNNER_TEMP/gp-release-notes.md" --latest

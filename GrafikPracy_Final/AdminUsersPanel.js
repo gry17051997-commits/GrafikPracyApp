@@ -1,29 +1,53 @@
-import React, {useEffect, useState} from 'react';
-import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {useOwnerGrants} from './OwnerRead';
+import React, {useEffect, useRef, useState} from 'react';
+import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View,useWindowDimensions} from 'react-native';
 import {api} from './apiClient';
 import AdminFleetPanel from './AdminFleetPanel';
 import {createUserWithoutFunctions, updateUserProfileWithoutFunctions, disableUserWithoutFunctions, enableUserWithoutFunctions, deleteUserAccountWithoutFunctions} from './AdminUserService';
 
 const KEYS=['P','M','L'];
 const ROLES=['employee','locator','admin'];
+// Keep identical server rows referentially stable across polling; never merge
+// a removed row back into the authoritative list.
+const sameUserRows=(a,b)=>a.length===b.length&&a.every((row,i)=>{
+  const next=b[i],keys=Object.keys(row);
+  return !!next&&keys.length===Object.keys(next).length&&keys.every(key=>Object.hasOwn(next,key)&&Object.is(row[key],next[key]));
+});
 
 export default function AdminUsersPanel({cloudUser}) {
+  const {width,fontScale}=useWindowDimensions();
+  const scale=Math.max(1,Number(fontScale)||1),available=Math.max(120,(Number(width)||360)-104);
+  const rosterStatusSize=Math.ceil(2+19*scale*Math.max(2,Math.ceil(43*7*scale/available)));
   const [users,setUsers]=useState([]);
+  const loadGeneration=useRef(0);
+  const [rosterCheck,setRosterCheck]=useState({generation:0,verified:false});
+  const rosterCheckRef=useRef(rosterCheck);
+  const markRoster=verified=>{const next={generation:rosterCheckRef.current.generation+1,verified};rosterCheckRef.current=next;setRosterCheck(next);};
+  const grantControl=useOwnerGrants(cloudUser,users,rosterCheck,rosterCheckRef);
   const [showDisabled,setShowDisabled]=useState(false);
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
+  const [rosterNotice,setRosterNotice]=useState('');
   const [modal,setModal]=useState(null);
+  const [removal,setRemoval]=useState(null);
+  const [confirmation,setConfirmation]=useState('');
+  const [removalError,setRemovalError]=useState('');
   const [form,setForm]=useState({email:'',password:'',displayName:'',personKey:'',role:'employee'});
 
   useEffect(()=>{
     let mounted=true;
     const load=async()=>{
+      const generation=++loadGeneration.current;
+      markRoster(false);
       try{
         const data=await api('/users');
-        if(!mounted)return;
-        setUsers((data.users||[]).sort((x,y)=>String(x.displayName||x.email||x.uid).localeCompare(String(y.displayName||y.email||y.uid))));
-        setError('');
-      }catch(e){if(mounted)setError('Nie udało się pobrać użytkowników. Kod: '+(e?.code||e?.message||'unknown'));}
+        if(!mounted||generation!==loadGeneration.current)return;
+        if(!Array.isArray(data?.users))throw Error('INVALID_USERS_RESPONSE');
+        const next=data.users.slice().sort((x,y)=>String(x.displayName||x.email||x.uid).localeCompare(String(y.displayName||y.email||y.uid))||String(x.uid).localeCompare(String(y.uid)));
+        setUsers(current=>sameUserRows(current,next)?current:next);
+        markRoster(true);
+        setRosterNotice('');
+      }catch(e){if(mounted&&generation===loadGeneration.current){markRoster(false);setRosterNotice('Lista kont niepotwierdzona. Ponowię odczyt.');}}
     };
     load();
     const timer=setInterval(load,5000);
@@ -61,20 +85,35 @@ export default function AdminUsersPanel({cloudUser}) {
     finally{setBusy('');}
   };
 
-  const remove=async u=>{
-    if(!u?.uid||u.uid===cloudUser?.uid)return;
-    Alert.alert('Usuń konto','Konto '+(u.displayName||u.email||u.uid)+' zostanie dezaktywowane i przestanie mieć dostęp do aplikacji.',[
-      {text:'Anuluj',style:'cancel'},
-      {text:'DEZAKTYWUJ',style:'destructive',onPress:async()=>{
-        setBusy(u.uid);setError('');
-        try{
-          await deleteUserAccountWithoutFunctions(u.uid);
-          Alert.alert('Gotowe','Konto zostało dezaktywowane.');
-        }catch(e){
-          setError((e?.message||'Nie udało się usunąć konta.')+' ('+(e?.code||'unknown')+')');
-        }finally{setBusy('');}
-      }}
-    ]);
+  const remove=(u,mode)=>{
+    if(!u?.uid||u.uid===cloudUser?.uid||busy)return;
+    setRemovalError('');setConfirmation('');setRemoval({user:u,mode});
+  };
+  const submitRemoval=async()=>{
+    if(!removal||busy)return;
+    const {user:u,mode}=removal;
+    if(mode==='permanent'&&confirmation!=='USUŃ')return;
+    setBusy(u.uid);setRemovalError('');
+    try{
+      if(mode==='archive'){
+        await disableUserWithoutFunctions(u.uid);
+        loadGeneration.current++;
+        markRoster(false);
+        setUsers(current=>current.map(row=>row.uid===u.uid?{...row,disabled:true}:row));
+      }else{
+        await deleteUserAccountWithoutFunctions(u.uid,confirmation);
+        loadGeneration.current++;
+        markRoster(false);
+        setUsers(current=>current.filter(row=>row.uid!==u.uid));
+      }
+      setRemoval(null);setConfirmation('');
+    }catch(e){
+      const labels={ARCHIVE_FIRST:'najpierw archiwizuj konto',HISTORY_NOT_PROVEN_ABSENT:'nie można potwierdzić braku historii konta',SCHEMA_NOT_VERIFIED:'niezweryfikowane zależności bazy',ASSIGNMENTS:'przypisania pojazdów lub urządzeń',SESSIONS:'sesje logowania',GRANTS:'uprawnienia',SECURITY_AUDIT:'audyt bezpieczeństwa',SETTLEMENTS:'rozliczenia',AVAILABILITY:'niedostępność',SCHEDULES:'grafiki',DOCUMENTS_AUDIT_LEDGER:'dokumenty, raporty i audyt',TRIPS:'trasy'};
+      const categories=(e?.details?.categories||[]).map(key=>labels[key]||'niezweryfikowane zależności');
+      if(e?.code==='USER_DELETE_BLOCKED')setRemovalError('Trwałe usunięcie zablokowane: '+(categories.join(', ')||'chroniona historia')+'. Konto nie zostało trwale usunięte.');
+      else if(e?.code==='ADMIN_ACCOUNT_PROTECTED'||e?.code==='LAST_ADMIN_REQUIRED'||e?.code==='CANNOT_DELETE_SELF')setRemovalError('Konto administratora jest chronione.');
+      else setRemovalError('Nie potwierdzono operacji. Odśwież listę i sprawdź stan konta przed ponowną próbą.');
+    }finally{setBusy('');}
   };
 
   const input=(label,key,props={})=><View style={{marginBottom:9}}>
@@ -84,30 +123,34 @@ export default function AdminUsersPanel({cloudUser}) {
 
   return <View style={{marginTop:16}}>
     <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}>
-      <View style={{flex:1}}><Text style={{color:'#fff',fontSize:19,fontWeight:'900'}}>👥 Pracownicy i konta</Text><Text style={{color:'#9299a8',fontSize:13,marginTop:3}}>Dodawanie, edycja, role, przypisanie i dezaktywacja.</Text></View>
+      <View style={{flex:1}}><Text style={{color:'#fff',fontSize:19,fontWeight:'900'}}>👥 Pracownicy i konta</Text><Text style={{color:'#9299a8',fontSize:13,marginTop:3}}>Dodawanie, edycja, role, przypisanie i bezpieczna archiwizacja.</Text></View>
       <TouchableOpacity onPress={create} disabled={!!busy} style={{backgroundColor:'#3f78ed',borderRadius:11,paddingVertical:10,paddingHorizontal:12}}><Text style={{color:'#fff',fontWeight:'900'}}>＋ DODAJ</Text></TouchableOpacity>
     </View>
+    <View style={{minHeight:rosterStatusSize,justifyContent:'center',marginBottom:8}}><Text accessibilityLiveRegion="polite" accessibilityLabel={rosterNotice||'Lista kont'} style={{color:rosterNotice?'#fbbf24':'#9299a8',fontSize:13,lineHeight:19}}>{rosterNotice||'Lista kont odświeżana automatycznie.'}</Text></View>
     {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>⚠️ {error}</Text>}
     {activeAdminCount>1&&<Text style={{color:'#fbbf24',fontSize:13,lineHeight:19,marginBottom:8,fontWeight:'800'}}>⚠️ Wykryto {activeAdminCount} aktywnych administratorów. Zachowaj jedno aktywne konto, a pozostałe zmień na pracowników lub lokalizatorów.</Text>}
     <TouchableOpacity onPress={()=>setShowDisabled(v=>!v)} disabled={!!busy} style={{backgroundColor:'#252b36',borderRadius:10,paddingVertical:9,paddingHorizontal:12,marginBottom:9}}>
-      <Text style={{color:'#cbd5e1',fontWeight:'900'}}>{showDisabled?'Ukryj nieaktywne konta':'Pokaż nieaktywne konta'}</Text>
+      <Text style={{color:'#cbd5e1',fontWeight:'900'}}>{showDisabled?'Ukryj archiwum':'Pokaż archiwum'}</Text>
     </TouchableOpacity>
     {users.filter(u=>showDisabled || !u.disabled).map(u=>{ 
       const self=u.uid===cloudUser?.uid;
       const actionView=(
-        <View style={{flexDirection:'row',gap:6}}>
+        <View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',gap:6,maxWidth:'52%'}}>
           {!u.disabled && (
             <TouchableOpacity disabled={!!busy} onPress={()=>edit(u)} style={{backgroundColor:'#293c62',borderRadius:10,paddingVertical:9,paddingHorizontal:10}}>
               <Text style={{color:'#fff',fontWeight:'900'}}>✏️</Text>
             </TouchableOpacity>
           )}
           {u.disabled ? (
+            <>
             <TouchableOpacity disabled={!!busy} onPress={()=>enable(u)} style={{backgroundColor:'#28644a',borderRadius:10,paddingVertical:9,paddingHorizontal:10}}>
-              <Text style={{color:'#fff',fontWeight:'900'}}>▶️</Text>
+              <Text style={{color:'#fff',fontWeight:'900'}}>PRZYWRÓĆ</Text>
             </TouchableOpacity>
+            {u.role!=='admin'&&<TouchableOpacity disabled={!!busy} onPress={()=>remove(u,'permanent')} style={{backgroundColor:'#7b3039',borderRadius:10,paddingVertical:9,paddingHorizontal:10}}><Text style={{color:'#fff',fontWeight:'900'}}>USUŃ TRWALE</Text></TouchableOpacity>}
+            </>
           ) : (
-            <TouchableOpacity disabled={!!busy} onPress={()=>remove(u)} style={{backgroundColor:'#7b3039',borderRadius:10,paddingVertical:9,paddingHorizontal:10}}>
-              <Text style={{color:'#fff',fontWeight:'900'}}>{busy===u.uid?'…':'🗑️'}</Text>
+            <TouchableOpacity disabled={!!busy} onPress={()=>remove(u,'archive')} style={{backgroundColor:'#7b3039',borderRadius:10,paddingVertical:9,paddingHorizontal:10}}>
+              <Text style={{color:'#fff',fontWeight:'900'}}>{busy===u.uid?'…':'ARCHIWIZUJ'}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -118,10 +161,11 @@ export default function AdminUsersPanel({cloudUser}) {
             <View style={{flex:1}}>
               <Text style={{color:'#fff',fontSize:15,fontWeight:'900'}}>{u.displayName||u.email||'Bez nazwy'}</Text>
               <Text style={{color:'#aab3c2',fontSize:12,marginTop:3}}>{u.email||'Brak e-maila'}</Text>
-              <Text style={{color:'#9299a8',fontSize:12,marginTop:3}}>{u.role==='admin'?'👑 Administrator':u.role==='locator'?'📍 Lokalizator':'👤 Pracownik'}{u.personKey?' · '+u.personKey:''}</Text>
+              <Text style={{color:'#9299a8',fontSize:12,marginTop:3}}>{u.role==='admin'?'👑 Administrator':u.role==='locator'?'📍 Lokalizator':'👤 Pracownik'}{u.personKey?' · '+u.personKey:''}{u.disabled?' · ARCHIWUM':''}</Text>
             </View>
             {self ? <Text style={{color:'#75a1ff',fontSize:12,fontWeight:'900'}}>TO TY</Text> : actionView}
           </View>
+          {grantControl(u)}
         </View>
       );
     })}
@@ -143,6 +187,21 @@ export default function AdminUsersPanel({cloudUser}) {
             {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>{error}</Text>}
             <View style={{flexDirection:'row',gap:8}}><TouchableOpacity onPress={close} disabled={!!busy} style={{flex:1,backgroundColor:'#303744',borderRadius:12,padding:13,alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'900'}}>ANULUJ</Text></TouchableOpacity><TouchableOpacity onPress={save} disabled={!!busy} style={{flex:1,backgroundColor:'#3f78ed',borderRadius:12,padding:13,alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'900'}}>{busy?'ZAPISUJĘ…':'ZAPISZ'}</Text></TouchableOpacity></View>
           </ScrollView>
+        </View>
+      </View>
+    </Modal>
+    <Modal visible={!!removal} transparent animationType="fade" onRequestClose={()=>{if(!busy)setRemoval(null);}}>
+      <View style={{flex:1,backgroundColor:'rgba(0,0,0,.78)',justifyContent:'center',padding:14}}>
+        <View style={{backgroundColor:'#191d26',borderRadius:18,padding:18,borderWidth:1,borderColor:'#344054'}}>
+          <Text style={{color:'#fff',fontSize:20,fontWeight:'900'}}>{removal?.mode==='permanent'?'Usuń trwale':'Archiwizuj konto'}</Text>
+          <Text style={{color:'#fff',marginTop:8,fontWeight:'700'}}>{removal?.user?.displayName||removal?.user?.email}</Text>
+          <Text style={{color:'#cbd5e1',marginVertical:10}}>{removal?.mode==='permanent'?'Operacja nieodwracalna. Serwer sprawdzi chronione zależności. Jeśli nie potwierdzi ich braku, konto pozostanie w archiwum. Wpisz USUŃ, aby potwierdzić.':'Konto zniknie z aktywnej listy i utraci dostęp do aplikacji. Grafiki, rozliczenia, trasy i powiązania pozostaną. Można je ponownie aktywować z archiwum.'}</Text>
+          {removal?.mode==='permanent'&&<TextInput accessibilityLabel="Potwierdzenie trwałego usunięcia" placeholder="USUŃ" placeholderTextColor="#9299a8" value={confirmation} onChangeText={setConfirmation} editable={!busy} autoCapitalize="characters" style={{backgroundColor:'#11151c',borderColor:'#303a4a',borderWidth:1,borderRadius:10,padding:12,color:'#fff',marginBottom:10}}/>}
+          {!!removalError&&<Text style={{color:'#ff8a8a',marginBottom:10}}>{removalError}</Text>}
+          <View style={{flexDirection:'row',gap:8}}>
+            <TouchableOpacity disabled={!!busy} onPress={()=>{setRemoval(null);setRemovalError('');}} style={{flex:1,backgroundColor:'#303744',padding:12,borderRadius:10,alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'900'}}>ANULUJ</Text></TouchableOpacity>
+            <TouchableOpacity disabled={!!busy||(removal?.mode==='permanent'&&confirmation!=='USUŃ')} onPress={submitRemoval} style={{flex:1,backgroundColor:'#7b3039',padding:12,borderRadius:10,alignItems:'center',opacity:busy||(removal?.mode==='permanent'&&confirmation!=='USUŃ')?.45:1}}><Text style={{color:'#fff',fontWeight:'900'}}>{busy?'SPRAWDZAM…':removal?.mode==='permanent'?'USUŃ TRWALE':'ARCHIWIZUJ'}</Text></TouchableOpacity>
+          </View>
         </View>
       </View>
     </Modal>

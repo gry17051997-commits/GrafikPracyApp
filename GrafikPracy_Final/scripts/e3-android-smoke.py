@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "pl.grafikpracy.app"
+# Verified in the official v1.56 APK manifest: exported MAIN/LAUNCHER activity.
+LAUNCHER = PACKAGE + "/" + PACKAGE + ".MainActivity"
 DB = f"/data/data/{PACKAGE}/databases/RKStorage"
 EVIDENCE = Path(os.environ["E3_EVIDENCE"])
 EVIDENCE.mkdir(parents=True, exist_ok=True)
@@ -20,7 +22,7 @@ KEY = "grafik-pracy-v5"
 def adb(*args, binary=False, check=True):
     p = subprocess.run(["adb", *args], capture_output=True, check=False, timeout=90)
     if check and p.returncode:
-        raise RuntimeError(f"adb {args}: {p.stderr.decode(errors='replace')}")
+        raise RuntimeError(f"adb {args} exit={p.returncode}: stdout={p.stdout.decode(errors='replace')} stderr={p.stderr.decode(errors='replace')}")
     return p.stdout if binary else p.stdout.decode(errors="replace").strip()
 
 def dump():
@@ -56,10 +58,47 @@ def tap(bounds):
     x1, y1, x2, y2 = bounds
     adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
-def launch():
-    adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "monkey", "-p", PACKAGE, "1")
-    wait("E-mail")
+def launch(label="launch"):
+    # Resolve the package's launcher intent explicitly and wait for the activity.
+    # A successful adb invocation alone does not prove a specific app started.
+    try:
+        adb("shell", "am", "force-stop", "--user", "0", PACKAGE)
+        result = adb("shell", "am", "start", "-W", "--user", "0", "-n", LAUNCHER,
+                     "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+        (EVIDENCE / (label + "-start.txt")).write_text(result)
+        print(f"{label}: {result}", flush=True)
+        if not re.search(r"(?m)^Status: ok[ \t\r]*$", result) or not re.search(
+            rf"(?m)^Activity: {re.escape(PACKAGE)}/", result
+        ):
+            raise AssertionError(f"{label}: package launcher did not report a successful start")
+        wait("E-mail", seconds=90)
+    except Exception:
+        capture_launch_failure(label)
+        raise
+
+def capture_launch_failure(label):
+    # The runner has already proved isolation and contains only synthetic data.
+    # Do not let a failed diagnostic replace the underlying functional failure.
+    for name, getter in (
+        ("screen.png", lambda: adb("exec-out", "screencap", "-p", binary=True)),
+        ("window.xml", lambda: ET.tostring(dump(), encoding="utf-8")),
+        ("activity.txt", lambda: adb("shell", "dumpsys", "activity", "activities").encode()),
+        ("errors.txt", lambda: adb("logcat", "-d", "-t", "200", "-s", "AndroidRuntime:E", "ReactNativeJS:E").encode()),
+    ):
+        try:
+            (EVIDENCE / (label + "-" + name)).write_bytes(getter())
+        except Exception as diagnostic_error:
+            print(f"{label}: diagnostic {name} unavailable: {diagnostic_error}", flush=True)
+
+def install_apk(path, *flags):
+    result = adb("install", "--user", "0", *flags, path)
+    print(f"APK install {' '.join(flags)}: {result}", flush=True)
+    if not re.search(r"(?m)^Success[ \t\r]*$", result):
+        raise AssertionError("Package installation did not report Success")
+    installed = adb("shell", "pm", "path", "--user", "0", PACKAGE)
+    if not re.search(r"(?m)^package:/[^\r\n]+\.apk[ \t\r]*$", installed):
+        raise AssertionError("Expected package not installed for isolated emulator user 0")
+    print(f"Installed package path: {installed}", flush=True)
 
 def capture(name):
     (EVIDENCE / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
@@ -117,7 +156,7 @@ def require_keyboard():
 def verify_keyboard(width, height):
     adb("shell", "wm", "size", f"{width}x{height}")
     adb("shell", "wm", "density", "160")
-    launch()
+    launch(f"candidate-{width}")
     tap(wait("Hasło"))
     time.sleep(1)
     require_keyboard()
@@ -145,7 +184,7 @@ def verify_keyboard(width, height):
     capture(f"android-summary-{width}")
     print(f"E3 Android {width}dp: keyboard, scroll and navigation PASS", flush=True)
 
-def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
+def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link="", *, wifi_status=""):
     defaults = re.findall(r"(?m)^[ \t]*Active default network:[ \t]*([^\r\n]+)", connectivity, re.I)
     networks = re.findall(r"(?m)^[ \t]*Current Networks:[ \t]*\r?\n([\s\S]*?)(?=^[ \t]*Status for known UIDs:)", connectivity)
     dummy_verified = bool(re.search(r"(?m)^[ \t]+dummy(?:[ \t]+[^\r\n]*)?$", dummy_link)
@@ -167,16 +206,21 @@ def isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link="
                     safe = bool(re.match(r"^(?:(?:local|multicast) )?(?:fe80:[0-9a-f:]+(?:/64)?|ff00::/8) dev dummy0(?: |$)", line, re.I))
         if not safe:
             rejected.append(line)
+    # Android WifiSettingsStore records 3 when Wi-Fi is disabled by airplane mode.
+    # Require the live service's independent disabled report as well as an off setting.
+    # Source: AOSP Android 15 WifiSettingsStore.java, WIFI_DISABLED_APM_ON.
+    wifi_state_lines = re.findall(r"(?m)^[ \t]*Wifi is (enabled|disabled)[ \t]*$", wifi_status)
     return {
-        "airplane": airplane == "1", "wifi": wifi == "0",
+        "airplane": airplane == "1",
+        "wifi": (wifi == "0" or (wifi == "3" and airplane == "1")) and wifi_state_lines == ["disabled"],
         "default_network": len(defaults) == 1 and defaults[0].strip().lower() in ("none", "null"),
         "current_networks": len(networks) == 1 and not networks[0].strip(),
         "routes": not rejected, "rejected_routes": rejected,
         "dummy_verified": dummy_verified,
     }
 
-def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link=""):
-    checks = isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)
+def isolated(airplane, wifi, routes, routes6, connectivity, dummy_link="", *, wifi_status=""):
+    checks = isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)
     return all(checks[key] for key in ("airplane", "wifi", "default_network", "current_networks", "routes"))
 
 def test_isolation():
@@ -184,20 +228,32 @@ def test_isolation():
     dummy = "3: dummy0: <BROADCAST,NOARP,UP> mtu 1500\n    dummy addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535"
     v4 = "default dev dummy0 table dummy0 proto static scope link\nlocal 127.0.0.0/8 dev lo\nlocal 127.0.0.1 dev lo\nbroadcast 127.255.255.255 dev lo"
     v6 = "fe80::/64 dev dummy0 table dummy0 proto kernel metric 256 pref medium\ndefault dev dummy0 table dummy0 proto static metric 1024 pref medium\nlocal ::1 dev lo\nlocal fe80::1846:51ff:fe43:abc1 dev dummy0\nmulticast ff00::/8 dev dummy0"
-    assert isolated("1", "0", "", "", good)
-    assert isolated("1", "0", v4, v6, good, dummy)
+    disabled = "Wifi is disabled\nWifi scanning is only available when wifi is enabled"
+    def check(*args):
+        return isolated(*args, wifi_status=disabled)
+    assert check("1", "0", "", "", good)
+    assert check("1", "0", v4, v6, good, dummy)
     for bad in ("tun", "dummy_fake"):
-        assert not isolated("1", "0", v4, v6, good, dummy.replace("    dummy ", "    " + bad + " "))
-    assert not isolated("1", "0", v4, v6, good)
+        assert not check("1", "0", v4, v6, good, dummy.replace("    dummy ", "    " + bad + " "))
+    assert not check("1", "0", v4, v6, good)
     for bad in ("default dev eth0", "10.0.2.0/24 dev eth0", "192.168.1.0/24 dev wlan0", "default via 10.0.2.2 dev dummy0", "default dev dummy0 table main"):
-        assert not isolated("1", "0", v4 + "\n" + bad, v6, good, dummy)
-    assert not isolated("1", "0", v4, v6 + "\ndefault via fe80::1", good, dummy)
-    assert not isolated("1", "0", v4, v6, good.replace("none", "100"), dummy)
-    assert not isolated("1", "0", v4, v6, good.replace("Current Networks:\n", "Current Networks:\n  NetworkAgentInfo wlan0\n"), dummy)
-    assert not isolated("1", "0", "", "", "Active default network: none")
-    assert not isolated("1", "0", "", "", good + "\nActive default network: 100")
-    assert not isolated("0", "0", "", "", good)
-    assert not isolated("1", "1", "", "", good)
+        assert not check("1", "0", v4 + "\n" + bad, v6, good, dummy)
+    assert not check("1", "0", v4, v6 + "\ndefault via fe80::1", good, dummy)
+    assert not check("1", "0", v4, v6, good.replace("none", "100"), dummy)
+    assert not check("1", "0", v4, v6, good.replace("Current Networks:\n", "Current Networks:\n  NetworkAgentInfo wlan0\n"), dummy)
+    assert not check("1", "0", "", "", "Active default network: none")
+    assert not check("1", "0", "", "", good + "\nActive default network: 100")
+    assert not check("0", "0", "", "", good)
+    assert not check("1", "1", "", "", good)
+    assert check("1", "3", v4, v6, good, dummy)
+    assert not check("0", "3", v4, v6, good, dummy)
+    assert not check("1", "2", v4, v6, good, dummy)
+    assert not check("1", "unknown", v4, v6, good, dummy)
+    assert not check("1", "3", v4 + "\ndefault dev wlan0", v6, good, dummy)
+    for status in ("", "Wifi is enabled", "Wifi is disabled\nWifi is enabled", "unknown"):
+        assert not isolated("1", "3", v4, v6, good, dummy, wifi_status=status)
+        assert not isolated("1", "0", v4, v6, good, dummy, wifi_status=status)
+
 
 if __name__ == "__main__":
     test_isolation()
@@ -234,26 +290,28 @@ if __name__ == "__main__":
     while time.monotonic() < deadline:
         airplane = adb("shell", "settings", "get", "global", "airplane_mode_on")
         wifi = adb("shell", "settings", "get", "global", "wifi_on")
+        wifi_status = adb("shell", "cmd", "wifi", "status")
         routes = adb("shell", "ip", "-4", "route", "show", "table", "all")
         routes6 = adb("shell", "ip", "-6", "route", "show", "table", "all")
         connectivity = adb("shell", "dumpsys", "connectivity")
         dummy_link = adb("shell", "ip", "-details", "link", "show", "dev", "dummy0", check=False)
-        if isolated(airplane, wifi, routes, routes6, connectivity, dummy_link):
+        if isolated(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status):
             print("Emulator network isolation verified", flush=True)
             break
         time.sleep(2)
     else:
-        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link)))
-        print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link)), flush=True)
+        (EVIDENCE / "android-isolation.txt").write_text(repr((airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status)))
+        print(json.dumps(isolation_checks(airplane, wifi, routes, routes6, connectivity, dummy_link, wifi_status=wifi_status)), flush=True)
         raise RuntimeError("Cannot verify emulator network isolation; refusing APK installation")
-    adb("install", "-g", sys.argv[1])
-    launch()
+    assert adb("shell", "am", "get-current-user") == "0", "Expected isolated emulator owner user"
+    install_apk(sys.argv[1], "-g")
+    launch("baseline-cold")
     time.sleep(3)
     expected = seed()
-    launch()
+    launch("baseline-seeded")
     time.sleep(3)
     assert snapshot() == expected, "Baseline failed to preserve the synthetic fixture"
-    adb("install", "-r", sys.argv[2])
+    install_apk(sys.argv[2], "-r")
     for width, height in ((320, 640), (360, 720)):
         verify_keyboard(width, height)
     assert snapshot() == expected, "In-place APK install or UI flow modified persisted schedule or preferences"

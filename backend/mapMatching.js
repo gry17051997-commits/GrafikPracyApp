@@ -2,6 +2,8 @@ const CACHE_LIMIT = 100;
 const resultCache = new Map();
 const MAX_SPEED_KMH = 200;
 const MAX_GAP_MS = 15 * 60 * 1000;
+// Leave time for the central API query and response within the client's 20s read budget.
+const TOTAL_MATCH_TIMEOUT_MS = 12000;
 
 const asMillis = value => {
   const time = value instanceof Date ? value.getTime() : Date.parse(value ?? '');
@@ -75,19 +77,23 @@ const cacheKey = (vehicleId, tripId, points) =>
 export async function matchGpsPoints(inputPoints, {
   vehicleId = '', tripId = '',
   osrmUrl = process.env.OSRM_URL || 'https://router.project-osrm.org',
-  fetchImpl = globalThis.fetch, timeoutMs = 8000
+  fetchImpl = globalThis.fetch, timeoutMs = 8000, totalTimeoutMs = TOTAL_MATCH_TIMEOUT_MS
 } = {}) {
+  const deadlineAt = performance.now() + totalTimeoutMs;
   const points = normalizePoints(inputPoints);
   const key = cacheKey(vehicleId, tripId, points);
   if (resultCache.has(key)) return cloneResult(resultCache.get(key));
 
   const matchedSegments = [];
   let allChunksMatched = true;
+  let timedOut = false;
   let base = String(osrmUrl || 'https://router.project-osrm.org');
   while (base.endsWith('/')) base = base.slice(0, -1);
 
-  for (const continuous of splitContinuousSegments(points)) {
+  matching: for (const continuous of splitContinuousSegments(points)) {
     for (let start = 0; start < continuous.length - 1; start += 99) {
+      const remainingMs = deadlineAt - performance.now();
+      if (remainingMs <= 0) { allChunksMatched = false; timedOut = true; break matching; }
       const chunk = continuous.slice(start, start + 100);
       if (chunk.length < 2) break;
       const coords = chunk.map(point => point.longitude + ',' + point.latitude).join(';');
@@ -99,15 +105,24 @@ export async function matchGpsPoints(inputPoints, {
       let chunkMatched = false;
       try {
         const controller = new AbortController();
-        let timer, response;
+        let timer, payload;
         try {
-          response = await Promise.race([
-            fetchImpl(base + '/match/v1/driving/' + coords + '?' + params.toString(), {signal:controller.signal}),
-            new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('OSRM_TIMEOUT')); }, timeoutMs); })
+          const request = async () => {
+            const response = await fetchImpl(base + '/match/v1/driving/' + coords + '?' + params.toString(), {signal:controller.signal});
+            return response?.ok ? await response.json() : null;
+          };
+          payload = await Promise.race([
+            request(),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+                reject(new Error('OSRM_TIMEOUT'));
+              }, Math.min(timeoutMs, remainingMs));
+            })
           ]);
         } finally { if (timer) clearTimeout(timer); }
-        if (!response?.ok) { allChunksMatched = false; continue; }
-        const payload = await response.json();
+        if (performance.now() >= deadlineAt) { allChunksMatched = false; timedOut = true; break matching; }
         if (payload?.code !== 'Ok' || !Array.isArray(payload.matchings) || payload.matchings.length === 0) { allChunksMatched = false; continue; }
         let chunkValid = true;
         const chunkSegments = [];
@@ -127,6 +142,7 @@ export async function matchGpsPoints(inputPoints, {
       } catch {
         allChunksMatched = false;
         // Unmatched portions remain separate and are shown as raw GPS fallback by the client.
+        if (timedOut) break matching;
       }
       if (!chunkMatched) allChunksMatched = false;
     }
@@ -134,7 +150,7 @@ export async function matchGpsPoints(inputPoints, {
 
   const matched = allChunksMatched && matchedSegments.length > 0;
   const result = {matchedSegments:matched ? matchedSegments : [], matched};
-  cacheResult(key, result);
+  if (!timedOut) cacheResult(key, result);
   return cloneResult(result);
 }
 
