@@ -811,6 +811,8 @@ app.post('/api/proposals/:proposalId/approve',auth,admin,proposalWriteLimit,asyn
  await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['schedules',weekId,JSON.stringify(next),req.user.id]);
  const np={...p,status:'approved',approvedAt:new Date().toISOString(),approvedBy:req.user.id};await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2',['proposals',pid,JSON.stringify(np),req.user.id]);
  await validateKamagAgainstMain(client);
+ const validation=validateScheduleDurationTransition(data,next,weekId);
+ if(!validation.ok)throw new KamagError(validation.reason,400);
  await client.query('COMMIT');res.json({ok:true,schedule:next,proposal:np});
  }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Proposal approval failed',e);res.status(500).json({error:'PROPOSAL_APPROVAL_FAILED'});}finally{client.release();}
 });
