@@ -96,9 +96,18 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
   const dual=schedule(week,{[a]:slot('M','06:00','14:00')},cfg10); // both collision and invalid duration
   check(await put(week,dual),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
   check(await patch(week,{createIfMissing:true,slots:conflict.shifts,expectedSlots:{},config:cfg10}),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
-  // Existing KAMAG policy does not yet resolve an 8h protected main plan.
-  const conservative=schedule(week,{[a]:slot('M','06:00','14:00')},cfg8);
-  check(await put(week,conservative),409,'KAMAG_MAIN_UNAVAILABLE');assert.equal(await row(week),null);
+  // Explicit valid 8h main is now evaluated against the same protection.
+  const conflict8=schedule(week,{[a]:slot('M','06:00','14:00')},cfg8);
+  check(await put(week,conflict8),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+  const adjacent8=schedule(week,{[a]:slot('M','09:00','17:00')},cfg8);
+  check(await put(week,adjacent8),200);const before8=await row(week);
+  check(await patch(week,{slots:conflict8.shifts,expectedSlots:adjacent8.shifts}),409,'KAMAG_COLLISION');
+  assert.deepEqual(await row(week),before8);
+  const goodAvailability=randomUUID(),badAvailability=randomUUID();
+  check(await api('/availability/'+goodAvailability,'PUT',{startsAt:week+'T16:00:00Z',endsAt:week+'T17:00:00Z',expectedRevision:0},empToken),200);
+  check(await api('/availability/'+badAvailability,'PUT',{startsAt:week+'T14:00:00Z',endsAt:week+'T15:00:00Z',expectedRevision:0},empToken),409,'KAMAG_COLLISION');
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM employee_availability WHERE id=$1',[badAvailability])).rows[0].n,0);
+  check(await api('/availability/'+goodAvailability,'DELETE',{expectedRevision:1},empToken),200);
  });
  // Queue actual HTTP calls behind the same transaction advisory lock, with
  // wait observation restricted to this random schema's application name.
