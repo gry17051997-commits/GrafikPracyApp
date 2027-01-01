@@ -1,6 +1,7 @@
-// The central API is authoritative for planned duration. Do not infer a new
-// system from old per-slot times or rewrite history as part of validation.
+// Stage A: pure complete-candidate validation only. API admission is a separate
+// integration stage. Never infer a system from per-slot times or rewrite history.
 const DEFAULT_TIMES={
+  8:{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'},
   10:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},
   12:{s1:'06:00',e1:'18:00',s2:'18:00',e2:'06:00'}
 };
@@ -52,9 +53,10 @@ export function validateScheduleDuration(payload){
   if(payload.config==null){return planned?invalid('SCHEDULE_SYSTEM_REQUIRED'):{ok:true};}
   if(!object(payload.config))return invalid('SCHEDULE_SYSTEM_INVALID');
   const rawHours=payload.config.hours;
-  if(![10,12,'10','12'].includes(rawHours))return invalid('SCHEDULE_SYSTEM_INVALID');
+  if(rawHours===undefined||rawHours===null)return invalid('SCHEDULE_SYSTEM_REQUIRED');
+  if(![8,10,12,'8','10','12'].includes(rawHours))return invalid('SCHEDULE_SYSTEM_INVALID');
   const hours=Number(rawHours);
-  // Mirrors the existing 10h/12h defaults only when the explicit system is
+  // Mirrors the released 8h/10h/12h defaults only when the explicit system is
   // known. Missing system is never silently replaced by the current global one.
   const times=payload.config.times??DEFAULT_TIMES[hours];
   if(!object(times))return invalid('SCHEDULE_TIME_INVALID');
