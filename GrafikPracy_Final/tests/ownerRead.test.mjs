@@ -78,3 +78,88 @@ for(const event of ['offline','revoke','regrant','expiry','week switch','malform
     assert.equal(state.closed,event==='week switch'?0:1);
   });
 }
+
+
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+const require=createRequire(import.meta.url),babel=require('@babel/core');
+const ownerComponent=babel.transformSync(readFileSync(new URL('../OwnerRead.js',import.meta.url),'utf8'),{
+  babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']
+}).code;
+
+function mountedOwner(initialGrant=false){
+  let cursor=0,now=0,grant=initialGrant,revision='r1',appListener,token='session-a';
+  let user={uid:'employee-a',role:'employee'},me=user;
+  const cells=[],effects=[],timers=new Map(),calls=[];
+  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+  const react={
+    useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
+    useRef(value){const i=cursor++;return cells[i]??={current:value};},
+    useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
+    createElement(type,props,...children){return {type,props:props||{},children};}
+  };
+  const native={Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
+  const data={main:[{warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
+    startsAt:'2027-01-05T05:00Z',endsAt:'2027-01-05T17:00Z',actualStartsAt:'2027-01-05T05:15Z',actualEndsAt:'2027-01-05T16:30Z'}]};
+  const api=async(path,options)=>{
+    calls.push(path);
+    assert.equal(options.expectedToken,token);
+    if(path==='/me')return {user:me};
+    if(!grant)throw Error('403');
+    if(path==='/owner-read/check?week=2027-01-04')return {ok:true,revision};
+    if(path==='/owner-read?week=2027-01-04')return data;
+    throw Error('unexpected path '+path);
+  };
+  const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
+  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async()=>token},
+    './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ownerRead.mjs':{readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
+  const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
+  const render=()=>{cursor=0;const r=out.default({user,week:'2027-01-04'});effects.splice(0).forEach(fn=>fn());return r;};
+  const tick=()=>new Promise(r=>setImmediate(r));
+  const settle=async()=>{let tree=render();for(let i=0;i<5;i++){await tick();tree=render();}return tree;};
+  function flat(x){if(Array.isArray(x))return x.flatMap(flat);if(!x||typeof x!=='object')return [];return [x,...flat(x.children)];}
+  function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
+  const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
+  return {render,settle,button,textOf,calls,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+    grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
+    lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
+    switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
+    stop:()=>{for(const cell of cells)cell?.cleanup?.();}
+  };
+}
+
+test('mounted eligible employee can recheck newly granted KAMAG access in same week without relogin',async()=>{
+  const h=mountedOwner(false);
+  try {
+    let tree=await h.settle();
+    assert.equal(h.readCount(),0);
+    const retry=h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG');
+    assert.ok(retry,'denied initial check must not remove the only retry control');
+    assert.equal(retry.props.disabled,false);
+    assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);
+    const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive denial polling');
+    h.grant(true);retry.props.onPress();tree=await h.settle();
+    assert.match(h.textOf(tree),/FIXTURE MAG/);
+    assert.match(h.textOf(tree),/KAMAG plan.*05\.01 06:00.*05\.01 18:00/);
+    assert.match(h.textOf(tree),/KAMAG wykonanie.*05\.01 06:15.*05\.01 17:30/);
+    assert.equal(h.readCount(),1);
+    h.grant(false);tree=await h.advance(5000);
+    assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);
+    assert.ok(h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG'));
+  }finally{h.stop();}
+});
+
+test('mounted initial grant is discoverable but reads only on intentional open; background and identity change clear projection',async()=>{
+  const h=mountedOwner(true);
+  try {
+    let tree=await h.settle();assert.equal(h.readCount(),0);
+    const open=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(open);open.props.onPress();tree=await h.settle();
+    assert.match(h.textOf(tree),/KAMAG plan/);assert.equal(h.readCount(),1);
+    h.lifecycle('background');tree=h.render();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
+    h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1,'foreground does not reopen without intent');
+    const again=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(again);again.props.onPress();tree=await h.settle();
+    assert.match(h.textOf(tree),/KAMAG wykonanie/);
+    h.switchSession();tree=h.render();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
+    tree=await h.settle();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
+  }finally{h.stop();}
+});

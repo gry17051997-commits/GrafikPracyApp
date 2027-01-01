@@ -105,12 +105,14 @@ export default function OwnerRead({user,week}){
   const [revision,setRevision]=useState(null);
   const open=!!revision;
   const [snapshot,set]=useState(null);
+  const [attempt,recheck]=useState(0),[checking,setChecking]=useState(true);
+  const requested=useRef(null);
   const [foreground,show]=useState(true);
   useEffect(()=>{
     function visibility(){
       const visible=(typeof document==='undefined'||!document.hidden)
         && (!AppState.currentState||AppState.currentState==='active');
-      if(!visible){set(null);setRevision(null);}
+      if(!visible){requested.current=null;set(null);setRevision(null);setChecking(true);}
       show(visible);
     }
     const sub=AppState.addEventListener('change',visibility);
@@ -128,8 +130,10 @@ export default function OwnerRead({user,week}){
     const close=()=>{
       live=false;
       stop?.();
+      requested.current=null;
       set(null);
       setRevision(null);
+      setChecking(false);
     };
     const query='?week='+encodeURIComponent(week);
     async function load(){
@@ -139,23 +143,38 @@ export default function OwnerRead({user,week}){
       if(!revision){
         const access=await check();
         if(live&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
+          const intent=requested.current;
+          requested.current=null;
           set({user,week,revision:access.revision,data:null});
-        }
+          setChecking(false);
+          // A fresh user-requested recheck can open the same week directly.
+          // An initial successful check never starts background reads by itself.
+          if(intent?.user===user&&intent.week===week&&intent.attempt===attempt)setRevision(access.revision);
+        }else if(live)close();
         return;
       }
       stop=watchOwner({
         revision,check,read:()=>request(path+query),
-        publish:data=>set({user,week,revision,data}),close
+        publish:data=>{set({user,week,revision,data});setChecking(false);},close
       });
     }
     set(null);
+    setChecking(true);
     load().catch(()=>{if(live)close();});
     return ()=>{
       live=false;
       stop?.();
     };
-  },[user,week,revision,foreground]);
-  if(!foreground||snapshot?.user!==user||snapshot.week!==week)return null;
+  },[user,week,revision,foreground,attempt]);
+  if(!foreground)return null;
+  const confirmed=snapshot?.user===user&&snapshot.week===week;
+  // A denied or failed initial grant check must not strand the reader. A
+  // neutral explicit retry reveals no owner data and does not poll while denied.
+  if(!confirmed)return <TouchableOpacity style={button} accessibilityRole="button"
+    accessibilityState={{disabled:checking}} disabled={checking}
+    onPress={()=>{if(checking||requested.current)return;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
+    <Text style={{...label,fontWeight:'800'}}>{checking?'Sprawdzam dostęp do grafiku właściciela i KAMAG…':'Sprawdź dostęp do grafiku właściciela i KAMAG'}</Text>
+  </TouchableOpacity>;
   const data=open?snapshot.data:null;
   return <View style={{marginVertical:6}}>
     <TouchableOpacity style={button} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setRevision(open?null:snapshot.revision)}>

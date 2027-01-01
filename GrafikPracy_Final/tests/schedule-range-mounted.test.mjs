@@ -50,7 +50,7 @@ function mounted(role='admin',platform='android',options={}){
   if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
   saved.push(name);return true;
  };
- const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);if(holdPrint)await holdPrint;return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,ownerReadBack:options.ownerReadBack,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);if(holdPrint)await holdPrint;return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
  function flatten(x){
   if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
   if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
@@ -61,7 +61,7 @@ function mounted(role='admin',platform='android',options={}){
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
  const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,holdPrint:p=>holdPrint=p,mode:v=>mode=v,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+ return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,holdPrint:p=>holdPrint=p,mode:v=>mode=v,modeValue:()=>mode,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -393,4 +393,17 @@ test('actual cards never guess missing, rolled or non-Monday week and invalid da
   if(role==='admin')assert.equal(buttons.length,12);
   else{assert.equal(buttons.length,0);assert.match(titles[6],/Zatwierdzona/);assert.match(titles[7],/Odrzucona/);}
  }
+});
+
+test('actual linked employee range points back to weekly owner KAMAG access, never exposes another person in range',async()=>{
+ const p=rangeParentHarness();p.input.cloudRole='employee';p.input.cloudUser={uid:'fixture',role:'employee',personKey:'P'};
+ let tree=p.render();p.button(tree,'2 tygodnie').props.onPress();tree=p.render();
+ assert.equal(tree.panel.props.ownerReadBack,true);
+ const h=mounted('employee','web',{ownerReadBack:tree.panel.props.ownerReadBack});tree=await h.ready();
+ const back=h.button(tree,'Grafik właściciela i KAMAG · wróć do tygodnia');assert.ok(back);
+ assert.doesNotMatch(h.textOf(tree),/MAG B|FOREIGN_KAMAG/);
+ back.props.onPress();assert.equal(h.modeValue(),'weekly');
+ const admin=rangeParentHarness();tree=admin.render();admin.button(tree,'2 tygodnie').props.onPress();tree=admin.render();
+ assert.equal(tree.panel.props.ownerReadBack,false);
+ const hidden=mounted('admin','web',{ownerReadBack:tree.panel.props.ownerReadBack});assert.equal(hidden.button(await hidden.ready(),'Grafik właściciela i KAMAG · wróć do tygodnia'),undefined);
 });

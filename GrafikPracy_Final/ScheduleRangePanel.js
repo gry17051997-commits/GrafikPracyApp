@@ -72,7 +72,7 @@ function Page({page,model,register,measure,selection,showKamag}){
  </View>;
 }
 
-export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile,forgetFolder,initialPerson=null,shareFile,printPdf}){
+export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,session,authorizeParent,defaultPeople,saveFile,forgetFolder,initialPerson=null,shareFile,printPdf,ownerReadBack=false}){
  const [anchor,setAnchor]=useState(initialAnchor),[preset,setPreset]=useState('print-modern');
  const [filter,setFilter]=useState(scope.role==='employee'?scope.personKey:mode==='week'&&typeof initialPerson==='string'&&initialPerson&&initialPerson!=='all'?initialPerson:'all');
  const [layerState,setLayerState]=useState(null),[state,setState]=useState(null);
@@ -215,6 +215,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  return <ScrollView removeClippedSubviews={false} style={S.root} contentContainerStyle={S.content}>
   <Text style={S.title}>GRAFIK GŁÓWNY · PODGLĄD</Text>
   <ScheduleRangeSelector mode={mode} onMode={selectMode}/>
+  {ownerReadBack&&scope.role==='employee'&&<Chip label="Grafik właściciela i KAMAG · wróć do tygodnia" disabled={busy} onPress={()=>selectMode('weekly')}/>}
   <View style={S.row}><Chip label="‹ Poprzedni" onPress={()=>navigate(-1)} disabled={busy}/><Chip label="Następny ›" onPress={()=>navigate(1)} disabled={busy}/></View>
   <Text style={S.title}>{plan.start} – {lastDay(plan)}</Text>
   <Text style={S.muted}>Podgląd tylko do odczytu. Edycja zmian pozostaje w widoku tygodniowym.</Text>
