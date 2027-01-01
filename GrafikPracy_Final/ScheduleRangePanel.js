@@ -166,14 +166,16 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  };
  const pages=capturePages(),saveEnabled=Platform.OS==='android'&&!!pages&&!busy&&!!model&&parentCurrent();
  const personalWeekly=mode==='week'&&model?.personal===true;
+ const pdfEnabled=Platform.OS==='android'&&personalWeekly&&!busy&&parentCurrent();
  const runExport=async(kind='jpg',destination='device')=>{
-  if(exporting.current||!saveEnabled||(kind==='pdf'||destination==='share')&&!personalWeekly||
+  if(exporting.current||(kind==='pdf'?!pdfEnabled:!saveEnabled)||(kind==='pdf'||destination==='share')&&!personalWeekly||
     kind==='pdf'&&typeof printPdf!=='function'||destination==='share'&&(typeof shareFile!=='function'||kind==='jpg'&&pages?.length!==1))return;
   const pdf=kind==='pdf',sharing=destination==='share',mime=pdf?'application/pdf':'image/jpeg',label=pdf?'PDF':'JPG';
   exporting.current=true;setBusy(true);setNotice('');
   const captured=viewRef.current,geometry=JSON.stringify(measurementRef.current),epoch=viewGeneration.current;
   const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&viewGeneration.current===epoch&&viewRef.current.session===session&&
-    viewRef.current.renderKey===captured.renderKey&&viewRef.current.data===captured.data&&JSON.stringify(measurementRef.current)===geometry;
+    viewRef.current.data===captured.data&&(pdf?viewRef.current.model===captured.model:
+      viewRef.current.renderKey===captured.renderKey&&JSON.stringify(measurementRef.current)===geometry);
   const beforePicker=()=>{
    if(!current()||pickerRef.current)return false;
    pickerRef.current={resume:null};setNotice('Wybierz folder zapisu '+label+'. Po powrocie grafik zostanie ponownie sprawdzony.');return true;
@@ -229,7 +231,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   </View>}
   {Platform.OS==='web'?null:Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={()=>runExport()}/>{personalWeekly&&typeof shareFile==='function'&&<Chip label="Udostępnij osobisty JPG" disabled={!saveEnabled||pages?.length!==1} onPress={()=>runExport('jpg','share')}/>}
   {personalWeekly&&pages?.length>1&&typeof shareFile==='function'&&<Text style={S.muted}>Arkusz ma kilka stron. Zapisz komplet JPG i udostępnij z folderu albo wybierz osobisty PDF.</Text>}
-  {personalWeekly&&typeof printPdf==='function'&&<><Chip label="Zapisz osobisty PDF" disabled={!saveEnabled} onPress={()=>runExport('pdf')}/>{typeof shareFile==='function'&&<Chip label="Udostępnij osobisty PDF" disabled={!saveEnabled} onPress={()=>runExport('pdf','share')}/>}</>}{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; zapis zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
+  {personalWeekly&&typeof printPdf==='function'&&<><Chip label="Zapisz osobisty PDF" disabled={!pdfEnabled} onPress={()=>runExport('pdf')}/>{typeof shareFile==='function'&&<Chip label="Udostępnij osobisty PDF" disabled={!pdfEnabled} onPress={()=>runExport('pdf','share')}/>}</>}{typeof forgetFolder==='function'&&<Chip label="Zmień folder zapisu" disabled={busy} onPress={async()=>{if(exporting.current||!parentCurrent())return;await forgetFolder(parentCurrent);if(mounted.current&&parentCurrent())setNotice('Przy następnym zapisie wybierz folder.');}}/>}{model&&!pages&&<Text style={S.muted}>{oversized.length?'Dopasowywanie arkusza do kompletnych stron według pomiarów…':measuredAll?'Co najmniej jeden dzień przekracza bezpieczny rozmiar bitmapy. Nie przycinamy arkusza; '+(personalWeekly?'zapis JPG':'zapis')+' zablokowany.':'Oczekiwanie na bezpieczny pomiar arkusza. Zbyt duży arkusz nie zostanie przycięty.'}</Text>}</>}
   {!!notice&&<Text accessibilityLiveRegion="polite" style={S.muted}>{notice}</Text>}
  </ScrollView>;
 }
