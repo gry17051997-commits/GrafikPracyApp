@@ -399,11 +399,11 @@ test('automatic generator and backup reject mixed systems within one week; adjac
  assert.equal(weeklyDuration.validateBackupWeekTimes({...data,weeks:{[k]:bad}},dTimes).ok,false);
 });
 function durationHandlers({hours=8,week=generateWeek(),draft=dTimes[hours],editDraft={start:'22:00',end:'06:00'},confirm=true,explicit=true,readOnly=false,platform='web',updateResult=true}={}){
- const events={alerts:[],confirm:[],commits:[],edit:[],generation:0,drafts:[],repair:null,nativeConfirm:null};const wkKey='2027-01-04';const ref=current=>({current});const cfg=explicit?{hours,times:dTimes[hours]}:null,session={uid:'fixture'};const context=ref({key:wkKey,uid:'fixture',session,readOnly,week,config:cfg,remoteConfig:cfg,remoteMap:{},revision:1});
+ const events={alerts:[],confirm:[],commits:[],edit:[],generation:0,drafts:[],repair:null,nativeConfirm:null};const wkKey='2027-01-04';const ref=current=>({current});const cfg=explicit?{hours,times:dTimes[hours]}:null,session={uid:'fixture'};const context=ref({key:wkKey,uid:'fixture',session,readOnly,week,config:cfg,remoteConfig:cfg,remoteMap:{},revision:1,authGeneration:0,logoutGeneration:0});
  const start=durationRuntime.indexOf('  const notifyScheduleTime =')>=0?durationRuntime.indexOf('  const notifyScheduleTime ='):durationRuntime.indexOf('  const changeHours =');
  const code=durationRuntime.slice(start,durationRuntime.indexOf('  const changeWeekWarehouse ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const regenerate ='),durationRuntime.indexOf('  const updateShift ='))+'\n'+durationRuntime.slice(durationRuntime.indexOf('  const saveShiftTimes ='),durationRuntime.indexOf('  const removeShift ='));
  const bindings={...weeklyDuration,CENTRAL_API_ENABLED:true,readOnly,currentWeekHours:hours,currentWeekConfig:explicit?{hours,times:dTimes[hours]}:{},currentWeek:week,currentWeekTimes:dTimes[hours],weekTimesDraft:draft,currentWeekWarehouse:'SP3',rotation:'P',wkKey,DEFAULT_TIMES:dTimes,
-  Platform:{OS:platform},window:{alert:x=>events.alerts.push(x),confirm:x=>{events.confirm.push(x);return confirm;}},Alert:{alert:(a,b,actions)=>{if(actions){events.confirm.push(b);events.nativeConfirm=actions.at(-1).onPress;}else events.alerts.push(a+' '+b);}},setMainBlock:x=>events.alerts.push(x),setWeekConfigs:()=>{throw Error('local mutation');},setWeekTimesDraft:x=>events.drafts.push(x),setDurationRepairDraft:x=>{events.repair=x;},durationContextRef:context,exportSessionRef:ref(session),currentCloudUidRef:ref('fixture'),remoteWeekConfigByWeekRef:ref({[wkKey]:cfg}),remoteShiftMapByWeekRef:ref({[wkKey]:{}}),committedRevisionByWeekRef:ref({[wkKey]:1}),setEditShiftTimesDraft:x=>events.drafts.push(x),
+  Platform:{OS:platform},window:{alert:x=>events.alerts.push(x),confirm:x=>{events.confirm.push(x);return confirm;}},Alert:{alert:(a,b,actions)=>{if(actions){events.confirm.push(b);events.nativeConfirm=actions.at(-1).onPress;}else events.alerts.push(a+' '+b);}},setMainBlock:x=>events.alerts.push(x),setWeekConfigs:()=>{throw Error('local mutation');},setWeekTimesDraft:x=>events.drafts.push(x),setDurationRepairDraft:x=>{events.repair=x;},durationContextRef:context,rangeLogoutPendingRef:ref(0),reportIdentityRef:ref(null),exportSessionRef:ref(session),currentCloudUidRef:ref('fixture'),remoteWeekConfigByWeekRef:ref({[wkKey]:cfg}),remoteShiftMapByWeekRef:ref({[wkKey]:{}}),committedRevisionByWeekRef:ref({[wkKey]:1}),setEditShiftTimesDraft:x=>events.drafts.push(x),
   commitMainWeek:async(...a)=>{events.commits.push(a);return true;},edit:{dayIndex:0,shiftIndex:0},editShiftTimesDraft:editDraft,setEdit:x=>events.edit.push(x),updateShift:async(...a)=>{events.commits.push(a);return updateResult;},generateAdvancedWeek:()=>{events.generation++;return cloneWeek(week);},validateGeneratedWeek:()=>[]};
  const handlers=new Function(...Object.keys(bindings),code+';return {changeHours,changeWeekTimes,saveShiftTimes,resetShiftTimes,regenerate,captureGuard:typeof captureDurationGuard==="function"?captureDurationGuard:null};')(...Object.values(bindings));return {handlers,events,bindings};
 }
@@ -429,7 +429,7 @@ test('actual atomic commit admission validates retained remote candidate and pre
   const guardHarness=durationHandlers({week:visible});const captureGuard=guardHarness.handlers.captureGuard();const events=[],ref=x=>({current:x}),weeks={[wk]:visible},map=new Function('cloneWeek','weekDateKey','warehouse',mapCode+';return weekToShiftMap;')(cloneWeek,date,'SP3');
   const prior=map(visible,wk);if(scenario==='remote-mismatch')prior['shift_2027-01-05_1']={...prior['shift_2027-01-05_1'],startTime:'06:00',endTime:'16:00'};
   const next=cloneWeek(visible);Object.assign(next[0].shifts[0],{startTime:'22:00',endTime:'06:00'});
-  const bindings={...weeklyDuration,weekDateKey:date,warehouse:'SP3',currentWeekWarehouse:'SP3',canViewKamag:true,cloudSettingsReady:true,mainWriteLockRef:ref(false),scheduleExportOwnerRef:ref('fixture'),cloudUser:{uid:'fixture'},currentCloudUidRef:ref('fixture'),remoteShiftMapByWeekRef:ref({[wk]:prior}),remoteWeekConfigByWeekRef:ref({[wk]:cfg}),weeksRef:ref(weeks),weeks,hours:8,DEFAULT_TIMES:dTimes,weekTimeValidationMessage:()=> 'duration mismatch',setMainBlock:x=>events.push('blocked:'+x),showMainBlock:e=>events.push(e.message),setMainWriteBusy:()=>{},setScheduleConfirmation:()=>{},setCloudError:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},committedRevisionByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
+  const bindings={...weeklyDuration,weekDateKey:date,warehouse:'SP3',currentWeekWarehouse:'SP3',canViewKamag:true,cloudSettingsReady:true,mainWriteLockRef:ref(false),rangeLogoutPendingRef:ref(0),scheduleExportOwnerRef:ref('fixture'),cloudUser:{uid:'fixture'},currentCloudUidRef:ref('fixture'),remoteShiftMapByWeekRef:ref({[wk]:prior}),remoteWeekConfigByWeekRef:ref({[wk]:cfg}),weeksRef:ref(weeks),weeks,hours:8,DEFAULT_TIMES:dTimes,weekTimeValidationMessage:()=> 'duration mismatch',setMainBlock:x=>events.push('blocked:'+x),showMainBlock:e=>events.push(e.message),setMainWriteBusy:()=>{},setScheduleConfirmation:()=>{},setCloudError:()=>{},setWeeks:()=>{},setWeekConfigs:()=>{},committedRevisionByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
    openKamagSession:async()=>{events.push('open');if(scenario==='retired-open')guardHarness.bindings.remoteWeekConfigByWeekRef.current[wk]={hours:10,times:dTimes[10],warehouse:'DC2',rotation:'M'};return {patchMain:async(key,patch)=>{events.push('patch');return {ok:true,revision:1,data:{shifts:{...prior,...patch.slots},config:cfg}};}};},freshMainAvailability:async()=>{events.push('availability');if(scenario==='retired-availability')guardHarness.bindings.committedRevisionByWeekRef.current[wk]=2;if(scenario==='collision')throw Error('KAMAG_COLLISION');}};
   const run=new Function(...Object.keys(bindings),mapCode+commitCode+';return commitMainWeek;')(...Object.values(bindings));const result=await run(wk,next,cfg,captureGuard);
   if(scenario==='remote-mismatch'){assert.equal(result,false);assert.deepEqual(events,['blocked:duration mismatch']);}
@@ -508,4 +508,33 @@ test('stale repair draft is no longer authorized for display or apply after sess
  assert.match(durationRuntime,/const durationRepairVisible=durationRepairDraft\?\.authorize\(\)===true/);
  assert.match(durationRuntime,/if\(durationRepairDraft&&!durationRepairVisible\)setDurationRepairDraft\(current=>current===durationRepairDraft\?null:current\)/);
  assert.match(durationRuntime,/\{durationRepairVisible&&<Modal visible/);
+});
+
+test('actual pending and failed logout retire duration draft before STOP and never resurrect it',async()=>{
+ const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
+ const h=durationHandlers({week:w});h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
+ const code=durationRuntime.slice(durationRuntime.indexOf('  const cloudLogout ='),durationRuntime.indexOf('  useEffect(',durationRuntime.indexOf('  const cloudLogout =')));
+ let reject;const b={rangeLogoutPendingRef:h.bindings.rangeLogoutPendingRef,rangeAuthRef:{current:{}},setRangeLogoutPending:()=>{},setScheduleRangeSelection:()=>{},stopVehicleLocationTracking:()=>new Promise((_r,j)=>{reject=j;}),setCloudError:()=>{}};
+ const logout=new Function(...Object.keys(b),code+';return cloudLogout;')(...Object.values(b));const pending=logout();assert.equal(b.rangeLogoutPendingRef.current,1);
+ assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
+ reject(Error('STOP failed'));await pending;assert.equal(b.rangeLogoutPendingRef.current,0);assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
+});
+test('actual auth identity A→B→A before render retires old duration draft, even if same UID restored',async()=>{
+ const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
+ const h=durationHandlers({week:w});const identity=user=>user?JSON.stringify([user.uid??null,user.role??null,user.personKey??null,user.disabled===true]):null;
+ const A={uid:'fixture',role:'admin',personKey:'P'},B={uid:'other',role:'admin',personKey:'M'};
+ h.bindings.reportIdentityRef.current=identity(A);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
+ const code=durationRuntime.slice(durationRuntime.indexOf('  const setCloudUser=next=>'),durationRuntime.indexOf('  if(!reportReadScopeRef.current'));
+ let reportEpoch=0;const b={reportIdentityFor:identity,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},durationContextRef:h.bindings.durationContextRef,setDurationRepairDraft:()=>{},cloudRole:'admin',guestMode:false,cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
+ const set=new Function(...Object.keys(b),code+';return setCloudUser;')(...Object.values(b));set(B);set(A);assert.equal(reportEpoch,2);
+ assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
+});
+test('actual rotation without confirmed weekly system routes to explicit setup without implicit assignment or config in both modes',()=>{
+ const code=durationRuntime.slice(durationRuntime.indexOf('  const changeRotation ='),durationRuntime.indexOf('  const openWeekSetup ='));
+ const wkKey='2027-01-04';
+ for(const central of [false,true]){
+  const events=[],currentWeek=emptyWeek(),weekStart=new Date(wkKey+'T12:00Z');
+  const b={...weeklyDuration,CENTRAL_API_ENABLED:central,readOnly:false,weekConfigs:{},wkKey,rotation:'P',weeks:{},currentWeek,currentWeekConfig:{},currentWeekHours:8,currentWeekTimes:dTimes[8],currentWeekWarehouse:'SP3',warehouse:'SP3',hours:8,times:dTimes[8],weekStart,rangeLogoutPendingRef:{current:0},openWeekSetup:x=>events.push(['setup',x]),notifyScheduleTime:(...x)=>events.push(['alert',...x]),weekTimeValidationMessage:()=> 'mismatch',setRotation:x=>events.push(['rotation',x]),setWeekConfigs:f=>events.push(['config',f({})]),setWeeks:f=>events.push(['week',f({})]),commitMainWeek:(...x)=>events.push(['commit',...x])};
+  const rotate=new Function(...Object.keys(b),code+';return changeRotation;')(...Object.values(b));rotate('M');assert.deepEqual(events,[['setup',weekStart]]);
+ }
 });
