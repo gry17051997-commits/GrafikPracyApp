@@ -294,7 +294,8 @@ function AppContent() {
   const cloudSettingsRetryAttemptRef = useRef(0);
   weeksRef.current = weeks;
   const [cloudUser,setCloudUserState] = useState(null);
-  const [cloudRole,setCloudRole] = useState('employee');
+  const [cloudRole,setCloudRoleState] = useState('employee');
+  const cloudRoleRef=useRef(cloudRole);
   const [cloudReady,setCloudReady] = useState(!CENTRAL_API_ENABLED);
   const [authEmail,setAuthEmail] = useState('');
   const [authPassword,setAuthPassword] = useState('');
@@ -363,7 +364,8 @@ function AppContent() {
   const [swapTargetShift,setSwapTargetShift] = useState(1);
   const [proposals,setProposals] = useState([]);
   const [myPerson,setMyPerson] = useState('P');
-  const [guestMode,setGuestMode] = useState(false);
+  const [guestMode,setGuestModeState] = useState(false);
+  const guestModeRef=useRef(guestMode);
 
   const readOnly = guestMode || (CENTRAL_API_ENABLED && !!cloudUser && cloudRole !== 'admin');
   const personalAccess = CENTRAL_API_ENABLED && cloudReady && !guestMode && !!cloudUser?.uid && !cloudUser?.disabled;
@@ -443,11 +445,7 @@ function AppContent() {
   const currentWeekWarehouse = currentWeekConfig.warehouse || warehouse;
   const currentWeek = weeks[wkKey] || emptyWeek(currentWeekWarehouse);
   const weekPlanValidation=validateWeekPlan({config:currentWeekConfig,week:currentWeek,hours:currentWeekHours,times:currentWeekTimes});
-  durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null});
-  const durationRepairVisible=durationRepairDraft?.authorize()===true;
-  useEffect(()=>{
-    if(durationRepairDraft&&!durationRepairVisible)setDurationRepairDraft(current=>current===durationRepairDraft?null:current);
-  },[durationRepairDraft,durationRepairVisible]);
+
   useEffect(() => {
     setWeekTimesDraft({...currentWeekTimes});
   },[wkKey,currentWeekHours,currentWeekTimes.s1,currentWeekTimes.e1,currentWeekTimes.s2,currentWeekTimes.e2]);
@@ -670,6 +668,10 @@ function AppContent() {
   const reportIdentity=reportIdentityFor(cloudUser);
   const reportIdentityRef=useRef(reportIdentity);
   const [reportReadEpoch,setReportReadEpoch]=useState(0);
+  // Shared lifecycle notification retires only the pending duration review.
+  const retireDurationReview=()=>{durationContextRef.current=null;setDurationRepairDraft(null);};
+  reportIdentityRef.durationRetire=retireDurationReview;
+  rangeLogoutPendingRef.durationRetire=retireDurationReview;
   // Preserve the existing auth setter; only report admissions retire
   // synchronously on a real identity transition. A report-only epoch also
   // handles batched A→B→A when the final user object has not changed.
@@ -677,13 +679,28 @@ function AppContent() {
     const identity=reportIdentityFor(next);
     if(reportIdentityRef.current!==identity){
       reportIdentityRef.current=identity;reportReadScopeRef.current=null;
+      reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;
+      reportIdentityRef.durationRetire?.();
       setReportReadEpoch(value=>value+1);
     }
     setCloudUserState(next);
   };
+  const setCloudRole=next=>{
+    if(cloudRoleRef.current!==next){cloudRoleRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    setCloudRoleState(next);
+  };
+  const setGuestMode=next=>{
+    if(guestModeRef.current!==next){guestModeRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    setGuestModeState(next);
+  };
   if(!reportReadScopeRef.current||reportReadScopeRef.current.user!==cloudUser||reportReadScopeRef.current.role!==cloudRole)
     reportReadScopeRef.current={user:cloudUser,role:cloudRole};
   const reportReadScope=reportReadScopeRef.current;
+  durationContextRef.current=advanceDurationConfirmationContext(durationContextRef.current,{key:wkKey,uid:cloudUser?.uid||null,session:exportSessionRef.current,readOnly,week:currentWeek,config:weekConfigs[wkKey]||null,remoteConfig:remoteWeekConfigByWeekRef.current[wkKey]||null,remoteMap:remoteShiftMapByWeekRef.current[wkKey]||{},revision:committedRevisionByWeekRef.current[wkKey]??null,authGeneration:reportIdentityRef.durationGeneration??0,logoutGeneration:rangeLogoutPendingRef.durationGeneration??0});
+  const durationRepairVisible=durationRepairDraft?.authorize()===true;
+  useEffect(()=>{
+    if(durationRepairDraft&&!durationRepairVisible)setDurationRepairDraft(current=>current===durationRepairDraft?null:current);
+  },[durationRepairDraft,durationRepairVisible]);
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !cloudUser) return;
     let active=true;
@@ -1639,7 +1656,7 @@ function AppContent() {
   const cloudLogout = async () => {
     // Retire only range read/export admission before awaiting the existing STOP/logout.
     // Already admitted device writes are not retracted.
-    rangeLogoutPendingRef.current++;rangeAuthRef.current=null;
+    rangeLogoutPendingRef.current++;rangeLogoutPendingRef.durationGeneration=(rangeLogoutPendingRef.durationGeneration??0)+1;rangeLogoutPendingRef.durationRetire?.();rangeAuthRef.current=null;
     setRangeLogoutPending(true);setScheduleRangeSelection(null);
     try{
       await stopVehicleLocationTracking();
@@ -1675,7 +1692,7 @@ function AppContent() {
     checkMainAvailability(slots,{...config,hours:config?.hours??hours},replies.flatMap(r=>r.unavailable));
   };
   const commitMainWeek=async(key,next,config,authorize=()=>true)=>{
-    if(!authorize()){showMainBlock(new Error('REVISION_CONFLICT'));return false;}
+    if(rangeLogoutPendingRef.current||!authorize()){showMainBlock(new Error('REVISION_CONFLICT'));return false;}
     if(!canViewKamag||!cloudSettingsReady||mainWriteLockRef.current||scheduleExportOwnerRef.current!==cloudUser.uid){showMainBlock(new Error('AVAILABILITY_UNAVAILABLE'));return false;}
     const uid=cloudUser.uid,prior=remoteShiftMapByWeekRef.current[key]||{},priorConfig=remoteWeekConfigByWeekRef.current[key]||null;
     const visible=weeksRef.current[key];
@@ -1695,9 +1712,9 @@ function AppContent() {
     mainWriteLockRef.current=true;setMainWriteBusy(true);setScheduleConfirmation('Grafik oczekuje potwierdzenia serwera.');
     try{
       const session=await openKamagSession(uid);
-      if(!authorize())throw new Error('REVISION_CONFLICT');
+      if(rangeLogoutPendingRef.current||!authorize())throw new Error('REVISION_CONFLICT');
       await freshMainAvailability(session,key,candidate,config||priorConfig||{hours});
-      if(!authorize())throw new Error('REVISION_CONFLICT');
+      if(rangeLogoutPendingRef.current||!authorize())throw new Error('REVISION_CONFLICT');
       if(currentCloudUidRef.current!==uid)throw new Error('KAMAG_SESSION_CHANGED');
       const saved=await session.patchMain(key,patch),server=saved?.data,committed=server?.shifts;
       if(saved?.ok!==true||!committed||Object.entries(patch.slots).some(([slot,v])=>!equalMainJson(committed[slot]??null,v))||Object.hasOwn(patch,'config')&&!equalMainJson(server.config,patch.config))throw new Error('SCHEDULE_SAVE_RESPONSE_INCOMPLETE');
@@ -1732,12 +1749,14 @@ function AppContent() {
   };
   const captureDurationGuard=()=>{
     const base=durationContextRef.current;
-    if(!base)return ()=>false;
+    if(!base||rangeLogoutPendingRef.current)return ()=>false;
     const session=base.session,key=base.key,uid=base.uid,epoch=base.epoch;
+    const authGeneration=reportIdentityRef.durationGeneration??0,logoutGeneration=rangeLogoutPendingRef.durationGeneration??0;
+    if(base.authGeneration!==authGeneration||base.logoutGeneration!==logoutGeneration)return ()=>false;
     const saved=JSON.parse(JSON.stringify({...base,session:null,epoch:null,fingerprint:null}));
     return ()=>{
       const live=durationContextRef.current;
-      if(!live||live.readOnly||live.session!==session||live.epoch!==epoch||!equalMainJson(saved,{...live,session:null,epoch:null,fingerprint:null}))return false;
+      if(rangeLogoutPendingRef.current||(reportIdentityRef.durationGeneration??0)!==authGeneration||(rangeLogoutPendingRef.durationGeneration??0)!==logoutGeneration||!live||live.readOnly||live.session!==session||live.epoch!==epoch||!equalMainJson(saved,{...live,session:null,epoch:null,fingerprint:null}))return false;
       if(!CENTRAL_API_ENABLED)return true;
       return !!session&&exportSessionRef.current===session&&currentCloudUidRef.current===uid&&
         equalMainJson(saved.config,saved.remoteConfig)&&equalMainJson(saved.remoteConfig,remoteWeekConfigByWeekRef.current[key]||null)&&
@@ -2368,23 +2387,20 @@ function AppContent() {
   };
 
   const changeRotation = k => {
-    if (readOnly) return;
-    const currentRotation = weekConfigs[wkKey]?.rotation || rotation;
-    if (k === currentRotation) return;
-    if(CENTRAL_API_ENABLED){const next=weeks[wkKey]?cloneWeek(currentWeek):generateWeek(k,currentWeekWarehouse);if(weeks[wkKey])next.forEach(d=>d.shifts.forEach(s=>{if(!s.manual&&!s.locked&&s.person==='P')s.person='M';else if(!s.manual&&!s.locked&&s.person==='M')s.person='P';}));commitMainWeek(wkKey,next,{...currentWeekConfig,hours:currentWeekHours,times:currentWeekTimes,rotation:k,warehouse:currentWeekWarehouse});return;}
+    if(readOnly||rangeLogoutPendingRef.current)return;
+    const existingConfig=weekConfigs[wkKey];
+    if(!hasSupportedWeekSystem(existingConfig?.hours)){openWeekSetup(weekStart);return;}
+    const currentRotation=existingConfig.rotation||rotation;
+    if(k===currentRotation)return;
+    const next=weeks[wkKey]?cloneWeek(currentWeek):generateWeek(k,currentWeekWarehouse);
+    if(weeks[wkKey])next.forEach(d=>d.shifts.forEach(s=>{if(!s.manual&&!s.locked&&s.person==='P')s.person='M';else if(!s.manual&&!s.locked&&s.person==='M')s.person='P';}));
+    const validation=validateWeekPlan({config:existingConfig,week:next,hours:existingConfig.hours,times:currentWeekTimes});
+    if(!validation.ok){notifyScheduleTime('Niespójny grafik',weekTimeValidationMessage(validation,existingConfig.hours));return;}
+    const cfg={...existingConfig,rotation:k,times:currentWeekTimes,warehouse:existingConfig.warehouse||currentWeekWarehouse};
+    if(CENTRAL_API_ENABLED){commitMainWeek(wkKey,next,cfg);return;}
     setRotation(k);
-    setWeekConfigs(prev=>({...prev,[wkKey]:{...(prev[wkKey]||{}),hours:prev[wkKey]?.hours||hours,times:prev[wkKey]?.times||times,rotation:k,warehouse:prev[wkKey]?.warehouse||warehouse}}));
-    setWeeks(prev => {
-      const existing = prev[wkKey];
-      if (!existing) return {...prev,[wkKey]:generateWeek(k,warehouse)};
-      const next = cloneWeek(existing);
-      next.forEach(d => d.shifts.forEach(s => {
-        if (s.manual || s.locked || s.person === 'L') return;
-        if (s.person === 'P') s.person = 'M';
-        else if (s.person === 'M') s.person = 'P';
-      }));
-      return {...prev,[wkKey]:next};
-    });
+    setWeekConfigs(prev=>({...prev,[wkKey]:cfg}));
+    setWeeks(prev=>({...prev,[wkKey]:next}));
   };
 
   const openWeekSetup = next => {

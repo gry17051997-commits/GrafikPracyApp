@@ -510,23 +510,28 @@ test('stale repair draft is no longer authorized for display or apply after sess
  assert.match(durationRuntime,/\{durationRepairVisible&&<Modal visible/);
 });
 
+function wireDurationRetirement(h){
+ const code=durationRuntime.split('\n').find(line=>line.includes('const retireDurationReview='));
+ const retire=new Function('durationContextRef','setDurationRepairDraft',code+';return retireDurationReview;')(h.bindings.durationContextRef,h.bindings.setDurationRepairDraft);
+ h.bindings.rangeLogoutPendingRef.durationRetire=retire;h.bindings.reportIdentityRef.durationRetire=retire;
+}
 test('actual pending and failed logout retire duration draft before STOP and never resurrect it',async()=>{
  const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
- const h=durationHandlers({week:w});h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
+ const h=durationHandlers({week:w});wireDurationRetirement(h);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
  const code=durationRuntime.slice(durationRuntime.indexOf('  const cloudLogout ='),durationRuntime.indexOf('  useEffect(',durationRuntime.indexOf('  const cloudLogout =')));
  let reject;const b={rangeLogoutPendingRef:h.bindings.rangeLogoutPendingRef,rangeAuthRef:{current:{}},setRangeLogoutPending:()=>{},setScheduleRangeSelection:()=>{},stopVehicleLocationTracking:()=>new Promise((_r,j)=>{reject=j;}),setCloudError:()=>{}};
- const logout=new Function(...Object.keys(b),code+';return cloudLogout;')(...Object.values(b));const pending=logout();assert.equal(b.rangeLogoutPendingRef.current,1);
+ const logout=new Function(...Object.keys(b),code+';return cloudLogout;')(...Object.values(b));const pending=logout();assert.equal(b.rangeLogoutPendingRef.current,1);assert.equal(h.events.repair,null);
  assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
  reject(Error('STOP failed'));await pending;assert.equal(b.rangeLogoutPendingRef.current,0);assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
 });
 test('actual auth identity A→B→A before render retires old duration draft, even if same UID restored',async()=>{
  const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
- const h=durationHandlers({week:w});const identity=user=>user?JSON.stringify([user.uid??null,user.role??null,user.personKey??null,user.disabled===true]):null;
+ const h=durationHandlers({week:w});wireDurationRetirement(h);const identity=user=>user?JSON.stringify([user.uid??null,user.role??null,user.personKey??null,user.disabled===true]):null;
  const A={uid:'fixture',role:'admin',personKey:'P'},B={uid:'other',role:'admin',personKey:'M'};
  h.bindings.reportIdentityRef.current=identity(A);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
  const code=durationRuntime.slice(durationRuntime.indexOf('  const setCloudUser=next=>'),durationRuntime.indexOf('  if(!reportReadScopeRef.current'));
  let reportEpoch=0;const b={reportIdentityFor:identity,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},durationContextRef:h.bindings.durationContextRef,setDurationRepairDraft:()=>{},cloudRole:'admin',guestMode:false,cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
- const set=new Function(...Object.keys(b),code+';return setCloudUser;')(...Object.values(b));set(B);set(A);assert.equal(reportEpoch,2);
+ const set=new Function(...Object.keys(b),code+';return setCloudUser;')(...Object.values(b));set(B);set(A);assert.equal(reportEpoch,2);assert.equal(h.events.repair,null);
  assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
 });
 test('actual rotation without confirmed weekly system routes to explicit setup without implicit assignment or config in both modes',()=>{
@@ -536,5 +541,17 @@ test('actual rotation without confirmed weekly system routes to explicit setup w
   const events=[],currentWeek=emptyWeek(),weekStart=new Date(wkKey+'T12:00Z');
   const b={...weeklyDuration,CENTRAL_API_ENABLED:central,readOnly:false,weekConfigs:{},wkKey,rotation:'P',weeks:{},currentWeek,currentWeekConfig:{},currentWeekHours:8,currentWeekTimes:dTimes[8],currentWeekWarehouse:'SP3',warehouse:'SP3',hours:8,times:dTimes[8],weekStart,rangeLogoutPendingRef:{current:0},openWeekSetup:x=>events.push(['setup',x]),notifyScheduleTime:(...x)=>events.push(['alert',...x]),weekTimeValidationMessage:()=> 'mismatch',setRotation:x=>events.push(['rotation',x]),setWeekConfigs:f=>events.push(['config',f({})]),setWeeks:f=>events.push(['week',f({})]),commitMainWeek:(...x)=>events.push(['commit',...x])};
   const rotate=new Function(...Object.keys(b),code+';return changeRotation;')(...Object.values(b));rotate('M');assert.deepEqual(events,[['setup',weekStart]]);
+ }
+});
+
+test('actual role and guest transitions retire duration review before batched render without report epoch changes',()=>{
+ for(const mode of ['role','guest']){
+  const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
+  const h=durationHandlers({week:w});wireDurationRetirement(h);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
+  const code=durationRuntime.slice(durationRuntime.indexOf('  const setCloudUser=next=>'),durationRuntime.indexOf('  if(!reportReadScopeRef.current'));
+  let reportEpoch=0;const b={reportIdentityFor:()=>null,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
+  const setters=new Function(...Object.keys(b),code+';return {setCloudRole,setGuestMode};')(...Object.values(b));
+  if(mode==='role'){setters.setCloudRole('employee');setters.setCloudRole('admin');}else{setters.setGuestMode(true);setters.setGuestMode(false);}
+  assert.equal(reportEpoch,0);assert.equal(h.events.repair,null);assert.equal(draft.authorize(),false);
  }
 });
