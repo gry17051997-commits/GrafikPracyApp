@@ -164,7 +164,7 @@ def check_legacy(f,img,text,rec,kind):
   # Full calendar-row date only (or exact weekday+date when OCR fits it on one line).
   # The year-bearing range header 04.01.2027 must never count as a day row.
   names={'poniedziałek':4,'poniedzialek':4,'poniedziatek':4,'wtorek':5,'środa':6,'sroda':6,'czwartek':7,'piątek':8,'piatek':8,'piqtek':8,'sobota':9,'niedziela':10}
-  matches=re.findall(r'(?im)^\s*(?:(Poniedziałek|Poniedzialek|Poniedziatek|Wtorek|Środa|Sroda|Czwartek|Piątek|Piatek|Piqtek|Sobota|Niedziela)[ \t]+)?(0[4-9]|10)[.,]01[ \t]*$',left)
+  matches=re.findall(r'(?im)^\s*(?:(Poniedziałek|Poniedzialek|Poniedziatek|Wtorek|Środa|Sroda|Czwartek|Piątek|Piatek|Piqtek|Sobota|Niedziela)[ \t]+)?(0[4-9]|10)[.,]01[ \t]*(?:\|[ \t]*)?$',left)
   actual=[date for _,date in matches]
   assert actual==[f'{i:02d}' for i in range(4,11)],('all-person dates',left)
   assert all(not day or names[day.lower()]==int(date) for day,date in matches),('all-person weekday/date',left)
