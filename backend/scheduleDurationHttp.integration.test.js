@@ -52,7 +52,7 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
  const check=(r,status,error)=>{assert.equal(r.status,status,JSON.stringify(r.json));if(error)assert.equal(r.json.error,error);return r.json;};
  const put=(week,payload,token=adminToken)=>api('/schedules/'+week,'PUT',{payload},token);
  const patch=(week,body,token=adminToken)=>api('/schedules/'+week+'/patch','PATCH',body,token);
- const row=async week=>(await db.query("SELECT payload,revision,updated_at,updated_by FROM documents WHERE collection_name='schedules' AND doc_id=$1",[week])).rows[0]??null;
+ const row=async week=>(await db.query("SELECT payload,revision::int AS revision,updated_at,updated_by FROM documents WHERE collection_name='schedules' AND doc_id=$1",[week])).rows[0]??null;
  const seed=async(week,p)=>db.query("INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES('schedules',$1,$2,7,$3)",[week,p,admin]);
  const mixed=week=>{const {a,b}=fixtures(week);return schedule(week,{[a]:slot('P','06:00','16:00'),[b]:slot('M','18:00','06:00')});};
  const repaired=week=>{const {a,b}=fixtures(week);return schedule(week,{[a]:slot('P','06:00','14:00'),[b]:slot('M','22:00','06:00')});};
@@ -90,9 +90,14 @@ test('B1 real HTTP on isolated PostgreSQL: primary PUT/PATCH complete candidate,
  });
  await t.test('existing availability collision still rolls back valid-duration PUT and PATCH',async()=>{
   const week='2027-01-25',a=key(week);await db.query('INSERT INTO employee_availability(owner_id,id,person_key,starts_at,ends_at) VALUES($1,$2,$3,$4,$5)',[emp,randomUUID(),'M',week+'T06:00:00Z',week+'T08:00:00Z']);
-  const conflict=schedule(week,{[a]:slot('M','06:00','14:00')});
+  const conflict=schedule(week,{[a]:slot('M','06:00','16:00')},cfg10);
   check(await put(week,conflict),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
-  check(await patch(week,{createIfMissing:true,slots:conflict.shifts,expectedSlots:{},config:cfg8}),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+  const dual=schedule(week,{[a]:slot('M','06:00','14:00')},cfg10); // both collision and invalid duration
+  check(await put(week,dual),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+  check(await patch(week,{createIfMissing:true,slots:conflict.shifts,expectedSlots:{},config:cfg10}),409,'KAMAG_COLLISION');assert.equal(await row(week),null);
+  // Existing KAMAG policy does not yet resolve an 8h protected main plan.
+  const conservative=schedule(week,{[a]:slot('M','06:00','14:00')},cfg8);
+  check(await put(week,conservative),409,'KAMAG_MAIN_UNAVAILABLE');assert.equal(await row(week),null);
  });
  // Queue actual HTTP calls behind the same transaction advisory lock, with
  // wait observation restricted to this random schema's application name.

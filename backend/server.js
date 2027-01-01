@@ -15,6 +15,7 @@ import {registerUserTransaction} from './authRegistration.js';
 import {normalizeGpsPayload} from './gpsPayload.js';
 import {insertGpsHistoryPoint} from './gpsHistoryInsert.js';
 import {validateWarehouseGeoPayload} from './warehouseZoneValidation.js';
+import {validateScheduleDurationTransition} from './scheduleDurationValidation.js';
 import {canCreateUserWithRole,canChangeUserRole,wouldRemoveLastActiveAdmin,wouldCreateSecondActiveAdmin} from './adminPolicy.js';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -662,8 +663,20 @@ app.put('/api/schedules/:weekId',auth,admin,scheduleWriteLimit,async(req,res)=>{
   const payload=req.body?.payload&&typeof req.body.payload==='object'?req.body.payload:{};
   try{
     const row=await scheduleTransaction(pool,async client=>{
-      const r=await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by RETURNING doc_id,payload,revision,updated_at,updated_by',['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
+      // The common advisory lock was obtained before this statement. Read the
+      // indexed prior row in the same round trip and statement snapshot; the
+      // UPSERT depends on the materialized CTE, then returns both versions.
+      const r=await client.query(`WITH prior AS MATERIALIZED (
+        SELECT payload FROM documents WHERE collection_name=$1 AND doc_id=$2
+      ), saved AS (
+        INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by)
+        SELECT $1,$2,$3::jsonb,1,$4 FROM (SELECT count(*) AS n FROM prior) snapshot WHERE snapshot.n<=1
+        ON CONFLICT(collection_name,doc_id) DO UPDATE SET payload=EXCLUDED.payload,revision=documents.revision+1,updated_at=NOW(),updated_by=EXCLUDED.updated_by
+        RETURNING doc_id,payload,revision,updated_at,updated_by
+      ) SELECT saved.*,(SELECT payload FROM prior) AS previous_payload FROM saved`,['schedules',req.params.weekId,JSON.stringify(payload),req.user.id]);
       await validateKamagAgainstMain(client);
+      const validation=validateScheduleDurationTransition(r.rows[0].previous_payload,r.rows[0].payload,req.params.weekId);
+      if(!validation.ok)throw new KamagError(validation.reason,400);
       return r.rows[0];
     });
     res.json({schedule:{week_id:row.doc_id,payload:row.payload,revision:row.revision,updated_at:row.updated_at,updated_by:row.updated_by}});
@@ -755,6 +768,7 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  await client.query('BEGIN');
  await lockKamagSchedule(client);
  let row=await lockDocument(client,'schedules',weekId);
+ const existedBeforeCreate=!!row;
  if(!row&&b.createIfMissing===true){
   const initial={weekId,shifts:{},config:b.expectedConfig??null};
   await client.query('INSERT INTO documents(collection_name,doc_id,payload,revision,updated_by) VALUES($1,$2,$3::jsonb,1,$4) ON CONFLICT(collection_name,doc_id) DO NOTHING',['schedules',weekId,JSON.stringify(initial),req.user.id]);
@@ -775,6 +789,8 @@ app.patch('/api/schedules/:weekId/patch',auth,admin,scheduleWriteLimit,async(req
  const next={...payload,weekId,shifts,updatedAt:new Date().toISOString(),updatedBy:req.user.id};if(hasConfig)next.config=b.config;
  const u=await client.query('UPDATE documents SET payload=$3::jsonb,revision=revision+1,updated_at=NOW(),updated_by=$4 WHERE collection_name=$1 AND doc_id=$2 RETURNING revision,payload,updated_at',['schedules',weekId,JSON.stringify(next),req.user.id]);
  await validateKamagAgainstMain(client);
+ const validation=validateScheduleDurationTransition(existedBeforeCreate?payload:null,u.rows[0].payload,weekId);
+ if(!validation.ok)throw new KamagError(validation.reason,400);
  const ledger=recovery?await applyAtomicRecovery(client,{previous:previousRecoverySlot,next:slots[recoveryKey],weekId,slotKey:recoveryKey,actorId:req.user.id}):{};
  await client.query('COMMIT');res.json({ok:true,revision:u.rows[0].revision,data:u.rows[0].payload,updatedAt:u.rows[0].updated_at,...ledger});
  }catch(e){try{await client.query('ROLLBACK');}catch{}if(e instanceof KamagError)return res.status(e.status).json({error:e.code});console.error('Schedule patch failed',e);res.status(500).json({error:'SCHEDULE_PATCH_FAILED'});}finally{client.release();}

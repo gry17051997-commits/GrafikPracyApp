@@ -88,3 +88,53 @@ export function validateScheduleStorePayload(docId,payload){
   if(has(payload,'shifts')||has(payload,'week'))return validateScheduleDuration(payload);
   return {ok:true};
 }
+
+// Projection for a historical invalid candidate. Only planned-duration inputs
+// are included; assignment/person identity, rates, actual time, OFF/recovery
+// and other metadata are deliberately not duration changes. Explicit time
+// changes anywhere in a still-invalid week require a complete atomic repair.
+function durationProjection(payload,weekId){
+  if(!object(payload))return null;
+  const slots=slotsFrom(payload);
+  if(slots===null||payload.config!=null&&!object(payload.config))return null;
+  const config=payload.config??{},raw=config.hours??null;
+  const known=[8,10,12,'8','10','12'].includes(raw),hours=known?Number(raw):raw;
+  const times=config.times??(known?DEFAULT_TIMES[hours]:null);
+  if(times!=null&&!object(times))return null;
+  const fields=['s1','e1','s2','e2'];
+  const defaults=fields.map(key=>times?.[key]??null);
+  const explicit=[],incompatible=[];
+  for(const item of slots){
+    const {shift,number}=item;
+    let slot=item.slot;
+    // A legacy week may be normalized to canonical slots by PATCH. Compare
+    // the same civil dates rather than treating representation as a repair.
+    if(slot.startsWith('day_')){
+      if(typeof weekId!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(weekId))return null;
+      const date=new Date(weekId+'T00:00:00Z');
+      if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==weekId)return null;
+      date.setUTCDate(date.getUTCDate()+Number(slot.split('_')[1])-1);
+      slot='shift_'+date.toISOString().slice(0,10)+'_'+number;
+    }
+    const a=override(shift.startTime)?shift.startTime:null,b=override(shift.endTime)?shift.endTime:null;
+    if(a!==null||b!==null)explicit.push([slot,a,b]);
+    if(!shift.person&&a===null&&b===null)continue;
+    const start=a??times?.['s'+number]??null,end=b??times?.['e'+number]??null;
+    if(!known||!validateRange(start,end,hours,slot).ok)incompatible.push([slot,start,end]);
+  }
+  const compare=(a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0;
+  return {hours,defaults,explicit:explicit.sort(compare),incompatible:incompatible.sort(compare)};
+}
+function stable(value){
+  return JSON.stringify(value,(_,item)=>object(item)?Object.fromEntries(Object.keys(item).sort().map(k=>[k,item[k]])):item);
+}
+export function validateScheduleDurationTransition(previous,next,weekId){
+  const result=validateScheduleDuration(next);
+  if(result.ok)return result;
+  // A new document (including a transaction placeholder) cannot inherit any
+  // historical incompatibility. Do not waive malformed/unknown projections.
+  if(!object(previous)||validateScheduleDuration(previous).ok)return result;
+  const before=durationProjection(previous,weekId),after=durationProjection(next,weekId);
+  if(before&&after&&stable(before)===stable(after))return {ok:true,legacyUnchanged:true};
+  return result;
+}
