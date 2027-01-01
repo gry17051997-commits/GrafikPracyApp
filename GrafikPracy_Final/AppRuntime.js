@@ -3045,7 +3045,7 @@ function AppContent() {
   const schedule = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
-      {!weekPlanValidation.ok&&<Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem.</Text>}
+      {!readOnly&&!weekPlanValidation.ok&&<Text accessibilityRole="alert" style={[S.helpLine,{color:'#f59e0b'}]}>Niepotwierdzony system lub niespójne godziny tego tygodnia. Sprawdź ustawienia przed zapisem.</Text>}
       {canViewMine&&<ScheduleRangeSelector mode="weekly" onMode={selectScheduleRangeMode} blockedReason={rangeEligible?'':rangeBlockedReason||'Oczekiwanie na potwierdzenie grafiku.'}/>}
       <TouchableOpacity
         style={[S.generateFull,{marginTop:8,marginBottom:12,minHeight:48,justifyContent:'center',backgroundColor:'#263858'}]}
@@ -3117,15 +3117,15 @@ function AppContent() {
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.s1:times.s1} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,s1:v})):setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.e1:times.e1} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,e1:v})):setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.s2:times.s2} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,s2:v})):setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.e2:times.e2} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,e2:v})):setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
@@ -3420,15 +3420,15 @@ const settings = (
       <View style={S.timeBox}>
         <View style={S.timeRow}>
           <Text style={S.white}>I</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.s1:times.s1} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,s1:v})):setTimes(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s1} onChangeText={v=>setWeekTimesDraft(t=>({...t,s1:v}))} style={S.input} placeholder="06:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.e1:times.e1} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,e1:v})):setTimes(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e1} onChangeText={v=>setWeekTimesDraft(t=>({...t,e1:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
         </View>
         <View style={S.timeRow}>
           <Text style={S.white}>II</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.s2:times.s2} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,s2:v})):setTimes(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.s2} onChangeText={v=>setWeekTimesDraft(t=>({...t,s2:v}))} style={S.input} placeholder="16:00" placeholderTextColor="#777"/>
           <Text style={S.sep}>→</Text>
-          <TextInput value={CENTRAL_API_ENABLED?weekTimesDraft.e2:times.e2} onChangeText={v=>CENTRAL_API_ENABLED?setWeekTimesDraft(t=>({...t,e2:v})):setTimes(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
+          <TextInput value={weekTimesDraft.e2} onChangeText={v=>setWeekTimesDraft(t=>({...t,e2:v}))} style={S.input} placeholder="02:00" placeholderTextColor="#777"/>
         </View>
       </View>
 
@@ -3655,7 +3655,7 @@ const settings = (
         <View style={S.modal}>
           <Text style={S.modalTitle}>Jak działa Grafik Pracy?</Text>
           <Text style={S.helpLine}>• Grafik ma 7 dni i 2 zmiany dziennie.</Text>
-          <Text style={S.helpLine}>• System tygodnia: 10 h albo 12 h.</Text>
+          <Text style={S.helpLine}>• System tygodnia: 8 h, 10 h albo 12 h.</Text>
           <Text style={S.helpLine}>• Stawka: 300 zł przy 10 h i 360 zł przy 12 h.</Text>
           <Text style={S.helpLine}>• Edycja zmiany pozwala niezależnie zmienić osobę, magazyn i godziny.</Text>
           <Text style={S.helpLine}>• Minione dni są automatycznie blokowane przed edycją.</Text>
