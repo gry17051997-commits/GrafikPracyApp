@@ -81,7 +81,7 @@ function WeekTable({page,model,register,measure,selection,showKamag,status}){
     <Text style={{color:line.kind==='kamag'?'#78350f':'#1e3a8a',fontSize:11,fontWeight:'700'}}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
    </View>)}
    {model.personal&&day.kamagCells?.outside.map((line,i)=><View key={'outside-'+i} testID={'range-table-kamag-outside-'+day.date+'-'+i} style={{backgroundColor:'#ede9fe',padding:5,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
-    <Text style={{color:'#4c1d95',fontSize:11,fontWeight:'800'}}>{line.reason==='carry'?'Kontynuacja spoza zakresu / tygodnia':'Poza godzinami zmian'} · {line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
+    <Text style={{color:'#4c1d95',fontSize:11,fontWeight:'800'}}>{line.reason==='carry'?(line.continued?'Kontynuacja spoza zakresu / tygodnia':'Fragment w kolumnie poprzedniego dnia spoza zakresu'):'Poza godzinami zmian'} · {line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
     <Text style={{color:'#4c1d95',fontSize:10}}>{line.intervalText}</Text>
    </View>)}
    {day.kamagUnconfirmed&&<Text accessibilityRole="alert" style={{color:c.muted,fontSize:11,padding:4}}>Niepotwierdzone rozmieszczenie KAMAG</Text>}

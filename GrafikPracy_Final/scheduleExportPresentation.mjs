@@ -48,13 +48,14 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
   const key=JSON.stringify([line.label,sourceStart,sourceEnd]),known=seen.get(key)||[];
   const overlapping=known.filter(x=>x[0]<b&&a<x[1]).sort((x,y)=>x[0]-y[0]);
   if(overlapping.length){
-   // Previous Sunday's actual shift cell may already cover the prefix of
-   // Monday's legacy carry. Only remove that proven prefix; retain any tail.
-   // Duplicate ordinary cells/gaps and overlapping same-day carries still fail.
-   if(slot!==null||line.reason!=='carry'||a!==midnight||overlapping.some(x=>x[0]>=midnight))fail();
+   // A preceding displayed date's actual shift column may cover the prefix
+   // of a new week's legacy carry/gap (including a Monday-starting D).
+   // Require retained row/slot provenance; same-day overlaps still fail.
+   const previousDate=dateAdd(date,-1),crossWeekGap=line.reason==='gap'&&date===monday(date);
+   if(slot!==null||line.reason!=='carry'&&!crossWeekGap||overlapping.some(x=>x[2]!==previousDate||x[3]===null))fail();
    for(const [lo,hi] of overlapping){if(lo>a)fail();a=Math.max(a,hi);if(a>=b)return null;}
   }
-  known.push([a,b]);seen.set(key,known);
+  known.push([a,b,date,slot]);seen.set(key,known);
   const from=warsawFields(a),time=from.time+'–'+to.time+(to.date!==date?' +1':'');
   const kind=line.label==='KAMAG'&&fullFrom.time==='06:00'&&fullTo.time==='18:00'&&fullFrom.date===fullTo.date?' D':
    line.label==='KAMAG'&&fullFrom.time==='18:00'&&fullTo.time==='06:00'&&dateAdd(fullFrom.date,1)===fullTo.date?' N':'';

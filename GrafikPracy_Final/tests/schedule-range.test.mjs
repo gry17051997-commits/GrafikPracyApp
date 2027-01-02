@@ -149,3 +149,16 @@ test('ambiguous selected slot overlap preserves legacy all-person KAMAG readines
  const all=buildScheduleExportPresentation(result);assert.equal(all.pages[0].days[5].layers[0].label,'KAMAG');
  assert.throws(()=>buildScheduleExportPresentation(result,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
+
+test('native Dec1 partial month daytime plan/fact assigned by hidden Nov30 II retains proven prefix, both selections and all ready',async()=>{
+ const {planScheduleRange}=await mod();const {buildScheduleExportPresentation}=await import('../scheduleExportPresentation.mjs');const plan=planScheduleRange('month','2026-12-28');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2026-12-01T05:00:00Z',endsAt:'2026-12-01T17:00:00Z',revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,actualStartsAt:'2026-12-01T05:15:00Z',actualEndsAt:'2026-12-01T16:30:00Z',cancelledAt:null,corrections:[]};
+ const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
+ const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:path.startsWith('/store/schedules/')?
+  weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan,layers:{kamag:true,availability:false}});
+ assert.equal(result.ready,true);assert.equal(result.weeks[0].days[0].date,'2026-12-01');
+ const first=result.weeks[0].days[0];assert.deepEqual(first.kamagCells.slots[0].map(x=>[x.label,x.time]),[['KAMAG','08:00–18:00'],['KAMAG · fakt','08:00–17:30']]);
+ assert.deepEqual(first.kamagCells.outside.map(x=>[x.reason,x.time,x.continued]),[['carry','06:00–08:00',false],['carry','06:15–08:00',false]]);
+ assert.equal(buildScheduleExportPresentation(result).dayCount,31);assert.equal(buildScheduleExportPresentation(result,{person:'P',personLabel:'Fixture'}).dayCount,31);
+ const other=buildScheduleExportPresentation(result,{person:'R',personLabel:'Other'});assert.equal(other.dayCount,31);assert.doesNotMatch(JSON.stringify(other),/KAMAG D|06:00–08:00/);
+});

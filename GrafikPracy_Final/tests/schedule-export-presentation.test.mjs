@@ -147,3 +147,18 @@ test('Sunday II across semantic weeks does not duplicate Monday carry; unreprese
   assert.deepEqual(m.pages[1].days[0].kamagCells.outside.map(x=>[x.reason,x.time]),end==='08:00'?[]:[['carry','02:00–06:00']]);
  }
 });
+
+test('Monday D plan/fact already in proven previous Sunday II is not a second gap, true tail retained',()=>{
+ for(const end of ['08:00','07:00']){
+  const f=fixture();f.layerSelection.kamag=true;
+  for(const w of f.weeks)for(const d of w.days){Object.assign(d.shifts[0],{startTime:'08:00',endTime:'20:00'});Object.assign(d.shifts[1],{startTime:'20:00',endTime:end});}
+  const day=f.weeks[1].days[0],interval={startDate:day.date,startTime:'06:00',endDate:day.date,endTime:'18:00'};
+  day.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'06:00–18:00',continued:false,interval},{kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:'06:15–17:30',continued:false,interval:{...interval,startTime:'06:15',endTime:'17:30'}});
+  const m=buildScheduleExportPresentation(withCells(f),{person:'P',personLabel:'Fixture'});
+  assert.deepEqual(m.pages[0].days[6].kamagCells.slots[1].map(x=>[x.label,x.time]),[['KAMAG D','06:00–'+end+' +1'],['KAMAG · fakt','06:15–'+end+' +1']]);
+  assert.deepEqual(m.pages[1].days[0].kamagCells.slots[0].map(x=>x.time),['08:00–18:00','08:00–17:30']);
+  assert.deepEqual(m.pages[1].days[0].kamagCells.outside.map(x=>[x.reason,x.time]),end==='08:00'?[]:[['gap','07:00–08:00'],['gap','07:00–08:00']]);
+  const duplicate=structuredClone(f);duplicate.weeks[1].days[0].kamagCells.slots[0].push({...duplicate.weeks[1].days[0].kamagCells.slots[0][0]});
+  assert.throws(()=>buildScheduleExportPresentation(duplicate,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
+ }
+});

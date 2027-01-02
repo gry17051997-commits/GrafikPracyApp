@@ -96,8 +96,8 @@ export function project(week,days,times,rows,{withBounds=false}={}){
 
 // Selected-person range view uses the very same half-open slot geometry,
 // with exact UTC intersections retained. The ordinary/admin snapshot shape
-// remains unchanged. Missing visible portions can only be incoming carry from
-// a hidden previous date of a partial calendar month; never guess a slot.
+// remains unchanged. Missing visible portions must be proven in the hidden
+// preceding day's slot of a partial month, even for a same-day source start.
 export function projectKamagCells(week,days,times,rows,dates){
   if(!Array.isArray(days)||days.length!==7||days.some(d=>d?.shifts?.length!==2)||!Array.isArray(rows)||
      !Array.isArray(dates)||!dates.length||dates.length>7)throw Error('INVALID_LAYER_PROJECTION');
@@ -138,7 +138,17 @@ export function projectKamagCells(week,days,times,rows,dates){
     }
     if(cursor<to)missing.push({start:cursor,end:to});
     for(const piece of missing){
-      if(row.start>=firstStart||first===0||piece.start<firstStart||piece.end>midnight(plusDays(dates[0],1)))throw Error('INVALID_LAYER_PROJECTION');
+      if(first===0||piece.start<firstStart||piece.end>midnight(plusDays(dates[0],1)))throw Error('INVALID_LAYER_PROJECTION');
+      // A partial month can hide the actual prior date's shift column even
+      // when the KAMAG itself starts within the first visible civil day.
+      // Require exact coverage by that hidden column, never infer from
+      // source start date or from a missing mark.
+      const hidden=[0,1].flatMap(slot=>marks[(first-1)+':'+slot]||[])
+        .filter(mark=>keyOf(mark.ownerKey,mark.person,mark.sourceStart,mark.sourceEnd)===key&&mark.start<piece.end&&piece.start<mark.end)
+        .map(mark=>({start:Math.max(piece.start,mark.start),end:Math.min(piece.end,mark.end)})).sort((a,b)=>a.start-b.start);
+      let proven=piece.start;
+      for(const segment of hidden){if(segment.start!==proven)throw Error('INVALID_LAYER_PROJECTION');proven=segment.end;}
+      if(proven!==piece.end)throw Error('INVALID_LAYER_PROJECTION');
       add(dates[0],result[dates[0]].outside,{...row,sourceStart:row.start,sourceEnd:row.end,...piece},'carry');
     }
   }
