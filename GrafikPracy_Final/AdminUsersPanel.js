@@ -1,12 +1,22 @@
 import {useOwnerGrants} from './OwnerRead';
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View,useWindowDimensions} from 'react-native';
+import {Alert, AppState, Platform, Modal, ScrollView, Text, TextInput, TouchableOpacity, View,useWindowDimensions} from 'react-native';
 import {api} from './apiClient';
 import AdminFleetPanel from './AdminFleetPanel';
 import {createUserWithoutFunctions, updateUserProfileWithoutFunctions, disableUserWithoutFunctions, enableUserWithoutFunctions, deleteUserAccountWithoutFunctions} from './AdminUserService';
 
 const KEYS=['P','M','L'];
 const ROLES=['employee','locator','admin'];
+const validUserRows=rows=>{
+  if(!Array.isArray(rows))return false;
+  const seen=new Set();
+  return rows.every(row=>{
+    if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.uid!=='string'||!row.uid.trim()||row.uid.trim()!==row.uid||
+      !ROLES.includes(row.role)||(Object.hasOwn(row,'disabled')&&typeof row.disabled!=='boolean')||
+      ['displayName','email','personKey'].some(key=>row[key]!=null&&typeof row[key]!=='string')||seen.has(row.uid))return false;
+    seen.add(row.uid);return true;
+  });
+};
 // Keep identical server rows referentially stable across polling; never merge
 // a removed row back into the authoritative list.
 const sameUserRows=(a,b)=>a.length===b.length&&a.every((row,i)=>{
@@ -14,16 +24,23 @@ const sameUserRows=(a,b)=>a.length===b.length&&a.every((row,i)=>{
   return !!next&&keys.length===Object.keys(next).length&&keys.every(key=>Object.hasOwn(next,key)&&Object.is(row[key],next[key]));
 });
 
-export default function AdminUsersPanel({cloudUser}) {
+export default function AdminUsersPanel({cloudUser,rosterEnabled,rosterCurrent,rosterScopeKey,rosterSlotRef}) {
   const {width,fontScale}=useWindowDimensions();
   const scale=Math.max(1,Number(fontScale)||1),available=Math.max(120,(Number(width)||360)-104);
   const rosterStatusSize=Math.ceil(2+19*scale*Math.max(2,Math.ceil(43*7*scale/available)));
   const [users,setUsers]=useState([]);
   const loadGeneration=useRef(0);
-  const [rosterCheck,setRosterCheck]=useState({generation:0,verified:false});
+  const [rosterCheck,setRosterCheck]=useState({generation:0,verified:false,scopeKey:null});
   const rosterCheckRef=useRef(rosterCheck);
-  const markRoster=verified=>{const next={generation:rosterCheckRef.current.generation+1,verified};rosterCheckRef.current=next;setRosterCheck(next);};
-  const grantControl=useOwnerGrants(cloudUser,users,rosterCheck,rosterCheckRef);
+  const markRoster=verified=>{const next={generation:rosterCheckRef.current.generation+1,verified,scopeKey:rosterScopeKey};rosterCheckRef.current=next;setRosterCheck(next);};
+  const visibleNow=()=>Platform.OS==='web'?typeof document!=='undefined'&&document.visibilityState==='visible'&&document.hidden!==true:AppState.currentState==='active';
+  const leaseCurrent=()=>rosterEnabled===true&&typeof rosterCurrent==='function'&&rosterCurrent()===true&&visibleNow();
+  // Captured grant callbacks also see the parent lease retired synchronously,
+  // before React cleans up the roster effect or commits a new render.
+  const grantRosterRef={get current(){return leaseCurrent()&&rosterCheckRef.current.scopeKey===rosterScopeKey?rosterCheckRef.current:null;}};
+  const rosterVerified=rosterCheck.verified&&rosterCheck.scopeKey===rosterScopeKey&&rosterCheckRef.current===rosterCheck&&leaseCurrent();
+  const grantRosterCheck=rosterVerified?rosterCheck:{generation:rosterCheck.generation,verified:false};
+  const grantControl=useOwnerGrants(cloudUser,users,grantRosterCheck,grantRosterRef);
   const [showDisabled,setShowDisabled]=useState(false);
   const [busy,setBusy]=useState('');
   const [error,setError]=useState('');
@@ -36,23 +53,45 @@ export default function AdminUsersPanel({cloudUser}) {
 
   useEffect(()=>{
     let mounted=true;
+    let foreground=visibleNow();
+    const current=()=>mounted&&foreground&&leaseCurrent();
+    const retire=()=>{
+      loadGeneration.current++;
+      if(mounted)markRoster(false);
+      else rosterCheckRef.current={generation:rosterCheckRef.current.generation+1,verified:false,scopeKey:rosterScopeKey};
+    };
     const load=async()=>{
+      if(!current()||!rosterSlotRef||rosterSlotRef.current)return;
+      const slot={};rosterSlotRef.current=slot;
       const generation=++loadGeneration.current;
       markRoster(false);
+      const admitted=()=>current()&&generation===loadGeneration.current;
       try{
-        const data=await api('/users');
-        if(!mounted||generation!==loadGeneration.current)return;
-        if(!Array.isArray(data?.users))throw Error('INVALID_USERS_RESPONSE');
+        const data=await api('/users',{authorize:admitted});
+        if(!admitted())return;
+        if(!validUserRows(data?.users))throw Error('INVALID_USERS_RESPONSE');
         const next=data.users.slice().sort((x,y)=>String(x.displayName||x.email||x.uid).localeCompare(String(y.displayName||y.email||y.uid))||String(x.uid).localeCompare(String(y.uid)));
         setUsers(current=>sameUserRows(current,next)?current:next);
         markRoster(true);
         setRosterNotice('');
-      }catch(e){if(mounted&&generation===loadGeneration.current){markRoster(false);setRosterNotice('Lista kont niepotwierdzona. Ponowię odczyt.');}}
+      }catch(e){if(admitted()){markRoster(false);setRosterNotice('Lista kont niepotwierdzona. Ponowię odczyt.');}}
+      finally{if(rosterSlotRef.current===slot)rosterSlotRef.current=null;}
     };
-    load();
+    const visibility=value=>{
+      if(!mounted||foreground===value)return;
+      foreground=value;
+      if(!foreground)retire();else load();
+    };
+    if(current()&&rosterSlotRef&&!rosterSlotRef.current)load();else retire();
     const timer=setInterval(load,5000);
-    return()=>{mounted=false;clearInterval(timer);};
-  },[cloudUser?.uid]);
+    const checkWeb=()=>visibility(visibleNow());
+    const subscription=Platform.OS==='web'?null:AppState.addEventListener('change',value=>visibility(value==='active'));
+    if(Platform.OS==='web'&&typeof document!=='undefined')document.addEventListener('visibilitychange',checkWeb);
+    return()=>{
+      mounted=false;retire();clearInterval(timer);subscription?.remove?.();
+      if(Platform.OS==='web'&&typeof document!=='undefined')document.removeEventListener('visibilitychange',checkWeb);
+    };
+  },[cloudUser?.uid,rosterEnabled,rosterScopeKey,rosterSlotRef]);
   const create=()=>{setError('');setForm({email:'',password:'',displayName:'',personKey:'',role:'employee'});setModal({mode:'create'});};
   const edit=u=>{setError('');setForm({email:u.email||'',password:'',displayName:u.displayName||'',personKey:u.role==='employee'?(u.personKey||''):'',role:ROLES.includes(u.role)?u.role:'employee'});setModal({mode:'edit',user:u});};
   const close=()=>{if(!busy)setModal(null);};
@@ -121,12 +160,13 @@ export default function AdminUsersPanel({cloudUser}) {
     <TextInput value={form[key]} onChangeText={v=>setForm(f=>({...f,[key]:v}))} placeholderTextColor="#6f7888" style={{backgroundColor:'#11151c',borderWidth:1,borderColor:'#303a4a',borderRadius:11,color:'#fff',padding:11,fontSize:16}} {...props}/>
   </View>;
 
+  const rosterStatus=rosterNotice||(rosterVerified?'Lista kont odświeżana automatycznie.':users.length?'Lista kont niepotwierdzona. Sprawdzam ponownie.':'Sprawdzam listę kont…');
   return <View style={{marginTop:16}}>
     <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}>
       <View style={{flex:1}}><Text style={{color:'#fff',fontSize:19,fontWeight:'900'}}>👥 Pracownicy i konta</Text><Text style={{color:'#9299a8',fontSize:13,marginTop:3}}>Dodawanie, edycja, role, przypisanie i bezpieczna archiwizacja.</Text></View>
       <TouchableOpacity onPress={create} disabled={!!busy} style={{backgroundColor:'#3f78ed',borderRadius:11,paddingVertical:10,paddingHorizontal:12}}><Text style={{color:'#fff',fontWeight:'900'}}>＋ DODAJ</Text></TouchableOpacity>
     </View>
-    <View style={{minHeight:rosterStatusSize,justifyContent:'center',marginBottom:8}}><Text accessibilityLiveRegion="polite" accessibilityLabel={rosterNotice||'Lista kont'} style={{color:rosterNotice?'#fbbf24':'#9299a8',fontSize:13,lineHeight:19}}>{rosterNotice||'Lista kont odświeżana automatycznie.'}</Text></View>
+    <View style={{minHeight:rosterStatusSize,justifyContent:'center',marginBottom:8}}><Text accessibilityLiveRegion="polite" accessibilityLabel={rosterVerified?'Lista kont':rosterStatus} style={{color:rosterVerified?'#9299a8':'#fbbf24',fontSize:13,lineHeight:19}}>{rosterStatus}</Text></View>
     {!!error&&<Text style={{color:'#ff8a8a',fontSize:13,lineHeight:19,marginBottom:8}}>⚠️ {error}</Text>}
     {activeAdminCount>1&&<Text style={{color:'#fbbf24',fontSize:13,lineHeight:19,marginBottom:8,fontWeight:'800'}}>⚠️ Wykryto {activeAdminCount} aktywnych administratorów. Zachowaj jedno aktywne konto, a pozostałe zmień na pracowników lub lokalizatorów.</Text>}
     <TouchableOpacity onPress={()=>setShowDisabled(v=>!v)} disabled={!!busy} style={{backgroundColor:'#252b36',borderRadius:10,paddingVertical:9,paddingHorizontal:12,marginBottom:9}}>
@@ -169,7 +209,7 @@ export default function AdminUsersPanel({cloudUser}) {
         </View>
       );
     })}
-    {!users.length&&<View style={{backgroundColor:'#1c2029',borderRadius:14,padding:14}}><Text style={{color:'#9299a8'}}>Brak zarejestrowanych użytkowników.</Text></View>}
+    {rosterVerified&&!users.length&&<View style={{backgroundColor:'#1c2029',borderRadius:14,padding:14}}><Text style={{color:'#9299a8'}}>Brak zarejestrowanych użytkowników.</Text></View>}
 
     <Modal visible={!!modal} transparent animationType="fade" onRequestClose={close}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,.78)',justifyContent:'center',padding:14}}>
