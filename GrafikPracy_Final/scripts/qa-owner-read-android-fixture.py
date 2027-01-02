@@ -410,7 +410,7 @@ def tile_records(tree,selected,mode_label,seen,captures):
         if not (match or outside) or not visible(node):continue
         if outside:
             # Outside tile is legitimate only for literal gap/carry, not assigned.
-            if not ("Poza godzinami zmian" in txt or "Kontynuacja spoza zakresu" in txt):raise AssertionError("Unlabeled outside KAMAG")
+            if not ("Poza godzinami zmian" in txt or "Kontynuacja spoza zakresu" in txt or "Fragment w kolumnie poprzedniego dnia spoza zakresu" in txt):raise AssertionError("Unlabeled outside KAMAG")
             key=rid;records[key]={"outside":True,"date":outside.group(1),"label":txt,"bounds":bounds(node)}
             continue
         date,slot,idx=match.groups()
@@ -463,6 +463,14 @@ def verify_core_tiles(seen,expected):
     if expected[0]==monday.isoformat():
         carry=[r for r in seen.values() if r.get("outside") and r["date"]==expected[0] and "Kontynuacja spoza zakresu" in r["label"] and ("00:00-06:00" in r["label"] or "00:00-05:30" in r["label"])]
         assert len(carry)==2,{"expected":"previous Sunday carry plan/fact","carry":carry}
+    # Partial December starts Tuesday: the confirmed hidden Monday II owns
+    # Tuesday D06-08, despite the KAMAG interval itself beginning on visible Tuesday.
+    if dt.date.fromisoformat(expected[0]).weekday()==1:
+        fragments=[r for r in seen.values() if r.get("outside") and r["date"]==expected[0] and "Fragment w kolumnie poprzedniego dnia spoza zakresu" in r["label"]]
+        assert len(fragments)==2,{"expected":"hidden preceding column visible-start D fragments","found":fragments}
+        assert any("06:00-08:00" in r["label"] and "KAMAG D" in r["label"] for r in fragments),fragments
+        assert any("06:15-08:00" in r["label"] and "fakt" in r["label"] for r in fragments),fragments
+        assert not any("kontynuacja" in r["label"].lower() for r in fragments),fragments
     # A Sunday II interval may carry only if Sunday lies outside the visible range.
     for date in expected:
         day=dt.date.fromisoformat(date)

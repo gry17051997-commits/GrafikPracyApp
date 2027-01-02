@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - label: candidate
-            source: 888bf1ade4a9bdbe746bff2d0f66fae9c735ea73
+            source: a64cfd1c0f9eb509721c5959d649a33d9f9c3aa8
     env:
       QA_OWNER_VARIANT: ${{ matrix.label }}
       QA_OWNER_SOURCE: ${{ matrix.source }}
