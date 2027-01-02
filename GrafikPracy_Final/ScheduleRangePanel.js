@@ -92,8 +92,7 @@ function WeekTable({page,model,register,measure,selection,showKamag,status}){
 }
 // The partial preview keeps requested dates, but never invents empty shifts
 // or extends a known layer into an unconfirmed week.
-function partialTablePage(week,index,filter,selection){
- const seenKamag=new Map();
+function partialTablePage(week,index,filter,selection,seenKamag=new Map()){
  const days=week.dates.map(date=>{
   const day=week.status==='confirmed'&&Array.isArray(week.days)?week.days.find(d=>d.date===date):null;
   const unknown=shift=>({shift,status:'unknown',name:'Niepotwierdzona',warehouse:null,time:null,accent:null});
@@ -106,7 +105,11 @@ function partialTablePage(week,index,filter,selection){
   });
   const layers=(Array.isArray(day?.layers)?day.layers:[]).filter(line=>selection?.[line.kind]===true&&(filter==='all'||filter===line.ownerKey));
   let kamagCells=null,kamagUnconfirmed=false;
-  if(day&&filter!=='all'&&selection?.kamag){try{kamagCells=selectedKamagCells(day,date,filter,selection,seenKamag);}catch{kamagUnconfirmed=true;}}
+  if(day&&filter!=='all'&&selection?.kamag){
+   const nextSeen=new Map([...seenKamag].map(([key,rows])=>[key,[...rows]]));
+   try{kamagCells=selectedKamagCells(day,date,filter,selection,nextSeen);seenKamag.clear();for(const [key,rows] of nextSeen)seenKamag.set(key,rows);}
+   catch{kamagUnconfirmed=true;seenKamag.clear();}
+  }else if(!day)seenKamag.clear();
   return {date,dayName:dateDayName(date),shifts,layers,kamagCells,kamagUnconfirmed};
  });
  return {week:week.week,start:week.dates[0],end:week.dates.at(-1),weekNumber:index+1,hours:week.status==='confirmed'?week.hours:null,days};
@@ -303,6 +306,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
    else setNotice(result.status==='saved'?'Zapisano '+result.saved+' z '+result.total+' plików '+label+'.':result.saved>0?'Zapisano tylko '+result.saved+' z '+result.total+' plików. Nie ukończono eksportu.':'Nie potwierdzono zapisu kompletnego '+label+'. Odśwież grafik i spróbuj ponownie.');
   }finally{pickerRef.current?.resume?.(false);pickerRef.current=null;exporting.current=false;if(mounted.current)setBusy(false);}
  };
+ const partialSeenKamag=new Map();
  return <ScrollView removeClippedSubviews={false} style={S.root} contentContainerStyle={S.content}>
   <Text style={S.title}>GRAFIK GŁÓWNY · PODGLĄD</Text>
   <ScheduleRangeSelector mode={mode} onMode={selectMode}/>
@@ -321,7 +325,11 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {data&&!model&&mode==='week'&&!(filter!=='all'&&layers?.kamag&&!data.ready)&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
   {data&&!model&&(mode!=='week'||filter!=='all'&&layers?.kamag&&!data.ready)&&<View>
    <Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>
-   {data.weeks.map((week,i)=><WeekTable key={week.week} page={partialTablePage(week,i,filter,layers)} model={{preset,personal:filter!=='all',personLabel:labelFor(data,filter)}} selection={layers} showKamag={scope.role==='admin'} status={week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}/>)}
+   {data.weeks.map((week,i)=>{
+    const confirmed=week.status==='confirmed'&&week.layerReady===true&&week.rosterReady===true;
+    if(!confirmed)partialSeenKamag.clear();
+    const page=partialTablePage(week,i,filter,layers,confirmed?partialSeenKamag:new Map());
+    return <WeekTable key={week.week} page={page} model={{preset,personal:filter!=='all',personLabel:labelFor(data,filter)}} selection={layers} showKamag={scope.role==='admin'} status={week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}/>;})}
   </View>}
   {Platform.OS==='web'&&model&&mode!=='week'&&<Text style={S.title}>Podgląd grafiku</Text>}
   {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:model.personal&&model.mode==='week'?'#ffffff':SCHEDULE_PRINT_PRESETS[preset].background}}>

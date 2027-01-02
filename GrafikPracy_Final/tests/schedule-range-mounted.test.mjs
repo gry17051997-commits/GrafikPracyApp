@@ -52,7 +52,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek);if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -568,5 +568,19 @@ test('actual two-week selected table keeps Sunday night in tiles and dedupes alr
   assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),main12?/20:00–06:00 \+1/:/18:00–02:00 \+1/);
   const carry=ids('range-table-kamag-outside-2027-01-11-');
   assert.equal(carry.length,main12?0:1);if(carry.length)assert.match(h.textOf(carry[0]),/02:00–06:00/);
+ }
+});
+
+test('partial month dedupes adjacent confirmed Sunday and Monday but retains carry after an unknown week',async()=>{
+ for(const platform of ['android','web'])for(const missingIndex of [1,3]){
+  const h=mounted('admin',platform,{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex});h.missing();
+  let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  assert.equal(ids('range-table-date-').length,31);
+  assert.equal(ids('range-table-kamag-2027-01-10-2-').length,missingIndex===1?0:1);
+  const carry=ids('range-table-kamag-outside-2027-01-11-');
+  assert.equal(carry.length,missingIndex===1?1:0);
+  if(carry.length)assert.match(h.textOf(carry[0]),/00:00–06:00/);
+  if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
  }
 });
