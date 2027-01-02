@@ -136,17 +136,19 @@ export function OwnerKamagDisplay({week,days,times,rows,geometryConfirmed,childr
   </DelegatedKamag.Provider>;
 }
 
-export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all'}){
+export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all',fullKamag=false}){
   const context=useContext(Layers);
   const current=snapshot===undefined?context?.snapshot:snapshot;
   const delegated=useContext(DelegatedKamag);
    const labels=[...layerBadges(current,day,slot,people||context?.people||{},personFilter),
      ...(snapshot===undefined?layerBadges(delegated,day,slot,{},personFilter):[])];
   if(!labels.length)return null;
-  return <View style={styles.badges}>
+  const selectedCell=fullKamag&&snapshot!==undefined&&personFilter!=='all'&&(slot===0||slot===1);
+  return <View style={[styles.badges,selectedCell&&{flexGrow:1,justifyContent:'center'}]}>
     {slot==='gap'&&<Text style={styles.gap}>Poza zmianami</Text>}
     {labels.map((badge,i)=>{
       const continuation=badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+'\n':'';
+      if(selectedCell&&badge.kind==='kamag')return <View key={badge.kind+i} testID={'selected-kamag-cell-'+day+'-'+slot+'-'+i} style={{alignSelf:'stretch',flexGrow:1,minHeight:44,justifyContent:'center',padding:5,backgroundColor:badge.label==='KAMAG · fakt'?'#1e3a8a':'#5b21b6',borderRadius:3}}><Text style={{color:'#ffffff',fontSize:12,fontWeight:'900',textAlign:'center'}}>{badge.label}</Text><Text style={{color:'#ffffff',fontSize:13,fontWeight:'900',textAlign:'center'}} accessibilityLabel={continuation+badge.label+' '+badge.time}>{badge.time}</Text></View>;
       return <Text key={badge.kind+i} style={[styles.label,styles[badge.kind]]}
         accessibilityLabel={continuation+badge.label+' '+badge.time}>{continuation+badge.label+'\n'+badge.time}</Text>;
     })}

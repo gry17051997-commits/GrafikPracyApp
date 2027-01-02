@@ -34,6 +34,7 @@ import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
 import KamagPanel from './KamagPanel';
+import {MojeBackdrop,MojeTruckIcon} from './MojeVisuals';
 import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
 import ScheduleRangePanel,{ScheduleRangeSelector} from './ScheduleRangePanel';
 import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText} from './scheduleLayers.mjs';
@@ -2902,7 +2903,7 @@ function AppContent() {
     );
   };
 
-  const renderExportMarks=(day,slot,personFilter)=><SlotMarks day={day} slot={slot} snapshot={exportLayers} people={PEOPLE} personFilter={personFilter}/>;
+  const renderExportMarks=(day,slot,personFilter,fullKamag=false)=><SlotMarks day={day} slot={slot} snapshot={exportLayers} people={PEOPLE} personFilter={personFilter} fullKamag={fullKamag}/>;
 
   const compactTable = (forExport=false, personFilter='all') => {
     const theme=viewTemplates.table;
@@ -2940,6 +2941,7 @@ function AppContent() {
             <Text style={[S.tableCell,S.tableDayCell,S.tableDay,theme==='dark'&&{color:'#ccfbf1',fontSize:10},theme==='colorful'&&{color:'#9a3412',fontSize:12,fontWeight:'900'},theme==='compact'&&{fontSize:9,padding:4},theme==='swiss'&&{fontSize:12,fontWeight:'900',color:'#111827'},theme==='matrix'&&{fontSize:10,color:'#86efac'},theme==='planner'&&{fontSize:11,color:'#713f12',fontWeight:'900'}]}>{DAYS[i]} {shortDate(date)}</Text>
             {[0,1].map(si => {
               const original=d.shifts[si]; const sh=forExport&&personFilter!=='all'&&original.person!==personFilter?{...original,person:null}:original; const p=sh.person ? PEOPLE[sh.person] : null;
+              const selectedKamag=forExport&&personFilter!=='all'&&layerBadges(exportLayers,i,si,PEOPLE,personFilter).some(badge=>badge.kind==='kamag');
               return <TouchableOpacity key={si} disabled={forExport} onPress={()=>!readOnly && openShiftEditor(i,si)} style={[
                 S.tableCell,S.tableShiftCell,S.tableShift,
                 sh.person===personFilter||personFilter==='all'?{backgroundColor:personColor(sh.person)}:{},
@@ -2948,12 +2950,13 @@ function AppContent() {
                 theme==='compact'&&{minHeight:49,padding:4,borderLeftColor:'#475569'},
                 theme==='swiss'&&{minHeight:88,borderLeftColor:'#111827',borderLeftWidth:5,borderRadius:0,margin:2},
                 theme==='matrix'&&{minHeight:82,borderLeftColor:'#22c55e',borderLeftWidth:3,borderRadius:2,margin:2},
-                theme==='planner'&&{minHeight:72,borderLeftColor:'#ca8a04',borderLeftWidth:2,borderRadius:3,margin:2},theme==='neon'&&{backgroundColor:sh.person?personColor(sh.person):'#172b3b',borderColor:'#22d3ee',borderLeftColor:'#67e8f9',borderLeftWidth:3,minHeight:82,borderRadius:8,shadowColor:'#22d3ee',shadowOpacity:0.25,shadowRadius:7},theme==='pastel'&&{backgroundColor:sh.person?personColor(sh.person):'#ede9fe',borderColor:'#ddd6fe',borderLeftColor:'#a78bfa',borderLeftWidth:4,minHeight:78,borderRadius:13},theme==='outline'&&{backgroundColor:sh.person?personColor(sh.person):'#fff',borderColor:'#111827',borderWidth:2,borderLeftWidth:5,borderLeftColor:'#111827',borderRadius:3,minHeight:76},theme==='industrial'&&{backgroundColor:sh.person?personColor(sh.person):'#475569',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,minHeight:76},theme==='pop'&&{backgroundColor:sh.person?personColor(sh.person):'#e5e7eb',borderColor:'#111',borderWidth:3,borderRadius:2,minHeight:82},theme==='mint'&&{backgroundColor:sh.person?personColor(sh.person):'#99f6e4',borderColor:'#5eead4',borderLeftColor:'#0f766e',borderLeftWidth:4,borderRadius:12,minHeight:78}
+                theme==='planner'&&{minHeight:72,borderLeftColor:'#ca8a04',borderLeftWidth:2,borderRadius:3,margin:2},theme==='neon'&&{backgroundColor:sh.person?personColor(sh.person):'#172b3b',borderColor:'#22d3ee',borderLeftColor:'#67e8f9',borderLeftWidth:3,minHeight:82,borderRadius:8,shadowColor:'#22d3ee',shadowOpacity:0.25,shadowRadius:7},theme==='pastel'&&{backgroundColor:sh.person?personColor(sh.person):'#ede9fe',borderColor:'#ddd6fe',borderLeftColor:'#a78bfa',borderLeftWidth:4,minHeight:78,borderRadius:13},theme==='outline'&&{backgroundColor:sh.person?personColor(sh.person):'#fff',borderColor:'#111827',borderWidth:2,borderLeftWidth:5,borderLeftColor:'#111827',borderRadius:3,minHeight:76},theme==='industrial'&&{backgroundColor:sh.person?personColor(sh.person):'#475569',borderColor:'#94a3b8',borderWidth:2,borderRadius:4,minHeight:76},theme==='pop'&&{backgroundColor:sh.person?personColor(sh.person):'#e5e7eb',borderColor:'#111',borderWidth:3,borderRadius:2,minHeight:82},theme==='mint'&&{backgroundColor:sh.person?personColor(sh.person):'#99f6e4',borderColor:'#5eead4',borderLeftColor:'#0f766e',borderLeftWidth:4,borderRadius:12,minHeight:78},
+                selectedKamag&&!p&&{padding:0,alignItems:'stretch'}
               ]}>
-                <Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
+                {(!selectedKamag||p)&&<><Text style={[S.tablePerson,p&&{color:contrastText(personColor(sh.person))},theme==='dark'&&{fontSize:13,letterSpacing:0.2},theme==='colorful'&&{fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10},theme==='swiss'&&{fontSize:14,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#111827'},theme==='matrix'&&{fontSize:12,fontWeight:'900',color:p?contrastText(personColor(sh.person)):'#86efac'},theme==='planner'&&{fontSize:12,fontWeight:'900'}]}>{p ? p.name : 'WOLNA'}</Text>
                 <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? (sh.warehouse || d.warehouse || warehouse) : ''}</Text>
-                <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text>
-                {forExport?renderExportMarks(i,si,personFilter):<SlotMarks day={i} slot={si}/>}
+                <Text style={[S.tableMeta,p&&{color:contrastText(personColor(sh.person)),opacity:0.88},theme==='dark'&&{fontSize:10},theme==='colorful'&&{fontSize:10,fontWeight:'700'},theme==='compact'&&{fontSize:8}]}>{p ? shiftTime(currentWeekTimes,si+1,sh) : ''}</Text></>}
+                {forExport?renderExportMarks(i,si,personFilter,true):<SlotMarks day={i} slot={si}/>}
               </TouchableOpacity>;
             })}
           </View>{forExport?renderExportMarks(i,'gap',personFilter):<SlotMarks day={i}/>}</React.Fragment>;
@@ -4342,6 +4345,7 @@ const settings = (
   return (
     <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
       <View style={S.scrim}>
+        {tab==='moje' && canViewMine&&<MojeBackdrop/>}
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
           {cloudUpdated && !scheduleConfirmation && !settingsConfirmation && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Odczytano aktualizację grafiku z serwera</Text></View></View>}
@@ -4394,10 +4398,10 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewMine ? [['moje','💼','MOJE']] : []),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewMine ? [['moje',null,'MOJE']] : []),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
-                <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
+                {key==='moje'?<MojeTruckIcon/>:<Text style={S.webNavIcon}>{icon}</Text>}<Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
           </View>}
@@ -4426,12 +4430,12 @@ const settings = (
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
                 ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
-                ...(canViewMine ? [['moje','💼','MOJE']] : []),
+                ...(canViewMine ? [['moje',null,'MOJE']] : []),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}
                   style={[S.navBtn,tab===key&&S.navActive]} onPress={()=>setTab(key)} activeOpacity={0.78}>
-                  <Text style={S.navIcon}>{icon}</Text>
+                  {key==='moje'?<MojeTruckIcon/>:<Text style={S.navIcon}>{icon}</Text>}
                   <Text numberOfLines={2} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
                 </TouchableOpacity>
               ))}

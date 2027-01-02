@@ -3,19 +3,37 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {planScheduleRange} from '../scheduleRange.mjs';
+import {projectKamagCells} from '../scheduleLayers.mjs';
+import {localIso,plusDays} from '../kamagViewModel.mjs';
 import * as presentation from '../scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from '../scheduleRangeCapture.mjs';
 const require=createRequire(import.meta.url),babel=require('@babel/core');
 const source=readFileSync(new URL('../ScheduleRangePanel.js',import.meta.url),'utf8');
 const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
 const P={name:'Pracownik A',color:'#123456'},R={name:'Pracownik B',color:'#654321'};
-function fixture(plan,layers,revision=1){
- return {plan,settingsRevision:1,people:{P,R},layerSelection:layers,ready:true,weeks:plan.weeks.map(w=>({
-  week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:10,dates:w.dates,
-  days:w.dates.map(date=>({date,shifts:[{shift:1,person:'P',name:P.name,color:P.color,warehouse:'MAG A',startTime:'06:00',endTime:'16:00'},
-    {shift:2,person:'R',name:R.name,color:R.color,warehouse:'MAG B',startTime:'16:00',endTime:'02:00'}],
+function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=false){
+ const times=main12?{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'};
+ const snapshot={plan,settingsRevision:1,people:{P,R},layerSelection:layers,ready:true,weeks:plan.weeks.map(w=>({
+  week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:main12?12:10,dates:w.dates,
+  days:w.dates.map(date=>({date,shifts:[{shift:1,person:'P',name:P.name,color:P.color,warehouse:'MAG A',startTime:times.s1,endTime:times.e1},
+    {shift:2,person:'R',name:R.name,color:R.color,warehouse:'MAG B',startTime:times.s2,endTime:times.e2}],
    layers:[...(layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]),...(layers.kamag&&['2027-01-04','2027-01-05'].includes(date)?[{kind:'kamag',ownerKey:'P',label:'KAMAG',time:date.endsWith('04')?'18:00–00:00 +1':'00:00–06:00',continued:date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}},{kind:'kamag',ownerKey:'R',label:'FOREIGN_KAMAG',time:'06:00–18:00',continued:false,interval:{startDate:date,startTime:'06:00',endDate:date,endTime:'18:00'}}]:[])]}))
  }))};
+ if(layers.kamag){
+  if(earlyDay)for(const w of snapshot.weeks)for(const d of w.days)if(['2026-12-01','2027-01-11'].includes(d.date)){const interval={startDate:d.date,startTime:'06:00',endDate:d.date,endTime:'18:00'};d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'06:00–18:00',continued:false,interval},{kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:'06:15–17:30',continued:false,interval:{...interval,startTime:'06:15',endTime:'17:30'}});}
+  if(crossWeek)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-10','2027-01-11'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:d.date.endsWith('10')?'18:00–00:00 +1':'00:00–06:00',continued:d.date.endsWith('11'),interval:{startDate:'2027-01-10',startTime:'18:00',endDate:'2027-01-11',endTime:'06:00'}});
+  if(main12)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-04','2027-01-05'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:d.date.endsWith('04')?'18:15–00:00 +1':'00:00–05:30',continued:d.date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:15',endDate:'2027-01-05',endTime:'05:30'}});
+  const rows=new Map();
+  for(const w of snapshot.weeks)for(const day of w.days)for(const l of day.layers)if(l.kind==='kamag'&&l.interval){
+   const x=l.interval;rows.set(JSON.stringify([l.ownerKey,l.label,x]),{ownerKey:l.ownerKey,person:l.label==='FOREIGN_KAMAG'?'KAMAG':l.label,start:Date.parse(localIso(x.startDate,x.startTime)),end:Date.parse(localIso(x.endDate,x.endTime))});
+  }
+  for(const w of snapshot.weeks){
+   const days=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===plusDays(w.week,i))||{shifts:[{startTime:times.s1,endTime:times.e1},{startTime:times.s2,endTime:times.e2}]});
+   const cells=projectKamagCells(w.week,days,times,[...rows.values()],w.dates);
+   for(const day of w.days)day.kamagCells=cells[day.date];
+  }
+ }
+ return snapshot;
 }
 function mounted(role='admin',platform='android',options={}){
  let cursor=0,mode=options.mode||'two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[],shared=[],printed=[];
@@ -35,7 +53,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek,options.earlyDay);if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -437,7 +455,10 @@ test('actual multi-range table cells preserve date rows, colors, layer rows and 
   assert.equal(ids('range-table-header').length,plan.weeks.length);
   assert.deepEqual(ids('range-table-date-').map(n=>n.props.testID.slice(17)),dates);
   assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
-  assert.equal(h.textOf(ids('range-table-slot-')[1]).trim(),'—');
+  const filteredSecond=ids('range-table-slot-')[1],firstDate=dates[0];
+  const assigned=ids('range-table-kamag-'+firstDate+'-2-');
+  if(assigned.length){assert.match(h.textOf(filteredSecond),/KAMAG N/);assert.doesNotMatch(h.textOf(filteredSecond),/MAG B|Poza wybraną osobą/);}
+  else assert.equal(h.textOf(filteredSecond).trim(),'—');
   tree=h.measure(tree,1800,width,350);
   const save=h.button(tree,'Zapisz '+plan.weeks.length+' ponumerowanych plików JPG');assert.ok(save);assert.equal(save.props.disabled,false);
   await save.props.onPress();assert.equal(h.saved.length,plan.weeks.length);assert.equal(h.captures.length,plan.weeks.length);
@@ -520,4 +541,96 @@ test('actual weekly and range availability share durable latest preference durin
   }
   assert.equal(values.get('availability-overlay-v1:fixture'),'0');assert.equal(pending.length,1);w.stop();
  }
+});
+
+
+test('actual filtered weekly/two/month full KAMAG shift tiles retain normal and distinct plan/fact, not assigned strips',async()=>{
+ for(const mode of ['week','two','month']){
+  const h=mounted('admin','android',{mode,kamag:true,main12:true,initialPerson:mode==='week'?'P':null});let tree=await h.ready();
+  if(mode!=='week'){h.button(tree,'Pracownik A').props.onPress();tree=h.render();}
+  const nodes=h.flatten(tree),tiles=nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-2027-01-04'));
+  assert.equal(tiles.length,4,mode);assert.ok(tiles.some(n=>n.props.testID.includes('-1-')&&h.textOf(n).includes('18:00–20:00')));
+  assert.ok(tiles.some(n=>n.props.testID.includes('-2-')&&h.textOf(n).includes('20:00–06:00 +1')));
+  assert.ok(tiles.some(n=>n.props.style.backgroundColor==='#5b21b6'));assert.ok(tiles.some(n=>n.props.style.backgroundColor==='#1e3a8a'));
+  const day=nodes.find(n=>n.props.testID==='range-table-slot-2027-01-04-1');assert.match(h.textOf(day),/MAG A.*08:00–20:00.*KAMAG/);
+  assert.doesNotMatch(h.textOf(tree),/FOREIGN_KAMAG|MAG B/);
+  assert.equal(nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&h.textOf(n).includes('KAMAG')).length,0);
+  tree=h.measure(tree);assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,false);
+  await h.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);
+ }
+});
+
+test('actual two-week selected table keeps Sunday night in tiles and dedupes already represented Monday carry',async()=>{
+ for(const main12 of [true,false]){
+  const h=mounted('admin','android',{mode:'two',anchor:'2027-01-04',kamag:true,main12,crossWeek:true});let tree=await h.ready();
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  assert.equal(ids('range-table-kamag-2027-01-10-2-').length,1);
+  assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),main12?/20:00–06:00 \+1/:/18:00–02:00 \+1/);
+  const carry=ids('range-table-kamag-outside-2027-01-11-');
+  assert.equal(carry.length,main12?0:1);if(carry.length)assert.match(h.textOf(carry[0]),/02:00–06:00/);
+ }
+});
+
+test('partial month dedupes adjacent confirmed Sunday and Monday but retains carry after an unknown week',async()=>{
+ for(const platform of ['android','web'])for(const missingIndex of [1,3]){
+  const h=mounted('admin',platform,{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex});h.missing();
+  let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  assert.equal(ids('range-table-date-').length,31);
+  assert.equal(ids('range-table-kamag-2027-01-10-2-').length,missingIndex===1?0:1);
+  const carry=ids('range-table-kamag-outside-2027-01-11-');
+  assert.equal(carry.length,missingIndex===1?1:0);
+  if(carry.length)assert.match(h.textOf(carry[0]),/00:00–06:00/);
+  if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
+ }
+});
+
+test('partial malformed Sunday cannot commit earlier decoded-but-unrendered slots or hide next confirmed Monday carry',async()=>{
+ const h=mounted('admin','android',{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex:3,malformedSunday:true});h.missing();
+ let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+ const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+ assert.equal(ids('range-table-kamag-2027-01-10-').length,0);
+ const carry=ids('range-table-kamag-outside-2027-01-11-');
+ assert.equal(carry.length,1);assert.match(h.textOf(carry[0]),/00:00–06:00/);
+ assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);assert.match(h.textOf(tree),/JPG zablokowany/);
+});
+
+test('ambiguous selected geometry retains all-person legacy strips and selected weekly/two preview is neutral with blocked JPG',async()=>{
+ for(const mode of ['week','two'])for(const platform of ['android','web']){
+  const h=mounted('admin',platform,{mode,anchor:'2027-01-04',kamag:true,main12:true,ambiguous:true});let tree=await h.ready();
+  assert.match(h.textOf(tree),/KAMAG/);
+  if(platform==='android'&&mode==='two')assert.ok(h.flatten(tree).some(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&n.props.style.backgroundColor==='#fef3c7'));
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  assert.ok(h.flatten(tree).some(n=>n.props.testID==='range-table-header'));
+  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);
+  assert.equal(h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-')).length,0);
+  if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
+ }
+});
+
+test('actual month Dec1 daytime plan/fact preserve visible I and truthful hidden prior-column prefix; both selections ready',async()=>{
+ for(const platform of ['android','web']){
+  const h=mounted('admin',platform,{mode:'month',anchor:'2026-12-28',kamag:true,main12:true,earlyDay:true});let tree=await h.ready();
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  assert.equal(ids('range-table-date-').length,31);
+  assert.deepEqual(ids('range-table-kamag-2026-12-01-1-').map(n=>h.textOf(n).match(/08:00–(?:18:00|17:30)/)?.[0]),['08:00–18:00','08:00–17:30']);
+  assert.equal(ids('range-table-kamag-2026-12-01-2-').length,0);
+  const outside=ids('range-table-kamag-outside-2026-12-01-');assert.equal(outside.length,2);
+  assert.match(h.textOf(outside[0]),/Fragment w kolumnie poprzedniego dnia spoza zakresu.*06:00–08:00/);
+  assert.match(h.textOf(outside[1]),/06:15–08:00/);assert.doesNotMatch(h.textOf(outside[0]),/kontynuacja/i);
+  assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany|MAG B/);
+  h.button(tree,'Pracownik B').props.onPress();tree=h.render();assert.equal(ids('range-table-date-').length,31);assert.equal(ids('range-table-kamag-').length,0);assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany|MAG A/);
+ }
+});
+test('actual two-week Monday D plan/fact preceding Sunday II does not duplicate Monday gap, current I stays',async()=>{
+ const h=mounted('admin','android',{mode:'two',anchor:'2027-01-04',kamag:true,main12:true,crossWeek:true,earlyDay:true});let tree=await h.ready();
+ h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+ const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+ assert.equal(ids('range-table-kamag-2027-01-10-2-').length,3);
+ assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[1]),/06:00–08:00 \+1/);
+ assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[2]),/06:15–08:00 \+1/);
+ assert.equal(ids('range-table-kamag-2027-01-11-1-').length,2);
+ assert.equal(ids('range-table-kamag-outside-2027-01-11-').length,0);assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany/);
 });

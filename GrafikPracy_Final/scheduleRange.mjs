@@ -1,5 +1,5 @@
 import {plusDays,periodBounds,localIso,warsawFields} from './kamagViewModel.mjs';
-import {readLayer,layerPresentation} from './scheduleLayers.mjs';
+import {readLayer,layerPresentation,projectKamagCells} from './scheduleLayers.mjs';
 
 const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -129,7 +129,7 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
   catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;weeks.push({week:part.week,status:'unavailable',dates:part.dates,days:[]});continue;}
   const layerScope={uid:scope.uid,admin:scope.role==='admin',personKey:scope.personKey??null,week:part.week};
   const ranges=[];
-  let layerReady=true;
+  let layerReady=true,kamagCells=null;
   for(const kind of ['kamag','availability']){
    if(!layers[kind])continue;
    try{
@@ -138,11 +138,17 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
     if(kind==='availability'&&rows.some(row=>!own(settings.people,row.person)))throw err('RANGE_LAYER_UNAVAILABLE');
     const presentation=layerPresentation(kind,layerScope,checked.days,checked.times,rows);
     if(!presentation.marks)throw err(presentation.reason||'RANGE_LAYER_UNAVAILABLE');
+    if(kind==='kamag'){
+     // Legacy all-person layer readiness is independent of the stricter
+     // selected-cell projection. Preserve confirmed civil-day legacy marks.
+     try{kamagCells=projectKamagCells(part.week,checked.days,checked.times,rows,part.dates);}catch{kamagCells=null;}
+    }
     ranges.push([kind,rows]);
    }catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;layerReady=false;}
   }
   const days=checked.days.filter(d=>part.dates.includes(d.date)).map(day=>({...day,
-   layers:ranges.flatMap(([kind,rows])=>layerRowsForDay(kind,rows,day.date,settings.people,layerScope,kamagBinding))}));
+   layers:ranges.flatMap(([kind,rows])=>layerRowsForDay(kind,rows,day.date,settings.people,layerScope,kamagBinding)),
+   ...(kamagCells?{kamagCells:kamagCells[day.date]}:{})}));
   weeks.push({week:part.week,status:'confirmed',revision:checked.revision,hours:checked.hours,dates:part.dates,days,layerReady,rosterReady:checked.rosterReady});
  }
  const finalSettings=checkedSettings(await get('/store/settings/main'),defaultPeople);
