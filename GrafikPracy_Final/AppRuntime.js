@@ -320,10 +320,13 @@ function AppContent() {
   const [cloudUser,setCloudUserState] = useState(null);
   const [cloudRole,setCloudRoleState] = useState('employee');
   const cloudRoleRef=useRef(cloudRole);
-  const [cloudReady,setCloudReady] = useState(!CENTRAL_API_ENABLED);
+  const [cloudReady,setCloudReadyState] = useState(!CENTRAL_API_ENABLED);
+  const cloudReadyRef=useRef(cloudReady);
+  const setCloudReady=next=>{cloudReadyRef.current=next;setCloudReadyState(next);};
   const [authEmail,setAuthEmail] = useState('');
   const [authPassword,setAuthPassword] = useState('');
   const [authBusy,setAuthBusy] = useState(false);
+  const authBusyRef=useRef(false);
   const [cloudError,setCloudError] = useState('');
   const [localStorageError,setLocalStorageError] = useState('');
   const [cloudSettingsReady,setCloudSettingsReady] = useState(false);
@@ -1663,8 +1666,19 @@ function AppContent() {
     return () => clearTimeout(timer);
   },[ready,cloudRole]);
 
+  // A rendered login/guest callback can outlive its screen. Require both the
+  // rendered boot readiness and the current synchronous identity and epochs.
+  // This retires anonymous callbacks before React commits auth/guest changes,
+  // even when an authenticated session later returns to the login screen.
+  const authScreenGeneration=reportIdentityRef.durationGeneration??0;
+  const authLogoutGeneration=rangeLogoutPendingRef.durationGeneration??0;
+  const authScreenCurrent=()=>cloudReady&&cloudReadyRef.current&&!authBusyRef.current&&
+    !rangeLogoutPendingRef.current&&reportIdentityRef.current===null&&
+    (reportIdentityRef.durationGeneration??0)===authScreenGeneration&&
+    (rangeLogoutPendingRef.durationGeneration??0)===authLogoutGeneration;
   const cloudLogin = async () => {
-    setAuthBusy(true); setCloudError('');
+    if(!authScreenCurrent()||guestModeRef.current)return;
+    authBusyRef.current=true;setAuthBusy(true); setCloudError('');
     try{
       await AsyncStorage.setItem(REMEMBER_LOGIN_KEY,'1');
       setRememberLogin(true);
@@ -1676,11 +1690,12 @@ function AppContent() {
       setCloudReady(true);
     }catch(e){
       setCloudError(e?.code==='INVALID_CREDENTIALS'?'Nieprawidłowy e-mail lub hasło.':'Nie udało się zalogować do centralnego serwera.');
-    }finally{setAuthBusy(false);}
+    }finally{authBusyRef.current=false;setAuthBusy(false);}
   };
 
   const cloudRegister = async () => {
-    setAuthBusy(true); setCloudError('');
+    if(!authScreenCurrent()||guestModeRef.current)return;
+    authBusyRef.current=true;setAuthBusy(true); setCloudError('');
     try{
       const email=authEmail.trim();
       if(!email){setCloudError('Wpisz adres e-mail.');return;}
@@ -1694,7 +1709,20 @@ function AppContent() {
       setCloudReady(true);
     }catch(e){
       setCloudError(e?.code==='USER_ALREADY_EXISTS'?'Ten e-mail jest już zarejestrowany. Zamiast tworzyć konto, użyj ZALOGUJ SIĘ.':'Nie udało się utworzyć konta.');
-    }finally{setAuthBusy(false);}
+    }finally{authBusyRef.current=false;setAuthBusy(false);}
+  };
+
+  // Guest entry is independent of an authenticated account. Do not start it
+  // while initial session verification or a login/register request is pending.
+  const enterGuestMode=()=>{
+    if(!authScreenCurrent()||guestModeRef.current)return;
+    setAuthEmail('');setAuthPassword('');setCloudError('');
+    setGuestMode(true);setTab('teraz');
+  };
+  const returnToLogin=()=>{
+    if(!authScreenCurrent()||!guestModeRef.current)return;
+    setAuthEmail('');setAuthPassword('');setCloudError('');
+    setGuestMode(false);setTab('grafik');
   };
 
   const cloudLogout = async () => {
@@ -3354,9 +3382,15 @@ function AppContent() {
     return base.reduce((count,day)=>count + (day.shifts || []).filter(s=>s.person===person).length,0);
   };
 
-  const summaryViewPerson = cloudRole === 'admin' ? summaryPerson : myPerson;
-  const selectedSummaryKeys = summaryViewPerson === 'all' ? PERSON_KEYS : [summaryViewPerson];
-  const selectedWorkDays = summaryViewPerson === 'all' ? [] : currentWeek.map((d,i) => {
+  // A local remembered person is not an authenticated identity. In the
+  // central app, only the current confirmed account may disclose pay/summary.
+  const summaryAllowed=!guestMode&&!guestModeRef.current&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&
+    (cloudRole==='admin'||cloudRole==='employee')&&(!CENTRAL_API_ENABLED||
+      personalAccess&&cloudUser.role===cloudRole&&cloudRoleRef.current===cloudRole&&reportIdentityRef.current===reportIdentityFor(cloudUser)&&
+      (cloudRole==='admin'||ACTIVE_PERSON_KEYS.includes(cloudUser.personKey)));
+  const summaryViewPerson = !summaryAllowed ? null : cloudRole==='admin' ? summaryPerson : CENTRAL_API_ENABLED ? cloudUser.personKey : myPerson;
+  const selectedSummaryKeys = summaryViewPerson===null ? [] : summaryViewPerson==='all' ? PERSON_KEYS : [summaryViewPerson];
+  const selectedWorkDays = summaryViewPerson===null||summaryViewPerson==='all' ? [] : currentWeek.map((d,i) => {
     const shifts = d.shifts.filter(s => s.person === summaryViewPerson);
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
   }).filter(Boolean);
@@ -3364,6 +3398,10 @@ function AppContent() {
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
+      {guestMode&&<View style={S.option}>
+        <View style={{flex:1}}><Text style={S.optionText}>Tryb gościa</Text><Text style={S.muted}>Zaloguj się, aby uzyskać dostęp do swojego konta.</Text></View>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Wróć do logowania" style={S.btn} onPress={returnToLogin}><Text style={S.btnText}>ZALOGUJ SIĘ</Text></TouchableOpacity>
+      </View>}
       {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && Platform.OS==='web' && <View style={S.option}>
         <View style={{flex:1}}>
           <Text style={S.section}>🔗 Publiczne linki do grafików</Text>
@@ -3422,11 +3460,13 @@ const settings = (
       <TouchableOpacity style={[S.danger,{marginTop:8}]} onPress={()=>clearWholeWeekShift(2)}><Text style={S.btnText}>WYCZYŚĆ II ZMIANĘ W TYGODNIU</Text></TouchableOpacity>
       <TouchableOpacity style={[S.danger,{marginTop:8}]} onPress={clearCurrentWeek}><Text style={S.btnText}>WYCZYŚĆ CAŁY TYDZIEŃ</Text></TouchableOpacity>
 
+      {!guestMode&&!guestModeRef.current&&<>
       <Text style={S.section}>Mój profil</Text>
       <Text style={S.helpLine}>Przypisanie P/M/L jest kontrolowane przez administratora i nie może być zmieniane przez pracownika.</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
         {ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
       </ScrollView>
+      </>}
 
       {(cloudRole==='admin' || !CENTRAL_API_ENABLED) && <>
         <Text style={S.section}>👥 Pracownicy wpisywani do grafiku</Text>
@@ -3572,11 +3612,13 @@ const settings = (
         <Text style={S.btnText}>⚡ ZASTOSUJ I PRZELICZ GRAFIK</Text>
       </TouchableOpacity>
 
+      {!guestMode&&!guestModeRef.current&&<>
       <Text style={S.section}>Mój profil</Text>
       <Text style={S.helpLine}>Przypisanie P/M/L jest kontrolowane przez administratora i nie może być zmieniane przez pracownika.</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:10}}>
         {ACTIVE_PERSON_KEYS.map(k=><TouchableOpacity key={k} disabled={CENTRAL_API_ENABLED} style={[S.chip,myPerson===k&&{backgroundColor:personColor(k)},CENTRAL_API_ENABLED&&{opacity:myPerson===k?1:0.45}]} onPress={()=>!CENTRAL_API_ENABLED&&setMyPerson(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}
       </ScrollView>
+      </>}
 
       <Text style={S.section}>⚡ Warunki generatora</Text>
       <Text style={S.helpLine}>Ustaw reguły MUSI, NIE MOŻE, PREFERUJE oraz liczbę zmian dla pracownika.</Text>
@@ -4324,9 +4366,9 @@ const settings = (
             </TouchableOpacity>
             {!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{cloudError}</Text>}
             {!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[S.helpLine,{color:'#ff8a8a',marginTop:8}]}>{localStorageError}</Text>}
-            <TouchableOpacity style={S.closeBtn} disabled={authBusy} onPress={cloudLogin}><Text style={S.btnText}>{authBusy?'LOGOWANIE…':'ZALOGUJ SIĘ'}</Text></TouchableOpacity>
-            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={authBusy} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity>
-            <TouchableOpacity accessibilityRole="button" style={[S.btn,{marginTop:8}]} onPress={()=>{setGuestMode(true);setTab('teraz')}}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
+            <TouchableOpacity style={S.closeBtn} disabled={!cloudReady||authBusy||rangeLogoutPending} accessibilityState={{disabled:!cloudReady||authBusy||rangeLogoutPending}} onPress={cloudLogin}><Text style={S.btnText}>{authBusy?'LOGOWANIE…':'ZALOGUJ SIĘ'}</Text></TouchableOpacity>
+            <TouchableOpacity style={[S.btn,{marginTop:8}]} disabled={!cloudReady||authBusy||rangeLogoutPending} accessibilityState={{disabled:!cloudReady||authBusy||rangeLogoutPending}} onPress={cloudRegister}><Text style={S.btnText}>UTWÓRZ KONTO PRACOWNIKA</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" disabled={!cloudReady||authBusy||rangeLogoutPending} accessibilityState={{disabled:!cloudReady||authBusy||rangeLogoutPending}} style={[S.btn,{marginTop:8},(!cloudReady||authBusy||rangeLogoutPending)&&{opacity:0.45}]} onPress={enterGuestMode}><Text style={S.btnText}>👻 KONTYNUUJ JAKO GOŚĆ</Text></TouchableOpacity>
           </View>
         </ScrollView></KeyboardAvoidingView></SafeAreaView></View>
       </ImageBackground>
@@ -4362,6 +4404,11 @@ const settings = (
 
           {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify([rangeScope,rangeInitialPerson])} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} initialPerson={rangeInitialPerson} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder} shareFile={shareFile} printPdf={printSchedulePdf} ownerReadBack={personalAccess&&cloudRole==='employee'&&cloudUser.role==='employee'}/>:schedule) : tab==='teraz' ? <NowDashboard key={fleetKey} fleetEnabled={fleetEnabled} fleetCurrent={fleetCurrent} fleetSlotRef={fleetSlotRef} weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
+      {!summaryAllowed?<View testID="summary-access-notice" style={S.summaryHero}>
+        <Text style={S.summaryTitle}>Podsumowanie tygodnia</Text>
+        <Text style={S.muted}>{guestMode?'Zaloguj się, aby zobaczyć własne podsumowanie tygodnia.':'Podsumowanie wymaga potwierdzonego konta i powiązania z grafikiem.'}</Text>
+        {guestMode&&<TouchableOpacity accessibilityRole="button" accessibilityLabel="Wróć do logowania" style={[S.btn,{marginTop:10}]} onPress={returnToLogin}><Text style={S.btnText}>ZALOGUJ SIĘ</Text></TouchableOpacity>}
+      </View>:<>
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>
         <Text style={S.summaryTitle}>Podsumowanie tygodnia</Text>
@@ -4396,6 +4443,7 @@ const settings = (
         </View>;
       })}
       {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text accessibilityLiveRegion="polite" style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
+      </>}
     </ScrollView>) : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
