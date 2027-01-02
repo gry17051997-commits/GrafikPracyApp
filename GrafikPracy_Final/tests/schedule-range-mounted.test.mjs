@@ -407,3 +407,15 @@ test('actual linked employee range points back to weekly owner KAMAG access, nev
  assert.equal(tree.panel.props.ownerReadBack,false);
  const hidden=mounted('admin','web',{ownerReadBack:tree.panel.props.ownerReadBack});assert.equal(hidden.button(await hidden.ready(),'Grafik właściciela i KAMAG · wróć do tygodnia'),undefined);
 });
+
+test('actual two/month preview renders Dzień and both shift columns for every semantic week on Android and WWW',async()=>{
+ for(const platform of ['android','web'])for(const mode of ['two','month'])for(const role of ['admin','employee']){
+  const h=mounted(role,platform,{mode,kamag:true});const tree=await h.ready(),text=h.textOf(tree);
+  const count=h.reads[0].plan.weeks.length;
+  assert.equal((text.match(/Dzień/g)||[]).length,count,platform+' '+mode+' '+role);
+  assert.equal((text.match(/I ZMIANA/g)||[]).length,count*2);
+  assert.equal((text.match(/II ZMIANA/g)||[]).length,count);
+  assert.equal((text.match(/MAG A/g)||[]).length,mode==='two'?14:31);
+  if(role==='employee')assert.doesNotMatch(text,/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
+ }
+});

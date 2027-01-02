@@ -81,3 +81,16 @@ test('seven-day personal export uses full own intervals with one ordered row per
  assert.equal(rows[0].layers.at(-1).intervalText,'2027-01-04 18:00 – 2027-01-05 06:00');assert.equal(rows[1].layers.at(-1).continued,true);
  const html=renderSchedulePrintHtml(m);assert.equal((html.match(/<tr>/g)||[]).length,7);assert.match(html,/KAMAG N/);assert.doesNotMatch(html,/FOREIGN_PRIVATE|FOREIGN_WAREHOUSE|18:00–00:00/);
 });
+
+test('multi-range filtered JPG retains each semantic calendar week independently',()=>{
+ for(const [start,count,mode] of [['2027-01-04',14,'two'],['2027-02-01',28,'month'],['2028-02-01',29,'month'],['2027-04-01',30,'month'],['2027-05-01',31,'month']]){
+  const m=buildScheduleExportPresentation(fixture(start,count,mode),{person:'P',personLabel:'Fixture personal'});
+  const pages=initialScheduleExportPages(m);
+  assert.equal(pages.length,m.pages.length);
+  assert.deepEqual(pages.map(p=>p.days.map(d=>d.date)),m.pages.map(p=>p.days.map(d=>d.date)));
+  assert.ok(pages.every(p=>p.days.length<=7));
+  const split=splitScheduleExportPages(m,pages,pages.filter(p=>p.days.length>1).map(p=>p.chunkId));
+  assert.deepEqual(split.flatMap(p=>p.days.map(d=>d.date)),Array.from({length:count},(_,i)=>date(start,i)));
+  assert.ok(split.every(p=>p.days.every(d=>m.pages.find(w=>w.week===p.week).days.includes(d))));
+ }
+});
