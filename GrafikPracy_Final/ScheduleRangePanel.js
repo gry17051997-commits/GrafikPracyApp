@@ -5,7 +5,7 @@ import {captureRef} from 'react-native-view-shot';
 import {api,API_TOKEN_KEY} from './apiClient';
 import {plusDays} from './kamagViewModel.mjs';
 import {planScheduleRange,readScheduleRange} from './scheduleRange.mjs';
-import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages,renderSchedulePrintHtml,selectedKamagCells} from './scheduleExportPresentation.mjs';
+import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages,renderSchedulePrintHtml,selectedKamagCells,allKamagRangeMarks,allKamagOutsideText} from './scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
 import {readScheduleLayerPreference,writeScheduleLayerPreference} from './ScheduleLayers';
 
@@ -46,6 +46,7 @@ function KamagTile({line,date,shift,index}){
   {!!line.planText&&<Text style={{color:'#ffffff',fontSize:10,fontWeight:'600'}}>{line.planText}</Text>}
  </View>;
 }
+const allKamagChipStyle={alignSelf:'stretch',minWidth:0,flexShrink:1,fontSize:11,fontWeight:'700',textAlign:'center',borderRadius:5,padding:3,marginTop:4,backgroundColor:'#fef3c7',color:'#78350f'};
 function WeekTable({page,model,register,measure,selection,showKamag,status}){
  const c=SCHEDULE_PRINT_PRESETS[model.preset];
  const headerText={color:c.headerText,fontSize:12,fontWeight:'800'};
@@ -70,15 +71,18 @@ function WeekTable({page,model,register,measure,selection,showKamag,status}){
     {day.shifts.map(slot=>{
      const occupied=slot.status==='occupied',background=occupied?cellColor(slot.accent):c.surface,ink=occupied?contrastOn(background):c.muted;
      const kamag=model.personal?day.kamagCells?.slots[slot.shift-1]||[]:[];
+     const ordinaryKamag=!model.personal?day.allKamagMarks?.slots[slot.shift-1]||[]:[];
      const normal=<><Text style={{color:ink,fontSize:12,fontWeight:'800'}}>{slot.status==='filtered'?'—':slot.name}</Text>
       {!!slot.warehouse&&<Text style={{color:ink,fontSize:11}}>{slot.warehouse}</Text>}
       {!!slot.time&&<Text style={{color:ink,fontSize:11,fontWeight:'700'}}>{slot.time}</Text>}</>;
-     return <View key={slot.shift} testID={'range-table-slot-'+day.date+'-'+slot.shift} style={[shiftColumn,{backgroundColor:background,borderLeftWidth:1,borderColor:c.line,justifyContent:'center'},kamag.length?{padding:0,justifyContent:'flex-start'}:null]}>
+     return <View key={slot.shift} testID={'range-table-slot-'+day.date+'-'+slot.shift} style={[shiftColumn,{backgroundColor:background,borderLeftWidth:1,borderColor:c.line,justifyContent:'center'},kamag.length?{padding:0,justifyContent:'flex-start'}:ordinaryKamag.length?{justifyContent:'flex-start'}:null]}>
       {kamag.length?<>{occupied&&<View style={{padding:5,backgroundColor:background}}>{normal}</View>}{kamag.map((line,i)=><KamagTile key={i} line={line} date={day.date} shift={slot.shift} index={i}/>)}</>:normal}
+      {ordinaryKamag.map((line,i)=><Text key={i} testID={'range-table-all-kamag-'+day.date+'-'+slot.shift+'-'+i} style={allKamagChipStyle} accessibilityLabel={line.label+' '+line.time}>{line.label+'\n'+line.time}</Text>)}
      </View>;
     })}
    </View>
-   {day.layers.filter(line=>!(model.personal&&selection.kamag&&line.kind==='kamag')).map((line,i)=><View key={i} testID={'range-table-layer-'+day.date+'-'+i} style={{backgroundColor:line.kind==='kamag'?'#fef3c7':'#dbeafe',padding:4,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
+   {!model.personal&&day.allKamagMarks?.outside.map((line,i)=><Text key={'ordinary-outside-'+i} testID={'range-table-all-kamag-outside-'+day.date+'-'+i} style={[allKamagChipStyle,{marginTop:0,borderRadius:0}]}>{allKamagOutsideText(line)+' · '+line.label+' · '+line.time}</Text>)}
+   {day.layers.filter(line=>!((model.personal||day.allKamagMarks||day.kamagUnconfirmed)&&selection.kamag&&line.kind==='kamag')).map((line,i)=><View key={i} testID={'range-table-layer-'+day.date+'-'+i} style={{backgroundColor:line.kind==='kamag'?'#fef3c7':'#dbeafe',padding:4,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
     <Text style={{color:line.kind==='kamag'?'#78350f':'#1e3a8a',fontSize:11,fontWeight:'700'}}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
    </View>)}
    {model.personal&&day.kamagCells?.outside.map((line,i)=><View key={'outside-'+i} testID={'range-table-kamag-outside-'+day.date+'-'+i} style={{backgroundColor:'#ede9fe',padding:5,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
@@ -94,7 +98,7 @@ function WeekTable({page,model,register,measure,selection,showKamag,status}){
 }
 // The partial preview keeps requested dates, but never invents empty shifts
 // or extends a known layer into an unconfirmed week.
-function partialTablePage(week,index,filter,selection,seenKamag=new Map()){
+function partialTablePage(week,index,filter,selection,seenKamag=new Map(),mode){
  const days=week.dates.map(date=>{
   const day=week.status==='confirmed'&&Array.isArray(week.days)?week.days.find(d=>d.date===date):null;
   const unknown=shift=>({shift,status:'unknown',name:'Niepotwierdzona',warehouse:null,time:null,accent:null});
@@ -106,13 +110,15 @@ function partialTablePage(week,index,filter,selection,seenKamag=new Map()){
    return {shift,status:'occupied',name:slot.name,warehouse:slot.warehouse,time:slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''),accent:slot.color};
   });
   const layers=(Array.isArray(day?.layers)?day.layers:[]).filter(line=>selection?.[line.kind]===true&&(filter==='all'||filter===line.ownerKey));
-  let kamagCells=null,kamagUnconfirmed=false;
+  let kamagCells=null,allKamagMarks=null,kamagUnconfirmed=false;
   if(day&&filter!=='all'&&selection?.kamag){
    const nextSeen=new Map([...seenKamag].map(([key,rows])=>[key,[...rows]]));
    try{kamagCells=selectedKamagCells(day,date,filter,selection,nextSeen);seenKamag.clear();for(const [key,rows] of nextSeen)seenKamag.set(key,rows);}
    catch{kamagUnconfirmed=true;seenKamag.clear();}
+  }else if(day&&filter==='all'&&mode!=='week'&&selection?.kamag){
+   try{allKamagMarks=allKamagRangeMarks(day,selection);}catch{kamagUnconfirmed=true;}
   }else if(!day)seenKamag.clear();
-  return {date,dayName:dateDayName(date),shifts,layers,kamagCells,kamagUnconfirmed};
+  return {date,dayName:dateDayName(date),shifts,layers,kamagCells,allKamagMarks,kamagUnconfirmed};
  });
  return {week:week.week,start:week.dates[0],end:week.dates.at(-1),weekNumber:index+1,hours:week.status==='confirmed'?week.hours:null,days};
 }
@@ -330,7 +336,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
    {data.weeks.map((week,i)=>{
     const confirmed=week.status==='confirmed'&&week.layerReady===true&&week.rosterReady===true;
     if(!confirmed)partialSeenKamag.clear();
-    const page=partialTablePage(week,i,filter,layers,confirmed?partialSeenKamag:new Map());
+    const page=partialTablePage(week,i,filter,layers,confirmed?partialSeenKamag:new Map(),mode);
     return <WeekTable key={week.week} page={page} model={{preset,personal:filter!=='all',personLabel:labelFor(data,filter)}} selection={layers} showKamag={scope.role==='admin'} status={week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}/>;})}
   </View>}
   {Platform.OS==='web'&&model&&mode!=='week'&&<Text style={S.title}>Podgląd grafiku</Text>}

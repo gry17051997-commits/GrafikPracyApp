@@ -53,6 +53,24 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
  return {slots:cells.slots.map((list,i)=>list.map(line=>decode(line,i)).filter(Boolean)),outside:cells.outside.map(line=>decode(line,null)).filter(Boolean)};
 }
 
+// Confirmed all-person range chips share the exact weekly slot projection.
+// The DTO contains no employee binding, raw interval IDs or rates; it is
+// independent of selected-person effective source tiles.
+export function allKamagRangeMarks(day,selection){
+ if(!selection?.kamag)return null;
+ const marks=day?.allKamagMarks;if(!marks||!Array.isArray(marks.slots)||marks.slots.length!==2||
+  marks.slots.some(list=>!Array.isArray(list))||!Array.isArray(marks.outside)||
+  marks.slots.flat().length+marks.outside.length>100)fail();
+ function item(line,outside){
+  if(!line||!['KAMAG','KAMAG · fakt'].includes(line.label)||
+   typeof line.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d–([01]\d|2[0-3]):[0-5]\d(?: \+1)?$/.test(line.time))fail();
+  if(outside?!['gap','carry','hidden'].includes(line.reason):line.reason!==undefined)fail();
+  if(line.reason==='carry'?typeof line.continuation!=='string'||!/^\d{2}\.\d{2}\/\d{2}\.\d{2}$/.test(line.continuation):line.continuation!==undefined)fail();
+  if(Object.keys(line).some(key=>!['label','time','reason','continuation'].includes(key)))fail();
+  return {label:line.label,time:line.time,...(outside?{reason:line.reason}:{}),...(line.continuation?{continuation:line.continuation}:{})};
+ }
+ return {slots:marks.slots.map(list=>list.map(line=>item(line,false))),outside:marks.outside.map(line=>item(line,true))};
+}
 // A filtered layer must carry a server-verified person binding before a
 // person-specific renderer can include it. The verified range DTO has ownerKey.
 // Do NOT infer identity from display label; reject a missing binding.
@@ -92,10 +110,11 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
     return [line];
    });
    const kamagCells=selectedKamagCells(d,date,person,selection,seenKamag);
+   const allKamagMarks=person==='all'&&p.mode!=='week'?allKamagRangeMarks(d,selection):null;
    // Selected text/PDF/share use the same source records as the JPG table.
-   // Legacy unfiltered day strips remain untouched.
-   const visibleLayers=kamagCells?[...layers.filter(l=>l.kind!=='kamag'),...[...kamagCells.slots.flat(),...kamagCells.outside].map(l=>({kind:'kamag',...l}))]:layers;
-    return {date,dayName:dayName(date),shifts,layers:visibleLayers,...(kamagCells?{kamagCells}:{})};
+   // Unfiltered longer ranges place verified ordinary marks in their slots.
+   const visibleLayers=kamagCells?[...layers.filter(l=>l.kind!=='kamag'),...[...kamagCells.slots.flat(),...kamagCells.outside].map(l=>({kind:'kamag',...l}))]:allKamagMarks?layers.filter(l=>l.kind!=='kamag'):layers;
+    return {date,dayName:dayName(date),shifts,layers:visibleLayers,...(kamagCells?{kamagCells}:{}),...(allKamagMarks?{allKamagMarks}:{})};
   });
   return {week,start:dates[0],end:dates.at(-1),hours:w.hours,pageNumber:i+1,days};
  });
@@ -128,6 +147,7 @@ export function splitScheduleExportPages(model,current,oversized){
  return finalizeChunks(next);
 }
 
+export const allKamagOutsideText=line=>line.reason==='carry'?'Kontynuacja zmiany '+line.continuation:line.reason==='hidden'?'Fragment z kolumny poprzedniego dnia spoza zakresu':'Poza godzinami zmian';
 const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 // Pages are semantic week sections. The print engine may split an unusually
 // dense week, but must repeat the table header and never clip/scale to fit.
@@ -138,8 +158,8 @@ export function renderSchedulePrintHtml(model){
   return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:8mm}body{font-family:Arial,sans-serif;color:#172033;background:white;font-size:12pt}header{border-bottom:2px solid #334155}h1{font-size:20pt;margin:0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #cbd5e1}th{width:23%}.own{color:#174c85;font-size:14pt}.kamag{border:2px solid #92400e;background:#fff3d6;padding:3px;color:#78350f}tr{break-inside:avoid}.week-page{break-after:page}.week-page:last-child{break-after:auto}</style></head><body>${sections}</body></html>`;
  }
  const c=SCHEDULE_PRINT_PRESETS[model.preset];
- const sheet=model.pages.map(p=>`<section class="week-page"><header><p class="eyebrow">GRAFIK PRACY · ${esc(model.personLabel)}</p><h1>${esc(p.start)} — ${esc(p.end)}</h1><p class="sub">Zakres: ${esc(model.start)} — ${esc(model.end)} · System tygodnia: ${esc(p.hours)} h · Tydzień ${esc(p.pageNumber)} z ${esc(model.pages.length)}</p></header><table><thead><tr><th scope="col">Dzień</th><th scope="col">I zmiana</th><th scope="col">II zmiana</th></tr></thead><tbody>${p.days.map(d=>`<tr><th scope="row"><b>${esc(d.dayName)}</b><br><span>${esc(d.date)}</span></th>${d.shifts.map(s=>`<td class="shift ${esc(s.status)}"${s.status==='occupied'?` style="border-left:4px solid ${color(s.accent)}"`:''}><b>${esc(s.name)}</b>${s.time?`<br><strong class="time">${esc(s.time)}</strong>`:''}${s.warehouse?`<br><span>${esc(s.warehouse)}</span>`:''}</td>`).join('')}</tr>${d.layers.length?`<tr class="layer"><td colspan="3">${d.layers.map(l=>`<div><b>${l.kind==='kamag'?'KAMAG':'Niedostępność'}</b> · ${esc(l.label)} · ${esc(l.time)}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`:''}`).join('')}</tbody></table><footer>+1 = następny dzień · ${esc(model.personLabel)}</footer></section>`).join('');
- return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:${c.text};background:${c.background};margin:0;line-height:1.35;font-size:12pt}.week-page{break-after:page;page-break-after:always;padding:10px 12px}.week-page:last-child{break-after:auto;page-break-after:auto}header{border-bottom:3px solid ${c.accent};padding-bottom:8px;margin-bottom:12px;break-after:avoid}.eyebrow{font-size:10pt;font-weight:bold;letter-spacing:1px;color:${c.muted};margin:0}h1{font-size:26pt;margin:4px 0}.sub,footer{font-size:10pt;color:${c.muted};margin:5px 0}table{width:100%;border-collapse:collapse;table-layout:fixed}thead{display:table-header-group}thead th{background:${c.header};color:${c.headerText};text-align:left;padding:9px 10px}thead th:first-child{width:26%}tbody th,td{font-size:11pt;text-align:left;vertical-align:top;padding:8px 10px;border:1px solid ${c.line};overflow-wrap:anywhere;white-space:normal}tbody th{background:${c.surface}}tbody tr{break-inside:avoid;page-break-inside:avoid}td b{font-size:12pt}td .time{font-size:11pt}span{color:${c.muted}}.layer td{background:${c.surface};font-size:10pt}.layer div{margin:2px 0;overflow-wrap:anywhere}.filtered,.free{color:${c.muted}}footer{margin-top:10px} @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${sheet}</body></html>`;
+ const sheet=model.pages.map(p=>`<section class="week-page"><header><p class="eyebrow">GRAFIK PRACY · ${esc(model.personLabel)}</p><h1>${esc(p.start)} — ${esc(p.end)}</h1><p class="sub">Zakres: ${esc(model.start)} — ${esc(model.end)} · System tygodnia: ${esc(p.hours)} h · Tydzień ${esc(p.pageNumber)} z ${esc(model.pages.length)}</p></header><table><thead><tr><th scope="col">Dzień</th><th scope="col">I zmiana</th><th scope="col">II zmiana</th></tr></thead><tbody>${p.days.map(d=>`<tr><th scope="row"><b>${esc(d.dayName)}</b><br><span>${esc(d.date)}</span></th>${d.shifts.map((s,i)=>`<td class="shift ${esc(s.status)}"${s.status==='occupied'?` style="border-left:4px solid ${color(s.accent)}"`:''}><b>${esc(s.name)}</b>${s.time?`<br><strong class="time">${esc(s.time)}</strong>`:''}${s.warehouse?`<br><span>${esc(s.warehouse)}</span>`:''}${(d.allKamagMarks?.slots[i]||[]).map(l=>`<div class="kamag-slot"><b>${esc(l.label)}</b><br>${esc(l.time)}</div>`).join('')}</td>`).join('')}</tr>${d.allKamagMarks?.outside.length?`<tr class="layer"><td colspan="3">${d.allKamagMarks.outside.map(l=>`<div class="kamag-slot">${esc(allKamagOutsideText(l))} · <b>${esc(l.label)}</b> · ${esc(l.time)}</div>`).join('')}</td></tr>`:''}${d.layers.length?`<tr class="layer"><td colspan="3">${d.layers.map(l=>`<div><b>${l.kind==='kamag'?'KAMAG':'Niedostępność'}</b> · ${esc(l.label)} · ${esc(l.time)}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`:''}`).join('')}</tbody></table><footer>+1 = następny dzień · ${esc(model.personLabel)}</footer></section>`).join('');
+ return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:${c.text};background:${c.background};margin:0;line-height:1.35;font-size:12pt}.week-page{break-after:page;page-break-after:always;padding:10px 12px}.week-page:last-child{break-after:auto;page-break-after:auto}header{border-bottom:3px solid ${c.accent};padding-bottom:8px;margin-bottom:12px;break-after:avoid}.eyebrow{font-size:10pt;font-weight:bold;letter-spacing:1px;color:${c.muted};margin:0}h1{font-size:26pt;margin:4px 0}.sub,footer{font-size:10pt;color:${c.muted};margin:5px 0}table{width:100%;border-collapse:collapse;table-layout:fixed}thead{display:table-header-group}thead th{background:${c.header};color:${c.headerText};text-align:left;padding:9px 10px}thead th:first-child{width:26%}tbody th,td{font-size:11pt;text-align:left;vertical-align:top;padding:8px 10px;border:1px solid ${c.line};overflow-wrap:anywhere;white-space:normal}tbody th{background:${c.surface}}tbody tr{break-inside:avoid;page-break-inside:avoid}td b{font-size:12pt}td .time{font-size:11pt}span{color:${c.muted}}.layer td{background:${c.surface};font-size:10pt}.layer div{margin:2px 0;overflow-wrap:anywhere}${!model.personal&&model.mode!=='week'?'.kamag-slot{background:#fef3c7;color:#78350f;padding:3px;border-radius:4px;margin-top:3px;overflow-wrap:anywhere}':''}.filtered,.free{color:${c.muted}}footer{margin-top:10px} @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${sheet}</body></html>`;
 }
 // Caller supplies actual laid-out dimensions in the same units; no viewport
 // dependency and no scaling below the design width. Refuse rather than crop.
