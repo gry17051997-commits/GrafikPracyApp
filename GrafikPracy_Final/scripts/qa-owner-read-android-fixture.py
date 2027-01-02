@@ -160,43 +160,59 @@ def wait_click(label, seconds=35):
         time.sleep(.5)
     raise AssertionError("Missing action: "+label)
 
+def visible_match(tree,label,clickable=False):
+    for node in tree.iter("node"):
+        if clickable and (node.get("clickable")!="true" or node.get("enabled")!="true"): continue
+        actual=node.get("text","")+" "+node.get("content-desc","")
+        if label not in actual: continue
+        b=[int(x) for x in re.findall(r"\d+",node.get("bounds",""))]
+        # Android reports off-screen clipped descendants with inverted or tiny bounds.
+        if len(b)==4 and b[2]-b[0]>=12 and b[3]-b[1]>=12 and 62<=b[1]<b[3]<=636:
+            print("OWNER READ actual visible match",json.dumps({"requested":label,"actual":actual.strip(),"bounds":b,"clickable":clickable},ensure_ascii=False),flush=True)
+            return b
+    return None
+
+def scroll_step(direction):
+    # Actual root ScrollView viewport y62..636; prior 380px fast swipe skipped
+    # the first row at y637. Slow 90px movement keeps neighboring rows visible.
+    y1,y2=(450,360) if direction>0 else (360,450)
+    e3.adb("shell","input","swipe","180",str(y1),"180",str(y2),"450")
+    time.sleep(.2)
+
 def scroll_find(label, clickable=False):
-    for i in range(10):
-        tree=e3.dump()
-        if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Application crash boundary")
-        bounds=e3.find(tree,label,clickable=clickable)
-        if bounds:
-            if clickable:
-                for node in tree.iter("node"):
-                    if node.get("clickable")!="true" or node.get("enabled")!="true": continue
-                    actual=node.get("text","")+" "+node.get("content-desc","")
-                    node_bounds=[int(x) for x in re.findall(r"\d+",node.get("bounds",""))]
-                    if label in actual and node_bounds==bounds:
-                        print("OWNER READ actual clickable match",json.dumps({"requested":label,"actual":actual.strip(),"bounds":bounds},ensure_ascii=False),flush=True)
-                        break
-            return bounds
-        e3.adb("shell","input","swipe","180","550","180","170","300")
-        time.sleep(.5)
+    # Walk from current position, then one bounded reverse search if overshot.
+    for direction,limit in ((1,18),(-1,30)):
+        previous=None
+        unchanged=0
+        for i in range(limit):
+            tree=e3.dump()
+            if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Application crash boundary")
+            bounds=visible_match(tree,label,clickable)
+            if bounds: return bounds
+            anchor=tuple((node.get("text"),node.get("content-desc"),node.get("bounds")) for node in tree.iter("node") if node.get("text") or node.get("content-desc"))
+            unchanged=unchanged+1 if anchor==previous else 0
+            if unchanged>=2: break
+            previous=anchor
+            scroll_step(direction)
     raise AssertionError("Missing visible owner fixture label: "+label)
 
 def top():
     for _ in range(8):
         e3.adb("shell","input","swipe","180","170","180","550","120")
+    time.sleep(.4)
 
 def open_owner():
-    # Return to the top of this weekly scroll before discovering the control.
-    for _ in range(5):
-        e3.adb("shell","input","swipe","180","170","180","550","200")
-    for _ in range(10):
+    # Return to top; look for actual visible disclosure/retry control.
+    top()
+    for _ in range(12):
         tree=e3.dump()
         for label in ("Sprawdź dostęp do grafiku właściciela i KAMAG","Grafik właściciela i KAMAG"):
-            b=e3.find(tree,label,clickable=True)
+            b=visible_match(tree,label,clickable=True)
             if b:
                 print("OWNER READ explicit retry/toggle tap",json.dumps({"requested":label,"bounds":b},ensure_ascii=False),flush=True)
                 e3.tap(b)
                 return
-        e3.adb("shell","input","swipe","180","550","180","170","250")
-        time.sleep(.5)
+        scroll_step(1)
     raise AssertionError("Owner read action not reachable")
 
 def wait_count(path,state,min_count=1,seconds=25):
