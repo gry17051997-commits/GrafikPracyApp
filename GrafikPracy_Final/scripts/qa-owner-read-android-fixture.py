@@ -61,6 +61,8 @@ def schedule(week):
         day=(monday+dt.timedelta(days=i)).isoformat()
         for si,person in ((1,"E_fixturea"),(2,"E_fixtureb")):
             shifts[f"shift_{day}_{si}"]={"person":person,"warehouse":"FX"+day[-2:],"shift":si}
+            # Wednesday's confirmed 12h II override has a real 20-22 gap.
+            if i==2 and si==2:shifts[f"shift_{day}_{si}"].update(startTime="22:00",endTime="10:00")
     return {"id":week,"_revision":1,"weekId":week,
             "config":{"hours":12,"times":TIMES,"warehouse":"SP3","rotation":"P"},"shifts":shifts}
 def week_doc(week):
@@ -76,10 +78,16 @@ def kamag():
         return dt.datetime.combine(date,dt.time(hour,minute),ZoneInfo("Europe/Warsaw")).astimezone(dt.timezone.utc).isoformat().replace("+00:00","Z")
     rows=[]
     for i in range(-5,6):
-        saturday=monday+dt.timedelta(days=7*i+5)
-        rows.append({"id":f"00000000-0000-4000-8000-{i+6:012d}","startsAt":utc(saturday,18),"endsAt":utc(saturday+dt.timedelta(days=1),6),
-          "actualStartsAt":utc(saturday,19),"actualEndsAt":utc(saturday+dt.timedelta(days=1),5,30),
-          "revision":1,"shiftGrosz":0,"overtimeHourGrosz":0,"overtimeMinutes":0,"cancelledAt":None,"corrections":[]})
+        week=monday+dt.timedelta(days=7*i)
+        for day_index in (1,2,5,6):
+            day=week+dt.timedelta(days=day_index)
+            daytime=day_index==1
+            start=utc(day,6 if daytime else 18)
+            end=utc(day if daytime else day+dt.timedelta(days=1),18 if daytime else 6)
+            actual_start=utc(day,6,15) if daytime else utc(day,19)
+            actual_end=utc(day,17,30) if daytime else utc(day+dt.timedelta(days=1),5,30)
+            rows.append({"id":f"00000000-0000-4000-8000-{len(rows)+1:012d}","startsAt":start,"endsAt":end,
+              "actualStartsAt":actual_start,"actualEndsAt":actual_end,"revision":1,"shiftGrosz":0,"overtimeHourGrosz":0,"overtimeMinutes":0,"cancelledAt":None,"corrections":[]})
     return {"personKey":"E_fixturea","rates":None,"shifts":rows,"mainShifts":[]}
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -150,6 +158,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if state=="partial" and week==PARTIAL_WEEK:self.reply(200,{"exists":False});return
             self.reply(200,week_doc(week));return
         if p=="/api/kamag":
+            if state=="denied":self.reply(403,{"error":"KAMAG_FORBIDDEN"});return
             self.reply(200,kamag());return
         if p=="/api/kamag/unavailability":
             self.reply(200,{"unavailable":[]});return
@@ -372,20 +381,99 @@ def range_rows(tree,expected,selected):
         assert a[2]<=b[0]+2 and a[1]==b[1],"Shift columns overlap or do not align"
         if not any(n.get("text")==date and visible(n) for n in node.iter("node")):continue
         ltext,rtext=[slot_text(n,True) for n in slots]
-        if not ("FIXTURE A" in ltext and "08:00-20:00" in ltext and "FX"+date[-2:] in ltext):continue
-        if selected:
-            if "FIXTURE B" in rtext:raise AssertionError("Other employee leaked into selected column")
-            if not re.fullmatch(r"-(?:\s+-)*",rtext.strip()):continue
+        slot2time="22:00-10:00 +1" if dt.date.fromisoformat(date).weekday()==2 else "20:00-08:00 +1"
+        own1="FIXTURE A" in ltext and "08:00-20:00" in ltext and "FX"+date[-2:] in ltext
+        own2="FIXTURE B" in rtext and slot2time in rtext and "FX"+date[-2:] in rtext
+        if selected=="owner":
+            if "FIXTURE B" in rtext or "FIXTURE B" in ltext:raise AssertionError("Other employee leaked into owner column")
+            if not own1:continue
+            if "KAMAG" not in rtext and not re.fullmatch(r"-(?:\s+-)*",rtext.strip()):continue
             if "Wolna" in rtext:raise AssertionError("Filtered row mislabeled free")
-        else:
-            if not ("FIXTURE B" in rtext and "20:00-08:00" in rtext and "FX"+date[-2:] in rtext):continue
+        elif selected=="other":
+            if "FIXTURE A" in ltext or "KAMAG" in ltext or "KAMAG" in rtext:raise AssertionError("Owner leaked into other employee row")
+            if not own2 or not re.fullmatch(r"-(?:\s+-)*",ltext.strip()):continue
+        elif not (own1 and own2):continue
         out[date]={"date":date,"bounds":bounds(node),"I":ltext,"II":rtext,"slotBounds":[a,b]}
     return out
+
+def tile_records(tree,selected,mode_label,seen,captures):
+    records={}
+    for node in tree.iter("node"):
+        rid=node.get("resource-id","")
+        match=re.search(r"range-table-kamag-(\d{4}-\d{2}-\d{2})-([12])-(\d+)$",rid)
+        outside=re.search(r"range-table-kamag-outside-(\d{4}-\d{2}-\d{2})-(\d+)$",rid)
+        strip=re.search(r"range-table-layer-(\d{4}-\d{2}-\d{2})-(\d+)$",rid)
+        txt=slot_text(node)
+        if selected=="owner" and strip and "KAMAG" in txt:raise AssertionError("Assigned selected KAMAG leaked into full-width layer strip")
+        if selected!="owner" and (match or outside):raise AssertionError("Private KAMAG cell leaked into non-owner view")
+        if selected=="other" and strip and "KAMAG" in txt:raise AssertionError("KAMAG layer leaked into other selection")
+        if not (match or outside) or not visible(node):continue
+        if outside:
+            # Outside tile is legitimate only for literal gap/carry, not assigned.
+            if not ("Poza godzinami zmian" in txt or "Kontynuacja spoza zakresu" in txt):raise AssertionError("Unlabeled outside KAMAG")
+            key=rid;records[key]={"outside":True,"date":outside.group(1),"label":txt,"bounds":bounds(node)}
+            continue
+        date,slot,idx=match.groups()
+        row=row_node(tree,date)
+        if row is None:continue
+        slots=row_slots(row,date)
+        if len(slots)!=2:continue
+        sb=bounds(slots[int(slot)-1]);tb=bounds(node)
+        if not visible(slots[int(slot)-1]):continue
+        assert sb[0]-2<=tb[0] and tb[2]<=sb[2]+2 and tb[2]-tb[0]>=.8*(sb[2]-sb[0]),"KAMAG tile not inside exact shift column"
+        assert sb[1]-2<=tb[1] and tb[3]<=sb[3]+2,"KAMAG tile not stacked inside exact row cell"
+        children=[(view_text(n),bounds(n)) for n in node.iter("node") if visible(n) and view_text(n)]
+        label=next((t for t,b in children if t.startswith("KAMAG") and not re.search(r"\d{2}:\d{2}",t)),None)
+        tiletime=next((t for t,b in children if re.fullmatch(r"\d{2}:\d{2}-\d{2}:\d{2}(?: \+1)?",t)),None)
+        if not label or not tiletime:continue
+        actual="fakt" in label
+        if slot=="1":
+            # Ordinary normal block must be above the full colored selected tile.
+            normal=next((n for n in slots[0].iter("node") if n.get("text")=="FIXTURE A"),None)
+            if normal is None or len(bounds(normal))!=4:continue
+            assert bounds(normal)[3]<=tb[1]+4,"Own normal block not stacked above selected KAMAG"
+        record={"date":date,"slot":int(slot),"actual":actual,"label":label,"time":tiletime,"bounds":tb,"slotBounds":sb}
+        records[rid]=record
+        current=now_monday()
+        day=dt.date.fromisoformat(date)
+        if mode_label=="week-owner" and day in (current+dt.timedelta(days=1),current+dt.timedelta(days=5)):
+            capture="tile-"+date+"-"+slot+"-"+("actual" if actual else "plan")
+            if capture not in captures:
+                e3.capture(capture);captures.add(capture)
+    for key,record in records.items():
+        if key not in seen:
+            print("TILE FIXTURE actual tile",json.dumps({"mode":mode_label,"id":key,**record},ensure_ascii=False),flush=True)
+            seen[key]=record
+    return records
+def verify_core_tiles(seen,expected):
+    monday=now_monday()
+    if monday.isoformat() not in expected:return
+    # Core expected Sat N, daytime Tue D, actual separately and real Wed gap.
+    def check(i,slot,time,actual=False):
+        day=(monday+dt.timedelta(days=i)).isoformat()
+        found=[r for r in seen.values() if not r.get("outside") and r["date"]==day and r["slot"]==slot and r["actual"]==actual and r["time"]==time]
+        assert len(found)==1,{"expected":(day,slot,time,actual),"found":found}
+    for i,slot,time,actual in [(0,2,"06:00-08:00 +1",False),(0,2,"06:15-08:00 +1",True),(1,1,"08:00-18:00",False),(1,1,"08:00-17:30",True),(2,1,"18:00-20:00",False),(2,2,"22:00-06:00 +1",False),(5,1,"18:00-20:00",False),(5,2,"20:00-06:00 +1",False),(5,1,"19:00-20:00",True),(5,2,"20:00-05:30 +1",True),(6,1,"18:00-20:00",False),(6,2,"20:00-06:00 +1",False)]:
+        day=(monday+dt.timedelta(days=i)).isoformat()
+        if day in expected:check(i,slot,time,actual)
+    wed=(monday+dt.timedelta(days=2)).isoformat()
+    if wed in expected:
+        gaps=[r for r in seen.values() if r.get("outside") and r["date"]==wed and "Poza godzinami zmian" in r["label"] and "20:00-22:00" in r["label"]]
+        assert len(gaps)==2,{"expected":"plan+actual genuine Wed gap20-22","found":gaps}
+    if expected[0]==monday.isoformat():
+        carry=[r for r in seen.values() if r.get("outside") and r["date"]==expected[0] and "Kontynuacja spoza zakresu" in r["label"] and ("00:00-06:00" in r["label"] or "00:00-05:30" in r["label"])]
+        assert len(carry)==2,{"expected":"previous Sunday carry plan/fact","carry":carry}
+    # A Sunday II interval may carry only if Sunday lies outside the visible range.
+    for date in expected:
+        day=dt.date.fromisoformat(date)
+        if day.weekday()!=0 or (day-dt.timedelta(days=1)).isoformat() not in expected:continue
+        carry=[r for r in seen.values() if r.get("outside") and r["date"]==date and "Kontynuacja spoza zakresu" in r["label"] and ("00:00-06:00" in r["label"] or "00:00-05:30" in r["label"])]
+        assert not carry,{"duplicateSundayMonday":date,"carry":carry}
 
 def scan_range(expected,selected,label):
     top()
     # Sequential adjacent viewport sampling: no duplicate date counts, no fast overscroll.
-    found={}; ordered=[]; headers_seen=set(); header_weeks=set(); last=None; unchanged=0; save=None; kamag_seen=False
+    found={}; ordered=[]; headers_seen=set(); header_weeks=set(); last=None; unchanged=0; save=None; kamag_seen=False; tiles={}; captures=set()
     for _ in range(75):
         tree=e3.dump()
         update_viewport(tree)
@@ -396,6 +484,7 @@ def scan_range(expected,selected,label):
             if t.strip().upper() in ("DZIEŃ","I ZMIANA","II ZMIANA"):headers_seen.add(t.strip().upper())
             if re.search(r"KAMAG(?:\s*·\s*fakt)?\s*(?:·\s*)?\d{2}:\d{2}",t):kamag_seen=True
         current_rows=range_rows(tree,expected,selected)
+        tile_records(tree,selected,label,tiles,captures)
         for table in tree.iter("node"):
             match=re.search(r"range-week-table-(\d{4}-\d{2}-\d{2})-\d{4}-\d{2}-\d{2}$",table.get("resource-id",""))
             if not match:continue
@@ -429,6 +518,11 @@ def scan_range(expected,selected,label):
     assert save,"JPG action not enabled after safe measurements"
     e3.capture(label+"-range-bottom-measured")
     print("RANGE FIXTURE complete ordered actual dates and measured export",label,len(found),save,flush=True)
+    if selected=="owner":
+        verify_core_tiles(tiles,expected)
+        assert tiles,"Selected owner KAMAG tiles not rendered"
+        print("TILE FIXTURE selected owned range placement/gap/carry PASS",label,len(tiles),flush=True)
+    else:assert not tiles,"Tile leaked to other/all view"
     return kamag_seen
 def choose_month_31(monday):
     # Mode month anchors on selected displayed Monday; January or December
@@ -479,7 +573,7 @@ def run():
     flat=schedule("2026-12-28")
     assert flat["_revision"]==1 and "data" not in flat
     assert settings()["data"]["hours"]==12 and "E_fixturea" in settings()["data"]["customPeople"]
-    assert len(kamag()["shifts"])==11 and kamag()["personKey"]=="E_fixturea"
+    assert len(kamag()["shifts"])==44 and kamag()["personKey"]=="E_fixturea"
     for invalid in ("2026-12-29","20261228","bad"):
         try:week_doc(invalid)
         except (ValueError,AssertionError):pass
@@ -534,20 +628,28 @@ def run():
         top();exact_button("2 tygodnie")
         e3.wait("GRAFIK GŁÓWNY · PODGLĄD",seconds=45)
         expected_two=dates_between(monday,monday+dt.timedelta(days=14))
+        expected_week=dates_between(monday,monday+dt.timedelta(days=7))
         scroll_find("FIXTURE A")
         scan_range(expected_two,False,"two-all")
         top();exact_button("KAMAG WYŁ.")
-        assert scan_range(expected_two,False,"two-all-kamag"),"Enabled admin KAMAG not visible in range"
+        assert scan_range(expected_two,False,"two-all-kamag"),"Enabled admin KAMAG not visible in all range"
         top();exact_button("FIXTURE A")
-        assert scan_range(expected_two,True,"two-selected-kamag"),"Selected owner's KAMAG not visible"
+        scan_range(expected_two,"owner","two-owner")
+        top();exact_button("FIXTURE B")
+        scan_range(expected_two,"other","two-other")
+        top();exact_button("FIXTURE A")
+        top();exact_button("JPG tygodnia")
+        # Selected visible week uses identical cell tiles and capture surface.
+        top();exact_button("FIXTURE A")
+        scan_range(expected_week,"owner","week-owner")
         top();exact_button("Miesiąc")
         first,end=choose_month_31(monday)
         expected_month=dates_between(first,end)
         top();exact_button("Wszyscy")
         scan_range(expected_month,False,"month-all")
         top();exact_button("FIXTURE A")
-        scan_range(expected_month,True,"month-selected")
-        # Selected month retains exact expected dates and no duplicate days.
+        scan_range(expected_month,"owner","month-owner")
+        # Partial missing week must keep dates but no invented free/owner tiles there.
         global PARTIAL_WEEK
         partial=first+dt.timedelta(days=(7-first.weekday())%7+7)
         PARTIAL_WEEK=partial.isoformat()
@@ -556,6 +658,15 @@ def run():
         wait_count("/api/store/schedules/"+PARTIAL_WEEK,"partial")
         scroll_find("Nie można potwierdzić pełnego zakresu")
         verify_partial(expected_month,PARTIAL_WEEK)
+        mode("denied")
+        top();exact_button("Odśwież zakres")
+        wait_count("/api/kamag","denied")
+        e3.wait("Nie można potwierdzić grafiku wybranego zakresu",seconds=40)
+        denied_tree=e3.dump()
+        assert not any("range-table-kamag-" in n.get("resource-id","") for n in denied_tree.iter("node")),"Denied KAMAG retained private tiles"
+        assert not any(re.fullmatch(r"Zapisz (?:JPG zakresu|\d+ ponumerowanych plików JPG)",(n.get("text") or n.get("content-desc") or "").strip()) and n.get("enabled")=="true" and n.get("clickable")=="true" for n in denied_tree.iter("node")),"Denied range export still enabled"
+        e3.capture("range-denied-no-private-tile")
+        print("TILE FIXTURE denied KAMAG no private tiles, no export PASS",flush=True)
         mode("normal")
         top();exact_button("Tydzień · edycja")
         e3.wait("TABELA",seconds=45)
@@ -566,7 +677,7 @@ def run():
         with LOCK: weeks=set(WEEKS)
         expected_doc_weeks={str(dt.date.fromisoformat(d)-dt.timedelta(days=dt.date.fromisoformat(d).weekday())) for d in expected_two+expected_month}
         assert expected_doc_weeks<={week for phase,week in weeks if phase=="normal"},(expected_doc_weeks,weeks)
-        print("RANGE FIXTURE actual 14/31 day all/selected table, safe measured JPG, partial neutral and original weekly return PASS",flush=True)
+        print("TILE FIXTURE actual weekly/14/31 owner colored cells, all/other/denied privacy, genuine gap/carry, measured JPG and partial unknown PASS",flush=True)
 
         isolation()
         with LOCK: assert not BAD, BAD

@@ -1,7 +1,7 @@
-name: QA Range Table Android Fixture (NEVER MERGE)
+name: QA Range KAMAG Tiles Android Fixture (NEVER MERGE)
 on:
   push:
-    branches: ['qa/range-table-android-fixture-20270102']
+    branches: ['qa/range-kamag-tiles-android-fixture-20270102']
     paths:
       - '.github/workflows/qa-owner-read-android-fixture.yml'
       - 'GrafikPracy_Final/scripts/qa-owner-read-android-fixture.py'
@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   owner-read:
-    if: github.ref == 'refs/heads/qa/range-table-android-fixture-20270102'
+    if: github.ref == 'refs/heads/qa/range-kamag-tiles-android-fixture-20270102'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - label: candidate
-            source: bb911ea2748fce76a2d07e8ac145fb1101a35422
+            source: 888bf1ade4a9bdbe746bff2d0f66fae9c735ea73
     env:
       QA_OWNER_VARIANT: ${{ matrix.label }}
       QA_OWNER_SOURCE: ${{ matrix.source }}
