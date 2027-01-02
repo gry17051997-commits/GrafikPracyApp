@@ -443,16 +443,16 @@ test('actual detail displays recognized short distance in metres instead of roun
 });
 
 const warehouseDwell={id:'warehouse-stop-synthetic',type:'warehouse_stop',vehicleId:'A',warehouseName:'TEST DC',
-  startedAt:'2027-01-02T22:50:00Z',endedAt:'2027-01-02T23:10:00Z',durationSeconds:1200};
+  startedAt:'2026-01-02T22:50:00Z',endedAt:'2026-01-02T23:10:00Z',durationSeconds:1200};
 for(const os of ['web','android'])test(os+' warehouse stops interleave with trips and are excluded from route stats and CSV',async()=>{
-  const before={...routeTrip('before',10),startedAt:'2027-01-02T22:00:00Z',endedAt:'2027-01-02T22:50:00Z'};
-  const after={...routeTrip('after',11),startedAt:'2027-01-02T23:10:00Z',endedAt:'2027-01-02T23:50:00Z'};
+  const before={...routeTrip('before',10),startedAt:'2026-01-02T22:00:00Z',endedAt:'2026-01-02T22:50:00Z'};
+  const after={...routeTrip('after',11),startedAt:'2026-01-02T23:10:00Z',endedAt:'2026-01-02T23:50:00Z'};
   const h=routePanelHarness(os,[before,after],[warehouseDwell,{...warehouseDwell,id:'other',vehicleId:'B',warehouseName:'OTHER'}]);
   h.render();await settle();const tree=h.render(),nodes=h.flatten(tree);
   const a=nodes.findIndex(n=>n.props.key==='after'),stop=nodes.findIndex(n=>n.props.testID==='warehouse-stop-row'),b=nodes.findIndex(n=>n.props.key==='before');
   assert.ok(a>=0&&a<stop&&stop<b);
   const card=nodes[stop];assert.equal(card.type,'View');assert.equal(card.props.onPress,undefined);
-  assert.match(h.textOf(card),/02\.01\.2027.*23:50.*03\.01\.2027.*00:10.*POSTÓJ: TEST DC.*20 min.*poza czasem trasy/);
+  assert.match(h.textOf(card),/02\.01\.2026.*23:50.*03\.01\.2026.*00:10.*POSTÓJ: TEST DC.*20 min.*poza czasem trasy/);
   assert.doesNotMatch(h.textOf(tree),/OTHER/);
   assert.match(h.textOf(tree),/Dystans tras \(2\/2\)/);
   assert.match(h.textOf(tree),/Tylko widoczne trasy.*\(2\)/);
