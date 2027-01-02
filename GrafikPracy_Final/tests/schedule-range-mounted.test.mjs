@@ -521,3 +521,12 @@ test('actual weekly and range availability share durable latest preference durin
   assert.equal(values.get('availability-overlay-v1:fixture'),'0');assert.equal(pending.length,1);w.stop();
  }
 });
+
+test('actual filtered multi-range uses full KAMAG tiles inside correct shift cells, not assigned strips',async()=>{
+ const h=mounted('admin','android',{mode:'two',kamag:true});let tree=await h.ready();
+ h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+ const nodes=h.flatten(tree),tiles=nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-'));
+ assert.ok(tiles.length>0,'actual full cell KAMAG tiles expected');
+ assert.doesNotMatch(h.textOf(tree),/FOREIGN_KAMAG|MAG B/);
+ assert.equal(nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&h.textOf(n).includes('KAMAG')).length,0);
+});

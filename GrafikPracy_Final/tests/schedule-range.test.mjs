@@ -112,3 +112,17 @@ test('verified overnight KAMAG retains original Warsaw endpoints on both dated s
  assert.deepEqual(first.layers[0].interval,interval);assert.deepEqual(next.layers[0].interval,interval);assert.equal(next.layers[0].continued,true);
  assert.doesNotMatch(JSON.stringify(result),/12345678|38000|overtimeHourGrosz/);
 });
+
+test('verified KAMAG night and fact project exact I/II intersections instead of only civil-day strips',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-09T17:00:00Z',endsAt:'2027-01-10T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:'2027-01-09T17:15:00Z',actualEndsAt:'2027-01-10T04:30:00Z',cancelledAt:null,corrections:[]};
+ const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
+ const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:path.startsWith('/store/schedules/')?
+  weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan,layers:{kamag:true,availability:false}});
+ assert.equal(result.ready,true);
+ const sat=result.weeks[0].days[5],sun=result.weeks[0].days[6];
+ assert.deepEqual(sat.kamagCells.slots[0].map(x=>[x.label,x.time]),[['KAMAG','18:00–20:00'],['KAMAG · fakt','18:15–20:00']]);
+ assert.deepEqual(sat.kamagCells.slots[1].map(x=>[x.label,x.time]),[['KAMAG','20:00–06:00 +1'],['KAMAG · fakt','20:00–05:30 +1']]);
+ assert.deepEqual(sat.kamagCells.outside,[]);assert.deepEqual(sun.kamagCells.slots,[[],[]]);assert.deepEqual(sun.kamagCells.outside,[]);
+ assert.doesNotMatch(JSON.stringify(sat.kamagCells),/12345678|38000|overtimeHourGrosz/);
+});
