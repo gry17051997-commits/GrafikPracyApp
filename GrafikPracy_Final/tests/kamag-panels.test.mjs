@@ -215,7 +215,7 @@ test('MOJE monthly days distinguish main/blue and KAMAG/orange, preserving selec
 async function pendingAvailabilityFixture(mode){
  const fs=await import('node:fs');const {createRequire}=await import('node:module');
  const require=createRequire(import.meta.url),babel=require('@babel/core'),model=await import('../kamagViewModel.mjs'),calendar=await import('../kamagCalendar.mjs');
- let cursor=0,cells=[],effects=[],calls=[],timers=new Map(),seq=0,resolveWrite,writeRow,readGate=null;
+ let cursor=0,cells=[],effects=[],calls=[],timers=new Map(),seq=0,resolveWrite,rejectWrite,writeRow,readGate=null;
  const month=model.warsawFields(new Date()).date;
  const base={id:'00000000-0000-4000-8000-000000000001',startsAt:model.localIso(month,'06:00'),endsAt:model.localIso(month,'14:00'),revision:1,cancelledAt:null};
  let items=mode==='delete'?[base]:[];
@@ -224,8 +224,8 @@ async function pendingAvailabilityFixture(mode){
  for(const n of ['View','ScrollView','Text'])native[n]=n;
  const modules={react,'react-native':native,'./kamagViewModel.mjs':model,'./kamagCalendar.mjs':calendar,'./KamagCalendar':{MonthCalendar:'Calendar',TimeFields:'TimeFields',CalendarButton:'Button'},'./apiClient':{openAvailabilitySession:async(uid,key)=>({
    read:async range=>{calls.push(['read',uid,key,range]);if(readGate){const wait=readGate;readGate=null;await wait;}return {personKey:key,intervals:uid==='fixture'?items.slice():[]}},
-   interval:async(id,p)=>{calls.push(['put',uid,id,p]);writeRow={id,startsAt:p.startsAt,endsAt:p.endsAt,revision:p.expectedRevision+1,cancelledAt:null};return new Promise(r=>resolveWrite=r)},
-   cancel:async(id,revision)=>{calls.push(['delete',uid,id,revision]);writeRow={...base,revision:revision+1,cancelledAt:new Date().toISOString()};return new Promise(r=>resolveWrite=r)}
+   interval:async(id,p)=>{calls.push(['put',uid,id,p]);writeRow={id,startsAt:p.startsAt,endsAt:p.endsAt,revision:p.expectedRevision+1,cancelledAt:null};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})},
+   cancel:async(id,revision)=>{calls.push(['delete',uid,id,revision]);writeRow={...base,revision:revision+1,cancelledAt:new Date().toISOString()};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})}
  })}};
  const code=babel.transformSync(fs.readFileSync(new URL('../AvailabilityPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
  const out={};new Function('exports','require','setTimeout','clearTimeout',code)(out,id=>modules[id],(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id},id=>timers.delete(id));
@@ -235,7 +235,7 @@ async function pendingAvailabilityFixture(mode){
  const find=(tree,title)=>flatten(tree).find(x=>x.type==='Button'&&x.props.title===title);
  const tick=()=>new Promise(r=>setImmediate(r));
  function remount(uid='fixture',key='P'){for(const cell of cells)cell?.cleanup?.();cells=[];effects=[];root=out.default({ownerUid:uid,personKey:key});return render();}
- return {calls,render,find,tick,remount,holdRead(){let release;readGate=new Promise(r=>release=r);return release;},expire(){const timer=[...timers.values()].find(x=>x.ms===15000);assert.ok(timer,'bounded UI uncertainty timer');timer.fn();},settle(){items=items.filter(x=>x.id!==writeRow.id).concat(writeRow);resolveWrite({interval:writeRow})}};
+ return {calls,render,find,tick,remount,holdRead(){let release;readGate=new Promise(r=>release=r);return release;},expire(){const timer=[...timers.values()].find(x=>x.ms===15000);assert.ok(timer,'bounded UI uncertainty timer');timer.fn();},settle(){items=items.filter(x=>x.id!==writeRow.id).concat(writeRow);resolveWrite({interval:writeRow})},reject(e){rejectWrite(e)}};
 }
 for(const mode of ['put','delete'])test('actual availability '+mode+' timeout allows read but not a second mutation; reconciliation survives remount',async()=>{
  const h=await pendingAvailabilityFixture(mode);h.render();await h.tick();let tree=h.render(),save;
@@ -261,5 +261,21 @@ test('availability read started while mutation still pending cannot reconcile wh
  h.settle();await pending;releaseRead();await early;tree=h.render();
  assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
  await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);
+ assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const [label,error,unlocked] of [
+ ['contract rejection',{status:409,code:'REVISION_CONFLICT'},true],
+ ['unknown transport',new Error('lost response'),false],
+ ['generic HTTP 409',{status:409,code:'UNKNOWN'},false],
+ ['server failure',{status:503,code:'SERVER_UNAVAILABLE'},false]
+])test('availability timeout followed by '+label+' requires fresh read; only explicit rejection unlocks',async()=>{
+ const h=await pendingAvailabilityFixture('put');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Zgłoś niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Zapisz niedostępność').props.onPress();await h.tick();h.expire();tree=h.render();
+ h.reject(error);await pending;await h.tick();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,!unlocked);
+ assert.equal(JSON.stringify(tree).includes('Serwer odrzucił zapis'),unlocked);
  assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
 });
