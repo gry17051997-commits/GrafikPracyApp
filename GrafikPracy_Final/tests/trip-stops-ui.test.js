@@ -148,13 +148,31 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
 // Route helper uses synthetic coordinates only and never calls a network endpoint.
 const p=(lat,lon,t=0,accuracy=10)=>({latitude:lat,longitude:lon,observedAt:new Date(1700000000000+t*1000).toISOString(),accuracy});
 const query=points=>new URL(tripGoogleMapsUrl(points)).searchParams;
+const queryVia=points=>new URL(tripGoogleMapsUrl(points,{viaGpsPoints:true})).searchParams;
+test('default directions use only cleaned chronological endpoints even for a dense detour',()=>{
+  const points=[p(10.03,20.03,4),p(10,20,0),p(10.01,20.02,1),p(10.01,20.03,2),p(10.02,20.02,3),p(90,20,9,101)];
+  const q=query(points);
+  assert.equal(q.get('origin'),'10.000000,20.000000');
+  assert.equal(q.get('destination'),'10.030000,20.030000');
+  assert.equal(q.get('waypoints'),null);
+  assert.equal(q.get('travelmode'),'driving');
+  assert.equal(q.has('dir_action'),false);
+  assert.ok(queryVia(points).get('waypoints'));
+});
+test('default directions decline a closed loop; explicit GPS approximation remains available',()=>{
+  const points=[p(10,20,0),p(11,20,1),p(10,20,2)];
+  assert.equal(tripGoogleMapsUrl(points),null);
+  const q=queryVia(points);assert.equal(q.get('origin'),q.get('destination'));
+  assert.equal(q.get('waypoints'),'11.000000,20.000000');
+});
+
 test('two points work irrespective of stops',()=>{const q=query([p(10,20),p(10.01,20.01,1)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('destination'),'10.010000,20.010000');assert.equal(q.get('waypoints'),null)});
-test('chronological route and intermediate sample included',()=>{const q=query([p(10.04,20,4),p(10,20,0),p(10.02,20.02,2)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('waypoints'),'10.020000,20.020000');});
-test('dense route capped to 3 ordered intermediate positions',()=>{const q=query(Array.from({length:200},(_,i)=>p(10+i/1000,20,i)));const w=q.get('waypoints').split('|').map(x=>Number(x.split(',')[0]));assert.equal(w.length,3);assert.ok(w[0]<w[1]&&w[1]<w[2]);});
+test('chronological route and intermediate sample included',()=>{const q=queryVia([p(10.04,20,4),p(10,20,0),p(10.02,20.02,2)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('waypoints'),'10.020000,20.020000');});
+test('dense route capped to 3 ordered intermediate positions',()=>{const q=queryVia(Array.from({length:200},(_,i)=>p(10+i/1000,20,i)));const w=q.get('waypoints').split('|').map(x=>Number(x.split(',')[0]));assert.equal(w.length,3);assert.ok(w[0]<w[1]&&w[1]<w[2]);});
 test('missing/inaccurate/out of range data never creates fake markers',()=>{const q=query([{...p(null,20,0)},p(10,20,1),p(11,20,2,101),p(91,20,3),p(10.02,20,4)]);assert.equal(q.get('origin'),'10.000000,20.000000');assert.equal(q.get('waypoints'),null);});
 test('no valid route means null',()=>{assert.equal(tripGoogleMapsUrl([]),null);assert.equal(tripGoogleMapsUrl([p(0,0),p(10,20)]),null);assert.equal(tripGoogleMapsUrl([p(10,20),p(10,20,1)]),null);});
-test('closed loop treated as recorded waypoints not simply empty',()=>{const q=query([p(10,20),p(11,20,1),p(10,20,2)]);assert.equal(q.get('origin'),q.get('destination'));assert.equal(q.get('waypoints'),'11.000000,20.000000');});
-test('only explicit Google Maps URL with correct encoding',()=>{const url=tripGoogleMapsUrl([p(10,20),p(10.01,20,1),p(10.02,20,2),p(10.03,20,3)]);assert.equal(new URL(url).origin,'https://www.google.com');assert.equal(new URL(url).searchParams.get('api'),'1');assert.ok(url.length<2048);assert.ok(url.includes('%7C'));});
+test('closed loop treated as recorded waypoints not simply empty',()=>{const q=queryVia([p(10,20),p(11,20,1),p(10,20,2)]);assert.equal(q.get('origin'),q.get('destination'));assert.equal(q.get('waypoints'),'11.000000,20.000000');});
+test('only explicit Google Maps URL with correct encoding',()=>{const url=tripGoogleMapsUrl([p(10,20),p(10.01,20,1),p(10.02,20,2),p(10.03,20,3)],{viaGpsPoints:true});assert.equal(new URL(url).origin,'https://www.google.com');assert.equal(new URL(url).searchParams.get('api'),'1');assert.ok(url.length<2048);assert.ok(url.includes('%7C'));});
 
 test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p(10,20),p(10.01,20,1,-1),p(10.02,20,2,'unknown'),p(10.03,20,3,true),p(10.04,20,4)]);assert.equal(q.get('waypoints'),null);});
 
@@ -201,7 +219,8 @@ const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   distanceKm:lat,durationSeconds:600,averageSpeedKmh:30,stops:[],
   points:Array.from({length:points},(_,i)=>p(lat+i/1000,20+i/1000,i))
 });
-const routeButton='Otwórz całą trasę w Mapach Google';
+const routeButton='Otwórz w Google Maps (start → koniec)';
+const viaButton='Otwórz przez punkty GPS (przybliżenie)';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 async function showRoute(h,km){
   await h.button(h.render(),km.toFixed(1)+' km').props.onPress();
@@ -213,9 +232,35 @@ for(const os of ['web','android'])test(os+' actual route button works with zero 
   const tree=await showRoute(h,10);
   const btn=h.button(tree,routeButton);
   assert.ok(btn);assert.equal(btn.props.disabled,false);assert.equal(h.links.length,0);
-  assert.match(h.textOf(tree),/Przybliżony przebieg przez punkty GPS/);
+  assert.match(h.textOf(tree),/Nie odtwarza całego zapisanego śladu/);
+  assert.equal(h.button(tree,viaButton),undefined);
   await btn.props.onPress();
   assert.equal(h.links.length,1);assert.equal(new URL(h.links[0]).searchParams.get('origin'),'10.000000,20.000000');
+});
+for(const os of ['web','android'])test(os+' directions distinguish default endpoints from optional GPS approximation',async()=>{
+  const h=routePanelHarness(os,[routeTrip('first',10,'A',9),routeTrip('second',11,'A',9)]);
+  h.render();await settle();const tree=await showRoute(h,10);
+  const direct=h.button(tree,routeButton),via=h.button(tree,viaButton);
+  assert.ok(direct&&!direct.props.disabled&&via&&!via.props.disabled);
+  assert.match(h.textOf(tree),/mogą powstać dodatkowe objazdy/);
+  assert.equal(h.links.length,0);
+  await direct.props.onPress();await via.props.onPress();
+  const [a,b]=h.links.map(url=>new URL(url).searchParams);
+  assert.equal(a.get('origin'),b.get('origin'));assert.equal(a.get('destination'),b.get('destination'));
+  assert.equal(a.has('waypoints'),false);assert.equal(b.get('waypoints').split('|').length,3);
+  assert.ok(!a.has('dir_action')&&!b.has('dir_action'));
+  await showRoute(h,11);
+  await direct.props.onPress();await via.props.onPress();
+  assert.equal(h.links.length,2);
+});
+test('actual closed loop disables direct route but permits explicit approximate GPS navigation',async()=>{
+  const loop={...routeTrip('loop',10),points:[p(10,20),p(11,20,1),p(10,20,2)]};
+  const h=routePanelHarness('android',[loop]);h.render();await settle();
+  const tree=await showRoute(h,10),direct=h.button(tree,routeButton),via=h.button(tree,viaButton);
+  assert.equal(direct.props.disabled,true);assert.ok(via&&!via.props.disabled);
+  await direct.props.onPress();assert.equal(h.links.length,0);
+  await via.props.onPress();assert.equal(h.links.length,1);
+  assert.equal(new URL(h.links[0]).searchParams.get('waypoints'),'11.000000,20.000000');
 });
 test('actual button disables incomplete route and click cannot start navigation',async()=>{
   const h=routePanelHarness('android',[routeTrip('single',10,'A',1)]);
@@ -265,7 +310,7 @@ test('many-point closed loop keeps a distinct detour even when samples repeat it
   const points=Array.from({length:17},(_,i)=>i%2?p(10.01+i/1000,20,i):p(10,20,i));
   // Force selected indices in the helper's three-point sampling to equal origin
   // (interior indices 3,7,11 in this length); consecutive duplicates are avoided.
-  const q=query(points);
+  const q=queryVia(points);
   assert.equal(q.get('origin'),q.get('destination'));
   assert.ok(q.get('waypoints').split('|').some(w=>w!=='10.000000,20.000000'));
 });
