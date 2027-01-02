@@ -23,7 +23,7 @@ function mountedFleet({enabled=true,initialState='active',platform='android'}={}
   requests.push(rec);physical++;peak=Math.max(peak,physical);return headers;
  };
  const timer=(fn,ms)=>{const id={};timers.set(id,{fn,at:now+ms});return id;};
- const api=new Function('AsyncStorage','fetch','process','AbortController','setTimeout','clearTimeout',apiSource+';return {apiGetGps,api};')(
+ const api=new Function('AsyncStorage','fetch','process','AbortController','setTimeout','clearTimeout',apiSource+';return {apiGetGps,apiGetGpsSingleFlight,api};')(
   storage,fakeFetch,{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},AbortController,timer,id=>timers.delete(id));
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
  const react={

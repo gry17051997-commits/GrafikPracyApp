@@ -694,11 +694,6 @@ function AppContent() {
   const globalReadScope=globalReadScopeRef.current;
   const globalReadCurrent=()=>globalReadScopeRef.current===globalReadScope&&!rangeLogoutPendingRef.current;
   const globalReadGeneration=()=>rangeLogoutPendingRef.globalReadGeneration??0;
-  const fleetTabScope=tabScopeRef.current,fleetGeneration=globalReadGeneration();
-  const fleetEnabled=personalAccess&&cloudUser?.role===cloudRole&&tab==='teraz'&&!rangeLogoutPending&&!rangeLogoutPendingRef.current;
-  const fleetCurrent=()=>fleetEnabled&&tabScopeRef.current===fleetTabScope&&fleetTabScope.value==='teraz'&&
-    globalReadCurrent()&&globalReadGeneration()===fleetGeneration;
-  const fleetKey=JSON.stringify([globalReadEpoch,tabEpoch,fleetGeneration,cloudUser?.uid,cloudRole,guestMode]);
 
   // A fresh object retires callbacks from the previous report scope before
   // its React cleanup, including A→B→A even when A is the same user object.
@@ -3116,6 +3111,11 @@ function AppContent() {
       })}
     </View>
   );
+  const fleetTabScope=tabScopeRef.current,fleetGeneration=globalReadGeneration();
+  const fleetEnabled=personalAccess&&cloudUser?.role===cloudRole&&tab==='teraz'&&!rangeLogoutPending&&!rangeLogoutPendingRef.current;
+  const fleetCurrent=()=>fleetEnabled&&tabScopeRef.current===fleetTabScope&&fleetTabScope.value==='teraz'&&
+    globalReadCurrent()&&globalReadGeneration()===fleetGeneration;
+  const fleetKey=JSON.stringify([globalReadEpoch,tabEpoch,fleetGeneration,cloudUser?.uid,cloudRole,guestMode]);
   const ownerOverlayEligible=personalAccess&&cloudRole==='employee'&&cloudUser.role==='employee'&&!rangeLogoutPending;
   const ownerAuthGeneration=reportIdentityRef.durationGeneration??0;
   const ownerLogoutGeneration=rangeLogoutPendingRef.durationGeneration??0;

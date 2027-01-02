@@ -45,7 +45,8 @@ export async function apiMe(){return (await api('/me')).user;}
 export async function apiPatchSchedule(w,p){return api('/schedules/'+encodeURIComponent(w)+'/patch',{method:'PATCH',body:p});}
 export async function apiApproveProposal(id,p){return api('/proposals/'+encodeURIComponent(id)+'/approve',{method:'POST',body:p});}
 export async function apiRejectProposal(id){return api('/proposals/'+encodeURIComponent(id)+'/reject',{method:'POST',body:{}});}
-export async function apiGetGps(options){return (await api('/gps/vehicles',{timeoutMs:20000,...(options?{authorize:options.authorize,authorizationErrorCode:'GPS_READ_STALE',gpsVehiclesTransport:options.transport}:{})}))?.vehicles;}
+export async function apiGetGps(){return (await api('/gps/vehicles',{timeoutMs:20000}))?.vehicles;}
+export async function apiGetGpsSingleFlight({authorize,transport}){return (await api('/gps/vehicles',{timeoutMs:20000,authorize,authorizationErrorCode:'GPS_READ_STALE',gpsVehiclesTransport:transport}))?.vehicles;}
 export async function apiGetMatchedHistory(vehicleId){return api('/gps/'+encodeURIComponent(vehicleId)+'/history?matched=1',{timeoutMs:20000});}
 export async function apiGetMyGps(){return (await api('/gps/mine')).vehicle;}
 export async function apiPostGps(payload,deviceToken){

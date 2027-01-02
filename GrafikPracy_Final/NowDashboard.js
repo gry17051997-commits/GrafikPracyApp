@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import useSecondTicker from './hooks/useSecondTicker';
 import {View, Text, StyleSheet, ScrollView, Platform, Linking, TouchableOpacity, AppState} from 'react-native';
-import {apiGetGps} from './apiClient';
+import {apiGetGpsSingleFlight} from './apiClient';
 import {WebView} from 'react-native-webview';
 
 import {visibleWebMapTiles, webMapPosition} from './webMiniMap';
@@ -145,7 +145,7 @@ export default function NowDashboard({weeks,rotation,warehouse,times,personColor
      scope.generation===request.generation&&scope.latest===request&&!request.expired&&fleetCurrent();
    async function load(){
      try{
-       const rows=await apiGetGps({authorize:()=>current()&&fleetSlotRef.current===request,
+       const rows=await apiGetGpsSingleFlight({authorize:()=>current()&&fleetSlotRef.current===request,
          transport:{onDispatch:()=>{request.dispatched=true;},onSettled:release}});
        if(!current())return;
        const ordered=(Array.isArray(rows)?rows:[]).slice().sort((a,b)=>String(a.registration||a.name||a.id).localeCompare(String(b.registration||b.name||b.id),'pl'));
