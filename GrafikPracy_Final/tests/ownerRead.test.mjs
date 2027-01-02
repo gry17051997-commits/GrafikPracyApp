@@ -148,9 +148,8 @@ test('mounted eligible employee can recheck newly granted KAMAG access in same w
     const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive denial polling');
     h.grant(true);retry.props.onPress();tree=await h.settle();
     assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);
-    assert.deepEqual(h.layer(tree).map(r=>[r.person,new Date(r.start).toISOString(),new Date(r.end).toISOString()]),[
-      ['KAMAG','2027-01-05T05:00:00.000Z','2027-01-05T17:00:00.000Z'],
-      ['KAMAG · fakt','2027-01-05T05:15:00.000Z','2027-01-05T16:30:00.000Z']]);
+    assert.deepEqual(h.layer(tree),[
+      {date:'2027-01-05',slot:0,label:'KAMAG · fakt D',time:'06:15–17:30',planText:'Plan: 2027-01-05 06:00 – 2027-01-05 18:00'}]);
     assert.ok(h.capture().owner);
     assert.equal(h.readCount(),1);
     h.grant(false);tree=await h.advance(5000);assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.equal(h.capture().owner,null);
@@ -164,10 +163,10 @@ test('stored opt-out remains discoverable; explicit enable persists, foreground 
   try {
     let tree=await h.settle();assert.equal(h.readCount(),0);
     const open=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(open);open.props.onPress();tree=await h.settle();
-    assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');assert.equal(h.readCount(),1);
+    assert.equal(h.layer(tree)?.[0]?.label,'KAMAG · fakt D');assert.equal(h.readCount(),1);
     h.lifecycle('background');tree=h.render();assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),2,'explicit enable persisted and fresh foreground proof reopens');
-    assert.equal(h.layer(tree)?.[1]?.person,'KAMAG · fakt');
+    assert.equal(h.layer(tree)?.length,1);
     h.switchSession();tree=h.render();assert.equal(h.layer(tree),null);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     tree=await h.settle();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
   }finally{h.stop();}
@@ -192,7 +191,7 @@ test('mounted delegated owner keeps original main grid, gives rows only to displ
   const h=mountedOwner(true,mode);
   try{let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
    assert.match(h.textOf(tree),/Dzień.*I ZMIANA.*II ZMIANA.*FIXTURE SHARED WORKER/);assert.doesNotMatch(h.textOf(tree),/Poniedziałek.*04\.01\.2027|KAMAG plan|KAMAG wykonanie/);
-   if(mode==='normal'){assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');assert.equal(h.layer(tree)?.[1]?.person,'KAMAG · fakt');}
+   if(mode==='normal'){assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.equal(h.layer(tree)?.[0]?.label,'KAMAG · fakt D');assert.equal(h.layer(tree)?.length,1);}
    else{assert.deepEqual(h.layer(tree),[]);assert.match(h.textOf(tree),/Brak zmian/);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);}
   }finally{h.stop();}
  }
@@ -207,7 +206,7 @@ test('mounted failed owner open stays explicit retry, does not auto recheck, and
    assert.equal(h.layer(tree),null);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie|Brak zmian/);
    const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive recheck after failed open');
    const retry=h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG');assert.ok(retry);
-   h.mode('normal');retry.props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');
+   h.mode('normal');retry.props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.label,'KAMAG · fakt D');
   }finally{h.stop();}
  }
 });
@@ -216,7 +215,7 @@ test('actual mounted owner-read opts out of cache query mutation only on native 
  for(const platform of ['android','ios','web']){
   const h=mountedOwner(true,'normal',platform);
   try{
-   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');
+   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.label,'KAMAG · fakt D');
    assert.equal(h.transport.length,5,'initial me/check and explicit me/read/check');
    for(const {path,options} of h.transport){
     assert.equal(options.expectedToken,'session-a');assert.equal(options.timeoutMs,5000);assert.equal(options.headers['Cache-Control'],'no-store');
@@ -276,26 +275,58 @@ test('delegated owner layer is display only and never captured by ordinary JPG w
 });
 
 test('actual delegated display provider and SlotMarks share existing yellow cell style and ignore explicit exports',async()=>{
- const actualLayers=await import('../scheduleLayers.mjs');
+ const actualLayers=await import('../scheduleLayers.mjs'),actualKamag=await import('../kamagViewModel.mjs');
  const source=babel.transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+ for(const platform of ['android','web']){
  const react={createContext:value=>({value,Provider:'Provider'}),useContext:ctx=>ctx.value,useMemo:fn=>fn(),createElement:(type,props,...children)=>({type,props:props||{},children})};
- const native={Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x}};
- const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{},'./apiClient':{},'./scheduleLayers.mjs':actualLayers};
+ const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x}};
+ const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{},'./apiClient':{},'./scheduleLayers.mjs':actualLayers,'./kamagViewModel.mjs':actualKamag};
  const contexts=[];react.createContext=value=>{const ctx={value,Provider:'Provider'};contexts.push(ctx);return ctx;};
  const out={};new Function('exports','require',source)(out,name=>mods[name]);
  const week='2027-01-04',days=Array.from({length:7},()=>({shifts:[{},{}]})),times={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
- const rows=actualOwner.buildOwnerLayerRows(week,{main:[],kamag:[{startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z'}]});
+ const rows=actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[{startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',actualStartsAt:'2027-01-04T17:30Z',actualEndsAt:'2027-01-05T05:30Z'},{actualStartsAt:'2027-01-05T05:00Z',actualEndsAt:'2027-01-05T17:00Z'}]});
  const grid={type:'MainGrid'};
  let provider=out.OwnerKamagDisplay({week,days,times,rows,geometryConfirmed:true,children:grid});
  contexts[1].value=provider.props.value;
  assert.equal(provider.children.at(-1),grid);
- const cell=out.SlotMarks({day:0,slot:0}),night=out.SlotMarks({day:0,slot:1});
- assert.equal(cell.children[1][0].props.accessibilityLabel,'KAMAG 18:00–20:00');
- assert.equal(night.children[1][0].props.accessibilityLabel,'KAMAG 20:00–06:00 +1');
- assert.equal(cell.children[1][0].props.style[1].backgroundColor,'#fef3c7');
- assert.equal(out.SlotMarks({day:0,slot:0,snapshot:null}),null);
+ assert.equal(out.SlotMarks({day:0,slot:0}),null);
+ const night=out.SlotMarks({day:0,slot:1});
+ assert.equal(night.children[1].length,1);
+ assert.equal(night.children[1][0].props.accessibilityLabel,'KAMAG · fakt N 18:30–06:30 +1 Plan: 2027-01-04 18:00 – 2027-01-05 06:00');
+ assert.equal(night.children[1][0].props.style[1].backgroundColor,'#fef3c7');
+ assert.equal(out.SlotMarks({day:1,slot:0}),null);assert.equal(out.SlotMarks({day:1,slot:1}),null);
+ const neutral=out.SlotMarks({day:1,slot:'gap'});
+ assert.equal(neutral.children[0].children[0],'KAMAG · bez przypisania do I/II');
+ assert.equal(neutral.children[1][0].props.accessibilityLabel,'KAMAG · fakt 06:00–18:00');
+ assert.equal(out.SlotMarks({day:0,slot:1,snapshot:null}),null);
+ assert.equal(out.SlotMarks({day:0,slot:1,personFilter:'some-other-person'}),null);
+ // Ordinary #284 all-person and selected-person rows remain unchanged.
+ const ordinary={projected:[{kind:'kamag',selectedKamag:{'2027-01-04':{slots:[[],[{ownerKey:'fixture',label:'KAMAG',planKind:'night',time:'18:00–06:00 +1',startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',planStartsAt:'2027-01-04T17:00Z',planEndsAt:'2027-01-05T05:00Z'}]],outside:[]}},marks:{}}]};
+ for(const personFilter of ['all','fixture']){
+ const cell=out.SlotMarks({day:0,slot:1,snapshot:ordinary,personFilter});
+ assert.equal(cell.children[1].length,1);assert.equal(cell.children[1][0].props.accessibilityLabel,'KAMAG N 18:00–06:00 +1');
+ }
  provider=out.OwnerKamagDisplay({week,days,times,rows,geometryConfirmed:false,children:grid});
- contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:0,slot:0}),null);
+ contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:0,slot:1}),null);
+ provider=out.OwnerKamagDisplay({week,days,times:{...times,s2:'invalid'},rows,geometryConfirmed:true,children:grid});
+ contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:0,slot:1}),null);
+ provider=out.OwnerKamagDisplay({week,days,times,rows:null,geometryConfirmed:true,children:grid});
+ contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:0,slot:1}),null);
+ // Use the actual mounted reader's granted rows, not a reconstruction, as
+ // the real provider input; revoke must immediately remove every delegated tile.
+ const h=mountedOwner(true,'normal',platform,{preference:null});
+ try{
+  let tree=await h.settle();assert.ok(h.capture().owner);assert.equal(h.readCount(),1);
+  provider=out.OwnerKamagDisplay({week,days,times,rows:h.layer(tree),geometryConfirmed:true,children:grid});
+  contexts[1].value=provider.props.value;
+  const day=out.SlotMarks({day:1,slot:0});assert.equal(day.children[1].length,1);
+  assert.match(day.children[1][0].props.accessibilityLabel,/KAMAG · fakt D 06:15–17:30 Plan:/);
+  assert.equal(out.SlotMarks({day:1,slot:1}),null);assert.equal(out.SlotMarks({day:1,slot:'gap'}),null);
+  h.grant(false);tree=await h.advance(5000);assert.equal(h.layer(tree),null);assert.equal(h.capture().owner,null);
+  provider=out.OwnerKamagDisplay({week,days,times,rows:h.layer(tree),geometryConfirmed:true,children:grid});
+  contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:1,slot:0}),null);
+ }finally{h.stop();}
+ }
 });
 test('mounted explicit visibility retires capture generation and prevents parent-retired publication',async()=>{
  const h=mountedOwner(true);
@@ -407,4 +438,42 @@ test('slow local durable preference resolves before fresh automatic grant check,
   assert.deepEqual(h.calls,['/me','/owner-read/check?week=2027-01-04','/me','/owner-read?week=2027-01-04','/owner-read/check?week=2027-01-04']);
   assert.equal(h.readCount(),1);assert.ok(h.layer(tree));assert.ok(h.capture().owner);
  }finally{h.stop();}
+});
+
+test('delegated effective tile is one original row, with visible changed plan and no carry or private data',()=>{
+ const week='2027-01-04';
+ const row={startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',actualStartsAt:'2027-01-04T17:30Z',actualEndsAt:'2027-01-05T05:30Z',uid:'private-uid',rates:999,notes:'PRIVATE',ownerKey:'private-key'};
+ assert.deepEqual(actualOwner.buildOwnerEffectiveTileRows(week,{main:[{shift:1,warehouse:'PRIVATE',startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T19:00Z'}],kamag:[row]}),[
+  {date:'2027-01-04',slot:1,label:'KAMAG · fakt N',time:'18:30–06:30 +1',planText:'Plan: 2027-01-04 18:00 – 2027-01-05 06:00'}
+ ]);
+});
+test('delegated effective plan-only, fact-only and legacy stay distinct; never infer or rejoin associations',()=>{
+ const week='2027-01-04';
+ const plan={startsAt:'2027-01-04T05:00Z',endsAt:'2027-01-04T17:00Z',actualStartsAt:null,actualEndsAt:null};
+ const actual={startsAt:null,endsAt:null,actualStartsAt:'2027-01-04T05:00Z',actualEndsAt:'2027-01-04T17:00Z'};
+ const legacy={startsAt:'2027-01-05T12:00Z',endsAt:'2027-01-05T13:00Z',actualStartsAt:'2027-01-05T12:00Z',actualEndsAt:'2027-01-05T14:00Z'};
+ assert.deepEqual(actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[plan,actual,legacy]}),[
+  {date:'2027-01-04',slot:0,label:'KAMAG D',time:'06:00–18:00'},
+  {date:'2027-01-04',slot:'gap',label:'KAMAG · fakt',time:'06:00–18:00'},
+  {date:'2027-01-05',slot:'gap',label:'KAMAG · fakt',time:'13:00–15:00',planText:'Plan: 2027-01-05 13:00 – 2027-01-05 14:00'}
+ ]);
+ const both={...plan,actualStartsAt:plan.startsAt,actualEndsAt:plan.endsAt};
+ assert.deepEqual(actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[both,both]}),Array(2).fill({date:'2027-01-04',slot:0,label:'KAMAG · fakt D',time:'06:00–18:00'}));
+});
+test('delegated effective date is actual civil start, no carry into next week, DST and redaction remain valid',()=>{
+ const week='2027-03-22';
+ const prior={startsAt:'2027-03-21T17:00Z',endsAt:'2027-03-22T05:00Z'};
+ const shifted={startsAt:'2027-03-26T17:00Z',endsAt:'2027-03-27T05:00Z',actualStartsAt:'2027-03-27T17:00Z',actualEndsAt:'2027-03-28T04:00Z'};
+ const sunday={startsAt:null,endsAt:null,actualStartsAt:'2027-03-28T16:00Z',actualEndsAt:'2027-03-29T04:00Z'};
+ assert.deepEqual(actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[prior,shifted,sunday]}),[
+  {date:'2027-03-27',slot:1,label:'KAMAG · fakt N',time:'18:00–06:00 +1',planText:'Plan: 2027-03-26 18:00 – 2027-03-27 06:00'},
+  {date:'2027-03-28',slot:'gap',label:'KAMAG · fakt',time:'18:00–06:00 +1'}
+ ]);
+ assert.deepEqual(actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[]}),[]);
+});
+test('delegated effective tile rejects invalid or incomplete visible ranges before any display',()=>{
+ const week='2027-01-04',base={startsAt:'2027-01-04T05:00Z',endsAt:'2027-01-04T17:00Z'};
+ for(const row of [{...base,actualStartsAt:'2027-01-04T06:00Z'},{...base,actualStartsAt:'2027-01-04T06:00Z',actualEndsAt:'2027-01-04T05:00Z'},{startsAt:null,endsAt:null},{...base,startsAt:'invalid'},null]){
+  assert.throws(()=>actualOwner.buildOwnerEffectiveTileRows(week,{main:[],kamag:[row]}),/OWNER_READ_INVALID_DATA/);
+ }
 });
