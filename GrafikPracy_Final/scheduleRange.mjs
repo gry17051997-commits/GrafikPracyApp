@@ -138,7 +138,11 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
     if(kind==='availability'&&rows.some(row=>!own(settings.people,row.person)))throw err('RANGE_LAYER_UNAVAILABLE');
     const presentation=layerPresentation(kind,layerScope,checked.days,checked.times,rows);
     if(!presentation.marks)throw err(presentation.reason||'RANGE_LAYER_UNAVAILABLE');
-    if(kind==='kamag')kamagCells=projectKamagCells(part.week,checked.days,checked.times,rows,part.dates);
+    if(kind==='kamag'){
+     // Legacy all-person layer readiness is independent of the stricter
+     // selected-cell projection. Preserve confirmed civil-day legacy marks.
+     try{kamagCells=projectKamagCells(part.week,checked.days,checked.times,rows,part.dates);}catch{kamagCells=null;}
+    }
     ranges.push([kind,rows]);
    }catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;layerReady=false;}
   }

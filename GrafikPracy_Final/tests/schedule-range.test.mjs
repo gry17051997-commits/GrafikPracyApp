@@ -137,3 +137,15 @@ test('filtered range projection preserves only actual partial-boundary incoming 
  assert.deepEqual(first.kamagCells.slots,[[],[]]);assert.equal(first.kamagCells.outside.length,1);assert.equal(first.kamagCells.outside[0].reason,'carry');assert.equal(first.kamagCells.outside[0].time,'00:00–06:00');
  assert.ok(result.weeks[0].days[1].kamagCells.outside.length===0);
 });
+
+test('ambiguous selected slot overlap preserves legacy all-person KAMAG readiness and blocks only selected export',async()=>{
+ const {planScheduleRange}=await mod();const {buildScheduleExportPresentation}=await import('../scheduleExportPresentation.mjs');const plan=planScheduleRange('two','2027-01-04');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-09T17:00:00Z',endsAt:'2027-01-10T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
+ const config={hours:12,times:{s1:'08:00',e1:'22:00',s2:'20:00',e2:'08:00'}};
+ const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:path.startsWith('/store/schedules/')?
+  weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan,layers:{kamag:true,availability:false}});
+ assert.equal(result.ready,true);assert.equal(result.weeks[0].layerReady,true);
+ const sat=result.weeks[0].days[5];assert.equal(sat.kamagCells,undefined);assert.equal(sat.layers[0].label,'KAMAG');
+ const all=buildScheduleExportPresentation(result);assert.equal(all.pages[0].days[5].layers[0].label,'KAMAG');
+ assert.throws(()=>buildScheduleExportPresentation(result,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
+});

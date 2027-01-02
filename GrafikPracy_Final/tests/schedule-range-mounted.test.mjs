@@ -52,7 +52,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek);if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek);if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -581,6 +581,29 @@ test('partial month dedupes adjacent confirmed Sunday and Monday but retains car
   const carry=ids('range-table-kamag-outside-2027-01-11-');
   assert.equal(carry.length,missingIndex===1?1:0);
   if(carry.length)assert.match(h.textOf(carry[0]),/00:00–06:00/);
+  if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
+ }
+});
+
+test('partial malformed Sunday cannot commit earlier decoded-but-unrendered slots or hide next confirmed Monday carry',async()=>{
+ const h=mounted('admin','android',{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex:3,malformedSunday:true});h.missing();
+ let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+ const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+ assert.equal(ids('range-table-kamag-2027-01-10-').length,0);
+ const carry=ids('range-table-kamag-outside-2027-01-11-');
+ assert.equal(carry.length,1);assert.match(h.textOf(carry[0]),/00:00–06:00/);
+ assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);assert.match(h.textOf(tree),/JPG zablokowany/);
+});
+
+test('ambiguous selected geometry retains all-person legacy strips and selected weekly/two preview is neutral with blocked JPG',async()=>{
+ for(const mode of ['week','two'])for(const platform of ['android','web']){
+  const h=mounted('admin',platform,{mode,anchor:'2027-01-04',kamag:true,main12:true,ambiguous:true});let tree=await h.ready();
+  assert.match(h.textOf(tree),/KAMAG/);
+  if(platform==='android'&&mode==='two')assert.ok(h.flatten(tree).some(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&n.props.style.backgroundColor==='#fef3c7'));
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  assert.ok(h.flatten(tree).some(n=>n.props.testID==='range-table-header'));
+  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);
+  assert.equal(h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-')).length,0);
   if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
  }
 });
