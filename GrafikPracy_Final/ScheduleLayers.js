@@ -2,7 +2,8 @@ import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,
 import {AppState,Platform,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
-import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,project,projectEffectiveKamagTiles} from './scheduleLayers.mjs';
+import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,projectEffectiveKamagTiles} from './scheduleLayers.mjs';
+import {plusDays,localIso} from './kamagViewModel.mjs';
 
 const Layers=createContext(null);
 const DelegatedKamag=createContext(null);
@@ -133,8 +134,23 @@ export function OwnerKamagDisplay({week,days,times,rows,geometryConfirmed,childr
   const projection=useMemo(()=>{
     if(!rows||!geometryConfirmed)return null;
     try{
-      if(!Array.isArray(days)||days.length!==7||days.some(day=>day?.shifts?.length!==2))throw Error('INVALID_SLOT');
-      return {projected:[{kind:'kamag',marks:project(week,days,times,rows)}]};
+      if(!Array.isArray(rows)||!Array.isArray(days)||days.length!==7||days.some(day=>day?.shifts?.length!==2))throw Error('INVALID_SLOT');
+      const dates=days.map((day,i)=>plusDays(week,i)),marks={};
+      // Retain the previous geometry admission without using its time slices
+      // for delegated display. Each already-redacted tile stays on its start date.
+      if(rows.length)days.forEach((day,i)=>day.shifts.forEach((shift,j)=>{
+        const a=shift.startTime||times['s'+(j+1)],b=shift.endTime||times['e'+(j+1)];
+        if(!a||!b||a===b)throw Error('INVALID_SLOT');
+        localIso(dates[i],a);localIso(b<a?plusDays(dates[i],1):dates[i],b);
+      }));
+      for(const row of rows){
+        const index=dates.indexOf(row?.date);
+        if(index<0||![0,1,'gap'].includes(row.slot)||typeof row.label!=='string'||typeof row.time!=='string'||
+          (row.planText!=null&&typeof row.planText!=='string'))throw Error('INVALID_SLOT');
+        (marks[index+':'+row.slot]??=[]).push({kind:'kamag',label:row.label,time:row.time,
+          ...(row.planText?{planText:row.planText}:{}),delegated:true,...(row.slot==='gap'?{delegatedNeutral:true}:{})});
+      }
+      return marks;
     }catch{return null;}
   },[week,days,times,rows,geometryConfirmed]);
   return <DelegatedKamag.Provider value={projection}>
@@ -148,16 +164,16 @@ export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all',ful
   const current=snapshot===undefined?context?.snapshot:snapshot;
   const delegated=useContext(DelegatedKamag);
    const labels=[...layerBadges(current,day,slot,people||context?.people||{},personFilter),
-     ...(snapshot===undefined?layerBadges(delegated,day,slot,{},personFilter):[])];
+     ...(snapshot===undefined&&personFilter==='all'?(delegated?.[day+':'+slot]||[]):[])];
   if(!labels.length)return null;
   const selectedCell=fullKamag&&snapshot!==undefined&&personFilter!=='all'&&(slot===0||slot===1);
   return <View style={[styles.badges,selectedCell&&{flexGrow:1,justifyContent:'center'}]}>
-    {slot==='gap'&&<Text style={styles.gap}>{labels.every(b=>b.legacy)?'Dawny wpis · bez przypisania do I/II':'Poza zmianami'}</Text>}
+    {slot==='gap'&&<Text style={styles.gap}>{labels.every(b=>b.delegatedNeutral)?'KAMAG · bez przypisania do I/II':labels.every(b=>b.legacy)?'Dawny wpis · bez przypisania do I/II':'Poza zmianami'}</Text>}
     {labels.map((badge,i)=>{
       const continuation=badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+'\n':'';
       if(selectedCell&&badge.kind==='kamag')return <View key={badge.kind+i} testID={'selected-kamag-cell-'+day+'-'+slot+'-'+i} style={{alignSelf:'stretch',flexGrow:1,minHeight:44,justifyContent:'center',padding:5,backgroundColor:badge.label.startsWith('KAMAG · fakt')?'#1e3a8a':'#5b21b6',borderRadius:3}}><Text style={{color:'#ffffff',fontSize:12,fontWeight:'900',textAlign:'center'}}>{badge.label}</Text><Text style={{color:'#ffffff',fontSize:13,fontWeight:'900',textAlign:'center'}} accessibilityLabel={continuation+badge.label+' '+badge.time} >{badge.time}</Text>{!!badge.planText&&<Text style={{color:'#ffffff',fontSize:10,fontWeight:'700',textAlign:'center'}}>{badge.planText}</Text>}</View>;
       return <Text key={badge.kind+i} style={[styles.label,styles[badge.kind]]}
-        accessibilityLabel={continuation+badge.label+' '+badge.time}>{continuation+badge.label+'\n'+badge.time+(badge.planText?'\n'+badge.planText:'')}</Text>;
+        accessibilityLabel={continuation+badge.label+' '+badge.time+(badge.delegated&&badge.planText?' '+badge.planText:'')}>{continuation+badge.label+'\n'+badge.time+(badge.planText?'\n'+badge.planText:'')}</Text>;
     })}
   </View>;
 }

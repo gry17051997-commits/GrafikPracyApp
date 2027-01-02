@@ -1,4 +1,4 @@
-import {plusDays,localIso,warsawFields} from './kamagViewModel.mjs';
+import {plusDays,localIso,warsawFields,kamagPlanKind} from './kamagViewModel.mjs';
 
 const OWNER_DAYS=['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
 function ownerInstant(value){
@@ -50,6 +50,36 @@ export function buildOwnerLayerRows(week,data){
     if(row.actualStartsAt!=null)rows.push({start:ownerInstant(row.actualStartsAt),end:ownerInstant(row.actualEndsAt),person:'KAMAG · fakt'});
   }
   return rows.sort((a,b)=>a.start-b.start);
+}
+
+
+// Association-preserving display-only projection of already redacted rows.
+// Select actual over plan within the single authorized DTO row; never infer
+// a missing plan from a different row or carry a tile into another civil day.
+export function buildOwnerEffectiveTileRows(week,data){
+  buildOwnerWeek(week,data);
+  const endWeek=plusDays(week,7),tiles=[];
+  const fromTo=(start,end)=>{
+    const a=warsawFields(start),b=warsawFields(end);
+    const offset=(Date.parse(b.date+'T00:00:00Z')-Date.parse(a.date+'T00:00:00Z'))/86400000;
+    return {a,b,time:a.time+'–'+b.time+(offset?' +'+offset:'')};
+  };
+  for(const row of data.kamag){
+    const plan=row.startsAt!=null,actual=row.actualStartsAt!=null;
+    const start=ownerInstant(actual?row.actualStartsAt:row.startsAt),end=ownerInstant(actual?row.actualEndsAt:row.endsAt);
+    const {a,time}=fromTo(start,end);
+    if(a.date<week||a.date>=endWeek)continue;
+    const planKind=plan?kamagPlanKind(row.startsAt,row.endsAt):null;
+    const suffix=planKind==='day'?' D':planKind==='night'?' N':'';
+    const item={date:a.date,slot:planKind==='day'?0:planKind==='night'?1:'gap',label:(actual?'KAMAG · fakt':'KAMAG')+suffix,time};
+    if(actual&&plan&&(start!==ownerInstant(row.startsAt)||end!==ownerInstant(row.endsAt))){
+      const p=fromTo(row.startsAt,row.endsAt);
+      item.planText='Plan: '+p.a.date+' '+p.a.time+' – '+p.b.date+' '+p.b.time;
+    }
+    tiles.push(item);
+  }
+  const rank=slot=>slot==='gap'?2:slot;
+  return tiles.sort((a,b)=>a.date.localeCompare(b.date)||rank(a.slot)-rank(b.slot)||a.time.localeCompare(b.time)||a.label.localeCompare(b.label));
 }
 
 const clock=new Intl.DateTimeFormat('pl-PL',{

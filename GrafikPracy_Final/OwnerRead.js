@@ -3,7 +3,7 @@ import {AppState,Platform,Text,TouchableOpacity,View,useWindowDimensions} from '
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {api,API_TOKEN_KEY} from './apiClient';
 import {OwnerKamagDisplay} from './ScheduleLayers';
-import {buildOwnerLayerRows,readOnce,watchOwner} from './ownerRead.mjs';
+import {buildOwnerEffectiveTileRows,readOnce,watchOwner} from './ownerRead.mjs';
 
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
@@ -222,7 +222,7 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
       }
       stop=watchOwner({
         revision,check,read:()=>request(path+query,'GET',active),
-        publish:data=>{const rows=buildOwnerLayerRows(week,data);if(active()){set({user,week,revision,data:rows});setChecking(false);}},close
+        publish:data=>{const rows=buildOwnerEffectiveTileRows(week,data);if(active()){set({user,week,revision,data:rows});setChecking(false);}},close
       });
     }
     set(null);
@@ -260,7 +260,7 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
       <Text style={{...label,fontWeight:'800'}}>Grafik właściciela i KAMAG · tylko odczyt · {open?'WŁ.':'WYŁ.'}</Text>
     </TouchableOpacity>
     {preferenceError&&<Text accessibilityRole="alert" style={{...label,color:'#ffadad'}}>Nie udało się potwierdzić zapisu ustawienia KAMAG. Automatyczny podgląd wyłączony.</Text>}
-    {data&&data.length===0&&<Text style={label}>Brak zmian KAMAG w potwierdzonym tygodniu</Text>}
+    {data&&data.length===0&&<Text style={label}>Brak zmian KAMAG rozpoczynających się w potwierdzonym tygodniu</Text>}
     {open&&<Text style={label}>KAMAG w głównej tabeli · podgląd bez eksportu</Text>}
   </View>;
   return <>{control}<OwnerKamagDisplay week={week} days={days} times={times} rows={data} geometryConfirmed={geometryConfirmed}>{children}</OwnerKamagDisplay></>;
