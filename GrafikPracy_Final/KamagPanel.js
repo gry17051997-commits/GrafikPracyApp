@@ -116,7 +116,7 @@ export default function KamagPanel({ownerUid,role,people,activeKeys}){
       </View>
       <View style={S.card}>
         <Text style={S.heading}>Mój terminarz i rozliczenia</Text>
-        <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} disabled={busy||draft?.planKind==='legacy'}/>
+        <MonthCalendar date={date} onDate={chooseDay} rows={calendarRows} distinguishSources disabled={busy||draft?.planKind==='legacy'}/>
         <Text style={S.label}>Wybrany dzień: {date}</Text>
         {snapshot.mainShifts===null&&<Text style={S.muted}>Kalendarz pokazuje tylko potwierdzone wpisy KAMAG; główny grafik jest niedostępny.</Text>}{dayRows.length===0?<Text style={S.muted}>{snapshot.mainShifts===null?'Brak zapisanych wpisów KAMAG tego dnia.':'Brak zapisanych wpisów tego dnia.'}</Text>:dayRows.map((row,i)=><Text key={row.id||i} style={S.body}>{row.source==='main'?'Grafik główny':row.cancelledAt?'KAMAG · anulowana':'KAMAG'}: {when(row.startsAt)} → {when(row.endsAt)}</Text>)}
         <View style={S.row}>{[['week','Tydzień'],['month','Miesiąc'],['year','Rok']].map(([key,title])=><Button key={key} title={title} selected={period===key} onPress={()=>setPeriod(key)}/>)}</View>
