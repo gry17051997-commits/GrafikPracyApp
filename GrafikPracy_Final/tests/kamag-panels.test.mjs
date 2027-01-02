@@ -218,13 +218,13 @@ async function pendingAvailabilityFixture(mode){
  let cursor=0,cells=[],effects=[],calls=[],timers=new Map(),seq=0,resolveWrite,rejectWrite,writeRow,readGate=null;
  const month=model.warsawFields(new Date()).date;
  const base={id:'00000000-0000-4000-8000-000000000001',startsAt:model.localIso(month,'06:00'),endsAt:model.localIso(month,'14:00'),revision:1,cancelledAt:null};
- let items=mode==='delete'?[base]:[];
+ let items=mode==='delete'||mode==='noop'?[base]:[];
  const react={Fragment:Symbol('Fragment'),useState(value){const i=cursor++;const target=cells;if(!(i in target))target[i]=typeof value==='function'?value():value;return [target[i],v=>target[i]=typeof v==='function'?v(target[i]):v]},useRef(value){const i=cursor++;return cells[i]??={current:value}},useEffect(fn,deps){const i=cursor++,old=cells[i],target=cells;if(JSON.stringify(old?.deps)!==JSON.stringify(deps)){target[i]={deps};effects.push(()=>{old?.cleanup?.();target[i].cleanup=fn()})}},createElement(type,props,...children){return {type,props:props||{},children}}};
  const native={StyleSheet:{create:x=>x},AppState:{addEventListener:()=>({remove(){}})}};
  for(const n of ['View','ScrollView','Text'])native[n]=n;
  const modules={react,'react-native':native,'./kamagViewModel.mjs':model,'./kamagCalendar.mjs':calendar,'./KamagCalendar':{MonthCalendar:'Calendar',TimeFields:'TimeFields',CalendarButton:'Button'},'./apiClient':{openAvailabilitySession:async(uid,key)=>({
    read:async range=>{calls.push(['read',uid,key,range]);if(readGate){const wait=readGate;readGate=null;await wait;}return {personKey:key,intervals:uid==='fixture'?items.slice():[]}},
-   interval:async(id,p)=>{calls.push(['put',uid,id,p]);writeRow={id,startsAt:p.startsAt,endsAt:p.endsAt,revision:p.expectedRevision+1,cancelledAt:null};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})},
+   interval:async(id,p)=>{calls.push(['put',uid,id,p]);writeRow=mode==='noop'?{...base}:{id,startsAt:p.startsAt,endsAt:p.endsAt,revision:p.expectedRevision+1,cancelledAt:null};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})},
    cancel:async(id,revision)=>{calls.push(['delete',uid,id,revision]);writeRow={...base,revision:revision+1,cancelledAt:new Date().toISOString()};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})}
  })}};
  const code=babel.transformSync(fs.readFileSync(new URL('../AvailabilityPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
@@ -277,5 +277,17 @@ for(const [label,error,unlocked] of [
  await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();
  assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,!unlocked);
  assert.equal(JSON.stringify(tree).includes('Serwer odrzucił zapis'),unlocked);
+ assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const delayed of [false,true])test('exact unchanged availability PUT '+(delayed?'after timeout':'without timeout')+' is an explicit no-op, not mutation success',async()=>{
+ const h=await pendingAvailabilityFixture('noop');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Edytuj niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Zapisz niedostępność').props.onPress();await h.tick();
+ if(delayed){h.expire();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);}
+ h.settle();await pending;await h.tick();tree=h.render();
+ if(delayed){assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();}
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);
+ assert.ok(JSON.stringify(tree).includes('Przedział nie zmienił się'));
+ assert.ok(!JSON.stringify(tree).includes('Zapis potwierdzony przez serwer.'));
  assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
 });
