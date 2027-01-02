@@ -792,3 +792,57 @@ test('boot apiMe must settle before new authentication and its old render never 
  assert.match(boot,/setCloudUser\(user\|\|null\)/);
  assert.match(boot,/finally\{\s*if\(mounted\)setCloudReady\(true\)/);
 });
+
+
+function swapSubmissionFixture(){
+ const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const block=app.slice(app.indexOf('  const submitSwap = async () => {'),app.indexOf('  const approveProposal ='));
+ const scope={user:{uid:'fixture',role:'employee',personKey:'A'},role:'employee',guest:false};
+ const modal={dayIndex:0,shiftIndex:0,person:'A'},entry={value:modal,scope,generation:0,weekKey:'2027-01-04',failed:false};
+ const modalRef={current:entry},submitRef={current:null},weekRef={current:'2027-01-04'},scopeRef={current:scope},logoutRef={current:0},guestRef={current:false};
+ let generation=0,resolve,reject,events=[],writes=[];
+ const gate=new Promise((a,b)=>{resolve=a;reject=b});
+ const currentSource=app.split('\n').find(line=>line.includes('const swapModalCurrent='));
+ const current=currentSource?new Function('swapModalRef','globalReadScopeRef','globalReadGeneration','swapWeekRef','rangeLogoutPendingRef','guestModeRef',currentSource+';return swapModalCurrent')(modalRef,scopeRef,()=>generation,weekRef,logoutRef,guestRef):()=>true;
+ const vars={swapModal:modal,swapTarget:'B',cloudUser:scope.user,swapTargetDay:1,swapTargetShift:2,currentWeek:[{shifts:[{person:'A'}]},{shifts:[{}, {person:'B'}]}],Alert:{alert:(...a)=>events.push(['alert',...a])},cloudRole:'employee',myPerson:'A',wkKey:'2027-01-04',CENTRAL_API_ENABLED:true,db:{},swapModalRef:modalRef,swapSubmitRef:submitRef,swapModalCurrent:current,setSwapBusy:v=>events.push(['busy',v]),setSwapError:v=>events.push(['error',v]),setSwapNotice:v=>events.push(['notice',v]),setSwapModal:v=>{events.push(['modal',v]);if(v===null)modalRef.current=null;},setSwapTarget:v=>events.push(['target',v]),setCloudError:v=>events.push(['cloud',v]),collection:()=>({}),setProposals:()=>{},addDoc:async(_r,p)=>{writes.push({payload:p});return gate},api:async(path,options)=>{writes.push({path,options,payload:options.body.payload});return gate}};
+ const run=new Function(...Object.keys(vars),block+';return submitSwap')(...Object.values(vars));
+ return {app,run,entry,modalRef,submitRef,weekRef,scopeRef,logoutRef,guestRef,events,writes,resolve,reject,retire:()=>generation++};
+}
+test('actual swap callback admits only one physical POST until settlement and closes once',async()=>{
+ const x=swapSubmissionFixture(),first=x.run(),second=x.run();
+ assert.equal(x.writes.length,1);assert.equal(x.writes[0].path,'/store/proposals');assert.equal(x.writes[0].options.method,'POST');
+ assert.equal(x.writes[0].payload.fromUid,'fixture');assert.equal(x.writes[0].payload.weekKey,'2027-01-04');
+ x.resolve({ok:true,id:'synthetic'});await Promise.all([first,second]);await x.run();
+ assert.equal(x.writes.length,1);assert.equal(x.events.filter(e=>e[0]==='modal'&&e[1]===null).length,1);assert.equal(x.events.filter(e=>e[0]==='alert'&&e[1]==='Wysłano').length,1);
+});
+test('unconfirmed swap response cannot silently retry same draft and is not reported as success',async()=>{
+ const x=swapSubmissionFixture(),first=x.run();x.reject(Error('synthetic response lost'));await first;await x.run();
+ assert.equal(x.writes.length,1);assert.equal(x.events.some(e=>e[0]==='alert'&&e[1]==='Wysłano'),false);assert.equal(x.entry.failed,true);
+ assert.ok(x.events.some(e=>e[0]==='error'&&/Sprawdź listę propozycji/.test(e[1])));
+});
+for(const mode of ['week','scope','logout','guest','generation'])test('proposal result from retired '+mode+' cannot close or notify a newer draft',async()=>{
+ const x=swapSubmissionFixture(),p=x.run();
+ if(mode==='week')x.weekRef.current='2027-01-11';
+ if(mode==='scope')x.scopeRef.current={...x.scopeRef.current};
+ if(mode==='logout')x.logoutRef.current=1;
+ if(mode==='guest')x.guestRef.current=true;
+ if(mode==='generation')x.retire();
+ assert.equal(x.writes[0].options.authorize(),false);
+ x.resolve({ok:true,id:'synthetic'});await p;
+ assert.equal(x.events.some(e=>e[0]==='modal'||e[0]==='alert'||e[0]==='notice'),false);
+});
+test('actual proposal modal disables repeat taps and edit/cancel while submission pending',()=>{
+ const {app}=swapSubmissionFixture();
+ assert.match(app,/onRequestClose=\{closeSwapProposal\}/);
+ assert.match(app,/disabled=\{swapBusy\|\|!!swapError\} onPress=\{submitSwap\}/);
+ assert.match(app,/disabled=\{swapBusy\} onPress=\{closeSwapProposal\}/);
+});
+
+test('actual API last synchronous admission blocks retired proposal after its token read',async()=>{
+ const source=fs.readFileSync(new URL('../apiClient.js',import.meta.url),'utf8');
+ const block=source.slice(source.indexOf('export async function api(path,'),source.indexOf('export async function apiLogin')).replace(/^export /gm,'');
+ let release,fetches=0,current=true;const pendingToken=new Promise(r=>release=r);
+ const call=new Function('API_BASE_URL','token','fetch',block+';return api')('https://synthetic.invalid',()=>pendingToken,async()=>{fetches++;return {ok:true,json:async()=>({ok:true,id:'fixture'})}});
+ const pending=call('/store/proposals',{method:'POST',body:{payload:{fromUid:'fixture'}},authorize:()=>current});
+ current=false;release('synthetic');await assert.rejects(pending,/API_REQUEST_STALE/);assert.equal(fetches,0);
+});
