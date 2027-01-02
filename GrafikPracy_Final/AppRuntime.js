@@ -703,17 +703,6 @@ function AppContent() {
   const globalReadScope=globalReadScopeRef.current;
   const globalReadCurrent=()=>globalReadScopeRef.current===globalReadScope&&!rangeLogoutPendingRef.current;
   const globalReadGeneration=()=>rangeLogoutPendingRef.globalReadGeneration??0;
-  const swapModalCurrent=entry=>!!entry&&swapModalRef.current===entry&&entry.scope===globalReadScopeRef.current&&entry.generation===globalReadGeneration()&&entry.weekKey===swapWeekRef.current&&!rangeLogoutPendingRef.current&&!guestModeRef.current;
-  const setSwapModal=value=>{if(value===null)swapModalRef.current=null;setSwapModalState(value);};
-  const openSwapProposal=(dayIndex,shiftIndex,person)=>{
-    if(swapSubmitRef.current||!cloudUser||!globalReadCurrent()||guestModeRef.current)return;
-    const value={dayIndex,shiftIndex,person};
-    swapModalRef.current={value,scope:globalReadScope,generation:globalReadGeneration(),weekKey:wkKey,failed:false};
-    setSwapError('');setSwapNotice(null);setSwapTarget('');setSwapTargetDay(0);setSwapTargetShift(1);setSwapModal(value);
-  };
-  const closeSwapProposal=()=>{if(swapSubmitRef.current)return;setSwapModal(null);setSwapError('');setSwapTarget('');};
-  const swapModalVisible=swapModalRef.current?.value===swapModal&&swapModalCurrent(swapModalRef.current);
-  useEffect(()=>{if(swapModal&&!swapModalVisible&&!swapBusy)closeSwapProposal();},[swapModal,swapModalVisible,swapBusy]);
 
   // A fresh object retires callbacks from the previous report scope before
   // its React cleanup, including A→B→A even when A is the same user object.
@@ -2348,6 +2337,18 @@ function AppContent() {
     }
     setOffModal(null);
   };
+
+  const swapModalCurrent=entry=>!!entry&&swapModalRef.current===entry&&entry.scope===globalReadScopeRef.current&&entry.generation===globalReadGeneration()&&entry.weekKey===swapWeekRef.current&&!rangeLogoutPendingRef.current&&!guestModeRef.current;
+  const setSwapModal=value=>{if(value===null)swapModalRef.current=null;setSwapModalState(value);};
+  const openSwapProposal=(dayIndex,shiftIndex,person)=>{
+    if(swapSubmitRef.current||!cloudUser||!globalReadCurrent()||guestModeRef.current)return;
+    const value={dayIndex,shiftIndex,person};
+    swapModalRef.current={value,scope:globalReadScope,generation:globalReadGeneration(),weekKey:wkKey,failed:false};
+    setSwapError('');setSwapNotice(null);setSwapTarget('');setSwapTargetDay(0);setSwapTargetShift(1);setSwapModal(value);
+  };
+  const closeSwapProposal=()=>{if(swapSubmitRef.current)return;setSwapModal(null);setSwapError('');setSwapTarget('');};
+  const swapModalVisible=swapModalRef.current?.value===swapModal&&swapModalCurrent(swapModalRef.current);
+  useEffect(()=>{if(swapModal&&!swapModalVisible&&!swapBusy)closeSwapProposal();},[swapModal,swapModalVisible,swapBusy]);
 
   const submitSwap = async () => {
     const entry=swapModalRef.current;
