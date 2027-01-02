@@ -9,6 +9,26 @@ test('calendar December/January and leap month; overnight markers cross midnight
  const marks=markDays([{startsAt:'2026-12-31T21:00:00Z',endsAt:'2027-01-01T05:00:00Z'}]);
  assert.equal(marks['2026-12-31'].length,1);assert.equal(marks['2027-01-01'].length,1);
 });
+test('MOJE KAMAG marker belongs only to Warsaw start day, including cancelled, year and DST boundaries',()=>{
+ const night={source:'kamag',startsAt:'2027-01-14T17:00:00Z',endsAt:'2027-01-15T05:00:00Z'};
+ const day={source:'kamag',startsAt:'2027-01-16T05:00:00Z',endsAt:'2027-01-16T17:00:00Z'};
+ const newYear={source:'kamag',startsAt:'2026-12-31T17:00:00Z',endsAt:'2027-01-01T05:00:00Z',cancelledAt:'2026-12-30T12:00:00Z'};
+ const spring={source:'kamag',startsAt:'2027-03-27T17:00:00Z',endsAt:'2027-03-28T04:00:00Z'};
+ const autumn={source:'kamag',startsAt:'2027-10-30T16:00:00Z',endsAt:'2027-10-31T05:00:00Z'};
+ const localNextDay={source:'kamag',startsAt:'2027-01-18T23:30:00Z',endsAt:'2027-01-19T05:00:00Z'};
+ const main={source:'main',startsAt:night.startsAt,endsAt:night.endsAt};
+ const availability={startsAt:night.startsAt,endsAt:night.endsAt};
+ const marks=markDays([night,day,newYear,spring,autumn,localNextDay,main,availability]);
+ assert.deepEqual(marks['2027-01-14'],[night,main,availability]);
+ assert.deepEqual(marks['2027-01-15'],[main,availability]);
+ assert.deepEqual(marks['2027-01-16'],[day]);
+ assert.deepEqual(marks['2026-12-31'],[newYear]);
+ assert.deepEqual(marks['2027-03-27'],[spring]);
+ assert.deepEqual(marks['2027-10-30'],[autumn]);
+ assert.deepEqual(marks['2027-01-19'],[localNextDay]);
+ for(const date of ['2027-01-01','2027-03-28','2027-10-31','2027-01-18'])assert.equal(marks[date],undefined);
+ assert.equal(markDays([{...night,endsAt:night.startsAt}])['2027-01-14'],undefined);
+});
 test('availability Warsaw explicit overnight and validation',()=>{
  const x=availabilityPayload({date:'2026-12-31',start:'22:00',end:'06:00',overnight:true,revision:0});
  assert.deepEqual(x,{startsAt:'2026-12-31T21:00:00.000Z',endsAt:'2027-01-01T05:00:00.000Z',expectedRevision:0});
@@ -46,6 +66,14 @@ test('actual native JSX children stay text-wrapped for empty, planned, actual, c
  }
  const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
  const findButton=(tree,title)=>flatten(tree).find(x=>typeof x.type==='function'&&x.props.title===title);
+ // The selected day details must agree with the monthly marker, while the
+ // full period list retains the overnight shift and its real end timestamp.
+ const overnight=row(9,'2027-01-14',{startsAt:'2027-01-14T17:00:00Z',endsAt:'2027-01-15T05:00:00Z'});
+ cells.length=0;cells[0]=snapshot([overnight]);cells[1]=false;cells[4]='month';cells[5]='2027-01-14';
+ const details=tree=>flatten(tree).filter(x=>x.type==='Text').map(x=>x.children.flat(Infinity).filter(v=>typeof v==='string'||typeof v==='number').join('')).filter(x=>x.startsWith('KAMAG:'));
+ assert.deepEqual(details(render()),['KAMAG: 2027-01-14 18:00 → 2027-01-15 06:00']);
+ cells[5]='2027-01-15';assert.deepEqual(details(render()),[]);
+
  cells.length=0;cells[0]=model.validateKamag({...snapshot([]),mainShifts:null,mainUnavailable:true});cells[1]=false;cells[4]='month';cells[5]='2027-01-02';
  let tree=render();check(tree);
  const add=findButton(tree,'Dodaj zmianę KAMAG');
@@ -125,7 +153,9 @@ test('MOJE monthly days distinguish main/blue and KAMAG/orange, preserving selec
   row('kamag','2027-01-05T17:00:00Z','2027-01-06T05:00:00Z'),
   row('kamag','2027-01-06T05:00:00Z','2027-01-06T17:00:00Z','2027-01-04T07:00:00Z'),
   row('kamag','2027-01-07T05:00:00Z','2027-01-07T17:00:00Z','2027-01-04T07:00:00Z'),
-  row('main','2027-01-08T07:00:00Z','2027-01-08T19:00:00Z')
+  row('main','2027-01-08T07:00:00Z','2027-01-08T19:00:00Z'),
+  row('kamag','2027-01-09T17:00:00Z','2027-01-10T05:00:00Z'),
+  row('kamag','2027-01-09T05:00:00Z','2027-01-09T17:00:00Z','2027-01-04T07:00:00Z')
  ];
  const expand=x=>Array.isArray(x)?x.flatMap(expand):x&&typeof x==='object'?(typeof x.type==='function'?expand(x.type({...x.props,children:x.children})):[x,...expand(x.children)]):[];
  const texts=x=>Array.isArray(x)?x.flatMap(texts):x&&typeof x==='object'?(typeof x.type==='function'?texts(x.type({...x.props,children:x.children})):texts(x.children)):typeof x==='string'||typeof x==='number'?[String(x)]:[];
@@ -156,8 +186,12 @@ test('MOJE monthly days distinguish main/blue and KAMAG/orange, preserving selec
    ['calendar-mark-main','#83b8ff','#83b8ff'],['calendar-mark-kamag','#ffad4d','#ffad4d']
   ]);
   assert.equal(marks(both).reduce((sum,m)=>sum+m.width,0)+4,20,'two dots fit compact day cell');
-  const next=findDay(tree,'2027-01-06');assert.match(next.props.accessibilityLabel,/KAMAG: aktywne 1, anulowane 1/);
-  assert.equal(marks(next)[0].backgroundColor,'#ffad4d','active and cancelled same source remain active marker');
+  const next=findDay(tree,'2027-01-06');assert.match(next.props.accessibilityLabel,/KAMAG: aktywne 0, anulowane 1/);
+  assert.equal(marks(next)[0].backgroundColor,'transparent','previous night must not mask a cancelled day shift');
+  const mixed=findDay(tree,'2027-01-09');assert.match(mixed.props.accessibilityLabel,/KAMAG: aktywne 1, anulowane 1/);
+  assert.equal(marks(mixed)[0].backgroundColor,'#ffad4d','active and cancelled shifts starting same day remain active marker');
+  const endOnly=findDay(tree,'2027-01-10');assert.equal(endOnly.props.accessibilityLabel,'2027-01-10');
+  assert.deepEqual(marks(endOnly),[]);
   const cancelled=findDay(tree,'2027-01-07');assert.equal(marks(cancelled)[0].borderColor,'#ffad4d');
   assert.equal(marks(cancelled)[0].backgroundColor,'transparent');
   assert.match(cancelled.props.accessibilityLabel,/KAMAG: aktywne 0, anulowane 1/);
