@@ -856,6 +856,9 @@ function AppContent() {
         }
 
         if(!active||!globalReadCurrent()||globalReadGeneration()!==readGeneration||currentCloudUidRef.current!==ownerUid)return;
+        const hadSummaryProof=!!summaryWeekConfirmationRef.current;
+        summaryWeekConfirmationRef.current=null;
+        try{
         const confirmedSummaryWeeks=new Set();
         const remoteWeeks = {};
         const remoteConfigs = {};
@@ -876,10 +879,25 @@ function AppContent() {
             : weekToShiftMap(data.week || [], d.id);
           // Empty is evidence only when the server returned an explicit week
           // document, not a local fallback or a malformed/missing payload.
-          const explicitMap=!!data.shifts&&typeof data.shifts==='object'&&!Array.isArray(data.shifts);
-          const explicitLegacyWeek=!data.shifts&&Array.isArray(data.week)&&data.week.length===7&&data.week.every(day=>Array.isArray(day?.shifts));
           const revision=typeof d.revision==='number'?d.revision:typeof d.revision==='string'&&/^[1-9][0-9]{0,15}$/.test(d.revision)?Number(d.revision):null;
-          if((explicitMap||explicitLegacyWeek)&&Number.isSafeInteger(revision)&&revision>0)confirmedSummaryWeeks.add(d.id);
+          const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+          const validRow=(row,slot)=>plain(row)&&Object.hasOwn(row,'person')&&
+            (row.person===null||typeof row.person==='string'&&/^(?:P|M|L|E_[a-z0-9]+)$/.test(row.person))&&
+            (!Object.hasOwn(row,'shift')||row.shift===slot);
+          const start=new Date(d.id+'T00:00:00Z');
+          const canonicalWeek=typeof d.id==='string'&&Number.isFinite(start.getTime())&&start.toISOString().slice(0,10)===d.id&&start.getUTCDay()===1;
+          if(canonicalWeek&&plain(data)&&(!Object.hasOwn(data,'weekId')||data.weekId===d.id)&&Number.isSafeInteger(revision)&&revision>0){
+            // The store permits authoritative sparse maps, including {}. A
+            // missing slot is vacant only inside a valid returned document;
+            // malformed rows and out-of-week keys are never empty evidence.
+            const expected=new Map();
+            for(let day=0;day<7;day++)for(const slot of [1,2])expected.set('shift_'+weekDateKey(d.id,day)+'_'+slot,slot);
+            const explicitMap=Object.hasOwn(data,'shifts')&&plain(data.shifts)&&
+              Object.entries(data.shifts).every(([key,row])=>expected.has(key)&&validRow(row,expected.get(key)));
+            const explicitLegacyWeek=!Object.hasOwn(data,'shifts')&&Object.hasOwn(data,'week')&&Array.isArray(data.week)&&data.week.length<=7&&
+              data.week.every(day=>plain(day)&&Array.isArray(day.shifts)&&day.shifts.length<=2&&day.shifts.every((row,index)=>validRow(row,index+1)));
+            if(explicitMap||explicitLegacyWeek)confirmedSummaryWeeks.add(d.id);
+          }
           remoteShiftMapByWeekRef.current[d.id] = shiftMap;
           if (data.config) {
             remoteConfigs[d.id] = data.config;
@@ -904,6 +922,7 @@ function AppContent() {
           cloudApplying.current = false;
         }
         setTimeout(() => setCloudUpdated(false), 2500);
+        }finally{if(hadSummaryProof&&!summaryWeekConfirmationRef.current&&active&&globalReadCurrent()&&globalReadGeneration()===readGeneration)setSummaryWeekConfirmationTick(n=>n+1);}
       },
       err => {if(active&&globalReadCurrent()){scheduleExportOwnerRef.current=null;if(summaryWeekConfirmationRef.current){summaryWeekConfirmationRef.current=null;setSummaryWeekConfirmationTick(n=>n+1);}setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
     );
@@ -3444,7 +3463,8 @@ function AppContent() {
     !!cloudUser?.uid&&scheduleExportOwnerRef.current===cloudUser.uid&&globalReadCurrent()&&
     summaryWeekConfirmationRef.current?.scope===globalReadScope&&
     summaryWeekConfirmationRef.current.generation===globalReadGeneration()&&
-    summaryWeekConfirmationRef.current.weeks.has(wkKey)&&Object.hasOwn(weeks,wkKey));
+    summaryWeekConfirmationRef.current.weeks.has(wkKey)&&Object.hasOwn(weeks,wkKey)&&
+    !mainWriteBusy&&!mainWriteLockRef.current&&!localDirtyShiftKeysRef.current[wkKey]?.length&&!localDirtyWeekConfigRef.current[wkKey]);
   const summaryAllowed=!guestMode&&!guestModeRef.current&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&
     (cloudRole==='admin'||cloudRole==='employee')&&(!CENTRAL_API_ENABLED||
       personalAccess&&cloudUser.role===cloudRole&&cloudRoleRef.current===cloudRole&&reportIdentityRef.current===reportIdentityFor(cloudUser)&&

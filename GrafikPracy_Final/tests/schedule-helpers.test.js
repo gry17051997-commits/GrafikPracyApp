@@ -938,7 +938,7 @@ test('actual schedules listener admits summary proof only from explicit current 
  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
  const at=app.indexOf("collection(db,'schedules')"),start=app.lastIndexOf('  useEffect(() => {',at),end=app.indexOf('  const recordExportSettings',at);
  const actual=app.slice(start,end),key='2027-01-04',other='2027-01-11',scope={};
- let subscription,cleanup,generation=0,current=true,rendered={},confirmationTicks=0;
+ let subscription,cleanup,generation=0,current=true,rendered={},confirmationTicks=0,throwMap=false;
  const ref=current=>({current});
  const proof=ref(null),owner=ref(null);
  const b={CENTRAL_API_ENABLED:true,db:{},cloudUser:{uid:'fixture'},guestMode:false,ready:true,scheduleHydratedRef:ref(true),
@@ -946,7 +946,7 @@ test('actual schedules listener admits summary proof only from explicit current 
   globalReadCurrent:()=>current,globalReadGeneration:()=>generation,globalReadEpoch:0,
   summaryWeekConfirmationRef:proof,setSummaryWeekConfirmationTick:fn=>{confirmationTicks=fn(confirmationTicks);},scheduleExportOwnerRef:owner,committedRevisionByWeekRef:ref({}),remoteShiftMapByWeekRef:ref({}),remoteWeekConfigByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
   mainWriteLockRef:ref(false),cloudApplying:ref(false),legacyScheduleCacheRef:ref(null),localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),cloudDirtyRef:ref(false),
-  warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:()=>({}),weekDateKey:(week,i)=>{const d=new Date(week+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)},
+  warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:()=>{if(throwMap)throw Error('fixture malformed legacy row');return {};},weekDateKey:(week,i)=>{const d=new Date(week+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)},
   useEffect:fn=>{cleanup=fn();},onSnapshot:(_,options,callback,error)=>{subscription={options,callback,error};return()=>{}},collection:()=>({}),setWeeks:v=>rendered=v,setWeekConfigs:()=>{},setCloudUpdated:()=>{},setCloudError:()=>{},setTimeout:()=>{}};
  new Function(...Object.keys(b),actual)(...Object.values(b));
  const row=(id,data,revision=1,pending=false)=>({id,data:()=>data,revision,metadata:{hasPendingWrites:pending}});
@@ -981,5 +981,8 @@ test('actual schedules listener admits summary proof only from explicit current 
  }
  await read([row(key,{shifts:{}},2,true)]);assert.equal(proof.current.weeks.has(key),false);
  current=false;await read([row(key,{shifts:{}})]);assert.equal(proof.current.weeks.has(key),false);
+ current=true;await read([row(key,{shifts:{}},'1')]);const ticksBefore=confirmationTicks;throwMap=true;
+ await assert.rejects(read([row(key,{week:[null]},'1')]),/fixture malformed legacy row/);
+ assert.equal(proof.current,null,'decode failure cannot keep prior confirmation');assert.equal(confirmationTicks,ticksBefore+1);
  cleanup();assert.equal(proof.current,null);
 });
