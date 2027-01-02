@@ -47,14 +47,14 @@ export async function readLayer(kind,{uid,admin,personKey,week},openAdmin,openEm
 }
 
 // Half-open intersections. Keep time outside both shifts on its calendar day.
-export function project(week,days,times,rows){
+export function project(week,days,times,rows,{withBounds=false}={}){
   const marks={};
   if(!rows.length)return marks;
   const slots=[];
   const midnight=date=>Date.parse(localIso(date,'00:00'));
   const weekStart=midnight(week), mondayEnd=midnight(plusDays(week,1));
   const carryRows=rows.filter(row=>row.start<weekStart&&row.end>weekStart);
-  const ordinaryRows=rows.map(row=>carryRows.includes(row)?{...row,start:mondayEnd}:row);
+  const ordinaryRows=rows.map(row=>carryRows.includes(row)?{...row,start:mondayEnd,...(withBounds?{sourceStart:row.start}:{})}:row);
   const dayLabel=date=>date.slice(8,10)+'.'+date.slice(5,7);
   function mark(key,date,start,end,source=ordinaryRows){
     for(const row of source){
@@ -63,6 +63,7 @@ export function project(week,days,times,rows){
       const from=warsawFields(a),to=warsawFields(b);
       const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
       const badge={person:row.person,time};
+      if(withBounds)Object.assign(badge,{start:a,end:b,sourceStart:row.sourceStart??row.start,sourceEnd:row.end});
       if(Object.prototype.hasOwnProperty.call(row,'ownerKey'))badge.ownerKey=row.ownerKey;
       if(key==='0:carry')badge.continuation=dayLabel(warsawFields(row.start).date)+'/'+dayLabel(week);
       (marks[key]??=[]).push(badge);
@@ -91,6 +92,58 @@ export function project(week,days,times,rows){
     if(cursor<end)mark(i+':gap',date,cursor,end);
   });
   return marks;
+}
+
+// Selected-person range view uses the very same half-open slot geometry,
+// with exact UTC intersections retained. The ordinary/admin snapshot shape
+// remains unchanged. Missing visible portions can only be incoming carry from
+// a hidden previous date of a partial calendar month; never guess a slot.
+export function projectKamagCells(week,days,times,rows,dates){
+  if(!Array.isArray(days)||days.length!==7||days.some(d=>d?.shifts?.length!==2)||!Array.isArray(rows)||
+     !Array.isArray(dates)||!dates.length||dates.length>7)throw Error('INVALID_LAYER_PROJECTION');
+  const all=Array.from({length:7},(_,i)=>plusDays(week,i)),first=all.indexOf(dates[0]);
+  if(first<0||dates.some((date,i)=>date!==all[first+i]))throw Error('INVALID_LAYER_PROJECTION');
+  if(rows.some(r=>!r||!['KAMAG','KAMAG · fakt'].includes(r.person)||typeof r.ownerKey!=='string'||!r.ownerKey||
+      !Number.isSafeInteger(r.start)||!Number.isSafeInteger(r.end)||r.start>=r.end))throw Error('INVALID_LAYER_PROJECTION');
+  const marks=project(week,days,times,rows,{withBounds:true});
+  const midnight=date=>Date.parse(localIso(date,'00:00')),firstStart=midnight(dates[0]),lastEnd=midnight(plusDays(dates.at(-1),1));
+  const result=Object.fromEntries(dates.map(date=>[date,{slots:[[],[]],outside:[]}]));
+  const taken=new Map(),keyOf=(owner,label,start,end)=>JSON.stringify([owner,label,start,end]);
+  const iso=value=>new Date(value).toISOString();
+  function add(date,destination,mark,reason){
+    const {ownerKey,person:label,start,end,sourceStart,sourceEnd}=mark;
+    const key=keyOf(ownerKey,label,sourceStart,sourceEnd),list=taken.get(key)||[];
+    if(list.some(x=>x.start<end&&start<x.end))throw Error('INVALID_LAYER_PROJECTION');
+    list.push({start,end});taken.set(key,list);
+    const from=warsawFields(start),to=warsawFields(end);
+    const item={ownerKey,label,startsAt:iso(start),endsAt:iso(end),sourceStartsAt:iso(sourceStart),sourceEndsAt:iso(sourceEnd),
+      time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:sourceStart<midnight(date),...(reason?{reason}:{})};
+    destination.push(item);
+  }
+  for(const date of dates){
+    const i=all.indexOf(date),day=result[date];
+    for(const slot of [0,1])for(const mark of marks[i+':'+slot]||[])add(date,day.slots[slot],mark);
+    for(const kind of ['carry','gap'])for(const mark of marks[i+':'+kind]||[])add(date,day.outside,mark,kind);
+  }
+  for(const row of rows){
+    const from=Math.max(firstStart,row.start),to=Math.min(lastEnd,row.end);
+    if(from>=to)continue;
+    const key=keyOf(row.ownerKey,row.person,row.start,row.end),segments=(taken.get(key)||[]).slice().sort((a,b)=>a.start-b.start);
+    let cursor=from;
+    const missing=[];
+    for(const segment of segments){
+      if(segment.end<=cursor||segment.start>=to)continue;
+      if(segment.start>cursor)missing.push({start:cursor,end:Math.min(to,segment.start)});
+      cursor=Math.max(cursor,segment.end);
+    }
+    if(cursor<to)missing.push({start:cursor,end:to});
+    for(const piece of missing){
+      if(row.start>=firstStart||first===0||piece.start<firstStart||piece.end>midnight(plusDays(dates[0],1)))throw Error('INVALID_LAYER_PROJECTION');
+      add(dates[0],result[dates[0]].outside,{...row,sourceStart:row.start,sourceEnd:row.end,...piece},'carry');
+    }
+  }
+  for(const day of Object.values(result))for(const list of [...day.slots,day.outside])list.sort((a,b)=>a.startsAt.localeCompare(b.startsAt)||a.label.localeCompare(b.label));
+  return result;
 }
 
 // Presentation only: keep the strict projection exception. A confirmed

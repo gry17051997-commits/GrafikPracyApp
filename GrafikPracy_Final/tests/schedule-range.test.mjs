@@ -126,3 +126,14 @@ test('verified KAMAG night and fact project exact I/II intersections instead of 
  assert.deepEqual(sat.kamagCells.outside,[]);assert.deepEqual(sun.kamagCells.slots,[[],[]]);assert.deepEqual(sun.kamagCells.outside,[]);
  assert.doesNotMatch(JSON.stringify(sat.kamagCells),/12345678|38000|overtimeHourGrosz/);
 });
+
+test('filtered range projection preserves only actual partial-boundary incoming carry when earlier row outside month',async()=>{
+ const {planScheduleRange}=await mod();const plan=planScheduleRange('month','2027-05-01');
+ const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-04-30T16:00:00Z',endsAt:'2027-05-01T04:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
+ const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
+ const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:[row],mainShifts:[]}:path.startsWith('/store/schedules/')?
+  weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan,layers:{kamag:true,availability:false}});
+ assert.equal(result.ready,true);const first=result.weeks[0].days[0];assert.equal(first.date,'2027-05-01');
+ assert.deepEqual(first.kamagCells.slots,[[],[]]);assert.equal(first.kamagCells.outside.length,1);assert.equal(first.kamagCells.outside[0].reason,'carry');assert.equal(first.kamagCells.outside[0].time,'00:00–06:00');
+ assert.ok(result.weeks[0].days[1].kamagCells.outside.length===0);
+});

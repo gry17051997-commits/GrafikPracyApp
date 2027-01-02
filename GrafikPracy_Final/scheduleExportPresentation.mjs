@@ -1,3 +1,4 @@
+import {localIso,warsawFields} from './kamagViewModel.mjs';
 // Pure presentation only. Caller must independently prove current range, role,
 // selected layers, revisions and export admission through capture/save/share.
 // This module cannot authorize export, fetch data, change roster or infer slots.
@@ -20,6 +21,41 @@ const bounded=(s,max=160,empty=false)=>{if(typeof s!=='string'||s.length>max||/[
 const clock=s=>{if(typeof s!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))fail();return s;};
 const color=s=>typeof s==='string'&&/^#[a-fA-F0-9]{6}$/.test(s)?s:'#64748b';
 const exactDates=(a,b)=>Array.isArray(a)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+const instant=value=>{
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value))fail();
+ const ms=Date.parse(value);if(!Number.isSafeInteger(ms)||new Date(ms).toISOString()!==value)fail();return ms;
+};
+export function selectedKamagCells(day,date,person,selection,seen=new Map()){
+ if(person==='all'||!selection.kamag)return null;
+ const cells=day.kamagCells;
+ if(!cells||!Array.isArray(cells.slots)||cells.slots.length!==2||cells.slots.some(list=>!Array.isArray(list))||!Array.isArray(cells.outside))fail();
+ const midnight=Date.parse(localIso(date,'00:00')),dayEnd=Date.parse(localIso(dateAdd(date,1),'00:00'));
+ const decode=(line,slot)=>{
+  if(!line||typeof line.ownerKey!=='string'||!line.ownerKey||!['KAMAG','KAMAG · fakt'].includes(line.label))fail();
+  bounded(line.ownerKey,128);
+  if(line.ownerKey!==person)return null;
+  const a=instant(line.startsAt),b=instant(line.endsAt),sourceStart=instant(line.sourceStartsAt),sourceEnd=instant(line.sourceEndsAt);
+  if(a>=b||sourceStart>a||sourceEnd<b||typeof line.continued!=='boolean'||line.continued!==(sourceStart<midnight))fail();
+  if(slot===null){if(!['gap','carry'].includes(line.reason)||a<midnight||b>dayEnd)fail();}
+  else{
+   if(line.reason!==undefined)fail();
+   const shift=day.shifts[slot],start=clock(shift.startTime),end=clock(shift.endTime);
+   const lo=Date.parse(localIso(date,start)),hi=Date.parse(localIso(end<start?dateAdd(date,1):date,end));
+   if(a<lo||b>hi||hi<=lo)fail();
+  }
+  const from=warsawFields(a),to=warsawFields(b),fullFrom=warsawFields(sourceStart),fullTo=warsawFields(sourceEnd);
+  const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
+  if(line.time!==time)fail();
+  const key=JSON.stringify([line.label,sourceStart,sourceEnd]),known=seen.get(key)||[];
+  if(known.some(x=>x[0]<b&&a<x[1]))fail();known.push([a,b]);seen.set(key,known);
+  const kind=line.label==='KAMAG'&&fullFrom.time==='06:00'&&fullTo.time==='18:00'&&fullFrom.date===fullTo.date?' D':
+   line.label==='KAMAG'&&fullFrom.time==='18:00'&&fullTo.time==='06:00'&&dateAdd(fullFrom.date,1)===fullTo.date?' N':'';
+  return {label:line.label+kind,time,intervalText:fullFrom.date+' '+fullFrom.time+' – '+fullTo.date+' '+fullTo.time,
+    continued:line.continued,...(slot===null?{reason:line.reason}:{})};
+ };
+ return {slots:cells.slots.map((list,i)=>list.map(line=>decode(line,i)).filter(Boolean)),outside:cells.outside.map(line=>decode(line,null)).filter(Boolean)};
+}
+
 // A filtered layer must carry a server-verified person binding before a
 // person-specific renderer can include it. The verified range DTO has ownerKey.
 // Do NOT infer identity from display label; reject a missing binding.
@@ -30,6 +66,7 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
  if(person!=='all'){bounded(person,128);bounded(personLabel,160);}else personLabel='Cały grafik';
  const expected=[];for(let i=0;i<p.dayCount;i++){const day=dateAdd(p.start,i),week=monday(day);if(expected.at(-1)?.week!==week)expected.push({week,dates:[]});expected.at(-1).dates.push(day);}
  if(expected.length!==weeks.length||expected.length!==p.weeks.length||expected.length>6)fail();
+ const seenKamag=new Map();
  const pages=expected.map(({week,dates},i)=>{
   const planWeek=p.weeks[i],w=weeks[i];if(planWeek?.week!==week||!exactDates(planWeek.dates,dates)||w?.week!==week||!exactDates(w.dates,dates)||w.status!=='confirmed'||w.layerReady!==true||!Number.isInteger(w.hours)||![8,10,12].includes(w.hours)||!Array.isArray(w.days)||w.days.length!==dates.length)fail();
   const days=dates.map((date,j)=>{
@@ -57,7 +94,8 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
     }
     return [line];
    });
-   return {date,dayName:dayName(date),shifts,layers};
+   const kamagCells=selectedKamagCells(d,date,person,selection,seenKamag);
+    return {date,dayName:dayName(date),shifts,layers,...(kamagCells?{kamagCells}:{})};
   });
   return {week,start:dates[0],end:dates.at(-1),hours:w.hours,pageNumber:i+1,days};
  });

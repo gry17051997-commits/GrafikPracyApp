@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {projectKamagCells} from '../scheduleLayers.mjs';
+import {localIso} from '../kamagViewModel.mjs';
 import {buildScheduleExportPresentation,renderSchedulePrintHtml,planScheduleJpgCapture,SCHEDULE_PRINT_PRESETS,initialScheduleExportPages,splitScheduleExportPages} from '../scheduleExportPresentation.mjs';
 const date=(s,i)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)};
 function fixture(start='2027-01-04',count=14,mode='two'){
  const weeks=[];for(let i=0;i<count;i++){const day=date(start,i);const dow=(new Date(day+'T00:00:00Z').getUTCDay()+6)%7;const week=date(day,-dow);let w=weeks.at(-1);if(w?.week!==week){w={week,status:'confirmed',revision:7,hours:weeks.length%2?12:10,dates:[],days:[],layerReady:true};weeks.push(w)}
  w.dates.push(day);w.days.push({date:day,shifts:[{shift:1,person:'P',name:'Żaneta Testowa-Długa',color:'#123456',archived:false,warehouse:'Magazyn <test>',startTime:'06:00',endTime:'16:00'},{shift:2,person:null,name:null,color:null,archived:false,warehouse:'',startTime:'16:00',endTime:'02:00'}],layers:[{kind:'availability',ownerKey:'P',label:'N · Pracownik testowy',time:'07:00–08:00',continued:false}]})}
  return {plan:{mode,anchor:start,start,end:date(start,count),dayCount:count,weeks:weeks.map(w=>({week:w.week,dates:w.dates.slice()}))},settingsRevision:1,layerSelection:{kamag:false,availability:true},ready:true,weeks};
+}
+function withCells(f){
+ const rows=new Map();
+ for(const w of f.weeks)for(const d of w.days)for(const l of d.layers)if(l.kind==='kamag'&&l.interval){
+  const x=l.interval,key=JSON.stringify([l.ownerKey,l.label,x]);rows.set(key,{ownerKey:l.ownerKey,person:l.label==='FOREIGN_KAMAG'?'KAMAG':l.label,start:Date.parse(localIso(x.startDate,x.startTime)),end:Date.parse(localIso(x.endDate,x.endTime))});
+ }
+ for(const w of f.weeks){
+  const sample=w.days[0].shifts,times={s1:sample[0].startTime,e1:sample[0].endTime,s2:sample[1].startTime,e2:sample[1].endTime};
+  const days=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===date(w.week,i))||{shifts:sample});
+  const cells=projectKamagCells(w.week,days,times,[...rows.values()],w.dates);
+  for(const d of w.days)d.kamagCells=cells[d.date];
+ }
+ return f;
 }
 test('new explicit print presets preserve all 14 dates, per-week hours and deterministic content',()=>{
  for(const preset of Object.keys(SCHEDULE_PRINT_PRESETS)){const m=buildScheduleExportPresentation(fixture(),{preset});assert.equal(m.pages.length,2);assert.equal(m.dayCount,14);assert.deepEqual(m.pages.map(x=>x.hours),[10,12]);assert.equal(m.pages.flatMap(x=>x.days).length,14);assert.equal(m.pages[0].days[0].shifts[0].name,'Żaneta Testowa-Długa');assert.equal(m.pages[0].days[0].shifts[1].status,'free');assert.ok(Object.isFrozen(m.pages[0].days[0].shifts[0]));assert.doesNotMatch(JSON.stringify(m),/"person"|"revision"|"archived"/)}
@@ -61,7 +76,7 @@ test('personal weekly fridge print suppresses unrelated tiles and repeats the na
  const f=fixture('2027-01-04',7,'week');f.weeks[0].days[0].shifts[1]={...f.weeks[0].days[0].shifts[1],person:'R',name:'OTHER_PRIVATE',warehouse:'OTHER_WAREHOUSE'};
  f.layerSelection.kamag=true;
  f.weeks[0].days[0].layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–00:00 +1',continued:false,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
- const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa',preset:'print-modern'});
+ const m=buildScheduleExportPresentation(withCells(f),{person:'P',personLabel:'Żaneta Testowa-Długa',preset:'print-modern'});
  assert.equal(m.personal,true);assert.equal(initialScheduleExportPages(m).length,1);
  const html=renderSchedulePrintHtml(m);
  assert.equal((html.match(/Żaneta Testowa-Długa/g)||[]).length,1);
@@ -76,7 +91,7 @@ test('seven-day personal export uses full own intervals with one ordered row per
   d.shifts[1]={...d.shifts[1],person:'R',name:'FOREIGN_PRIVATE',warehouse:'FOREIGN_WAREHOUSE'};
   if(i<2)d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:i?'00:00–06:00':'18:00–00:00 +1',continued:!!i,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
  }
- const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Fixture personal'});const rows=initialScheduleExportPages(m).flatMap(p=>p.days);
+ const m=buildScheduleExportPresentation(withCells(f),{person:'P',personLabel:'Fixture personal'});const rows=initialScheduleExportPages(m).flatMap(p=>p.days);
  assert.deepEqual(rows.map(d=>d.date),Array.from({length:7},(_,i)=>date('2027-01-04',i)));
  assert.equal(rows[0].layers.at(-1).intervalText,'2027-01-04 18:00 – 2027-01-05 06:00');assert.equal(rows[1].layers.at(-1).continued,true);
  const html=renderSchedulePrintHtml(m);assert.equal((html.match(/<tr>/g)||[]).length,7);assert.match(html,/KAMAG N/);assert.doesNotMatch(html,/FOREIGN_PRIVATE|FOREIGN_WAREHOUSE|18:00–00:00/);
@@ -94,4 +109,28 @@ test('multi-range filtered JPG retains each semantic calendar week independently
   assert.deepEqual(split.flatMap(p=>p.days.map(d=>d.date)),Array.from({length:count},(_,i)=>date(start,i)));
   assert.ok(split.every(p=>p.days.every(d=>m.pages.find(w=>w.week===p.week).days.includes(d))));
  }
+});
+
+test('selected model keeps normal shift plus exact full KAMAG tiles in canonical columns and leaves legacy PDF interval data',()=>{
+ const f=fixture();f.layerSelection.kamag=true;
+ for(const w of f.weeks)for(const d of w.days){
+  Object.assign(d.shifts[0],{startTime:'08:00',endTime:'20:00'});Object.assign(d.shifts[1],{startTime:'20:00',endTime:'08:00'});
+ }
+ const interval={startDate:'2027-01-09',startTime:'18:00',endDate:'2027-01-10',endTime:'06:00'};
+ const fact={...interval,startTime:'18:15',endTime:'05:30'};
+ for(const d of f.weeks[0].days.slice(5)){
+  d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:d.date.endsWith('09')?'18:00–00:00 +1':'00:00–06:00',continued:d.date.endsWith('10'),interval},
+   {kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:'18:15–05:30',continued:d.date.endsWith('10'),interval:fact});
+ }
+ const m=buildScheduleExportPresentation(withCells(f),{person:'P',personLabel:'FIXTURE'});
+ const sat=m.pages[0].days[5],sun=m.pages[0].days[6];
+ assert.equal(sat.shifts[0].status,'occupied');
+ assert.deepEqual(sat.kamagCells.slots[0].map(x=>[x.label,x.time]),[['KAMAG N','18:00–20:00'],['KAMAG · fakt','18:15–20:00']]);
+ assert.deepEqual(sat.kamagCells.slots[1].map(x=>[x.label,x.time]),[['KAMAG N','20:00–06:00 +1'],['KAMAG · fakt','20:00–05:30 +1']]);
+ assert.deepEqual(sat.kamagCells.outside,[]);assert.deepEqual(sun.kamagCells.slots,[[],[]]);assert.deepEqual(sun.kamagCells.outside,[]);
+ assert.equal(sat.kamagCells.slots[0][0].intervalText,'2027-01-09 18:00 – 2027-01-10 06:00');
+ assert.ok(sat.layers.some(x=>x.kind==='kamag'),'legacy PDF interval preserved');
+ const all=buildScheduleExportPresentation(f);assert.equal(all.pages[0].days[5].kamagCells,undefined);
+ const bad=structuredClone(f);bad.weeks[0].days[5].kamagCells.slots[0][0].time='09:00–10:00';
+ assert.throws(()=>buildScheduleExportPresentation(bad,{person:'P',personLabel:'FIXTURE'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });

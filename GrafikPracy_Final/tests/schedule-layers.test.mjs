@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {project,windows,readLayer} from '../scheduleLayers.mjs';
+import {project,windows,readLayer,projectKamagCells} from '../scheduleLayers.mjs';
 import * as layerModel from '../scheduleLayers.mjs';
 
 const week='2027-01-04';
@@ -281,4 +281,33 @@ test('actual shared layer preference waits latest durable choice, isolates keys 
  const fail=write(key,'1'),failed=assert.rejects(fail);await tick();pending[2].reject(Error('latest write failed'));await failed;
  assert.deepEqual(await read(key),{value:'0',error:true});await assert.rejects(read('invalid-read'),/storage/);
  const retry=write(key,'1');await tick();pending[3].resolve();await retry;assert.deepEqual(await read(key),{value:'1',error:false});
+});
+
+test('canonical selected KAMAG exact 8/10/12h geometry, gap and partial month incoming carry never invents columns',()=>{
+ const rows=windows([{startsAt:'2027-04-30T18:00:00+02:00',endsAt:'2027-05-01T06:00:00+02:00'}],'KAMAG').map(r=>({...r,ownerKey:'A'}));
+ for(const geometry of [{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'},{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}]){
+  const exact=projectKamagCells('2027-04-26',days,geometry,rows,['2027-04-30','2027-05-01','2027-05-02']);
+  const pieces=Object.values(exact).flatMap(d=>[...d.slots.flat(),...d.outside]);
+  assert.equal(pieces.reduce((n,r)=>n+Date.parse(r.endsAt)-Date.parse(r.startsAt),0),12*3600000);
+  const partial=projectKamagCells('2027-04-26',days,geometry,rows,['2027-05-01','2027-05-02']);
+  const carry=partial['2027-05-01'];assert.equal([...carry.slots.flat(),...carry.outside].reduce((n,r)=>n+Date.parse(r.endsAt)-Date.parse(r.startsAt),0),6*3600000);
+  assert.ok(carry.outside.every(r=>['carry','gap'].includes(r.reason)));assert.doesNotMatch(JSON.stringify(partial),/private|98765/);
+ }
+ const exact=projectKamagCells('2027-04-26',days,{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'},rows,['2027-04-30','2027-05-01']);
+ assert.equal(exact['2027-04-30'].slots[0][0].time,'18:00–20:00');assert.equal(exact['2027-04-30'].slots[1][0].time,'20:00–06:00 +1');
+ assert.deepEqual(exact['2027-05-01'].slots,[[],[]]);assert.deepEqual(exact['2027-05-01'].outside,[]);
+ assert.throws(()=>projectKamagCells('2027-04-26',days,{s1:'08:00',e1:'22:00',s2:'20:00',e2:'08:00'},rows,['2027-04-30','2027-05-01']),/INVALID_LAYER_PROJECTION/);
+});
+test('actual selected weekly export SlotMarks uses full distinct tile only explicit selected KAMAG, default remains small yellow',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const code=require('@babel/core').transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ const react={createContext:()=>({}),useContext:()=>null,createElement:(type,props,...children)=>({type,props:props||{},children})};
+ const modules={react,'react-native':{View:'View',Text:'Text',StyleSheet:{create:x=>x}},'./scheduleLayers.mjs':layerModel,'./apiClient':{},'@react-native-async-storage/async-storage':{}};
+ const out={};new Function('exports','require',code)(out,n=>modules[n]);
+ const snapshot={projected:[{kind:'kamag',marks:{'0:0':[{ownerKey:'A',person:'KAMAG',time:'18:00–20:00'},{ownerKey:'B',person:'KAMAG',time:'08:00–09:00'}]}}]};
+ const selected=out.SlotMarks({day:0,slot:0,snapshot,personFilter:'A',fullKamag:true});
+ const tile=selected.children[1][0];assert.equal(tile.props.testID,'selected-kamag-cell-0-0-0');assert.equal(tile.props.style.backgroundColor,'#5b21b6');assert.equal(tile.children[1].props.accessibilityLabel,'KAMAG 18:00–20:00');
+ assert.equal(selected.children[1].length,1);
+ const all=out.SlotMarks({day:0,slot:0,snapshot,personFilter:'all',fullKamag:true});assert.equal(all.children[1][0].props.style[1].backgroundColor,'#fef3c7');
+ const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');assert.match(app,/selectedKamag=forExport&&personFilter!=='all'/);assert.match(app,/\(!selectedKamag\|\|p\)&&<>/);assert.match(app,/renderExportMarks\(i,si,personFilter,true\)/);
 });
