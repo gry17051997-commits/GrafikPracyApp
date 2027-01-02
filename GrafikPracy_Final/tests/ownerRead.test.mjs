@@ -88,10 +88,10 @@ const ownerComponent=babel.transformSync(readFileSync(new URL('../OwnerRead.js',
   babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']
 }).code;
 
-function mountedOwner(initialGrant=false,mode='normal'){
+function mountedOwner(initialGrant=false,mode='normal',platform='android'){
   let cursor=0,now=0,grant=initialGrant,revision='r1',appListener,token='session-a';
   let user={uid:'employee-a',role:'employee'},me=user;
-  const cells=[],effects=[],timers=new Map(),calls=[];let releaseRead,releaseCheck;let started=false;
+  const cells=[],effects=[],timers=new Map(),calls=[],transport=[];let releaseRead,releaseCheck;let started=false;
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
   const react={
     useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
@@ -99,11 +99,11 @@ function mountedOwner(initialGrant=false,mode='normal'){
     useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
     createElement(type,props,...children){return {type,props:props||{},children};}
   };
-  const native={Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
+  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
   const data={main:[{date:'2027-01-04',warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
     startsAt:'2027-01-05T05:00Z',endsAt:'2027-01-05T17:00Z',actualStartsAt:'2027-01-05T05:15Z',actualEndsAt:'2027-01-05T16:30Z'}]};
   const api=async(path,options)=>{
-    calls.push(path);
+    calls.push(path);transport.push({path,options});
     assert.equal(options.expectedToken,token);
     if(path==='/me')return {user:me};
     if(!grant)throw Error('403');
@@ -121,7 +121,7 @@ function mountedOwner(initialGrant=false,mode='normal'){
   function flat(x){if(Array.isArray(x))return x.flatMap(flat);if(!x||typeof x!=='object')return [];return [x,...flat(x.children)];}
   function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
   const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,settle,button,textOf,calls,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+  return {render,settle,button,textOf,calls,transport,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
     grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
     lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
     switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
@@ -202,4 +202,41 @@ test('mounted failed owner open stays explicit retry, does not auto recheck, and
    h.mode('normal');retry.props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
   }finally{h.stop();}
  }
+});
+
+test('actual mounted owner-read opts out of cache query mutation only on native week GETs',async()=>{
+ for(const platform of ['android','ios','web']){
+  const h=mountedOwner(true,'normal',platform);
+  try{
+   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
+   assert.equal(h.transport.length,5,'initial me/check and explicit me/read/check');
+   for(const {path,options} of h.transport){
+    assert.equal(options.expectedToken,'session-a');assert.equal(options.timeoutMs,5000);assert.equal(options.headers['Cache-Control'],'no-store');
+    assert.equal(options.ownerReadNativeCacheHeaderOnly===true,platform!=='web'&&path.startsWith('/owner-read'),platform+' '+path);
+   }
+  }finally{h.stop();}
+ }
+});
+test('actual api transport omits cache field for narrowly opted-in owner week GET only, preserves token/header/URL and default web',async()=>{
+ const source=readFileSync(new URL('../apiClient.js',import.meta.url),'utf8').replace(/^import AsyncStorage from [^;]+;\s*/,'').replace(/^export /gm,'');
+ const transport=[],storage={getItem:async()=>'fixture-token'};
+ const api=new Function('AsyncStorage','fetch','process','AbortController',source+'\nreturn api;')(storage,async(url,options)=>{
+   // RN native cache:'no-store' may append a cachebuster; the strict owner
+   // endpoint accepts only the caller's single week query parameter.
+   transport.push({url,options,simulatedNativeUrl:options.cache==='no-store'?url+'&_=1':url});
+   return {ok:true,json:async()=>({ok:true})};
+ },{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},AbortController);
+ const base={expectedToken:'fixture-token',headers:{'Cache-Control':'no-store'},timeoutMs:5000};
+ for(const path of ['/owner-read/check?week=2027-01-04','/owner-read?week=2027-01-04']){
+  await api(path,{...base,ownerReadNativeCacheHeaderOnly:true});
+  const native=transport.at(-1);assert.equal(native.url,'https://fixture.invalid/api'+path);assert.equal(native.simulatedNativeUrl,native.url);
+  assert.equal(Object.hasOwn(native.options,'cache'),false);assert.equal(native.options.headers.Authorization,'Bearer fixture-token');
+  assert.equal(native.options.headers['Cache-Control'],'no-store');assert.ok(native.options.signal);
+  await api(path,base);assert.equal(transport.at(-1).options.cache,'no-store');
+ }
+ for(const path of ['/me','/kamag','/owner-read/grants','/owner-read/check?week=2027-01-04&other=1']){
+  await api(path,{...base,ownerReadNativeCacheHeaderOnly:true});assert.equal(transport.at(-1).options.cache,'no-store');
+ }
+ await api('/owner-read?week=2027-01-04',{...base,method:'PUT',ownerReadNativeCacheHeaderOnly:true});assert.equal(transport.at(-1).options.cache,'no-store');
+ const before=transport.length;await assert.rejects(api('/owner-read?week=2027-01-04',{...base,expectedToken:'wrong',ownerReadNativeCacheHeaderOnly:true}));assert.equal(transport.length,before);
 });
