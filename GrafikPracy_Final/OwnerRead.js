@@ -8,7 +8,7 @@ import {buildOwnerLayerRows,readOnce,watchOwner} from './ownerRead.mjs';
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
 const alwaysCurrent=()=>true;
-const visibleNow=()=>(typeof document==='undefined'||!document.hidden)&&(!AppState.currentState||AppState.currentState==='active');
+const visibleNow=()=>(typeof document==='undefined'||!document.hidden)&&(Platform.OS==='web'?(!AppState.currentState||AppState.currentState==='active'):AppState.currentState==='active');
 const ownerPreferenceKey=uid=>'owner-read-overlay-v1:'+uid;
 // Only the preference is queued across remounts, never a grant or schedule.
 // A failed write is fail-closed for subsequent automatic opens in this process.

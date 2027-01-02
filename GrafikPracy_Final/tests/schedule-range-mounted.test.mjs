@@ -20,7 +20,7 @@ function fixture(plan,layers,revision=1){
 function mounted(role='admin',platform='android',options={}){
  let cursor=0,mode=options.mode||'two',session={},active=true,revision=1,missing=false;const cells=[],effects=[],reads=[],captures=[],saved=[],shared=[],printed=[];
  let holdCapture=null,holdPrint=null,appListener=null,picker=null,holdPreference=null,holdPreferenceWrite=null,density=3;
- const scope={uid:'fixture',role,personKey:'P'};
+ const scope={uid:options.uid||'fixture',role,personKey:'P'};
  const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
  const react={
   useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
@@ -29,14 +29,15 @@ function mounted(role='admin',platform='android',options={}){
   useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
   createElement(type,props,...children){return {type,props:props||{},children};}
  };
- const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:options.initialState||'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
+ const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:Object.hasOwn(options,'initialState')?options.initialState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
- const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?(Object.hasOwn(options,'availabilityPreference')?options.availabilityPreference:'1'):options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
+ const storage=options.storage||{getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?(Object.hasOwn(options,'availabilityPreference')?options.availabilityPreference:'1'):options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
   './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
-  './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange}};
+  './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
+  './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
  const lifecycle=value=>{native.AppState.currentState=value;appListener?.(value);};
  const saveFile=async(uri,mime,name,guard)=>{
@@ -469,10 +470,54 @@ test('range defaults existing eligible availability ON, explicit stored opt-out 
  }
 });
 
-test('range default availability does not dispatch during initial background and resumes once active',async()=>{
- const h=mounted('employee','android',{availabilityPreference:null,initialState:'background'});
+test('range default availability does not dispatch during initial background or unknown native state and resumes once active',async()=>{
+ for(const initialState of ['background',null]){
+ const h=mounted('employee','android',{availabilityPreference:null,initialState});
  let tree=await h.ready();assert.equal(h.reads.length,0);
  h.lifecycle('active');tree=await h.ready();assert.equal(h.reads.length,1);
  assert.ok(h.button(tree,'Niedostępność WŁ.'));assert.match(h.textOf(tree),/07:00–08:00/);
  assert.doesNotMatch(h.textOf(tree),/N · Pracownik B|FOREIGN_KAMAG/);
+ }
+});
+
+test('actual weekly and range availability share durable latest preference during both navigation directions and isolate UIDs',async()=>{
+ const scheduleLayers=await import('../scheduleLayers.mjs');
+ const layerCode=babel.transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ const tick=()=>new Promise(r=>setImmediate(r));
+ function weekly(storage,uid){
+  let cursor=0;const cells=[],effects=[],reads=[];
+  const equal=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+  const effect=(fn,deps)=>{const i=cursor++,old=cells[i];if(!equal(old?.deps,deps)){cells[i]={deps};effects.push(()=>{old?.cleanup?.();cells[i].cleanup=fn()});}};
+  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useRef:x=>{const i=cursor++;return cells[i]??={current:x};},useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
+   useMemo:fn=>fn(),useEffect:effect,useLayoutEffect:effect,createElement(type,props,...children){if(typeof type==='function')return type({...props,children});return {type,props:props||{},children}},Fragment:'Fragment'};
+  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},Platform:{OS:'android'},AppState:{currentState:'active',addEventListener:()=>({remove(){}})}},
+    './scheduleLayers.mjs':{...scheduleLayers,readLayer:async(kind,scope)=>{reads.push({kind,scope});return [];}},'./apiClient':{},'@react-native-async-storage/async-storage':storage};
+  const out={};new Function('exports','require','setInterval','clearInterval',layerCode)(out,n=>modules[n],()=>1,()=>{});
+  const props={scope:{uid,admin:false,personKey:'P',week:'2027-01-04'},days:Array.from({length:7},()=>({shifts:[{},{}]})),times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'},people:{}};
+  const render=()=>{cursor=0;const tree=out.default(props);effects.splice(0).forEach(f=>f());return tree};
+  const flatten=n=>Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...n.children.flatMap(flatten)]:[];
+  const settle=async()=>{let tree;for(let i=0;i<5;i++){tree=render();await tick();}return render();};
+  const toggle=tree=>flatten(tree).find(n=>n.props.testID==='availability-overlay-toggle');
+  return {out,reads,render,settle,toggle,stop:()=>{for(const c of cells)c?.cleanup?.();}};
+ }
+ for(const direction of ['weekly-to-range','range-to-weekly']){
+  const values=new Map(),pending=[];
+  const storage={getItem:async key=>values.get(key)??null,setItem:(key,value)=>new Promise((resolve,reject)=>pending.push({key,value,resolve:()=>{values.set(key,value);resolve();},reject}))};
+  const w=weekly(storage,'fixture');
+  const h=mounted('employee','android',{storage,sharedPreferences:w.out});
+  if(direction==='weekly-to-range'){
+   const wt=await w.settle();assert.equal(w.toggle(wt).props.accessibilityState.checked,true);
+   w.toggle(wt).props.onPress();await tick();assert.equal(pending.length,1);
+   let tree=await h.ready();assert.equal(h.reads.length,0,'range waits for pending weekly OFF');
+   const other=mounted('employee','android',{uid:'other-fixture',storage,sharedPreferences:w.out});const otherTree=await other.ready();
+   assert.equal(other.reads.length,1);assert.ok(other.button(otherTree,'Niedostępność WŁ.'));
+   pending[0].resolve();tree=await h.ready();assert.ok(h.button(tree,'Niedostępność WYŁ.'));assert.doesNotMatch(h.textOf(tree),/07:00–08:00/);
+  }else{
+   let tree=await h.ready();assert.ok(h.button(tree,'Niedostępność WŁ.'));
+   const off=h.button(tree,'Niedostępność WŁ.').props.onPress();await tick();assert.equal(pending.length,1);
+   let wt=await w.settle();assert.equal(w.reads.length,0,'weekly waits for pending range OFF');
+   pending[0].resolve();await off;wt=await w.settle();assert.equal(w.toggle(wt).props.accessibilityState.checked,false);assert.equal(w.reads.length,0);
+  }
+  assert.equal(values.get('availability-overlay-v1:fixture'),'0');assert.equal(pending.length,1);w.stop();
+ }
 });

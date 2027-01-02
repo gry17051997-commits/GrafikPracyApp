@@ -102,7 +102,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android',option
     Fragment:'Fragment',
     createElement(type,props,...children){return {type,props:props||{},children};}
   };
-  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:options.initialState||'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
+  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:Object.hasOwn(options,'initialState')?options.initialState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
   const data={main:[{date:'2027-01-04',warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
     startsAt:'2027-01-05T05:00Z',endsAt:'2027-01-05T17:00Z',actualStartsAt:'2027-01-05T05:15Z',actualEndsAt:'2027-01-05T16:30Z'}]};
   const api=async(path,options)=>{
@@ -368,11 +368,13 @@ test('default preference read or write failure is visible and fail closed for au
   }finally{h.stop();}
  }
 });
-test('hidden initial grant does not dispatch until foreground and then rechecks before auto-open',async()=>{
- const h=mountedOwner(true,'normal','android',{preference:null,initialState:'background'});
+test('hidden or unknown native initial grant does not dispatch until foreground and then rechecks before auto-open',async()=>{
+ for(const initialState of ['background',null]){
+ const h=mountedOwner(true,'normal','android',{preference:null,initialState});
  try{let tree=await h.settle();assert.equal(h.calls.length,0);assert.equal(h.layer(tree),null);
   h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1);assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
  }finally{h.stop();}
+ }
 });
 
 test('actual owner preference queue waits for durable newest write, isolates UID and fails closed on rejection/remount',async()=>{

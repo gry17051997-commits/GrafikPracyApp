@@ -1,5 +1,5 @@
-import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useState} from 'react';
-import {AppState,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
+import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {AppState,Platform,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
 import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,project} from './scheduleLayers.mjs';
@@ -7,23 +7,51 @@ import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLay
 const Layers=createContext(null);
 const DelegatedKamag=createContext(null);
 const empty={};
+// Shared local preference ordering across the weekly and range views. Only
+// raw layer switches are kept, never a schedule, grant, or token.
+const layerPreferenceWrites=new Map();
+export async function readScheduleLayerPreference(key){
+  for(;;){
+    const pending=layerPreferenceWrites.get(key);
+    if(pending){
+      try{await pending.promise;}catch{}
+      if(layerPreferenceWrites.get(key)!==pending)continue;
+      if(pending.failed)return {value:'0',error:true};
+    }
+    const value=await AsyncStorage.getItem(key);
+    if(layerPreferenceWrites.get(key)!==pending)continue;
+    if(![null,'0','1'].includes(value))throw Error('LAYER_PREFERENCE');
+    return {value,error:false};
+  }
+}
+export function writeScheduleLayerPreference(key,value){
+  if(!['0','1'].includes(value))throw Error('LAYER_PREFERENCE');
+  const previous=layerPreferenceWrites.get(key),next={failed:false};
+  next.promise=(previous?.promise.catch(()=>{})??Promise.resolve()).then(()=>AsyncStorage.setItem(key,value));
+  layerPreferenceWrites.set(key,next);
+  next.promise.catch(()=>{next.failed=true;});
+  return next.promise;
+}
 function useLayer(kind,scope,allowed,days,times){
   const {uid,admin,personKey,week}=scope;
   const key=kind+'-overlay-v1:'+uid,scopeKey=layerScopeKey(scope);
-  const [enabled,setEnabled]=useState(null);
+  const [preference,setPreference]=useState(null),preferenceGeneration=useRef(0);
+  const enabled=preference?.key===key?preference.enabled:null;
   const [data,setData]=useState(null);
   const [saveError,setSaveError]=useState(false);
   useEffect(()=>{
     if(!allowed)return;
+    const generation=++preferenceGeneration.current;
     let live=true;
-    AsyncStorage.getItem(key).then(value=>{if(live){if(![null,'0','1'].includes(value)){setEnabled(false);setSaveError(true);}else setEnabled(value==='1'||kind==='availability'&&value===null);}})
-      .catch(()=>{if(live){setEnabled(false);setSaveError(true);}});
-    return ()=>{live=false;};
+    readScheduleLayerPreference(key).then(({value,error})=>{
+      if(live&&generation===preferenceGeneration.current){setPreference({key,enabled:value==='1'||kind==='availability'&&value===null});setSaveError(error);}
+    }).catch(()=>{if(live&&generation===preferenceGeneration.current){setPreference({key,enabled:false});setSaveError(true);}});
+    return ()=>{live=false;preferenceGeneration.current++;};
   },[allowed,key]);
   useEffect(()=>{
     if(!enabled||!allowed)return;
     let generation=0,nativeState=AppState.currentState;
-    const visible=()=>(typeof document==='undefined'||!document.hidden)&&(!nativeState||nativeState==='active');
+    const visible=()=>(typeof document==='undefined'||!document.hidden)&&(Platform.OS==='web'?(!nativeState||nativeState==='active'):nativeState==='active');
     let foreground=visible();
     async function refresh(){
       if(!foreground||!visible())return;
@@ -55,8 +83,11 @@ function useLayer(kind,scope,allowed,days,times){
     if(!allowed||enabled===null)return;
     setData(null);
     setSaveError(false);
-    setEnabled(!enabled);
-    AsyncStorage.setItem(key,enabled?'0':'1').catch(()=>setSaveError(true));
+    const generation=++preferenceGeneration.current;
+    setPreference({key,enabled:!enabled});
+    writeScheduleLayerPreference(key,enabled?'0':'1').catch(()=>{
+      if(generation===preferenceGeneration.current){setData(null);setPreference({key,enabled:false});setSaveError(true);}
+    });
   }
   const status=enabled&&reason?layerProjectionMessage(reason):enabled&&current?.error?'Nie udało się potwierdzić danych':
     enabled&&!current?'Pobieranie…':enabled&&!Object.keys(marks).length?'Brak oznaczeń w tygodniu':'';
