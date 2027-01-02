@@ -1,7 +1,7 @@
-name: QA Owner Grid Android Fixture (NEVER MERGE)
+name: QA Range Table Android Fixture (NEVER MERGE)
 on:
   push:
-    branches: ['qa/owner-grid-android-fixture-20270102']
+    branches: ['qa/range-table-android-fixture-20270102']
     paths:
       - '.github/workflows/qa-owner-read-android-fixture.yml'
       - 'GrafikPracy_Final/scripts/qa-owner-read-android-fixture.py'
@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   owner-read:
-    if: github.ref == 'refs/heads/qa/owner-grid-android-fixture-20270102'
+    if: github.ref == 'refs/heads/qa/range-table-android-fixture-20270102'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - label: candidate
-            source: 3b10da314f4726742d6b6811960a717368a5fc2f
+            source: 5c98e6de351d200aeb52074c35218676ae01adf4
     env:
       QA_OWNER_VARIANT: ${{ matrix.label }}
       QA_OWNER_SOURCE: ${{ matrix.source }}

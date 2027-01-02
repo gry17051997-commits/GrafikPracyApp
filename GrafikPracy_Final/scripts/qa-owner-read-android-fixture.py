@@ -1,4 +1,4 @@
-"""NEVER-MERGE synthetic authenticated Android fixture, localhost HTTPS only."""
+"""NEVER-MERGE synthetic authenticated range table Android fixture, localhost HTTPS only."""
 import collections
 import datetime as dt
 import http.server
@@ -16,16 +16,17 @@ ROOT = Path(os.environ["QA_OWNER_ROOT"]).resolve()
 EVIDENCE = Path(os.environ["E3_EVIDENCE"])
 PKG = "pl.grafikpracy.ownerread.fixture"
 PORT = 18443
-TOKEN = "fixture-only-owner-read"
+TOKEN = "fixture-only-range-read"
 EMAIL = "fixture@example.invalid"
 PASSWORD = "fixture-only"
-USER = {"uid":"fixture-employee","id":"fixture-employee","email":EMAIL,"role":"employee",
-        "disabled":False,"personKey":None,"displayName":"Fixture Employee"}
+USER = {"uid":"fixture-admin","id":"fixture-admin","email":EMAIL,"role":"admin",
+        "disabled":False,"personKey":"E_fixturea","displayName":"Fixture Admin"}
 COUNTS = collections.Counter()
 WEEKS = set()
 VARIANT = os.environ["QA_OWNER_VARIANT"]
 LOCK = threading.Lock()
 MODE = "normal"
+PARTIAL_WEEK = None
 BAD = []
 EVIDENCE.mkdir(parents=True, exist_ok=True)
 spec = importlib.util.spec_from_file_location("e3", Path(__file__).with_name("e3-android-smoke.py"))
@@ -42,7 +43,7 @@ def count(path, state):
     with LOCK: return COUNTS[(path,state)]
 
 TIMES={"s1":"08:00","e1":"20:00","s2":"20:00","e2":"08:00"}
-NAMES={"FXA":{"name":"FIXTURE A","color":"#315b87"},"FXB":{"name":"FIXTURE B","color":"#5a477c"}}
+NAMES={"P":{"name":"FIXTURE P","color":"#315b87"},"M":{"name":"FIXTURE M","color":"#5a477c"},"L":{"name":"FIXTURE L","color":"#2a765b"},"E_fixturea":{"name":"FIXTURE A","color":"#315b87"},"E_fixtureb":{"name":"FIXTURE B","color":"#5a477c"}}
 def week_date(week):
     assert re.fullmatch(r'\d{4}-\d{2}-\d{2}',week), 'week is not exact ISO civil date'
     monday=dt.date.fromisoformat(week)
@@ -57,27 +58,28 @@ def schedule(week):
     shifts={}
     for i in range(7):
         day=(monday+dt.timedelta(days=i)).isoformat()
-        for si,person in ((1,"FXA"),(2,"FXB")):
-            shifts[f"shift_{day}_{si}"]={"person":person,"warehouse":"SP3","shift":si}
-    # Collection GET is flat id/_revision plus document fields (distinct from doc GET).
+        for si,person in ((1,"E_fixturea"),(2,"E_fixtureb")):
+            shifts[f"shift_{day}_{si}"]={"person":person,"warehouse":"FX"+day[-2:],"shift":si}
     return {"id":week,"_revision":1,"weekId":week,
             "config":{"hours":12,"times":TIMES,"warehouse":"SP3","rotation":"P"},"shifts":shifts}
+def week_doc(week):
+    row=schedule(week)
+    return {"exists":True,"id":row.pop("id"),"revision":row.pop("_revision"),"data":row}
 def settings():
     return {"exists":True,"id":"main","revision":1,"data":{"hours":12,"rotation":"P","warehouse":"SP3",
             "times":{"12":TIMES},"customPeople":NAMES,"autoGenerateWeeks":False}}
-def projection(week):
-    monday=week_date(week)
-    previous=monday-dt.timedelta(days=1)
-    tuesday=monday+dt.timedelta(days=1)
-    saturday=monday+dt.timedelta(days=5)
+def kamag():
+    from zoneinfo import ZoneInfo
+    monday=now_monday()
     def utc(date,hour,minute=0):
-        from zoneinfo import ZoneInfo
         return dt.datetime.combine(date,dt.time(hour,minute),ZoneInfo("Europe/Warsaw")).astimezone(dt.timezone.utc).isoformat().replace("+00:00","Z")
-    return {"main":[{"warehouse":"FIXTURE OWNER ONLY","shift":1,"startsAt":utc(monday,8),"endsAt":utc(monday,20)}],
-            "kamag":[
-              {"startsAt":utc(previous,18),"endsAt":utc(monday,6),"actualStartsAt":utc(previous,18,15),"actualEndsAt":utc(monday,5,45)},
-              {"startsAt":utc(tuesday,6),"endsAt":utc(tuesday,18),"actualStartsAt":utc(tuesday,6,15),"actualEndsAt":utc(tuesday,17,30)},
-              {"startsAt":utc(saturday,18),"endsAt":utc(saturday+dt.timedelta(days=1),6),"actualStartsAt":utc(saturday,19),"actualEndsAt":utc(saturday+dt.timedelta(days=1),5,30)}]}
+    rows=[]
+    for i in range(-5,6):
+        saturday=monday+dt.timedelta(days=7*i+5)
+        rows.append({"id":f"00000000-0000-4000-8000-{i+6:012d}","startsAt":utc(saturday,18),"endsAt":utc(saturday+dt.timedelta(days=1),6),
+          "actualStartsAt":utc(saturday,19),"actualEndsAt":utc(saturday+dt.timedelta(days=1),5,30),
+          "revision":1,"shiftGrosz":0,"overtimeHourGrosz":0,"overtimeMinutes":0,"cancelledAt":None,"corrections":[]})
+    return {"personKey":"E_fixturea","rates":None,"shifts":rows,"mainShifts":[]}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*_): pass
@@ -123,34 +125,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else: self.reply(403,{"error":"UNAUTHORIZED"})
             return
         if p=="/api/me": self.reply(200,{"user":USER}); return
-        if p in ("/api/owner-read","/api/owner-read/check"):
-            qs=parse_qs(u.query)
-            try:
-                print("OWNER READ synthetic query",json.dumps({"path":p,"query":u.query}),flush=True)
-                assert set(qs)=={"week"} and len(qs["week"])==1, "unexpected query keys/count"
-                data=projection(qs["week"][0])
-                with LOCK: WEEKS.add(qs["week"][0])
-            except (ValueError,AssertionError,KeyError) as error:
-                print("OWNER READ fixture week rejection",type(error).__name__,repr(error),flush=True)
-                with LOCK: BAD.append(("invalid week",p,u.query,type(error).__name__,str(error)))
-                self.reply(400,{"error":"INVALID_WEEK"}); return
-            if state=="revoked":
-                self.reply(403,{"error":"OWNER_READ_UNAVAILABLE"}); return
-            if p.endswith("/check"):
-                self.reply(200,{"ok":True,"revision":"fixture-r1"}); return
-            if state=="error":
-                self.reply(503,{"error":"OWNER_READ_UNAVAILABLE"}); return
-            if state=="timeout":
-                time.sleep(6.5)
-            self.reply(200,data); return
         if p=="/api/store/settings/main":
             self.reply(200,settings()); return
         if p=="/api/store/schedules":
             monday=now_monday()
-            self.reply(200,{"docs":[schedule((monday+dt.timedelta(days=i*7)).isoformat()) for i in (-1,0,1)]}); return
+            self.reply(200,{"docs":[schedule((monday+dt.timedelta(days=i*7)).isoformat()) for i in range(-8,9)]}); return
+        if p.startswith("/api/store/schedules/"):
+            week=p.rsplit("/",1)[1]
+            qs=parse_qs(u.query)
+            try:
+                week_date(week)
+                # Generic production document GET ignores req.query; accept only actual
+                # native cache-buster numeric "_" in fixture to keep scope strict.
+                assert not qs or (set(qs)=={"_"} and len(qs["_"])==1 and qs["_"][0].isdigit())
+                with LOCK: WEEKS.add((state,week))
+            except (ValueError,AssertionError):
+                with LOCK: BAD.append(("unexpected range request",p,u.query))
+                self.reply(400,{"error":"INVALID_WEEK"});return
+            print("RANGE FIXTURE actual week GET",json.dumps({"state":state,"week":week,"query":u.query}),flush=True)
+            if state=="partial" and week==PARTIAL_WEEK:self.reply(200,{"exists":False});return
+            self.reply(200,week_doc(week));return
+        if p=="/api/kamag":
+            self.reply(200,kamag());return
+        if p=="/api/kamag/unavailability":
+            self.reply(200,{"unavailable":[]});return
         if p.startswith("/api/store/"):
             parts=p.split("/")
             self.reply(200,{"exists":False} if len(parts)==5 else {"docs":[]}); return
+        if p in ("/api/users","/api/admin/users"):
+            self.reply(200,{"users":[USER]});return
         if p.startswith("/api/gps/"):
             self.reply(200,{"vehicles":[],"vehicle":None,"trips":[]}); return
         self.reply(404,{"error":"FIXTURE_UNSUPPORTED"})
@@ -229,22 +232,20 @@ def top():
         e3.adb("shell","input","swipe","180","170","180","550","120")
     time.sleep(.4)
 
-def owner_toggle():
-    top()
-    for _ in range(12):
+def exact_button(label,seconds=50,tap=True):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
         tree=e3.dump()
         for node in tree.iter("node"):
-            if node.get("clickable")!="true" or node.get("enabled")!="true": continue
-            actual=(node.get("text","")+" "+node.get("content-desc","")).strip()
-            if "KAMAG" not in actual or "właściciela" not in actual.lower(): continue
-            b=visible_match(tree,actual,clickable=True)
-            if b: return b,actual
-        scroll_step(1)
-    raise AssertionError("Owner read action not reachable")
-def open_owner():
-    b,label=owner_toggle()
-    print("OWNER GRID explicit owner action",json.dumps({"actual":label,"bounds":b},ensure_ascii=False),flush=True)
-    e3.tap(b)
+            if node.get("clickable")!="true" or node.get("enabled")!="true":continue
+            if (node.get("text") or "").strip()!=label and (node.get("content-desc") or "").strip()!=label:continue
+            b=bounds(node)
+            if visible(node):
+                print("RANGE FIXTURE actual action",json.dumps({"label":label,"bounds":b},ensure_ascii=False),flush=True)
+                if tap:e3.tap(b)
+                return b
+        time.sleep(.5)
+    raise AssertionError("Enabled exact range button unavailable: "+label)
 
 def wait_count(path,state,min_count=1,seconds=25):
     deadline=time.monotonic()+seconds
@@ -317,67 +318,158 @@ def verify_normal_cell(monday,i,columns,slot):
         if not any(label in view_text(x) for x in nodes) or not any(hours in view_text(x) for x in nodes):return None
         return {"row":date_label(monday,i),"slot":slot,"name":label,"hours":hours,"rowBounds":day}
     return seek(check,f"{date_label(monday,i)} shift {slot} normal {label} {hours}")
-def verify_badge(monday,i,columns,slot,time_range,actual=False):
-    wanted=normalized(time_range)
-    pattern=re.compile(r"KAMAG"+(r"\s*·\s*fakt" if actual else r"(?!\s*·\s*fakt)")+r"\s*(?:·\s*)?"+re.escape(wanted))
-    def check(tree):
-        day=row_match(tree,monday,i)
-        if day is None:return None
-        for n in tree.iter("node"):
-            text=view_text(n)
-            if pattern.search(text) and in_cell(n,day,columns[slot]):
-                return {"row":date_label(monday,i),"slot":slot,"actual":actual,"label":text,"bounds":bounds(n),"rowBounds":day}
-        return None
-    return seek(check,f"{date_label(monday,i)} shift {slot} {'actual' if actual else 'plan'} {time_range}")
-def verify_carry(monday,columns):
+def dates_between(start,end):
+    return [(start+dt.timedelta(days=i)).isoformat() for i in range((end-start).days)]
+def actual_scroll(direction,delta=170):
+    y1,y2=(450,450-delta) if direction>0 else (250,250+delta)
+    e3.adb("shell","input","swipe","180",str(y1),"180",str(y2),"550")
+    time.sleep(.25)
+def resource(node,key):
+    return node.get("resource-id","").endswith(key)
+def slot_text(node,visible_only=False):
+    return " ".join(view_text(n) for n in node.iter("node") if (not visible_only or visible(n)) and view_text(n))
+def row_node(tree,date):
+    matching=[n for n in tree.iter("node") if resource(n,"range-table-date-"+date)]
+    assert len(matching)<=1, "Duplicate rendered date "+date
+    if matching:return matching[0]
+    parents={child:parent for parent in tree.iter() for child in parent}
+    candidate=next((n for n in tree.iter("node") if n.get("text")==date),None)
+    while candidate is not None:
+        b=bounds(candidate)
+        t=slot_text(candidate)
+        if len(b)==4 and b[2]-b[0]>=230 and b[3]-b[1]<=210 and ("FIXTURE A" in t or "Niepotwierdzona" in t):return candidate
+        candidate=parents.get(candidate)
+    return None
+def row_slots(row,date):
+    slots=[next((n for n in row.iter("node") if resource(n,"range-table-slot-"+date+"-"+str(i))),None) for i in (1,2)]
+    if all(n is not None for n in slots):return slots
+    # Fallback if accessibility drops wrapper IDs: immediate row children
+    # spanning separate columns, exact native layout still required.
+    candidates=[n for n in list(row) if n.tag=="node" and len(bounds(n))==4 and bounds(n)[2]-bounds(n)[0]>60]
+    candidates.sort(key=lambda n:bounds(n)[0])
+    return candidates[-2:] if len(candidates)>=3 else []
+def range_rows(tree,expected,selected):
+    out={}
+    for date in expected:
+        node=row_node(tree,date)
+        if node is None or not visible(node):continue
+        slots=row_slots(node,date)
+        if len(slots)!=2 or not all(visible(n) for n in slots):continue
+        a,b=(bounds(n) for n in slots)
+        assert a[2]<=b[0]+2 and a[1]==b[1],"Shift columns overlap or do not align"
+        if not any(n.get("text")==date and visible(n) for n in node.iter("node")):continue
+        ltext,rtext=[slot_text(n,True) for n in slots]
+        if not ("FIXTURE A" in ltext and "08:00-20:00" in ltext and "FX"+date[-2:] in ltext):continue
+        if selected:
+            if "FIXTURE B" in rtext:raise AssertionError("Other employee leaked into selected column")
+            if "—" not in rtext:continue
+            if "Wolna" in rtext:raise AssertionError("Filtered row mislabeled free")
+        else:
+            if not ("FIXTURE B" in rtext and "20:00-08:00" in rtext and "FX"+date[-2:] in rtext):continue
+        out[date]={"date":date,"bounds":bounds(node),"I":ltext,"II":rtext,"slotBounds":[a,b]}
+    return out
+
+def scan_range(expected,selected,label):
     top()
-    def check(tree):
-        day=row_match(tree,monday,0)
-        if day is None:return None
-        for n in tree.iter("node"):
-            t=view_text(n)
-            if "Kontynuacja zmiany" in t and "KAMAG" in t and visible(n) and bounds(n)[3]<=day[1]+4:
-                return {"label":t,"bounds":bounds(n),"mondayBounds":day}
-        return None
-    return seek(check,"Previous Sunday overnight carry above Monday")
-def assert_no_visible_badges(tree):
-    assert_no_detached_board(tree)
-    for n in tree.iter("node"):
-        t=view_text(n)
-        assert not re.search(r"KAMAG(?:\s*·\s*fakt)?\s*(?:·\s*)?\d{2}:\d{2}",t),"Delegated badge remained after denial/revocation"
-def verify_absent(monday,columns):
-    # Wait until grant retirement, then test actual original row and no badges in it.
-    deadline=time.monotonic()+20
-    while time.monotonic()<deadline:
+    # Sequential adjacent viewport sampling: no duplicate date counts, no fast overscroll.
+    found={}; ordered=[]; headers_seen=set(); header_weeks=set(); last=None; unchanged=0; save=None; kamag_seen=False
+    for _ in range(75):
         tree=e3.dump()
-        if not any(re.search(r"KAMAG(?:\s*·\s*fakt)?\s*(?:·\s*)?\d{2}:\d{2}",view_text(n)) for n in tree.iter("node")):break
-        time.sleep(.5)
-    else: raise AssertionError("Retired delegated badge remained")
+        assert not e3.find(tree,"BŁĄD APLIKACJI"),"Application crash boundary"
+        visible_text=[view_text(n) for n in tree.iter("node") if visible(n)]
+        assert not any("Nie można potwierdzić" in t or "JPG zablokowany" in t for t in visible_text),"Range unexpectedly unconfirmed"
+        for t in visible_text:
+            if t.strip().upper() in ("DZIEŃ","I ZMIANA","II ZMIANA"):headers_seen.add(t.strip().upper())
+            if re.search(r"KAMAG(?:\s*·\s*fakt)?\s*(?:·\s*)?\d{2}:\d{2}",t):kamag_seen=True
+        current_rows=range_rows(tree,expected,selected)
+        for table in tree.iter("node"):
+            match=re.search(r"range-week-table-(\d{4}-\d{2}-\d{2})-\d{4}-\d{2}-\d{2}$",table.get("resource-id",""))
+            if not match:continue
+            header=next((n for n in table.iter("node") if resource(n,"range-table-header") and visible(n)),None)
+            if header is not None and all(any(view_text(n).upper()==title and visible(n) for n in header.iter("node")) for title in ("DZIEŃ","I ZMIANA","II ZMIANA")):header_weeks.add(match.group(1))
+        # Every semantic week must have its own visible three-column header.
+        headings={k:[bounds(n) for n in tree.iter("node") if visible(n) and view_text(n).strip().upper()==k] for k in ("DZIEŃ","I ZMIANA","II ZMIANA")}
+        for h in headings["DZIEŃ"]:
+            if not any(abs(x[1]-h[1])<=12 for x in headings["I ZMIANA"]) or not any(abs(x[1]-h[1])<=12 for x in headings["II ZMIANA"]):continue
+            following=[(row["bounds"][1],date) for date,row in current_rows.items() if row["bounds"][1]>=h[3]-2]
+            if following:
+                date=dt.date.fromisoformat(min(following)[1]);header_weeks.add((date-dt.timedelta(days=date.weekday())).isoformat())
+        for day,row in sorted(current_rows.items()):
+            if day not in found:
+                found[day]=row;ordered.append(day)
+                print("RANGE FIXTURE actual row",json.dumps({"mode":label,**row},ensure_ascii=False),flush=True)
+        for node in tree.iter("node"):
+            t=(node.get("text") or node.get("content-desc") or "").strip()
+            if re.fullmatch(r"Zapisz (?:JPG zakresu|\d+ ponumerowanych plików JPG)",t) and node.get("clickable")=="true" and node.get("enabled")=="true" and visible(node):
+                save=t
+        anchor=tuple((node.get("text"),node.get("content-desc"),node.get("bounds")) for node in tree.iter("node") if visible(node))
+        unchanged=unchanged+1 if anchor==last else 0
+        if len(found)==len(expected) and save:break
+        if unchanged>=2:break
+        last=anchor
+        actual_scroll(1)
+    assert ordered==expected,{"mode":label,"ordered":ordered,"expected":expected}
+    assert headers_seen=={"DZIEŃ","I ZMIANA","II ZMIANA"},headers_seen
+    expected_weeks={(dt.date.fromisoformat(d)-dt.timedelta(days=dt.date.fromisoformat(d).weekday())).isoformat() for d in expected}
+    assert expected_weeks<=header_weeks,{"expectedWeekHeaders":sorted(expected_weeks),"seenWeekHeaders":sorted(header_weeks)}
+    assert save,"JPG action not enabled after safe measurements"
+    e3.capture(label+"-range-bottom-measured")
+    print("RANGE FIXTURE complete ordered actual dates and measured export",label,len(found),save,flush=True)
+    return kamag_seen
+def choose_month_31(monday):
+    # Mode month anchors on selected displayed Monday; January or December
+    # ordinarily both 31 days. Select adjacent month if needed.
+    first=monday.replace(day=1)
+    nextmonth=(first.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
+    if (nextmonth-first).days!=31:
+        top();exact_button("Następny ›")
+        first=nextmonth;nextmonth=(first.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
+    assert (nextmonth-first).days==31
+    return first,nextmonth
+def verify_partial(expected,missing_week):
     top()
-    assert_no_visible_badges(e3.dump())
-    verify_normal_cell(monday,5,columns,1)
-    assert_no_visible_badges(e3.dump())
-    e3.capture("grid-saturday-revoked")
+    neutral=False;false_free=False;enabled=False;last=None;unchanged=0;unknown=set()
+    for _ in range(65):
+        tree=e3.dump()
+        tx=[view_text(n) for n in tree.iter("node") if visible(n)]
+        neutral=neutral or any(("Niepotwierdzone dane" in t and "wolne" in t) or "Nie można potwierdzić pełnego zakresu" in t for t in tx)
+        # Missing week must have no invented date rows, slots or false free.
+        for n in tree.iter("node"):
+            if not visible(n):continue
+            t=view_text(n)
+            if re.search(r"\b(?:Wolna|WOLNA)\b",t) and "nie oznaczamy" not in t:false_free=True
+            if re.fullmatch(r"Zapisz (?:JPG zakresu|\d+ ponumerowanych plików JPG)",t) and n.get("clickable")=="true" and n.get("enabled")=="true":enabled=True
+        for i in range(7):
+            date=(dt.date.fromisoformat(missing_week)+dt.timedelta(days=i)).isoformat()
+            row=row_node(tree,date)
+            if row is not None and visible(row):
+                slots=row_slots(row,date)
+                if len(slots)==2 and all("Niepotwierdzona" in slot_text(n,True) for n in slots):unknown.add(date)
+        anchor=tuple(tx)
+        unchanged=unchanged+1 if anchor==last else 0
+        if unchanged>=2:break
+        last=anchor
+        actual_scroll(1)
+    assert neutral and not false_free and not enabled and len(unknown)==7,{"neutral":neutral,"false_free":false_free,"enabled":enabled,"unknown":sorted(unknown)}
+    e3.capture("range-partial-neutral-disabled")
+    print("RANGE FIXTURE missing week neutral no fake free and JPG blocked PASS",missing_week,flush=True)
 
 def run():
     e3.test_isolation()
-    known=projection("2026-12-28")
-    assert known["main"][0]["startsAt"]=="2026-12-28T07:00:00Z"
-    assert known["kamag"][0]["endsAt"]=="2026-12-28T05:00:00Z"
-    assert known["kamag"][1]["actualStartsAt"]=="2026-12-29T05:15:00Z"
-    assert known["kamag"][2]["startsAt"]=="2027-01-02T17:00:00Z"
-    assert known["kamag"][2]["endsAt"]=="2027-01-03T05:00:00Z"
-    fixture=schedule("2026-12-28")
-    assert fixture["id"]=="2026-12-28" and fixture["_revision"]==1 and "data" not in fixture
-    assert len(fixture["shifts"])==14 and fixture["config"]["times"]==TIMES
-    assert fixture["shifts"]["shift_2027-01-02_1"]["person"]=="FXA"
-    assert fixture["shifts"]["shift_2027-01-02_2"]["person"]=="FXB"
-    assert settings()["data"]["hours"]==12 and set(settings()["data"]["customPeople"])=={"FXA","FXB"}
+    known=week_doc("2026-12-28")
+    assert known["exists"] and known["id"]=="2026-12-28" and known["revision"]==1
+    assert known["data"]["config"]["times"]==TIMES and len(known["data"]["shifts"])==14
+    assert known["data"]["shifts"]["shift_2027-01-02_1"]["person"]=="E_fixturea"
+    assert known["data"]["shifts"]["shift_2027-01-02_2"]["person"]=="E_fixtureb"
+    flat=schedule("2026-12-28")
+    assert flat["_revision"]==1 and "data" not in flat
+    assert settings()["data"]["hours"]==12 and "E_fixturea" in settings()["data"]["customPeople"]
+    assert len(kamag()["shifts"])==11 and kamag()["personKey"]=="E_fixturea"
     for invalid in ("2026-12-29","20261228","bad"):
-        try: projection(invalid)
-        except (ValueError,AssertionError): pass
-        else: raise AssertionError("Fixture accepted invalid production week")
-    print("OWNER GRID projection and flattened schedule wire self-tests PASS",flush=True)
+        try:week_doc(invalid)
+        except (ValueError,AssertionError):pass
+        else:raise AssertionError("Fixture accepted invalid production week")
+    print("RANGE FIXTURE flattened list, exact doc GET, 12h and KAMAG self-tests PASS",flush=True)
     assert e3.adb("shell","getprop","ro.kernel.qemu")=="1", "Refuse physical device"
     e3.adb("root")
     deadline=time.monotonic()+180
@@ -414,84 +506,52 @@ def run():
         e3.adb("shell","input","keyevent","4")
         wait_click("ZALOGUJ SIĘ")
         wait_count("/api/auth/login","normal")
-        e3.wait("Pracownik",seconds=45)
-        # AppRuntime starts on tab="grafik"; never tap a substring.
+        e3.wait("Admin",seconds=45)
         e3.wait("TABELA",seconds=45)
         wait_count("/api/store/schedules","normal")
         wait_count("/api/store/settings/main","normal")
-        wait_count("/api/owner-read/check","normal")
-        with LOCK: weeks=list(WEEKS)
-        assert len(weeks)==1, weeks
-        monday=week_date(weeks[0])
+        monday=now_monday()
         columns=headers()
         verify_normal_cell(monday,0,columns,1)
         verify_normal_cell(monday,0,columns,2)
-        assert_no_visible_badges(e3.dump())
-        e3.capture("grid-normal-before-owner")
-        owner_bounds,owner_label=owner_toggle()
-        e3.capture("owner-initial-collapsed")
-        before=count("/api/owner-read","normal")
-        print("OWNER GRID before explicit owner disclosure tap",before,"label",owner_label,"bounds",owner_bounds,flush=True)
-        assert before==0
-        e3.tap(owner_bounds)
-        wait_count("/api/owner-read","normal")
-        wait_count("/api/owner-read/check","normal",min_count=2)
-        scroll_find("KAMAG w głównej tabeli · podgląd bez eksportu")
-        e3.capture("owner-enabled-no-export")
-        columns=headers()
-        verify_carry(monday,columns)
-        e3.capture("grid-sunday-carry-above-monday")
-        verify_normal_cell(monday,0,columns,1)
-        verify_normal_cell(monday,0,columns,2)
-        # Tuesday daytime KAMAG overlaps previous Monday II up to 08:00.
-        verify_badge(monday,0,columns,2,"06:00–08:00 +1",False)
-        e3.capture("grid-tuesday-morning-previous-shift-II")
-        verify_badge(monday,0,columns,2,"06:15–08:00 +1",True)
-        e3.capture("grid-tuesday-morning-actual-previous-shift-II")
-        verify_badge(monday,1,columns,1,"08:00–18:00",False)
-        e3.capture("grid-tuesday-day-shift-I")
-        verify_badge(monday,1,columns,1,"08:00–17:30",True)
-        e3.capture("grid-tuesday-day-actual-I")
-        # Saturday N18–06 crosses I/II and midnight; different actual interval.
-        verify_normal_cell(monday,5,columns,1)
-        verify_normal_cell(monday,5,columns,2)
-        verify_badge(monday,5,columns,1,"18:00–20:00",False)
-        e3.capture("grid-saturday-plan-I")
-        verify_badge(monday,5,columns,2,"20:00–06:00 +1",False)
-        e3.capture("grid-saturday-plan-II")
-        verify_badge(monday,5,columns,1,"19:00–20:00",True)
-        e3.capture("grid-saturday-actual-I")
-        verify_badge(monday,5,columns,2,"20:00–05:30 +1",True)
-        e3.capture("grid-saturday-actual-II")
-        print("OWNER GRID actual native in-cell normal+KAMAG plan/fact/carry PASS",flush=True)
-        mode("revoked")
-        wait_count("/api/owner-read","revoked")
-        verify_absent(monday,columns)
-        e3.capture("owner-revoked")
-        print("OWNER GRID revoked clears delegated badges, ordinary names remain PASS",flush=True)
-        mode("error")
-        open_owner()
-        wait_count("/api/owner-read","error")
-        scroll_find("Nie udało się potwierdzić grafiku")
-        assert_no_visible_badges(e3.dump())
-        e3.capture("owner-error-explicit-retry")
-        mode("timeout")
-        open_owner()
-        wait_count("/api/owner-read","timeout")
-        scroll_find("Wczytuję")
-        e3.capture("owner-slow-loading")
-        scroll_find("Nie udało się potwierdzić grafiku")
-        assert_no_visible_badges(e3.dump())
-        e3.capture("owner-timeout-explicit-retry")
+        e3.capture("weekly-original-grid-before-range")
+        print("RANGE FIXTURE original weekly grid unchanged PASS",flush=True)
+        top();exact_button("2 tygodnie")
+        e3.wait("GRAFIK GŁÓWNY · PODGLĄD",seconds=45)
+        expected_two=dates_between(monday,monday+dt.timedelta(days=14))
+        scroll_find("FIXTURE A")
+        scan_range(expected_two,False,"two-all")
+        top();exact_button("KAMAG WYŁ.")
+        assert scan_range(expected_two,False,"two-all-kamag"),"Enabled admin KAMAG not visible in range"
+        top();exact_button("FIXTURE A")
+        assert scan_range(expected_two,True,"two-selected-kamag"),"Selected owner's KAMAG not visible"
+        top();exact_button("Miesiąc")
+        first,end=choose_month_31(monday)
+        expected_month=dates_between(first,end)
+        top();exact_button("Wszyscy")
+        scan_range(expected_month,False,"month-all")
+        top();exact_button("FIXTURE A")
+        scan_range(expected_month,True,"month-selected")
+        # Selected month retains exact expected dates and no duplicate days.
+        global PARTIAL_WEEK
+        partial=first+dt.timedelta(days=(7-first.weekday())%7+7)
+        PARTIAL_WEEK=partial.isoformat()
+        mode("partial")
+        top();exact_button("Odśwież zakres")
+        wait_count("/api/store/schedules/"+PARTIAL_WEEK,"partial")
+        scroll_find("Nie można potwierdzić pełnego zakresu")
+        verify_partial(expected_month,PARTIAL_WEEK)
         mode("normal")
-        before=count("/api/owner-read","normal")
-        open_owner()
-        wait_count("/api/owner-read","normal",min_count=before+1)
+        top();exact_button("Tydzień · edycja")
+        e3.wait("TABELA",seconds=45)
         columns=headers()
-        verify_badge(monday,5,columns,1,"18:00–20:00",False)
-        verify_badge(monday,5,columns,2,"20:00–06:00 +1",False)
-        e3.capture("owner-retry-restored")
-        print("OWNER GRID candidate error, slow timeout and explicit retry restores in-cell plan PASS",flush=True)
+        verify_normal_cell(monday,0,columns,1)
+        verify_normal_cell(monday,0,columns,2)
+        e3.capture("weekly-original-grid-after-range")
+        with LOCK: weeks=set(WEEKS)
+        expected_doc_weeks={str(dt.date.fromisoformat(d)-dt.timedelta(days=dt.date.fromisoformat(d).weekday())) for d in expected_two+expected_month}
+        assert expected_doc_weeks<={week for phase,week in weeks if phase=="normal"},(expected_doc_weeks,weeks)
+        print("RANGE FIXTURE actual 14/31 day all/selected table, safe measured JPG, partial neutral and original weekly return PASS",flush=True)
 
         isolation()
         with LOCK: assert not BAD, BAD
