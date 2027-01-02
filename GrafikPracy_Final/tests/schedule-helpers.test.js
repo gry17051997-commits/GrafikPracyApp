@@ -646,7 +646,7 @@ test('guest summary never selects remembered payroll and central employee uses o
  let returnCalls=0;
  const mount=(os,selection,overrides={})=>{
   const bindings={React,View:'View',Text:'Text',ScrollView:'ScrollView',TouchableOpacity:'TouchableOpacity',S:{},header:null,
-   Platform:{OS:os},summaryAllowed:selection.allowed,summaryViewPerson:selection.summaryViewPerson,
+   Platform:{OS:os},summaryAllowed:selection.allowed,summaryWeekConfirmed:true,summaryViewPerson:selection.summaryViewPerson,
    selectedSummaryKeys:selection.selectedSummaryKeys,selectedWorkDays:selection.selectedWorkDays,
    cloudRole:'employee',guestMode:false,summaryPerson:'all',setSummaryPerson:()=>{},returnToLogin:()=>returnCalls++,
    PEOPLE:{[personKeys[0]]:{name:'FIXTURE OLD PRIVATE'},[personKeys[1]]:{name:'FIXTURE CURRENT'}},
@@ -662,6 +662,14 @@ test('guest summary never selects remembered payroll and central employee uses o
   assert.match(guestText,/Zaloguj się/);
   assert.doesNotMatch(guestText,/FIXTURE OLD PRIVATE|720|WYPŁATA|Kalendarz przepracowanych dni|Wszyscy/);
   flatten(guest).find(x=>x.props.accessibilityLabel==='Wróć do logowania').props.onPress();
+  const unavailable=mount(os,current,{summaryWeekConfirmed:false,currentWeek:emptyWeek('SP3'),totals:{}});
+  const unavailableText=allText(unavailable).join(' ');
+  assert.match(unavailableText,/Nie można potwierdzić danych wybranego tygodnia/);
+  assert.doesNotMatch(unavailableText,/0\s+h|0\s+zł|WOLNE|WYPŁATA|Kalendarz przepracowanych dni|nie ma przypisanych zmian/);
+  const empty=mount(os,{...current,selectedWorkDays:[]},{summaryWeekConfirmed:true,currentWeek:emptyWeek('SP3'),totals:{}});
+  const emptyText=allText(empty).join(' ');
+  assert.match(emptyText,/0\s+h/);assert.match(emptyText,/0\s+zł/);assert.match(emptyText,/WOLNE/);
+  assert.doesNotMatch(emptyText,/Nie można potwierdzić danych/);
   const employeeTree=mount(os,current);const employeeText=allText(employeeTree).join(' ');
   assert.match(employeeText,/FIXTURE CURRENT/);assert.match(employeeText,/300/);
   assert.doesNotMatch(employeeText,/FIXTURE OLD PRIVATE|720|Wszyscy/);
@@ -871,4 +879,119 @@ test('already dispatched proposal keeps slot while A→B→A retires completion 
  x.resolve({ok:true,id:'synthetic'});await p;
  assert.equal(x.events.some(e=>e[0]==='modal'||e[0]==='alert'||e[0]==='notice'),false);assert.equal(x.submitRef.current,null);
  x.modalRef.current=null;oldOpen(0,0,'A');assert.equal(x.modalRef.current,null);assert.equal(x.events.some(e=>e[0]==='staleOpen'),false);
+});
+
+
+test('actual weekly summary proof requires current account/scope/generation and explicit accepted week',()=>{
+ const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const start=app.indexOf('  const summaryWeekConfirmed='),end=app.indexOf('  const summaryAllowed=',start);
+ const actual=start<0?'const summaryWeekConfirmed=true;':app.slice(start,end);
+ const scope={},other={},key='2027-01-04',user={uid:'employee-fixture'};
+ const base={CENTRAL_API_ENABLED:true,cloudUser:user,wkKey:key,weeks:{[key]:emptyWeek('SP3')},
+  scheduleExportOwnerRef:{current:user.uid},globalReadScope:scope,globalReadCurrent:()=>true,globalReadGeneration:()=>0,
+  summaryWeekConfirmationRef:{current:{scope,generation:0,weeks:new Set([key])}},mainWriteBusy:false,mainWriteLockRef:{current:false},localDirtyShiftKeysRef:{current:{}},localDirtyWeekConfigRef:{current:{}}};
+ const run=(o={})=>{const values={...base,...o};return new Function(...Object.keys(values),actual+';return summaryWeekConfirmed;')(...Object.values(values));};
+ assert.equal(run(),true,'confirmed intentionally empty');
+ assert.equal(run({weeks:{}}),false,'missing even if previous proof exists');
+ assert.equal(run({summaryWeekConfirmationRef:{current:null}}),false,'initial loading or error');
+ assert.equal(run({summaryWeekConfirmationRef:{current:{scope,generation:0,weeks:new Set()}}}),false,'week missing from read');
+ assert.equal(run({scheduleExportOwnerRef:{current:null}}),false,'failed read');
+ assert.equal(run({scheduleExportOwnerRef:{current:'another'}}),false,'different uid');
+ assert.equal(run({globalReadScope:other}),false,'role/user A→B→A retires original scope');
+ assert.equal(run({globalReadCurrent:()=>false}),false,'pending logout');
+ assert.equal(run({globalReadGeneration:()=>1}),false,'failed logout still retires old proof');
+ assert.equal(run({globalReadGeneration:()=>1,summaryWeekConfirmationRef:{current:{scope,generation:1,weeks:new Set([key])}}}),true,'fresh same week after logout failure');
+ assert.equal(run({mainWriteBusy:true}),false,'pending main write');
+ assert.equal(run({mainWriteLockRef:{current:true}}),false,'synchronous pending main write');
+ assert.equal(run({localDirtyShiftKeysRef:{current:{[key]:['slot']}}}),false,'dirty local week');
+ assert.equal(run({localDirtyWeekConfigRef:{current:{[key]:true}}}),false,'dirty config');
+ assert.equal(run({CENTRAL_API_ENABLED:false,summaryWeekConfirmationRef:{current:null},weeks:{}}),true,'offline legacy policy unchanged');
+});
+
+test('actual schedule-only opt-in re-emits identical successful read after error or generation change without extra requests',async()=>{
+ const api=fs.readFileSync(new URL('../apiClient.js',import.meta.url),'utf8');
+ const actual=api.slice(api.indexOf('function onGlobalSnapshot('),api.indexOf('export function onSnapshot('));
+ const key='2027-01-04',snap={docs:[{id:key,data:()=>({shifts:{}}),metadata:{hasPendingWrites:false},revision:1}]};
+ const fixture=async(name,confirmation)=>{
+  const target={name,kind:'collection',constraints:[]};let tick,reads=0,active=true,generation=0,fail=false,hold=null;
+  const calls=[],errors=[],flush=()=>new Promise(r=>setImmediate(r));
+  const read=async()=>{reads++;if(hold){const pending=hold;hold=null;await pending;}if(fail)throw Error('fixture failure');return snap;};
+  const source=new Function('isGlobalReadTarget','getDocs','setInterval','clearInterval',actual+';return onGlobalSnapshot;')(()=>true,read,(fn,ms)=>{assert.equal(ms,4000);tick=fn;return 1},()=>{});
+  const unsubscribe=source(target,{globalScopeCurrent:()=>active,globalScopeGeneration:()=>generation,globalScheduleConfirmation:confirmation},v=>calls.push(v),e=>errors.push(e));
+  await flush();assert.equal(reads,1);assert.equal(calls.length,1);
+  await tick();assert.equal(calls.length,1);assert.equal(reads,2);
+  fail=true;await tick();assert.equal(errors.length,1);assert.equal(reads,3);
+  fail=false;await tick();assert.equal(calls.length,confirmation&&name==='schedules'?2:1);assert.equal(reads,4);
+  await tick();assert.equal(calls.length,confirmation&&name==='schedules'?2:1);assert.equal(reads,5);
+  let release;hold=new Promise(r=>release=r);const pending=tick();generation++;release();await pending;
+  assert.equal(calls.length,confirmation&&name==='schedules'?2:1);assert.equal(reads,6);
+  await tick();assert.equal(calls.length,confirmation&&name==='schedules'?3:1);assert.equal(reads,7);
+  snap.docs[0].revision=2;await tick();assert.equal(calls.length,confirmation&&name==='schedules'?4:1);assert.equal(reads,8);snap.docs[0].revision=1;
+  unsubscribe();
+ };
+ await fixture('schedules',true);
+ await fixture('schedules',false);
+ await fixture('proposals',true);
+});
+
+test('actual schedules listener admits summary proof only from explicit current week docs and retires error or prior scope',async()=>{
+ const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const at=app.indexOf("collection(db,'schedules')"),start=app.lastIndexOf('  useEffect(() => {',at),end=app.indexOf('  const recordExportSettings',at);
+ const actual=app.slice(start,end),key='2027-01-04',other='2027-01-11',scope={};
+ let subscription,cleanup,generation=0,current=true,rendered={},confirmationTicks=0;const errors=[];
+ const ref=current=>({current});
+ const dateKey=(week,i)=>{const d=new Date(week+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)};
+ const mapAt=app.indexOf('  const weekToShiftMap ='),mapEnd=app.indexOf('  useEffect(() => {',mapAt);
+ const actualMap=new Function('weekDateKey','warehouse',app.slice(mapAt,mapEnd)+';return weekToShiftMap;')(dateKey,'SP3');
+ const proof=ref(null),owner=ref(null);
+ const b={CENTRAL_API_ENABLED:true,db:{},cloudUser:{uid:'fixture'},guestMode:false,ready:true,scheduleHydratedRef:ref(true),
+  cloudRole:'employee',legacyMigrationRef:ref(false),currentCloudUidRef:ref('fixture'),globalReadScope:scope,
+  globalReadCurrent:()=>current,globalReadGeneration:()=>generation,globalReadEpoch:0,
+  summaryWeekConfirmationRef:proof,setSummaryWeekConfirmationTick:fn=>{confirmationTicks=fn(confirmationTicks);},scheduleExportOwnerRef:owner,committedRevisionByWeekRef:ref({}),remoteShiftMapByWeekRef:ref({}),remoteWeekConfigByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
+  mainWriteLockRef:ref(false),cloudApplying:ref(false),legacyScheduleCacheRef:ref(null),localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),cloudDirtyRef:ref(false),
+  warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:actualMap,weekDateKey:dateKey,
+  useEffect:fn=>{cleanup=fn();},onSnapshot:(_,options,callback,error)=>{subscription={options,callback,error};return()=>{}},collection:()=>({}),setWeeks:v=>rendered=v,setWeekConfigs:()=>{},setCloudUpdated:()=>{},setCloudError:error=>errors.push(error),setTimeout:()=>{}};
+ new Function(...Object.keys(b),actual)(...Object.values(b));
+ const row=(id,data,revision=1,pending=false)=>({id,data:()=>data,revision,metadata:{hasPendingWrites:pending}});
+ const read=docs=>subscription.callback({docs});
+ assert.equal(proof.current,null);
+ await read([]);assert.equal(rendered[key],undefined);assert.equal(proof.current?.weeks.has(key),false);
+ await read([row(key,{shifts:{}},'1'),row(other,{})]);assert.ok(rendered[key]);assert.equal(proof.current?.weeks.has(key),true);assert.equal(proof.current?.weeks.has(other),false);
+ assert.equal(proof.current.scope,scope);assert.equal(proof.current.generation,0);
+ assert.equal(subscription.options.globalScheduleConfirmation,true);
+ subscription.error({code:'DENIED'});assert.equal(proof.current,null);assert.equal(owner.current,null);assert.equal(confirmationTicks,1);
+ generation++;
+ await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.generation,1);assert.equal(proof.current.weeks.has(key),true);
+ subscription.error({code:'DENIED'});assert.equal(confirmationTicks,2,'repeat same error must rerender summary');
+ await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.weeks.has(key),true);
+ const validSlot='shift_'+key+'_1';
+ const invalidShapes=[
+  {shifts:{junk:{person:null}}},
+  {shifts:{['shift_'+other+'_1']:{person:'P',shift:1}}},
+  {shifts:{[validSlot]:{shift:1}}},
+  {shifts:{[validSlot]:{person:42,shift:1}}},
+  {shifts:{[validSlot]:{person:null,shift:2}}},
+  {shifts:{[validSlot]:null}},
+  {shifts:null,week:[]},
+  {shifts:{},weekId:other},
+  {week:[{}]},
+  {week:[{shifts:[{}]}]},
+  {week:[{shifts:[{person:null},{person:null},{person:null}]}]}
+ ];
+ for(const shape of invalidShapes){await read([row(key,shape,'1')]);assert.equal(proof.current.weeks.has(key),false,'malformed '+JSON.stringify(shape));}
+ for(const shape of [{shifts:{}},{shifts:{[validSlot]:{person:'P',shift:1}}},{shifts:{[validSlot]:{person:null}}},{week:[]},{week:[{shifts:[{person:null}]}]}]){
+  await read([row(key,shape,'1')]);assert.equal(proof.current.weeks.has(key),true,'authoritative explicit valid sparse or empty '+JSON.stringify(shape));
+ }
+ await read([row(key,{shifts:{}},2,true)]);assert.equal(proof.current.weeks.has(key),false);
+ current=false;await read([row(key,{shifts:{}})]);assert.equal(proof.current.weeks.has(key),false);
+ current=true;await read([row(key,{shifts:{}},'1')]);const ticksBefore=confirmationTicks;
+ const previousMap=b.remoteShiftMapByWeekRef.current,previousConfig=b.remoteWeekConfigByWeekRef.current,previousRevision={...b.committedRevisionByWeekRef.current},previousUpdatedAt={...b.cloudUpdatedAtByWeekRef.current};
+ await assert.doesNotReject(read([row(other,{shifts:{[('shift_'+other+'_1')]:{person:'P',shift:1}}},2),row(key,{week:[null]},'1')]));
+ assert.equal(owner.current,null,'same invalidation as schedule read error');
+ assert.equal(b.remoteShiftMapByWeekRef.current,previousMap);assert.equal(b.remoteWeekConfigByWeekRef.current,previousConfig);
+ assert.deepEqual(b.committedRevisionByWeekRef.current,previousRevision);assert.deepEqual(b.cloudUpdatedAtByWeekRef.current,previousUpdatedAt);
+ assert.equal(proof.current,null,'decode failure cannot keep prior confirmation');assert.equal(confirmationTicks,ticksBefore+1);
+ assert.match(errors.at(-1),/Nie można potwierdzić danych wspólnego grafiku/);
+ await read([row(key,{shifts:{}},'1')]);assert.equal(owner.current,'fixture');assert.equal(proof.current.weeks.has(key),true);
+ cleanup();assert.equal(proof.current,null);
 });

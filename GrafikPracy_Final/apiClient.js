@@ -183,7 +183,8 @@ function onGlobalSnapshot(target,options,callback,errorCallback){
     errorCallback?.(Object.assign(new Error('GLOBAL_READ_INVALID_TARGET'),{code:'GLOBAL_READ_INVALID_TARGET'}));
     return()=>{};
   }
-  let stopped=false,pending=false,last='';
+  const confirmSchedule=options.globalScheduleConfirmation===true&&target.kind==='collection'&&target.name==='schedules';
+  let stopped=false,pending=false,last='',lastGeneration=null,needsConfirmation=false;
   const current=()=>!stopped&&options.globalScopeCurrent()===true;
   const poll=async()=>{
     if(!current()||pending)return;
@@ -195,9 +196,9 @@ function onGlobalSnapshot(target,options,callback,errorCallback){
       const read={globalReadAuthorize:admitted};
       const snap=target.kind==='doc'?await getDoc(target,read):await getDocs(target,read);
       if(!admitted())return;
-      const key=target.kind==='doc'?JSON.stringify({exists:snap.exists(),data:snap.exists()?snap.data():null,revision:snap.revision||0,updatedAt:snap.updatedAt||null}):JSON.stringify({docs:(snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{}}))});
-      if(key!==last){last=key;callback(snap);}
-    }catch(error){if(admitted())errorCallback?.(error);}
+      const key=target.kind==='doc'?JSON.stringify({exists:snap.exists(),data:snap.exists()?snap.data():null,revision:snap.revision||0,updatedAt:snap.updatedAt||null}):JSON.stringify({docs:(snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{},...(confirmSchedule?{revision:d.revision??null}:{})}))});
+      if(key!==last||(confirmSchedule&&(needsConfirmation||lastGeneration!==generation))){last=key;lastGeneration=generation;needsConfirmation=false;callback(snap);}
+    }catch(error){if(admitted()){if(confirmSchedule)needsConfirmation=true;errorCallback?.(error);}}
     finally{pending=false;}
   };
   poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};

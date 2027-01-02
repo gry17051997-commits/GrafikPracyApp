@@ -273,6 +273,8 @@ function AppContent() {
   const [exportModal,setExportModal] = useState(false);
   const [scheduleExportWarning,setScheduleExportWarning] = useState('');
   const scheduleExportOwnerRef = useRef(null);
+  const summaryWeekConfirmationRef=useRef(null);
+  const [,setSummaryWeekConfirmationTick]=useState(0);
   const exportSettingsRef = useRef(null);
   const exportSessionRef = useRef(null);
   const scheduleExportGuardRef = useRef(null);
@@ -805,12 +807,14 @@ function AppContent() {
     const ownerUid=cloudUser?.uid||null;
     let active=true;
     scheduleExportOwnerRef.current=null;
+    summaryWeekConfirmationRef.current=null;
     committedRevisionByWeekRef.current={};
     const unsub = onSnapshot(
       collection(db,'schedules'),
-      {includeMetadataChanges:true,globalReadSingleFlight:true,globalScopeCurrent:()=>active&&globalReadCurrent(),globalScopeGeneration:globalReadGeneration},
+      {includeMetadataChanges:true,globalReadSingleFlight:true,globalScheduleConfirmation:true,globalScopeCurrent:()=>active&&globalReadCurrent(),globalScopeGeneration:globalReadGeneration},
       async snap => {
         if(!active||!globalReadCurrent())return;
+        const readGeneration=globalReadGeneration();
         const weekDocs = snap.docs.filter(d => d.id !== 'main');
 
         // Never use a local optimistic snapshot as authoritative remote state.
@@ -851,39 +855,74 @@ function AppContent() {
           }
         }
 
-        if(!active||!globalReadCurrent()||currentCloudUidRef.current!==ownerUid)return;
+        if(!active||!globalReadCurrent()||globalReadGeneration()!==readGeneration||currentCloudUidRef.current!==ownerUid)return;
+        const hadSummaryProof=!!summaryWeekConfirmationRef.current;
+        summaryWeekConfirmationRef.current=null;
+        try{
+        const confirmedSummaryWeeks=new Set();
         const remoteWeeks = {};
         const remoteConfigs = {};
         const previousMaps=remoteShiftMapByWeekRef.current,previousConfigs=remoteWeekConfigByWeekRef.current;
-        remoteShiftMapByWeekRef.current = {};
-        remoteWeekConfigByWeekRef.current = {};
+        const nextMaps={},nextConfigs={},nextRevisions={...committedRevisionByWeekRef.current},nextUpdatedAt={...cloudUpdatedAtByWeekRef.current};
 
+        try{
         weekDocs.forEach(d => {
           if (d.metadata.hasPendingWrites) return;
           const data = d.data() || {};
-          if(Number.isSafeInteger(committedRevisionByWeekRef.current[d.id])&&(!Number.isSafeInteger(d.revision)||d.revision<committedRevisionByWeekRef.current[d.id])){
-            if(previousMaps[d.id])remoteShiftMapByWeekRef.current[d.id]=previousMaps[d.id];
-            if(previousConfigs[d.id]){remoteConfigs[d.id]=previousConfigs[d.id];remoteWeekConfigByWeekRef.current[d.id]=previousConfigs[d.id];}return;
+          if(Number.isSafeInteger(nextRevisions[d.id])&&(!Number.isSafeInteger(d.revision)||d.revision<nextRevisions[d.id])){
+            if(previousMaps[d.id])nextMaps[d.id]=previousMaps[d.id];
+            if(previousConfigs[d.id]){remoteConfigs[d.id]=previousConfigs[d.id];nextConfigs[d.id]=previousConfigs[d.id];}return;
           }
-          if(Number.isSafeInteger(d.revision))committedRevisionByWeekRef.current[d.id]=d.revision;
+          if(Number.isSafeInteger(d.revision))nextRevisions[d.id]=d.revision;
           const shiftMap = data.shifts && typeof data.shifts === 'object'
             ? data.shifts
             : weekToShiftMap(data.week || [], d.id);
-          remoteShiftMapByWeekRef.current[d.id] = shiftMap;
+          // Empty is evidence only when the server returned an explicit week
+          // document, not a local fallback or a malformed/missing payload.
+          const revision=typeof d.revision==='number'?d.revision:typeof d.revision==='string'&&/^[1-9][0-9]{0,15}$/.test(d.revision)?Number(d.revision):null;
+          const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+          const validRow=(row,slot)=>plain(row)&&Object.hasOwn(row,'person')&&
+            (row.person===null||typeof row.person==='string'&&/^(?:P|M|L|E_[a-z0-9]+)$/.test(row.person))&&
+            (!Object.hasOwn(row,'shift')||row.shift===slot);
+          const start=new Date(d.id+'T00:00:00Z');
+          const canonicalWeek=typeof d.id==='string'&&Number.isFinite(start.getTime())&&start.toISOString().slice(0,10)===d.id&&start.getUTCDay()===1;
+          if(canonicalWeek&&plain(data)&&(!Object.hasOwn(data,'weekId')||data.weekId===d.id)&&Number.isSafeInteger(revision)&&revision>0){
+            // The store permits authoritative sparse maps, including {}. A
+            // missing slot is vacant only inside a valid returned document;
+            // malformed rows and out-of-week keys are never empty evidence.
+            const expected=new Map();
+            for(let day=0;day<7;day++)for(const slot of [1,2])expected.set('shift_'+weekDateKey(d.id,day)+'_'+slot,slot);
+            const explicitMap=Object.hasOwn(data,'shifts')&&plain(data.shifts)&&
+              Object.entries(data.shifts).every(([key,row])=>expected.has(key)&&validRow(row,expected.get(key)));
+            const explicitLegacyWeek=!Object.hasOwn(data,'shifts')&&Object.hasOwn(data,'week')&&Array.isArray(data.week)&&data.week.length<=7&&
+              data.week.every(day=>plain(day)&&Array.isArray(day.shifts)&&day.shifts.length<=2&&day.shifts.every((row,index)=>validRow(row,index+1)));
+            if(explicitMap||explicitLegacyWeek)confirmedSummaryWeeks.add(d.id);
+          }
+          nextMaps[d.id] = shiftMap;
           if (data.config) {
             remoteConfigs[d.id] = data.config;
-            remoteWeekConfigByWeekRef.current[d.id] = data.config;
+            nextConfigs[d.id] = data.config;
           }
-          cloudUpdatedAtByWeekRef.current[d.id] = data.updatedAt?.toMillis?.() ?? null;
+          nextUpdatedAt[d.id] = data.updatedAt?.toMillis?.() ?? null;
         });
 
-        if(mainWriteLockRef.current)for(const [key,map] of Object.entries(previousMaps))if(!Object.hasOwn(remoteShiftMapByWeekRef.current,key)&&Number.isSafeInteger(committedRevisionByWeekRef.current[key])){remoteShiftMapByWeekRef.current[key]=map;if(previousConfigs[key]){remoteConfigs[key]=previousConfigs[key];remoteWeekConfigByWeekRef.current[key]=previousConfigs[key];}}
-        cloudApplying.current = true;
-        Object.entries(remoteShiftMapByWeekRef.current).forEach(([key, shiftMap]) => {
-          const fallback = emptyWeek(remoteWeekConfigByWeekRef.current[key]?.warehouse || warehouse);
+        if(mainWriteLockRef.current)for(const [key,map] of Object.entries(previousMaps))if(!Object.hasOwn(nextMaps,key)&&Number.isSafeInteger(nextRevisions[key])){nextMaps[key]=map;if(previousConfigs[key]){remoteConfigs[key]=previousConfigs[key];nextConfigs[key]=previousConfigs[key];}}
+        Object.entries(nextMaps).forEach(([key, shiftMap]) => {
+          const fallback = emptyWeek(nextConfigs[key]?.warehouse || warehouse);
           remoteWeeks[key] = shiftMapToWeek(shiftMap, fallback, key);
         });
+        }catch(error){
+          if(active&&globalReadCurrent()&&globalReadGeneration()===readGeneration&&currentCloudUidRef.current===ownerUid){
+            scheduleExportOwnerRef.current=null;
+            setCloudError('Nie można potwierdzić danych wspólnego grafiku.');
+          }
+          return;
+        }
+        remoteShiftMapByWeekRef.current=nextMaps;remoteWeekConfigByWeekRef.current=nextConfigs;
+        committedRevisionByWeekRef.current=nextRevisions;cloudUpdatedAtByWeekRef.current=nextUpdatedAt;
+        cloudApplying.current = true;
         scheduleExportOwnerRef.current=ownerUid;
+        summaryWeekConfirmationRef.current={scope:globalReadScope,generation:readGeneration,weeks:confirmedSummaryWeeks};
         if(ownerUid)legacyScheduleCacheRef.current=null;
         localDirtyShiftKeysRef.current={};localDirtyWeekConfigRef.current={};cloudDirtyRef.current=false;
         setWeeks(remoteWeeks);setWeekConfigs(remoteConfigs);
@@ -892,10 +931,11 @@ function AppContent() {
           cloudApplying.current = false;
         }
         setTimeout(() => setCloudUpdated(false), 2500);
+        }finally{if(hadSummaryProof&&!summaryWeekConfirmationRef.current&&active&&globalReadCurrent()&&globalReadGeneration()===readGeneration)setSummaryWeekConfirmationTick(n=>n+1);}
       },
-      err => {if(active&&globalReadCurrent()){scheduleExportOwnerRef.current=null;setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
+      err => {if(active&&globalReadCurrent()){scheduleExportOwnerRef.current=null;if(summaryWeekConfirmationRef.current){summaryWeekConfirmationRef.current=null;setSummaryWeekConfirmationTick(n=>n+1);}setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
     );
-    return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
+    return ()=>{active=false;scheduleExportOwnerRef.current=null;summaryWeekConfirmationRef.current=null;unsub();};
   },[cloudUser,guestMode,cloudRole,ready,globalReadEpoch]);
   const recordExportSettings = (session,revision,data) => {
     session.floor=revision;
@@ -3428,6 +3468,12 @@ function AppContent() {
 
   // A local remembered person is not an authenticated identity. In the
   // central app, only the current confirmed account may disclose pay/summary.
+  const summaryWeekConfirmed=!CENTRAL_API_ENABLED||(
+    !!cloudUser?.uid&&scheduleExportOwnerRef.current===cloudUser.uid&&globalReadCurrent()&&
+    summaryWeekConfirmationRef.current?.scope===globalReadScope&&
+    summaryWeekConfirmationRef.current.generation===globalReadGeneration()&&
+    summaryWeekConfirmationRef.current.weeks.has(wkKey)&&Object.hasOwn(weeks,wkKey)&&
+    !mainWriteBusy&&!mainWriteLockRef.current&&!localDirtyShiftKeysRef.current[wkKey]?.length&&!localDirtyWeekConfigRef.current[wkKey]);
   const summaryAllowed=!guestMode&&!guestModeRef.current&&!rangeLogoutPending&&!rangeLogoutPendingRef.current&&
     (cloudRole==='admin'||cloudRole==='employee')&&(!CENTRAL_API_ENABLED||
       personalAccess&&cloudUser.role===cloudRole&&cloudRoleRef.current===cloudRole&&reportIdentityRef.current===reportIdentityFor(cloudUser)&&
@@ -4460,6 +4506,7 @@ const settings = (
         <Text style={S.summaryTitle}>Podsumowanie tygodnia</Text>
         <Text style={S.muted}>{fullDate(weekStart)} – {fullDate(addDays(weekStart,6))}</Text>
       </View>
+      {!summaryWeekConfirmed?<Text testID="summary-week-unconfirmed" accessibilityLiveRegion="polite" style={S.helpLine}>Nie można potwierdzić danych wybranego tygodnia. Oczekujemy na aktualny grafik z serwera.</Text>:<>
       {cloudRole==='admin' && <View style={[S.row,{marginBottom:12}]}>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:summaryPerson==='all'}} aria-pressed={Platform.OS==='web'?summaryPerson==='all':undefined} style={[S.chip,S.summaryFilter,summaryPerson==='all'&&S.active]} onPress={()=>setSummaryPerson('all')}><Text style={S.btnText}>Wszyscy</Text></TouchableOpacity>
         {PERSON_KEYS.map(key=><TouchableOpacity key={key} accessibilityRole="button" accessibilityState={{selected:summaryPerson===key}} aria-pressed={Platform.OS==='web'?summaryPerson===key:undefined} style={[S.chip,S.summaryFilter,summaryPerson===key&&S.active]} onPress={()=>setSummaryPerson(key)}><Text style={S.btnText}>{PEOPLE[key]?.name||key}</Text></TouchableOpacity>)}
@@ -4489,6 +4536,7 @@ const settings = (
         </View>;
       })}
       {summaryViewPerson!=='all' && selectedWorkDays.length===0 && <Text accessibilityLiveRegion="polite" style={S.helpLine}>W tym tygodniu nie ma przypisanych zmian dla wybranego pracownika.</Text>}
+      </>}
       </>}
     </ScrollView>) : cloudRole==='locator' ? locatorSettings : settings}
           {Platform.OS==='web' && <View style={S.webNav}>
