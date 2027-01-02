@@ -242,7 +242,7 @@ jobs:
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
 
-      - name: Verify in-place upgrade compatibility with latest release
+      - name: Download and verify official upgrade baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -483,7 +483,12 @@ jobs:
             echo "463e9197443c6edb1006bb7c19b5e56335fcfaf828e1696bfb935d900a5b91a1  $RUNNER_TEMP/app-release.apk" | sha256sum --check
           fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
+
+      - name: Verify in-place upgrade compatibility with latest release
+        run: |
+          set -euo pipefail
           OLD_APK="$RUNNER_TEMP/latest-grafik-pracy.apk"
+          test -s "$OLD_APK"
           NEW_APK="android/app/build/outputs/apk/release/app-release.apk"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           APKSIGNER="$BUILD_TOOLS/apksigner"

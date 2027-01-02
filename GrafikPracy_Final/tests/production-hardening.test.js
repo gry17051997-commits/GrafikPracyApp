@@ -2990,3 +2990,35 @@ test('GP 2.4 PR290 runs every E3 gate against the pinned official 2.3/106 and ma
   assert.doesNotMatch(pr,/gh release create|gh release upload/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });
+
+test('official APK workflow stays under the GitHub Actions run length limit without weakening the two sequential upgrade gates', async()=>{
+  const fs=await import('node:fs/promises');
+  const release=await fs.readFile(new URL('../../.github/workflows/build-apk.yml',import.meta.url),'utf8');
+  // YAML uses literal block scalars at ten spaces for these shell scripts.
+  // Count the decoded lines, not source indentation or YAML step labels.
+  const steps=release.split(/^      - name: /m).slice(1);
+  const scripts=steps.flatMap(step=>{
+    const lines=step.split('\n'),start=lines.findIndex(line=>line==='        run: |');
+    if(start<0)return [];
+    const body=[];for(const line of lines.slice(start+1)){
+      if(line&&!line.startsWith('          '))break;
+      body.push(line.slice(10));
+    }
+    return [{name:lines[0],run:body.join('\n').replace(/\n*$/,'\n')}];
+  });
+  assert.ok(scripts.length>8);
+  for(const {name,run} of scripts)assert.ok(run.length<=21000,name+' exceeds GitHub Actions run limit: '+run.length);
+  const baseline=scripts.findIndex(step=>step.name==='Download and verify official upgrade baseline');
+  const upgrade=scripts.findIndex(step=>step.name==='Verify in-place upgrade compatibility with latest release');
+  assert.ok(baseline>=0&&upgrade===baseline+1,'baseline verification must run immediately before upgrade verification');
+  assert.match(scripts[baseline].run,/^set -euo pipefail\n/);
+  assert.match(scripts[baseline].run,/gh release download "\$LATEST_TAG"/);
+  assert.match(scripts[baseline].run,/cp "\$RUNNER_TEMP\/app-release\.apk" "\$RUNNER_TEMP\/latest-grafik-pracy\.apk"\n$/);
+  assert.match(scripts[upgrade].run,/^set -euo pipefail\nOLD_APK="\$RUNNER_TEMP\/latest-grafik-pracy\.apk"\n/);
+  assert.match(scripts[baseline].run,/test -s "\$RUNNER_TEMP\/app-release\.apk"/);
+  assert.match(scripts[upgrade].run,/test -s "\$OLD_APK"/);
+  assert.match(scripts[upgrade].run,/HIGHEST_VERSION=/);
+  assert.match(scripts[upgrade].run,/Latest-release upgrade verified/);
+  assert.doesNotMatch(steps[baseline],/continue-on-error|\n        if:/);
+  assert.doesNotMatch(steps[upgrade],/continue-on-error|\n        if:/);
+});
