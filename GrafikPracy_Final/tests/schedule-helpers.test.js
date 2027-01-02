@@ -665,10 +665,10 @@ test('guest summary never selects remembered payroll and central employee uses o
   const unavailable=mount(os,current,{summaryWeekConfirmed:false,currentWeek:emptyWeek('SP3'),totals:{}});
   const unavailableText=allText(unavailable).join(' ');
   assert.match(unavailableText,/Nie można potwierdzić danych wybranego tygodnia/);
-  assert.doesNotMatch(unavailableText,/0 h|0 zł|WOLNE|WYPŁATA|Kalendarz przepracowanych dni|nie ma przypisanych zmian/);
+  assert.doesNotMatch(unavailableText,/0\s+h|0\s+zł|WOLNE|WYPŁATA|Kalendarz przepracowanych dni|nie ma przypisanych zmian/);
   const empty=mount(os,{...current,selectedWorkDays:[]},{summaryWeekConfirmed:true,currentWeek:emptyWeek('SP3'),totals:{}});
   const emptyText=allText(empty).join(' ');
-  assert.match(emptyText,/0 h/);assert.match(emptyText,/0 zł/);assert.match(emptyText,/WOLNE/);
+  assert.match(emptyText,/0\s+h/);assert.match(emptyText,/0\s+zł/);assert.match(emptyText,/WOLNE/);
   assert.doesNotMatch(emptyText,/Nie można potwierdzić danych/);
   const employeeTree=mount(os,current);const employeeText=allText(employeeTree).join(' ');
   assert.match(employeeText,/FIXTURE CURRENT/);assert.match(employeeText,/300/);
@@ -922,6 +922,7 @@ test('actual schedule-only opt-in re-emits identical successful read after error
   let release;hold=new Promise(r=>release=r);const pending=tick();generation++;release();await pending;
   assert.equal(calls.length,confirmation&&name==='schedules'?2:1);assert.equal(reads,6);
   await tick();assert.equal(calls.length,confirmation&&name==='schedules'?3:1);assert.equal(reads,7);
+  snap.docs[0].revision=2;await tick();assert.equal(calls.length,confirmation&&name==='schedules'?4:1);assert.equal(reads,8);snap.docs[0].revision=1;
   unsubscribe();
  };
  await fixture('schedules',true);
@@ -933,13 +934,13 @@ test('actual schedules listener admits summary proof only from explicit current 
  const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
  const at=app.indexOf("collection(db,'schedules')"),start=app.lastIndexOf('  useEffect(() => {',at),end=app.indexOf('  const recordExportSettings',at);
  const actual=app.slice(start,end),key='2027-01-04',other='2027-01-11',scope={};
- let subscription,cleanup,generation=0,current=true,rendered={};
+ let subscription,cleanup,generation=0,current=true,rendered={},confirmationTicks=0;
  const ref=current=>({current});
  const proof=ref(null),owner=ref(null);
  const b={CENTRAL_API_ENABLED:true,db:{},cloudUser:{uid:'fixture'},guestMode:false,ready:true,scheduleHydratedRef:ref(true),
   cloudRole:'employee',legacyMigrationRef:ref(false),currentCloudUidRef:ref('fixture'),globalReadScope:scope,
   globalReadCurrent:()=>current,globalReadGeneration:()=>generation,globalReadEpoch:0,
-  summaryWeekConfirmationRef:proof,scheduleExportOwnerRef:owner,committedRevisionByWeekRef:ref({}),remoteShiftMapByWeekRef:ref({}),remoteWeekConfigByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
+  summaryWeekConfirmationRef:proof,setSummaryWeekConfirmationTick:fn=>{confirmationTicks=fn(confirmationTicks);},scheduleExportOwnerRef:owner,committedRevisionByWeekRef:ref({}),remoteShiftMapByWeekRef:ref({}),remoteWeekConfigByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
   mainWriteLockRef:ref(false),cloudApplying:ref(false),legacyScheduleCacheRef:ref(null),localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),cloudDirtyRef:ref(false),
   warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:()=>({}),
   useEffect:fn=>{cleanup=fn();},onSnapshot:(_,options,callback,error)=>{subscription={options,callback,error};return()=>{}},collection:()=>({}),setWeeks:v=>rendered=v,setWeekConfigs:()=>{},setCloudUpdated:()=>{},setCloudError:()=>{},setTimeout:()=>{}};
@@ -951,9 +952,11 @@ test('actual schedules listener admits summary proof only from explicit current 
  await read([row(key,{shifts:{}},'1'),row(other,{})]);assert.ok(rendered[key]);assert.equal(proof.current?.weeks.has(key),true);assert.equal(proof.current?.weeks.has(other),false);
  assert.equal(proof.current.scope,scope);assert.equal(proof.current.generation,0);
  assert.equal(subscription.options.globalScheduleConfirmation,true);
- subscription.error({code:'DENIED'});assert.equal(proof.current,null);assert.equal(owner.current,null);
+ subscription.error({code:'DENIED'});assert.equal(proof.current,null);assert.equal(owner.current,null);assert.equal(confirmationTicks,1);
  generation++;
  await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.generation,1);assert.equal(proof.current.weeks.has(key),true);
+ subscription.error({code:'DENIED'});assert.equal(confirmationTicks,2,'repeat same error must rerender summary');
+ await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.weeks.has(key),true);
  await read([row(key,{shifts:{}},2,true)]);assert.equal(proof.current.weeks.has(key),false);
  current=false;await read([row(key,{shifts:{}})]);assert.equal(proof.current.weeks.has(key),false);
  cleanup();assert.equal(proof.current,null);
