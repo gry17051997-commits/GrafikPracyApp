@@ -91,7 +91,7 @@ const ownerComponent=babel.transformSync(readFileSync(new URL('../OwnerRead.js',
 function mountedOwner(initialGrant=false,mode='normal',platform='android',options={}){
   let cursor=0,now=0,grant=initialGrant,revision='r1',appListener,token='session-a';
   let user={uid:'employee-a',role:'employee'},me=user;
-  const preferences=new Map([['owner-read-overlay-v1:employee-a',Object.hasOwn(options,'preference')?options.preference:'0']]),preferenceWrites=[];
+  const preferences=options.preferences||new Map([['owner-read-overlay-v1:employee-a',Object.hasOwn(options,'preference')?options.preference:'0']]),preferenceWrites=[],preferenceReads=[];
   const cells=[],effects=[],timers=new Map(),calls=[],transport=[];let releaseRead,releaseCheck;let started=false;
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
   const react={
@@ -115,7 +115,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android',option
     throw Error('unexpected path '+path);
   };
   const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
-  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async key=>{if(key==='fixture')return token;if(options.preferenceError)throw Error('storage');return preferences.get(key)??null;},setItem:async(key,value)=>{preferenceWrites.push([key,value]);if(options.writeError)throw Error('storage');preferences.set(key,value);}},
+  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async key=>{if(key==='fixture')return token;preferenceReads.push(key);if(options.preferenceError)throw Error('storage');return preferences.get(key)??null;},setItem:async(key,value)=>{preferenceWrites.push([key,value]);if(options.writeError)throw Error('storage');preferences.set(key,value);}},
     './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ScheduleLayers':{OwnerKamagDisplay:'OwnerKamagDisplay'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
   const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
   let parentCurrent=true,captureOwner=null,captureGeneration=0;
@@ -128,7 +128,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android',option
   function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
   const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
   const layer=tree=>flat(tree).find(n=>n.type==='OwnerKamagDisplay')?.props.rows;
-  return {render,settle,button,textOf,layer,capture:()=>({owner:captureOwner,generation:captureGeneration}),retireParent:()=>{parentCurrent=false;},calls,transport,preferences,preferenceWrites,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+  return {render,settle,button,textOf,layer,capture:()=>({owner:captureOwner,generation:captureGeneration}),retireParent:()=>{parentCurrent=false;},calls,transport,preferences,preferenceWrites,preferenceReads,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
     grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
     lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
     switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
@@ -159,15 +159,14 @@ test('mounted eligible employee can recheck newly granted KAMAG access in same w
   }finally{h.stop();}
 });
 
-test('mounted initial grant is discoverable but reads only on intentional open; background and identity change clear projection',async()=>{
+test('stored opt-out remains discoverable; explicit enable persists, foreground revalidates and identity change clears projection',async()=>{
   const h=mountedOwner(true);
   try {
     let tree=await h.settle();assert.equal(h.readCount(),0);
     const open=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(open);open.props.onPress();tree=await h.settle();
     assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');assert.equal(h.readCount(),1);
     h.lifecycle('background');tree=h.render();assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
-    h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1,'foreground does not reopen without intent');
-    const again=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(again);again.props.onPress();tree=await h.settle();
+    h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),2,'explicit enable persisted and fresh foreground proof reopens');
     assert.equal(h.layer(tree)?.[1]?.person,'KAMAG · fakt');
     h.switchSession();tree=h.render();assert.equal(h.layer(tree),null);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     tree=await h.settle();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
@@ -336,7 +335,42 @@ test('fresh granted reader defaults KAMAG ON only after current proof, while abs
    assert.equal(!!h.capture().owner,granted);
    assert.equal(h.preferenceWrites.length,0);
    assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
-   if(!granted){const n=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,n);}
+   if(!granted){assert.equal(h.preferenceReads.length,0);const n=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,n);}
   }finally{h.stop();}
  }
+});
+
+test('default grant auto-open respects explicit opt-out persisted by UID, revocation and foreground',async()=>{
+ const preferences=new Map();
+ const h=mountedOwner(true,'normal','android',{preferences});
+ try{
+  let tree=await h.settle();assert.equal(h.readCount(),1);
+  h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
+  assert.equal(h.layer(tree),null);assert.equal(h.capture().owner,null);assert.equal(preferences.get('owner-read-overlay-v1:employee-a'),'0');
+  h.lifecycle('background');h.render();h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1);
+  assert.equal(h.layer(tree),null);
+  const reopened=mountedOwner(true,'normal','android',{preferences});
+  try{tree=await reopened.settle();assert.equal(reopened.readCount(),0);reopened.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await reopened.settle();assert.equal(reopened.readCount(),1);assert.equal(preferences.get('owner-read-overlay-v1:employee-a'),'1');
+   reopened.grant(false);tree=await reopened.advance(5000);assert.equal(reopened.layer(tree),null);assert.equal(reopened.capture().owner,null);
+   const calls=reopened.calls.length;await reopened.advance(30000);assert.equal(reopened.calls.length,calls);
+  }finally{reopened.stop();}
+ }finally{h.stop();}
+});
+test('default preference read or write failure is visible and fail closed for automatic reopening',async()=>{
+ for(const error of ['preferenceError','writeError']){
+  const h=mountedOwner(true,'normal','android',{preference:null,[error]:true});
+  try{let tree=await h.settle();
+   if(error==='writeError'){assert.equal(h.readCount(),1);h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();}
+   else assert.equal(h.readCount(),0);
+   assert.match(h.textOf(tree),/Automatyczny podgląd wyłączony/);
+   assert.equal(h.layer(tree),null);assert.equal(h.capture().owner,null);
+   const before=h.readCount();h.lifecycle('background');h.render();h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),before);assert.equal(h.layer(tree),null);
+  }finally{h.stop();}
+ }
+});
+test('hidden initial grant does not dispatch until foreground and then rechecks before auto-open',async()=>{
+ const h=mountedOwner(true,'normal','android',{preference:null,initialState:'background'});
+ try{let tree=await h.settle();assert.equal(h.calls.length,0);assert.equal(h.layer(tree),null);
+  h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1);assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
+ }finally{h.stop();}
 });

@@ -16,33 +16,37 @@ function useLayer(kind,scope,allowed,days,times){
   useEffect(()=>{
     if(!allowed)return;
     let live=true;
-    AsyncStorage.getItem(key).then(value=>{if(live)setEnabled(value==='1');})
+    AsyncStorage.getItem(key).then(value=>{if(live){if(![null,'0','1'].includes(value)){setEnabled(false);setSaveError(true);}else setEnabled(value==='1'||kind==='availability'&&value===null);}})
       .catch(()=>{if(live){setEnabled(false);setSaveError(true);}});
     return ()=>{live=false;};
   },[allowed,key]);
   useEffect(()=>{
     if(!enabled||!allowed)return;
-    let generation=0;
+    let generation=0,nativeState=AppState.currentState;
+    const visible=()=>(typeof document==='undefined'||!document.hidden)&&(!nativeState||nativeState==='active');
+    let foreground=visible();
     async function refresh(){
+      if(!foreground||!visible())return;
       const request=++generation;
       setData(null);
       try{
         const rows=await readLayer(kind,{uid,admin,personKey,week},openKamagSession,openAvailabilitySession);
-        if(request===generation)setData({scopeKey,rows});
+        if(request===generation&&foreground&&visible())setData({scopeKey,rows});
       }catch{
-        if(request===generation)setData({scopeKey,error:true});
+        if(request===generation&&foreground&&visible())setData({scopeKey,error:true});
       }
     }
-    refresh();
-    let foreground=true;
+    if(foreground)refresh();
     const timer=setInterval(()=>{if(foreground)refresh();},30000);
-    const sub=AppState.addEventListener('change',state=>{
-      generation++;
-      setData(null);
-      foreground=state==='active';
+    const visibility=()=>{
+      const next=visible();
+      if(next===foreground)return;
+      generation++;setData(null);foreground=next;
       if(foreground)refresh();
-    });
-    return ()=>{generation++;clearInterval(timer);sub?.remove();};
+    };
+    const sub=AppState.addEventListener('change',state=>{nativeState=state;visibility();});
+    if(typeof document!=='undefined')document.addEventListener('visibilitychange',visibility);
+    return ()=>{generation++;clearInterval(timer);sub?.remove();if(typeof document!=='undefined')document.removeEventListener('visibilitychange',visibility);};
   },[enabled,allowed,kind,uid,admin,personKey,week]);
   const current=allowed&&enabled&&data?.scopeKey===scopeKey?data:null;
   const presentation=useMemo(()=>current?.rows?layerPresentation(kind,scope,days,times,current.rows):{marks:empty,reason:null,intervals:[]},[current,kind,scopeKey,days,times]);

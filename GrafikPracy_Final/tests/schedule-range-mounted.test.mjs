@@ -29,7 +29,7 @@ function mounted(role='admin',platform='android',options={}){
   useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
   createElement(type,props,...children){return {type,props:props||{},children};}
  };
- const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
+ const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:options.initialState||'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
  const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?(Object.hasOwn(options,'availabilityPreference')?options.availabilityPreference:'1'):options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
@@ -467,4 +467,12 @@ test('range defaults existing eligible availability ON, explicit stored opt-out 
   assert.equal(h.textOf(tree).includes('07:00–08:00'),enabled);
   if(role==='employee')assert.doesNotMatch(h.textOf(tree),/N · Pracownik B|FOREIGN_KAMAG/);
  }
+});
+
+test('range default availability does not dispatch during initial background and resumes once active',async()=>{
+ const h=mounted('employee','android',{availabilityPreference:null,initialState:'background'});
+ let tree=await h.ready();assert.equal(h.reads.length,0);
+ h.lifecycle('active');tree=await h.ready();assert.equal(h.reads.length,1);
+ assert.ok(h.button(tree,'Niedostępność WŁ.'));assert.match(h.textOf(tree),/07:00–08:00/);
+ assert.doesNotMatch(h.textOf(tree),/N · Pracownik B|FOREIGN_KAMAG/);
 });
