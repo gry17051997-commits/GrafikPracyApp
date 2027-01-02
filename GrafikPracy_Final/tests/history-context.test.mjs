@@ -46,7 +46,9 @@ for(const [name,stops] of [
  ['short stop',[{...warehouseStop,endedAt:'2027-01-02T18:59:59Z',durationSeconds:599}]],
  ['duration mismatch',[{...warehouseStop,durationSeconds:1800}]],['duplicate',[warehouseStop,warehouseStop]],
  ['id collision',[{...warehouseStop,id:trip.id}]],['type',[{...warehouseStop,type:'trip'}]],
- ['invalid dates',[{...warehouseStop,startedAt:'invalid'}]]
+ ['invalid dates',[{...warehouseStop,startedAt:'invalid'}]],
+ ['nonexistent calendar day',[{...warehouseStop,startedAt:'2027-02-29T10:00:00Z',endedAt:'2027-02-29T10:20:00Z'}]],
+ ['ambiguous local timestamps',[{...warehouseStop,startedAt:'2027-01-02T18:50:00',endedAt:'2027-01-02T19:10:00'}]]
 ])test('list rejects malformed warehouse stops: '+name,async()=>{
  const api=createClient(async()=>({...list,warehouseStops:stops}));
  await assert.rejects(api.apiGetGpsTrips('A',{includeWarehouseStops:true}),/HISTORY_/);
