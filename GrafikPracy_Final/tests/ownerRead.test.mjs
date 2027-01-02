@@ -374,3 +374,24 @@ test('hidden initial grant does not dispatch until foreground and then rechecks 
   h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1);assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
  }finally{h.stop();}
 });
+
+test('actual owner preference queue waits for durable newest write, isolates UID and fails closed on rejection/remount',async()=>{
+ const writes=[],reads=[],stored=new Map(),deferred=[];
+ const storage={getItem:async key=>{reads.push(key);return stored.get(key)??null;},setItem:(key,value)=>new Promise((resolve,reject)=>{writes.push([key,value]);deferred.push({resolve:()=>{stored.set(key,value);resolve();},reject});})};
+ const modules={react:{},'react-native':{},'@react-native-async-storage/async-storage':storage,'./apiClient':{},'./ScheduleLayers':{},'./ownerRead.mjs':actualOwner};
+ const out={};new Function('exports','require',ownerComponent+';exports.preferenceFixture={readOwnerPreference,writeOwnerPreference};')(out,n=>modules[n]);
+ const {readOwnerPreference:read,writeOwnerPreference:write}=out.preferenceFixture;
+ const tick=()=>new Promise(r=>setImmediate(r));
+ const first=write('fixture-a',true);await tick();
+ let appeared=false;const remount=read('fixture-a').then(v=>{appeared=true;return v;});
+ await tick();assert.equal(appeared,false,'undurable enable must not open');
+ const second=write('fixture-a',false);assert.deepEqual(await read('fixture-b'),{enabled:true,error:false});
+ assert.deepEqual(reads,['owner-read-overlay-v1:fixture-b']);
+ deferred[0].resolve();await first;await tick();assert.equal(appeared,false,'newer queued opt-out dominates');
+ assert.deepEqual(writes,[['owner-read-overlay-v1:fixture-a','1'],['owner-read-overlay-v1:fixture-a','0']]);
+ deferred[1].resolve();await second;assert.deepEqual(await remount,{enabled:false,error:false});
+ const failed=write('fixture-a',true);const failedCheck=assert.rejects(failed);await tick();
+ const afterFailure=read('fixture-a');deferred[2].reject(Error('storage failure'));await failedCheck;
+ assert.deepEqual(await afterFailure,{enabled:false,error:true});
+ assert.deepEqual(await read('fixture-a'),{enabled:false,error:true});
+});

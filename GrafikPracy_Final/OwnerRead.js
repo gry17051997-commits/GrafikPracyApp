@@ -14,18 +14,27 @@ const ownerPreferenceKey=uid=>'owner-read-overlay-v1:'+uid;
 // A failed write is fail-closed for subsequent automatic opens in this process.
 const pendingOwnerPreference=new Map();
 async function readOwnerPreference(uid){
-  const pending=pendingOwnerPreference.get(uid);
-  if(pending)return {enabled:pending.enabled,error:pending.failed===true};
-  const value=await AsyncStorage.getItem(ownerPreferenceKey(uid));
-  if(![null,'0','1'].includes(value))throw Error('OWNER_PREFERENCE');
-  return {enabled:value!=='0',error:false};
+  // Remounts wait for the newest durable choice; an earlier pending enable
+  // cannot outrun a newer opt-out or cause an automatic open on write failure.
+  for(;;){
+    const pending=pendingOwnerPreference.get(uid);
+    if(pending){
+      try{await pending.promise;}catch{}
+      if(pendingOwnerPreference.get(uid)!==pending)continue;
+      return {enabled:pending.failed!==true&&pending.enabled,error:pending.failed===true};
+    }
+    const value=await AsyncStorage.getItem(ownerPreferenceKey(uid));
+    if(pendingOwnerPreference.has(uid))continue;
+    if(![null,'0','1'].includes(value))throw Error('OWNER_PREFERENCE');
+    return {enabled:value!=='0',error:false};
+  }
 }
 function writeOwnerPreference(uid,enabled){
   const previous=pendingOwnerPreference.get(uid),next={enabled,failed:false};
   const ready=previous?.promise.catch(()=>{})??Promise.resolve();
   next.promise=ready.then(()=>AsyncStorage.setItem(ownerPreferenceKey(uid),enabled?'1':'0'));
   pendingOwnerPreference.set(uid,next);
-  next.promise.then(()=>{if(pendingOwnerPreference.get(uid)===next)pendingOwnerPreference.delete(uid);},()=>{
+  next.promise.catch(()=>{
     if(pendingOwnerPreference.get(uid)===next){next.enabled=false;next.failed=true;}
   });
   return next.promise;
