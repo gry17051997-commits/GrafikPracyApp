@@ -78,7 +78,7 @@ export const limit=n=>({type:'limit',value:n});
 export const query=(base,...constraints)=>({...base,constraints});
 const cleanDeletes=(obj)=>{if(!obj||typeof obj!=='object')return obj;const out={};for(const [k,v] of Object.entries(obj)){if(v&&v.__apiDeleteField)continue;out[k]=v&&typeof v==='object'&&!Array.isArray(v)?cleanDeletes(v):v;}return out;};
 const pathFor=r=>r.kind==='doc'?'/store/'+encodeURIComponent(r.name)+'/'+encodeURIComponent(r.id):'/store/'+encodeURIComponent(r.name);
-export async function getDoc(r){const raw=await api(pathFor(r));if(r.kind==='doc'){if(!raw.exists)return {exists:()=>false,data:()=>({}),id:r.id,metadata:{hasPendingWrites:false}};return {exists:()=>true,data:()=>raw.data||{},id:raw.id||r.id,metadata:{hasPendingWrites:false},updatedAt:raw.updatedAt,revision:raw.revision};}return raw;}
+export async function getDoc(r,options){const scoped=options?.globalReadAuthorize!==undefined;if(scoped&&(!isGlobalReadTarget(r)||typeof options.globalReadAuthorize!=='function'))throw Object.assign(new Error('GLOBAL_READ_INVALID_TARGET'),{code:'GLOBAL_READ_INVALID_TARGET'});const raw=scoped?await api(pathFor(r),{authorize:options.globalReadAuthorize}):await api(pathFor(r));if(r.kind==='doc'){if(!raw.exists)return {exists:()=>false,data:()=>({}),id:r.id,metadata:{hasPendingWrites:false}};return {exists:()=>true,data:()=>raw.data||{},id:raw.id||r.id,metadata:{hasPendingWrites:false},updatedAt:raw.updatedAt,revision:raw.revision};}return raw;}
 export async function setDoc(r,data,options={}){const body={payload:cleanDeletes(data)};if(Number.isInteger(options.expectedRevision)&&options.expectedRevision>=0)body.expectedRevision=options.expectedRevision;return api(pathFor(r)+'?merge='+(options.merge!==false?'true':'false'),{method:'PUT',body});}
 const updateQueues=new Map();
 
@@ -129,7 +129,7 @@ export function updateDoc(r,data){
 }
 export async function addDoc(r,data){return api(pathFor(r),{method:'POST',body:{payload:cleanDeletes(data)}});}
 export async function deleteDoc(r){return api(pathFor(r),{method:'DELETE'});}
-export async function getDocs(qr,options){const reportRead=options?.reportReadAuthorize!==undefined;if(reportRead&&(qr.kind!=='collection'||qr.name!=='whatsappReports'||typeof options.reportReadAuthorize!=='function'))throw Object.assign(new Error('REPORTS_INVALID_TARGET'),{code:'REPORTS_INVALID_TARGET'});const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=reportRead?await api(pathFor(qr)+suffix,{authorize:options.reportReadAuthorize}):await api(pathFor(qr)+suffix);if(reportRead&&!Array.isArray(d?.docs))throw Object.assign(new Error('REPORTS_INVALID_RESPONSE'),{code:'REPORTS_INVALID_RESPONSE'});return {docs:(d.docs||[]).map(x=>({id:x.id,revision:x._revision,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
+export async function getDocs(qr,options){const reportRead=options?.reportReadAuthorize!==undefined;if(reportRead&&(qr.kind!=='collection'||qr.name!=='whatsappReports'||typeof options.reportReadAuthorize!=='function'))throw Object.assign(new Error('REPORTS_INVALID_TARGET'),{code:'REPORTS_INVALID_TARGET'});const scoped=options?.globalReadAuthorize!==undefined;if(scoped&&(reportRead||!isGlobalReadTarget(qr)||typeof options.globalReadAuthorize!=='function'))throw Object.assign(new Error('GLOBAL_READ_INVALID_TARGET'),{code:'GLOBAL_READ_INVALID_TARGET'});const constraints=qr.constraints||[],params=new URLSearchParams();const w=constraints.find(x=>x.type==='where');if(w&&w.op==='=='){params.set('whereField',w.field);params.set('whereValue',w.value);}const o=constraints.find(x=>x.type==='orderBy');if(o){params.set('orderField',o.field);params.set('orderDirection',o.direction);}const l=constraints.find(x=>x.type==='limit');if(l)params.set('limit',String(l.value));const suffix=params.toString()?'?'+params.toString():'';const d=reportRead?await api(pathFor(qr)+suffix,{authorize:options.reportReadAuthorize}):scoped?await api(pathFor(qr)+suffix,{authorize:options.globalReadAuthorize}):await api(pathFor(qr)+suffix);if(reportRead&&!Array.isArray(d?.docs))throw Object.assign(new Error('REPORTS_INVALID_RESPONSE'),{code:'REPORTS_INVALID_RESPONSE'});return {docs:(d.docs||[]).map(x=>({id:x.id,revision:x._revision,data:()=>{const y={...x};delete y.id;delete y._revision;delete y._updatedAt;delete y._updatedBy;return y;},metadata:{hasPendingWrites:false},exists:()=>true}))};}
 // Opt-in only for the report viewer. With no deadline/abort, the latch
 // stays held until the actual fetch and JSON promise (if any) settles.
 function onReportSnapshot(target,options,callback,errorCallback){
@@ -153,9 +153,46 @@ function onReportSnapshot(target,options,callback,errorCallback){
   };
   poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};
 }
+// Explicitly scoped, read-only opt-in for the four AppRuntime subscriptions.
+// Preserve the legacy decoder and fingerprint, but hold the latch until the
+// physical request and JSON settle. A failed logout can resume on the next
+// normal tick; the captured generation never revives an older request.
+function isGlobalReadTarget(target){
+  if(target?.kind==='doc')return ['settings','warehouseZones'].includes(target.name)&&target.id==='main'&&!target.constraints?.length;
+  if(target?.kind!=='collection')return false;
+  const constraints=target.constraints||[];
+  if(target.name==='schedules')return constraints.length===0;
+  if(target.name!=='proposals')return false;
+  return constraints.length===0||(constraints.length===1&&constraints[0]?.type==='where'&&constraints[0].field==='fromUid'&&constraints[0].op==='=='&&typeof constraints[0].value==='string'&&!!constraints[0].value);
+}
+function onGlobalSnapshot(target,options,callback,errorCallback){
+  if(!isGlobalReadTarget(target)||typeof options.globalScopeCurrent!=='function'||typeof options.globalScopeGeneration!=='function'){
+    errorCallback?.(Object.assign(new Error('GLOBAL_READ_INVALID_TARGET'),{code:'GLOBAL_READ_INVALID_TARGET'}));
+    return()=>{};
+  }
+  let stopped=false,pending=false,last='';
+  const current=()=>!stopped&&options.globalScopeCurrent()===true;
+  const poll=async()=>{
+    if(!current()||pending)return;
+    const generation=options.globalScopeGeneration();
+    if(!Number.isSafeInteger(generation)||generation<0)return;
+    const admitted=()=>current()&&options.globalScopeGeneration()===generation;
+    pending=true;
+    try{
+      const read={globalReadAuthorize:admitted};
+      const snap=target.kind==='doc'?await getDoc(target,read):await getDocs(target,read);
+      if(!admitted())return;
+      const key=target.kind==='doc'?JSON.stringify({exists:snap.exists(),data:snap.exists()?snap.data():null,revision:snap.revision||0,updatedAt:snap.updatedAt||null}):JSON.stringify({docs:(snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{}}))});
+      if(key!==last){last=key;callback(snap);}
+    }catch(error){if(admitted())errorCallback?.(error);}
+    finally{pending=false;}
+  };
+  poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};
+}
 export function onSnapshot(target,options,callback,errorCallback){
   if(typeof options==='function'){errorCallback=callback;callback=options;options={};}
   if(options?.reportReadSingleFlight===true)return onReportSnapshot(target,options,callback,errorCallback);
+  if(options?.globalReadSingleFlight===true)return onGlobalSnapshot(target,options,callback,errorCallback);
   let stopped=false,last='';
   const poll=async()=>{if(stopped)return;try{const snap=target.kind==='doc'?await getDoc(target):await getDocs(target);const key=target.kind==='doc'?JSON.stringify({exists:snap.exists(),data:snap.exists()?snap.data():null,revision:snap.revision||0,updatedAt:snap.updatedAt||null}):JSON.stringify({docs:(snap.docs||[]).map(d=>({id:d.id,data:d.data(),metadata:d.metadata||{}}))});if(key!==last){last=key;callback(snap);}}catch(e){errorCallback?.(e);}};
   poll();const timer=setInterval(poll,4000);return()=>{stopped=true;clearInterval(timer);};

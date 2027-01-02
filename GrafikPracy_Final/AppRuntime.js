@@ -672,6 +672,17 @@ function AppContent() {
   },[ready,reportHistory]);
 
 
+  // Four global read-only subscriptions have their own scope; retiring a
+  // report or changing a visible tab is not a reason to reset this scope.
+  const globalReadScopeRef=useRef(null);
+  const [globalReadEpoch,setGlobalReadEpoch]=useState(0);
+  const retireGlobalReads=()=>{globalReadScopeRef.current=null;setGlobalReadEpoch(value=>value+1);};
+  if(!globalReadScopeRef.current||globalReadScopeRef.current.user!==cloudUser||globalReadScopeRef.current.role!==cloudRole||globalReadScopeRef.current.guest!==guestMode)
+    globalReadScopeRef.current={user:cloudUser,role:cloudRole,guest:guestMode};
+  const globalReadScope=globalReadScopeRef.current;
+  const globalReadCurrent=()=>globalReadScopeRef.current===globalReadScope&&!rangeLogoutPendingRef.current;
+  const globalReadGeneration=()=>rangeLogoutPendingRef.globalReadGeneration??0;
+
   // A fresh object retires callbacks from the previous report scope before
   // its React cleanup, including A→B→A even when A is the same user object.
   const reportReadScopeRef=useRef(null);
@@ -683,6 +694,7 @@ function AppContent() {
   // synchronously on a real identity transition. A report-only epoch also
   // handles batched A→B→A when the final user object has not changed.
   const setCloudUser=next=>{
+    retireGlobalReads();
     const identity=reportIdentityFor(next);
     if(reportIdentityRef.current!==identity){
       reportIdentityRef.current=identity;reportReadScopeRef.current=null;
@@ -693,11 +705,11 @@ function AppContent() {
     setCloudUserState(next);
   };
   const setCloudRole=next=>{
-    if(cloudRoleRef.current!==next){cloudRoleRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    if(cloudRoleRef.current!==next){retireGlobalReads();cloudRoleRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
     setCloudRoleState(next);
   };
   const setGuestMode=next=>{
-    if(guestModeRef.current!==next){guestModeRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
+    if(guestModeRef.current!==next){retireGlobalReads();guestModeRef.current=next;reportIdentityRef.durationGeneration=(reportIdentityRef.durationGeneration??0)+1;reportIdentityRef.durationRetire?.();}
     setGuestModeState(next);
   };
   if(!reportReadScopeRef.current||reportReadScopeRef.current.user!==cloudUser||reportReadScopeRef.current.role!==cloudRole)
@@ -769,8 +781,9 @@ function AppContent() {
     committedRevisionByWeekRef.current={};
     const unsub = onSnapshot(
       collection(db,'schedules'),
-      {includeMetadataChanges:true},
+      {includeMetadataChanges:true,globalReadSingleFlight:true,globalScopeCurrent:()=>active&&globalReadCurrent(),globalScopeGeneration:globalReadGeneration},
       async snap => {
+        if(!active||!globalReadCurrent())return;
         const weekDocs = snap.docs.filter(d => d.id !== 'main');
 
         // Never use a local optimistic snapshot as authoritative remote state.
@@ -811,7 +824,7 @@ function AppContent() {
           }
         }
 
-        if(!active||currentCloudUidRef.current!==ownerUid)return;
+        if(!active||!globalReadCurrent()||currentCloudUidRef.current!==ownerUid)return;
         const remoteWeeks = {};
         const remoteConfigs = {};
         const previousMaps=remoteShiftMapByWeekRef.current,previousConfigs=remoteWeekConfigByWeekRef.current;
@@ -853,10 +866,10 @@ function AppContent() {
         }
         setTimeout(() => setCloudUpdated(false), 2500);
       },
-      err => {if(active){scheduleExportOwnerRef.current=null;setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
+      err => {if(active&&globalReadCurrent()){scheduleExportOwnerRef.current=null;setCloudError('Brak dostępu do wspólnego grafiku. Kod: ' + (err?.code || 'nieznany'));}}
     );
     return ()=>{active=false;scheduleExportOwnerRef.current=null;unsub();};
-  },[cloudUser,guestMode,cloudRole,ready]);
+  },[cloudUser,guestMode,cloudRole,ready,globalReadEpoch]);
   const recordExportSettings = (session,revision,data) => {
     session.floor=revision;
     exportSettingsRef.current=data?{
@@ -948,10 +961,10 @@ function AppContent() {
       if(!current())return;
       const id=++generation;
       const active=()=>current()&&id===generation;
-      unsub=onSnapshot(doc(db,'settings','main'),snap=>{
-        if(active()&&!snap.metadata.hasPendingWrites)applySharedSettings(snap);
+      unsub=onSnapshot(doc(db,'settings','main'),{globalReadSingleFlight:true,globalScopeCurrent:()=>active()&&globalReadCurrent(),globalScopeGeneration:globalReadGeneration},snap=>{
+        if(active()&&globalReadCurrent()&&!snap.metadata.hasPendingWrites)applySharedSettings(snap);
       },err=>{
-        if(!active())return;
+        if(!active()||!globalReadCurrent())return;
         markSettingsUnavailable();
         setCloudError('Brak dostępu do ustawień grafiku. Kod: ' + (err?.code || 'nieznany'));
         // The polling adapter deduplicates identical documents, even after errors.
@@ -968,14 +981,17 @@ function AppContent() {
       exportSettingsRef.current=null;
       rangeAuthRef.current=null;
     };
-  },[cloudUser,guestMode]);
+  },[cloudUser,guestMode,cloudRole,globalReadEpoch]);
 
   // Wspólne strefy GPS są przechowywane niezależnie od ustawień grafiku,
   // aby lokalizator mógł je kalibrować, a wszystkie konta odczytywać tę samą konfigurację.
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || (!cloudUser && !guestMode)) return;
     warehouseGeoCloudReadyRef.current = false;
-    const unsub = onSnapshot(doc(db,'warehouseZones','main'), snap => {
+    let active=true;
+    const current=()=>active&&globalReadCurrent();
+    const unsub = onSnapshot(doc(db,'warehouseZones','main'),{globalReadSingleFlight:true,globalScopeCurrent:current,globalScopeGeneration:globalReadGeneration}, snap => {
+      if(!current())return;
       if (snap.exists()) {
         const data = snap.data() || {};
         warehouseGeoCloudApplyingRef.current = true;
@@ -987,11 +1003,12 @@ function AppContent() {
       }
       warehouseGeoCloudReadyRef.current = true;
     }, err => {
+      if(!current())return;
       warehouseGeoCloudReadyRef.current = false;
       setCloudError('Nie udało się pobrać wspólnych stref GPS. Kod: ' + (err?.code || 'unknown'));
     });
-    return () => unsub();
-  },[cloudUser?.uid,cloudUser?.role,guestMode]);
+    return () => {active=false;unsub();};
+  },[cloudUser?.uid,cloudUser?.role,guestMode,cloudRole,globalReadEpoch]);
 
   useEffect(() => {
     if (!CENTRAL_API_ENABLED || !db || !ready || !warehouseGeoCloudReadyRef.current
@@ -1131,11 +1148,14 @@ function AppContent() {
     const q = cloudRole === 'admin'
       ? collection(db,'proposals')
       : query(collection(db,'proposals'),where('fromUid','==',cloudUser.uid));
-    const unsub = onSnapshot(q, snap => {
+    let active=true;
+    const current=()=>active&&globalReadCurrent();
+    const unsub = onSnapshot(q,{globalReadSingleFlight:true,globalScopeCurrent:current,globalScopeGeneration:globalReadGeneration},snap => {
+      if(!current())return;
       setProposals(snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||''))));
-    }, err => setCloudError('Brak dostępu do propozycji zamian. Kod: ' + (err?.code || 'unknown')));
-    return unsub;
-  },[cloudUser,cloudRole]);
+    }, err => {if(current())setCloudError('Brak dostępu do propozycji zamian. Kod: ' + (err?.code || 'unknown'));});
+    return ()=>{active=false;unsub();};
+  },[cloudUser,cloudRole,guestMode,globalReadEpoch]);
 
   useEffect(() => {
     const key=cloudUser?.personKey;
@@ -1667,7 +1687,7 @@ function AppContent() {
   const cloudLogout = async () => {
     // Retire only range read/export admission before awaiting the existing STOP/logout.
     // Already admitted device writes are not retracted.
-    rangeLogoutPendingRef.current++;rangeLogoutPendingRef.durationGeneration=(rangeLogoutPendingRef.durationGeneration??0)+1;rangeLogoutPendingRef.durationRetire?.();rangeAuthRef.current=null;
+    rangeLogoutPendingRef.current++;rangeLogoutPendingRef.globalReadGeneration=(rangeLogoutPendingRef.globalReadGeneration??0)+1;rangeLogoutPendingRef.durationGeneration=(rangeLogoutPendingRef.durationGeneration??0)+1;rangeLogoutPendingRef.durationRetire?.();rangeAuthRef.current=null;
     setRangeLogoutPending(true);setScheduleRangeSelection(null);
     try{
       await stopVehicleLocationTracking();

@@ -500,7 +500,7 @@ test('schedule listener waits for local AsyncStorage hydration before applying r
   assert.ok(listenerStart > effectStart && effectEnd > listenerStart);
   const listener = app.slice(effectStart, effectEnd);
   assert.match(listener, /!ready\s*\|\|\s*!scheduleHydratedRef\.current/);
-  assert.match(listener, /\},\[cloudUser,guestMode,cloudRole,ready\]\)/);
+  assert.match(listener, /\},\[cloudUser,guestMode,cloudRole,ready,globalReadEpoch\]\)/);
   assert.match(app, /scheduleHydratedRef\.current = true;\s*setReady\(true\)/);
 });
 
