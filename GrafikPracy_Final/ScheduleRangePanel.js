@@ -38,6 +38,7 @@ const dayColumn={width:'24%',minWidth:0,padding:5};
 const shiftColumn={flex:1,minWidth:0,padding:5};
 const kamagTileColor=line=>line.label.startsWith('KAMAG · fakt')?'#1e3a8a':'#5b21b6';
 const hasSelectedKamag=model=>model.personal&&model.pages.some(page=>page.days.some(day=>day.kamagCells&&(day.kamagCells.slots.some(list=>list.length)||day.kamagCells.outside.length)));
+const hasAllKamag=model=>!model.personal&&model.pages.some(page=>page.days.some(day=>day.allKamagMarks&&(day.allKamagMarks.slots.some(list=>list.length)||day.allKamagMarks.outside.length)));
 function KamagTile({line,date,shift,index}){
  return <View testID={'range-table-kamag-'+date+'-'+shift+'-'+index} style={{flex:1,minWidth:0,padding:5,backgroundColor:kamagTileColor(line),borderTopWidth:1,borderColor:'#ddd6fe'}}>
   <Text style={{color:'#ffffff',fontSize:12,fontWeight:'900'}}>{line.label}</Text>
@@ -77,11 +78,11 @@ function WeekTable({page,model,register,measure,selection,showKamag,status}){
       {!!slot.time&&<Text style={{color:ink,fontSize:11,fontWeight:'700'}}>{slot.time}</Text>}</>;
      return <View key={slot.shift} testID={'range-table-slot-'+day.date+'-'+slot.shift} style={[shiftColumn,{backgroundColor:background,borderLeftWidth:1,borderColor:c.line,justifyContent:'center'},kamag.length?{padding:0,justifyContent:'flex-start'}:ordinaryKamag.length?{justifyContent:'flex-start'}:null]}>
       {kamag.length?<>{occupied&&<View style={{padding:5,backgroundColor:background}}>{normal}</View>}{kamag.map((line,i)=><KamagTile key={i} line={line} date={day.date} shift={slot.shift} index={i}/>)}</>:normal}
-      {ordinaryKamag.map((line,i)=><Text key={i} testID={'range-table-all-kamag-'+day.date+'-'+slot.shift+'-'+i} style={allKamagChipStyle} accessibilityLabel={line.label+' '+line.time}>{line.label+'\n'+line.time}</Text>)}
+      {ordinaryKamag.map((line,i)=><Text key={i} testID={'range-table-all-kamag-'+day.date+'-'+slot.shift+'-'+i} style={allKamagChipStyle} accessibilityLabel={line.label+' '+line.time}>{line.label+'\n'+line.time+(line.planText?'\n'+line.planText:'')}</Text>)}
      </View>;
     })}
    </View>
-   {!model.personal&&day.allKamagMarks?.outside.map((line,i)=><Text key={'ordinary-outside-'+i} testID={'range-table-all-kamag-outside-'+day.date+'-'+i} style={[allKamagChipStyle,{marginTop:0,borderRadius:0}]}>{allKamagOutsideText(line)+' · '+line.label+' · '+line.time}</Text>)}
+   {!model.personal&&day.allKamagMarks?.outside.map((line,i)=><Text key={'ordinary-outside-'+i} testID={'range-table-all-kamag-outside-'+day.date+'-'+i} style={[allKamagChipStyle,{marginTop:0,borderRadius:0}]}>{allKamagOutsideText(line)+' · '+line.label+' · '+line.time+(line.planText?' · '+line.planText:'')}</Text>)}
    {day.layers.filter(line=>!((model.personal||day.allKamagMarks||day.kamagUnconfirmed)&&selection.kamag&&line.kind==='kamag')).map((line,i)=><View key={i} testID={'range-table-layer-'+day.date+'-'+i} style={{backgroundColor:line.kind==='kamag'?'#fef3c7':'#dbeafe',padding:4,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
     <Text style={{color:line.kind==='kamag'?'#78350f':'#1e3a8a',fontSize:11,fontWeight:'700'}}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
    </View>)}
@@ -115,15 +116,17 @@ function partialTablePage(week,index,filter,selection,seenKamag=new Map(),mode){
    const nextSeen=new Map([...seenKamag].map(([key,rows])=>[key,[...rows]]));
    try{kamagCells=selectedKamagCells(day,date,filter,selection,nextSeen);seenKamag.clear();for(const [key,rows] of nextSeen)seenKamag.set(key,rows);}
    catch{kamagUnconfirmed=true;seenKamag.clear();}
-  }else if(day&&filter==='all'&&mode!=='week'&&selection?.kamag){
-   try{allKamagMarks=allKamagRangeMarks(day,selection);}catch{kamagUnconfirmed=true;}
+  }else if(day&&filter==='all'&&selection?.kamag){
+   const nextSeen=new Map([...seenKamag].map(([key,rows])=>[key,[...rows]]));
+   try{allKamagMarks=allKamagRangeMarks(day,selection,nextSeen);seenKamag.clear();for(const [key,rows] of nextSeen)seenKamag.set(key,rows);}
+   catch{kamagUnconfirmed=true;seenKamag.clear();}
   }else if(!day)seenKamag.clear();
   return {date,dayName:dateDayName(date),shifts,layers,kamagCells,allKamagMarks,kamagUnconfirmed};
  });
  return {week:week.week,start:week.dates[0],end:week.dates.at(-1),weekNumber:index+1,hours:week.status==='confirmed'?week.hours:null,days};
 }
 function Page({page,model,register,measure,selection,showKamag}){
- if(model.mode==='two'||model.mode==='month'||hasSelectedKamag(model))return <WeekTable page={page} model={model} register={register} measure={measure} selection={selection} showKamag={showKamag}/>;
+ if(model.mode==='two'||model.mode==='month'||hasSelectedKamag(model)||hasAllKamag(model))return <WeekTable page={page} model={model} register={register} measure={measure} selection={selection} showKamag={showKamag}/>;
  if(model.personal)return <View collapsable={false} ref={register} onLayout={measure} style={{padding:6,backgroundColor:'#ffffff',borderColor:'#cbd5e1',borderWidth:1}}>
   <View style={{borderBottomWidth:2,borderColor:'#334155',paddingBottom:5}}>
    <Text style={{color:'#172033',fontSize:18,fontWeight:'900'}}>{model.personLabel}</Text>
@@ -184,7 +187,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const dataKey=layers?JSON.stringify([scopeKey,plan,layers]):null;
  const dataState=state?.session===session&&state?.key===dataKey?state:null;
  const data=dataState?.data??null;
- const model=useMemo(()=>{if((Platform.OS==='web'&&mode==='week'&&(filter==='all'||!data?.layerSelection?.kamag))||!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter,mode]);
+ const model=useMemo(()=>{if((Platform.OS==='web'&&mode==='week'&&!data?.layerSelection?.kamag)||!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter,mode]);
  const baseKey=model?JSON.stringify([dataKey,preset,filter,viewGeneration.current]):null;
  const initialPages=useMemo(()=>model?initialScheduleExportPages(model):[],[model]);
  const pagePlan=partition?.key===baseKey&&model?partition.pages:initialPages;
@@ -330,8 +333,8 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {Platform.OS!=='web'&&<><Text style={S.muted}>Szablon JPG</Text><View style={S.row}>{Object.entries(SCHEDULE_PRINT_PRESETS).map(([key,p])=><Chip key={key} label={p.label} selected={preset===key} disabled={busy} onPress={()=>changePreset(key)}/>)}</View></>}
   {!!dataState?.confirmedAt&&<Text style={S.muted}>Stan odczytu: {new Date(dataState.confirmedAt).toLocaleString('pl-PL')} · odśwież, aby sprawdzić zmiany.</Text>}
   {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
-  {data&&!model&&mode==='week'&&!(filter!=='all'&&layers?.kamag)&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
-  {data&&!model&&(mode!=='week'||filter!=='all'&&layers?.kamag)&&<View>
+  {data&&!model&&mode==='week'&&!layers?.kamag&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
+  {data&&!model&&(mode!=='week'||layers?.kamag)&&<View>
    <Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>
    {data.weeks.map((week,i)=>{
     const confirmed=week.status==='confirmed'&&week.layerReady===true&&week.rosterReady===true;

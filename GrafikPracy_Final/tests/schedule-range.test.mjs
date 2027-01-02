@@ -113,7 +113,7 @@ test('verified overnight KAMAG retains original Warsaw endpoints on both dated s
  assert.doesNotMatch(JSON.stringify(result),/12345678|38000|overtimeHourGrosz/);
 });
 
-test('verified selected KAMAG fact replaces plan as one full II tile, unfiltered retains legacy strips',async()=>{
+test('verified selected KAMAG fact replaces plan as one full II tile, raw collision intervals retained',async()=>{
  const {planScheduleRange}=await mod();const plan=planScheduleRange('two','2027-01-04');
  const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-09T17:00:00Z',endsAt:'2027-01-10T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:'2027-01-09T17:15:00Z',actualEndsAt:'2027-01-10T04:30:00Z',cancelledAt:null,corrections:[]};
  const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
@@ -127,7 +127,7 @@ test('verified selected KAMAG fact replaces plan as one full II tile, unfiltered
  assert.doesNotMatch(JSON.stringify(sat.kamagCells),/12345678|38000|overtimeHourGrosz/);
 });
 
-test('filtered range omits prior-month source start, unfiltered still carries true interval',async()=>{
+test('both visual range filters omit prior-month source start while raw collision interval retained',async()=>{
  const {planScheduleRange}=await mod();const plan=planScheduleRange('month','2027-05-01');
  const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-04-30T16:00:00Z',endsAt:'2027-05-01T04:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
  const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
@@ -136,9 +136,10 @@ test('filtered range omits prior-month source start, unfiltered still carries tr
  assert.equal(result.ready,true);const first=result.weeks[0].days[0];assert.equal(first.date,'2027-05-01');
  assert.deepEqual(first.kamagCells.slots,[[],[]]);assert.deepEqual(first.kamagCells.outside,[]);assert.equal(first.layers[0].continued,true);assert.equal(first.layers[0].time,'00:00–06:00');
  assert.ok(result.weeks[0].days[1].kamagCells.outside.length===0);
+ const {buildScheduleExportPresentation}=await import('../scheduleExportPresentation.mjs');const all=buildScheduleExportPresentation(result);assert.deepEqual(all.pages[0].days[0].allKamagMarks,{slots:[[],[]],outside:[]});
 });
 
-test('overlapping main slot geometry preserves weekly unfiltered intersections and selected N source tile independently valid',async()=>{
+test('overlapping main slot geometry leaves both user filters one full N source tile',async()=>{
  const {planScheduleRange}=await mod();const {buildScheduleExportPresentation}=await import('../scheduleExportPresentation.mjs');const plan=planScheduleRange('two','2027-01-04');
  const row={id:'12345678-1234-4234-8234-123456789abc',startsAt:'2027-01-09T17:00:00Z',endsAt:'2027-01-10T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,corrections:[]};
  const config={hours:12,times:{s1:'08:00',e1:'22:00',s2:'20:00',e2:'08:00'}};
@@ -146,7 +147,7 @@ test('overlapping main slot geometry preserves weekly unfiltered intersections a
   weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan,layers:{kamag:true,availability:false}});
  assert.equal(result.ready,true);assert.equal(result.weeks[0].layerReady,true);
  const sat=result.weeks[0].days[5];assert.deepEqual(sat.kamagCells.slots[0],[]);assert.equal(sat.kamagCells.slots[1][0].time,'18:00–06:00 +1');assert.equal(sat.layers[0].label,'KAMAG');
- const all=buildScheduleExportPresentation(result);assert.deepEqual(all.pages[0].days[5].allKamagMarks?.slots,[[{label:'KAMAG',time:'18:00–22:00'}],[{label:'KAMAG',time:'20:00–06:00 +1'}]]);assert.ok(!all.pages[0].days[5].layers.some(l=>l.kind==='kamag'));
+ const all=buildScheduleExportPresentation(result);assert.deepEqual(all.pages[0].days[5].allKamagMarks?.slots.map(xs=>xs.map(x=>[x.label,x.time])),[[],[['KAMAG N','18:00–06:00 +1']]]);assert.ok(!all.pages[0].days[5].layers.some(l=>l.kind==='kamag'));
  assert.equal(buildScheduleExportPresentation(result,{person:'P',personLabel:'Fixture'}).pages[0].days[5].kamagCells.slots[1].length,1);
 });
 
@@ -178,43 +179,23 @@ test('selected KAMAG N is one full start-day II tile irrespective of main geomet
  assert.deepEqual(sat.kamagCells.slots[0],[]);assert.deepEqual(sat.kamagCells.outside,[]);
 });
 
-test('all-person long range projects weekly slot chips rather than civil midnight strips; Sunday carry deduplicated and selected stays effective',async()=>{
- const {planScheduleRange}=await mod();
- const config={hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}};
- const row=(id,day,next,fact=false)=>({id,startsAt:day+'T17:00:00Z',endsAt:next+'T05:00:00Z',revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,
+
+test('all-person week/two/month Saturday and Sunday N plus D each one full source tile; actual replaces its plan and no carry',async()=>{
+ const {planScheduleRange}=await mod();const {buildScheduleExportPresentation}=await import('../scheduleExportPresentation.mjs');
+ const row=(id,day,next,fact=false,daytime=false)=>({id,startsAt:day+(daytime?'T05:00:00Z':'T17:00:00Z'),endsAt:next+(daytime?'T17:00:00Z':'T05:00:00Z'),revision:1,shiftGrosz:38000,overtimeHourGrosz:3000,overtimeMinutes:0,
   actualStartsAt:fact?day+'T17:15:00Z':null,actualEndsAt:fact?next+'T04:30:00Z':null,cancelledAt:null,corrections:[]});
- const rows=[row('12345678-1234-4234-8234-123456789ab1','2027-01-08','2027-01-09',true),row('12345678-1234-4234-8234-123456789ab2','2027-01-10','2027-01-11')];
- for(const mode of ['two','month']){
+ const rows=[row('12345678-1234-4234-8234-123456789ab1','2027-01-09','2027-01-10',true),row('12345678-1234-4234-8234-123456789ab2','2027-01-10','2027-01-11'),row('12345678-1234-4234-8234-123456789ab3','2027-01-08','2027-01-08',false,true)];
+ for(const mode of ['two','month','week'])for(const config of [{hours:8,times:{s1:'06:00',e1:'14:00',s2:'14:00',e2:'22:00'}},{hours:10,times:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'}},{hours:12,times:{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}}]){
   const result=await fixture({hook:path=>path==='/kamag'?{personKey:'P',rates:null,shifts:rows,mainShifts:[]}:path.startsWith('/store/schedules/')?
    weekDoc(path.split('/').at(-1),{data:{...weekDoc(path.split('/').at(-1)).data,config}}):undefined}).read({plan:planScheduleRange(mode,'2027-01-04'),layers:{kamag:true,availability:false}});
-  const day=d=>result.weeks.flatMap(w=>w.days).find(x=>x.date===d);
+  const model=buildScheduleExportPresentation(result),day=d=>model.pages.flatMap(w=>w.days).find(x=>x.date===d);
   assert.equal(result.ready,true);
-  assert.deepEqual(day('2027-01-08').allKamagMarks?.slots,[[{label:'KAMAG',time:'18:00–20:00'},{label:'KAMAG · fakt',time:'18:15–20:00'}],[{label:'KAMAG',time:'20:00–06:00 +1'},{label:'KAMAG · fakt',time:'20:00–05:30 +1'}]]);
-  assert.deepEqual(day('2027-01-09').allKamagMarks,{slots:[[],[]],outside:[]});
-  assert.deepEqual(day('2027-01-11').allKamagMarks,{slots:[[],[]],outside:[]});
-  assert.equal(day('2027-01-08').kamagCells.slots[1][0].time,'18:15–05:30 +1');
-  assert.doesNotMatch(JSON.stringify(day('2027-01-08').allKamagMarks),/ownerKey|12345678|38000|overtimeHourGrosz/);
+  assert.deepEqual(day('2027-01-09').allKamagMarks?.slots.map(xs=>xs.map(x=>[x.label,x.time])),[[],[['KAMAG · fakt N','18:15–05:30 +1']]]);
+  assert.match(day('2027-01-09').allKamagMarks.slots[1][0].planText,/2027-01-09 18:00/);
+  assert.deepEqual(day('2027-01-10').allKamagMarks?.slots.map(xs=>xs.map(x=>[x.label,x.time])),[[],[['KAMAG N','18:00–06:00 +1']]]);
+  assert.deepEqual(day('2027-01-08').allKamagMarks?.slots.map(xs=>xs.map(x=>[x.label,x.time])),[[['KAMAG D','06:00–18:00']],[]]);
+  if(mode!=='week')assert.deepEqual(day('2027-01-11').allKamagMarks,{slots:[[],[]],outside:[]});
+  assert.ok(model.pages.flatMap(w=>w.days).every(d=>d.allKamagMarks.outside.length===0&&!d.layers.some(l=>l.kind==='kamag')));
+  assert.doesNotMatch(JSON.stringify(model),/ownerKey|12345678|38000|overtimeHourGrosz/);
  }
-});
-test('all-person boundary retains only genuine unseen carry and real gap; no invented shift slot',async()=>{
- const {projectAllKamagRangeMarks}=await mod();
- const {localIso}=await import('../kamagViewModel.mjs');
- const start=(d,t)=>Date.parse(localIso(d,t));
- const row={ownerKey:'P',person:'KAMAG',start:start('2027-01-10','18:00'),end:start('2027-01-11','06:00')};
- const times={s1:'08:00',e1:'20:00',s2:'20:00',e2:'02:00'};
- const days=Array.from({length:7},()=>({shifts:[{},{}]}));
- const seen=new Map();
- const previous=projectAllKamagRangeMarks('2027-01-04',days,times,[row],['2027-01-10'],seen);
- assert.deepEqual(previous['2027-01-10'].slots,[[{label:'KAMAG',time:'18:00–20:00'}],[{label:'KAMAG',time:'20:00–02:00 +1'}]]);
- const monday=projectAllKamagRangeMarks('2027-01-11',days,times,[row],['2027-01-11'],seen)['2027-01-11'];
- assert.deepEqual(monday,{slots:[[],[]],outside:[{label:'KAMAG',time:'02:00–06:00',reason:'carry',continuation:'10.01/11.01'}]});
- const unseen=projectAllKamagRangeMarks('2027-01-11',days,times,[row],['2027-01-11'])['2027-01-11'];
- assert.deepEqual(unseen.outside,[{label:'KAMAG',time:'00:00–06:00',reason:'carry',continuation:'10.01/11.01'}]);
- const hiddenDay={ownerKey:'P',person:'KAMAG',start:start('2027-01-05','06:00'),end:start('2027-01-05','18:00')};
- const normal={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
- const hidden=projectAllKamagRangeMarks('2027-01-04',days,normal,[hiddenDay],['2027-01-05'])['2027-01-05'];
- assert.deepEqual(hidden,{slots:[[{label:'KAMAG',time:'08:00–18:00'}],[]],outside:[{label:'KAMAG',time:'06:00–08:00',reason:'hidden'}]});
- const gap={ownerKey:'P',person:'KAMAG',start:start('2027-01-05','06:00'),end:start('2027-01-05','18:00')};
- const gaps=projectAllKamagRangeMarks('2027-01-04',days,times,[gap],['2027-01-05'])['2027-01-05'];
- assert.deepEqual(gaps.outside,[{label:'KAMAG',time:'06:00–08:00',reason:'gap'}]);
 });

@@ -12,7 +12,7 @@ const require=createRequire(import.meta.url),babel=require('@babel/core');
 const source=readFileSync(new URL('../ScheduleRangePanel.js',import.meta.url),'utf8');
 const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
 const P={name:'Pracownik A',color:'#123456'},R={name:'Pracownik B',color:'#654321'};
-function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=false){
+function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=false,weekend=false){
  const times=main12?{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'};
  const snapshot={plan,settingsRevision:1,people:{P,R},layerSelection:layers,ready:true,weeks:plan.weeks.map(w=>({
   week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:main12?12:10,dates:w.dates,
@@ -22,6 +22,7 @@ function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=fa
  }))};
  if(layers.kamag){
   if(earlyDay)for(const w of snapshot.weeks)for(const d of w.days)if(['2026-12-01','2027-01-11'].includes(d.date)){const interval={startDate:d.date,startTime:'06:00',endDate:d.date,endTime:'18:00'};d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'06:00–18:00',continued:false,interval},{kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:'06:15–17:30',continued:false,interval:{...interval,startTime:'06:15',endTime:'17:30'}});}
+  if(weekend)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-09','2027-01-10'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:d.date.endsWith('09')?'18:00–00:00 +1':'00:00–06:00',continued:d.date.endsWith('10'),interval:{startDate:'2027-01-09',startTime:'18:00',endDate:'2027-01-10',endTime:'06:00'}});
   if(crossWeek)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-10','2027-01-11'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:d.date.endsWith('10')?'18:00–00:00 +1':'00:00–06:00',continued:d.date.endsWith('11'),interval:{startDate:'2027-01-10',startTime:'18:00',endDate:'2027-01-11',endTime:'06:00'}});
   if(main12)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-04','2027-01-05'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:d.date.endsWith('04')?'18:15–00:00 +1':'00:00–05:30',continued:d.date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:15',endDate:'2027-01-05',endTime:'05:30'}});
   const rows=new Map();
@@ -38,8 +39,8 @@ function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=fa
   for(const w of snapshot.weeks){
    const legacyDays=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===plusDays(w.week,i))||{shifts:[{startTime:times.s1,endTime:times.e1},{startTime:times.s2,endTime:times.e2}]});
    const cells=layerModel.projectEffectiveKamagTiles?layerModel.projectEffectiveKamagTiles(w.week,effective,w.dates):layerModel.projectKamagCells(w.week,legacyDays,times,all,w.dates);
-   let marks=null;try{marks=rangeModel.projectAllKamagRangeMarks?.(w.week,legacyDays,times,all,w.dates,allSeen);}catch{}
-   for(const day of w.days){day.kamagCells=cells[day.date];if(marks)day.allKamagMarks=marks[day.date];}
+   let legacy=null;try{legacy=rangeModel.projectAllKamagRangeMarks?.(w.week,legacyDays,times,all,w.dates,allSeen);}catch{}
+   for(const day of w.days){day.kamagCells=cells[day.date];if(legacy)day.allKamagMarks=legacy[day.date];}
   }
  }
  return snapshot;
@@ -62,7 +63,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek,options.earlyDay);if(options.stack){const d=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-04');if(d)d.shifts[1]={...d.shifts[1],person:'P',name:P.name,color:P.color,warehouse:'MAG A II'};}if(options.malformedAll)delete f.weeks[0].days[0].allKamagMarks;if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek,options.earlyDay,options.weekend);if(options.stack){const d=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-04');if(d)d.shifts[1]={...d.shifts[1],person:'P',name:P.name,color:P.color,warehouse:'MAG A II'};}if(options.malformedAll)delete f.weeks[0].days[0].kamagCells;if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -604,11 +605,12 @@ test('partial malformed Sunday cannot hide independent confirmed Monday D start-
  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);assert.match(h.textOf(tree),/JPG zablokowany/);
 });
 
-test('missing selected effective proof retains all-person weekly chips and selected weekly/two preview is neutral with blocked JPG',async()=>{
+test('missing canonical effective proof leaves both filters neutral with blocked JPG',async()=>{
  for(const mode of ['week','two'])for(const platform of ['android','web']){
   const h=mounted('admin',platform,{mode,anchor:'2027-01-04',kamag:true,main12:true,ambiguous:true});let tree=await h.ready();
   assert.match(h.textOf(tree),/KAMAG/);
-  if(platform==='android'&&mode==='two')assert.ok(h.flatten(tree).some(n=>String(n.props.testID||'').startsWith('range-table-all-kamag-')&&n.props.style.backgroundColor==='#fef3c7'));
+  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);
+  assert.equal(h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith('range-table-all-kamag-2027-01-04-')).length,0);
   h.button(tree,'Pracownik A').props.onPress();tree=h.render();
   assert.ok(h.flatten(tree).some(n=>n.props.testID==='range-table-header'));
   assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);
@@ -660,14 +662,14 @@ test('same selected normal II and N KAMAG remain stacked, one effective tile in 
  tree=h.measure(tree);await h.button(tree,'Udostępnij osobisty JPG').props.onPress();assert.equal(h.shared.length,1);
 });
 
-test('actual all-person two/month inline weekly chips retain main slot and N; selected still one effective full tile',async()=>{
+test('actual all-person two/month one full amber source tile retains main slot and N; selected still one effective full tile',async()=>{
  for(const mode of ['two','month'])for(const platform of ['android','web']){
   const h=mounted('admin',platform,{mode,kamag:true,main12:true,crossWeek:true});let tree=await h.ready();
   const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
   const left=ids('range-table-slot-2027-01-04-1')[0],right=ids('range-table-slot-2027-01-04-2')[0];
   assert.match(h.textOf(left),/Pracownik A.*MAG A/);assert.match(h.textOf(right),/Pracownik B.*MAG B/);
   const a=ids('range-table-all-kamag-2027-01-04-1-'),b=ids('range-table-all-kamag-2027-01-04-2-');
-  assert.ok(a.some(n=>h.textOf(n).includes('18:00–20:00')));assert.ok(b.some(n=>h.textOf(n).includes('20:00–06:00 +1')));
+  assert.ok(!a.some(n=>h.textOf(n).includes('KAMAG · fakt N')||h.textOf(n).includes('18:00–20:00')));assert.equal(b.filter(n=>h.textOf(n).includes('18:15–05:30 +1')).length,1);
   assert.ok([...a,...b].every(n=>n.props.style.backgroundColor==='#fef3c7'&&n.props.style.color==='#78350f'&&n.props.style.minWidth===0));
   assert.ok(!ids('range-table-layer-').some(n=>h.textOf(n).includes('KAMAG')));
   assert.ok(ids('range-table-layer-').some(n=>n.props.style.backgroundColor==='#dbeafe'));
@@ -680,7 +682,7 @@ test('actual all-person two/month inline weekly chips retain main slot and N; se
  }
 });
 
-test('unverified ordinary all-person proof neutralizes only that KAMAG row and blocks JPG; selected proof remains independent',async()=>{
+test('unverified canonical source proof neutralizes KAMAG row and blocks JPG in both filters',async()=>{
  const h=mounted('admin','android',{mode:'two',kamag:true,main12:true,malformedAll:true});let tree=await h.ready();
  const nodes=()=>h.flatten(tree),ids=p=>nodes().filter(n=>String(n.props.testID||'').startsWith(p));
  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);
@@ -689,6 +691,25 @@ test('unverified ordinary all-person proof neutralizes only that KAMAG row and b
  assert.ok(ids('range-table-layer-2027-01-04-').some(n=>n.props.style.backgroundColor==='#dbeafe'));
  assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,true);
  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
- assert.equal(ids('range-table-kamag-2027-01-04-2-').length,1);assert.equal(ids('range-table-all-kamag-').length,0);
- assert.doesNotMatch(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG|MAG B|FOREIGN_KAMAG/);
+ assert.equal(ids('range-table-kamag-2027-01-04-2-').length,0);assert.equal(ids('range-table-all-kamag-').length,0);
+ assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);assert.doesNotMatch(h.textOf(tree),/MAG B|FOREIGN_KAMAG/);
+});
+
+test('actual Android/WWW all-person weekly/two/month Saturday and Sunday one full N amber cell, normal work intact, JPG same model',async()=>{
+ for(const mode of ['two','month','week'])for(const platform of ['android','web']){
+  const h=mounted('admin',platform,{mode,kamag:true,main12:true,crossWeek:true,weekend:true});let tree=await h.ready();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  for(const date of ['2027-01-09','2027-01-10']){
+   assert.equal(ids('range-table-all-kamag-'+date+'-1-').length,0);
+   const tile=ids('range-table-all-kamag-'+date+'-2-');
+   assert.equal(tile.length,1,mode+' '+platform+' '+date);assert.match(h.textOf(tile[0]),/KAMAG N\s+18:00–06:00 \+1/);
+   assert.equal(tile[0].props.style.backgroundColor,'#fef3c7');
+   assert.match(h.textOf(ids('range-table-slot-'+date+'-2')[0]),/Pracownik B.*MAG B.*KAMAG N/);
+  }
+  assert.equal(ids('range-table-all-kamag-2027-01-11-').length,0);assert.equal(ids('range-table-all-kamag-outside-').length,0);
+  assert.ok(!ids('range-table-layer-').some(n=>h.textOf(n).includes('KAMAG')));
+  assert.ok(ids('range-table-layer-').some(n=>n.props.style.backgroundColor==='#dbeafe'));
+  if(platform==='android'){tree=h.measure(tree);assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,false);await h.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);}
+  else assert.ok(!h.button(tree,'Zapisz JPG'));
+ }
 });
