@@ -210,3 +210,100 @@ test('MOJE monthly days distinguish main/blue and KAMAG/orange, preserving selec
  assert.match(fs.readFileSync(new URL('../KamagPanel.js',import.meta.url),'utf8'),/<MonthCalendar[^>]+rows=\{calendarRows\} distinguishSources /);
  assert.doesNotMatch(fs.readFileSync(new URL('../AvailabilityPanel.js',import.meta.url),'utf8'),/distinguishSources/);
 });
+
+
+async function pendingAvailabilityFixture(mode){
+ const fs=await import('node:fs');const {createRequire}=await import('node:module');
+ const require=createRequire(import.meta.url),babel=require('@babel/core'),model=await import('../kamagViewModel.mjs'),calendar=await import('../kamagCalendar.mjs');
+ let cursor=0,cells=[],effects=[],calls=[],timers=new Map(),seq=0,resolveWrite,rejectWrite,writeRow,readGate=null;
+ const month=model.warsawFields(new Date()).date;
+ const base={id:'00000000-0000-4000-8000-000000000001',startsAt:model.localIso(month,'06:00'),endsAt:model.localIso(month,'14:00'),revision:1,cancelledAt:null};
+ let items=mode==='delete'||mode==='noop'?[base]:[];
+ const react={Fragment:Symbol('Fragment'),useState(value){const i=cursor++;const target=cells;if(!(i in target))target[i]=typeof value==='function'?value():value;return [target[i],v=>target[i]=typeof v==='function'?v(target[i]):v]},useRef(value){const i=cursor++;return cells[i]??={current:value}},useEffect(fn,deps){const i=cursor++,old=cells[i],target=cells;if(JSON.stringify(old?.deps)!==JSON.stringify(deps)){target[i]={deps};effects.push(()=>{old?.cleanup?.();target[i].cleanup=fn()})}},createElement(type,props,...children){return {type,props:props||{},children}}};
+ const native={StyleSheet:{create:x=>x},AppState:{addEventListener:()=>({remove(){}})}};
+ for(const n of ['View','ScrollView','Text'])native[n]=n;
+ const modules={react,'react-native':native,'./kamagViewModel.mjs':model,'./kamagCalendar.mjs':calendar,'./KamagCalendar':{MonthCalendar:'Calendar',TimeFields:'TimeFields',CalendarButton:'Button'},'./apiClient':{openAvailabilitySession:async(uid,key)=>({
+   read:async range=>{calls.push(['read',uid,key,range]);if(readGate){const wait=readGate;readGate=null;await wait;}return {personKey:key,intervals:uid==='fixture'?items.slice():[]}},
+   interval:async(id,p)=>{calls.push(['put',uid,id,p]);writeRow=mode==='noop'?{...base}:{id,startsAt:p.startsAt,endsAt:p.endsAt,revision:p.expectedRevision+1,cancelledAt:null};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})},
+   cancel:async(id,revision)=>{calls.push(['delete',uid,id,revision]);writeRow={...base,revision:revision+1,cancelledAt:new Date().toISOString()};return new Promise((r,j)=>{resolveWrite=r;rejectWrite=j})}
+ })}};
+ const code=babel.transformSync(fs.readFileSync(new URL('../AvailabilityPanel.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+ const out={};new Function('exports','require','setTimeout','clearTimeout',code)(out,id=>modules[id],(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id},id=>timers.delete(id));
+ let root=out.default({ownerUid:'fixture',personKey:'P'});
+ function render(){cursor=0;const tree=root.type(root.props);effects.splice(0).forEach(f=>f());return tree;}
+ const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
+ const find=(tree,title)=>flatten(tree).find(x=>x.type==='Button'&&x.props.title===title);
+ const tick=()=>new Promise(r=>setImmediate(r));
+ function remount(uid='fixture',key='P'){for(const cell of cells)cell?.cleanup?.();cells=[];effects=[];root=out.default({ownerUid:uid,personKey:key});return render();}
+ return {calls,render,find,tick,remount,holdRead(){let release;readGate=new Promise(r=>release=r);return release;},expire(){const timer=[...timers.values()].find(x=>x.ms===15000);assert.ok(timer,'bounded UI uncertainty timer');timer.fn();},settle(overrides={}){const row={...writeRow,...overrides};if(overrides.endsAt===null)row.endsAt=new Date(Date.parse(writeRow.endsAt)+3600000).toISOString();items=items.filter(x=>x.id!==row.id).concat(row);resolveWrite({interval:row})},reject(e){rejectWrite(e)}};
+}
+for(const mode of ['put','delete'])test('actual availability '+mode+' timeout allows read but not a second mutation; reconciliation survives remount',async()=>{
+ const h=await pendingAvailabilityFixture(mode);h.render();await h.tick();let tree=h.render(),save;
+ if(mode==='put'){h.find(tree,'Zgłoś niedostępność').props.onPress();tree=h.render();save=h.find(tree,'Zapisz niedostępność');}
+ else{h.find(tree,'Anuluj niedostępność').props.onPress();tree=h.render();save=h.find(tree,'Potwierdź anulowanie');}
+ const pending=save.props.onPress();await h.tick();assert.equal(h.calls.filter(c=>c[0]===mode).length,1);
+ h.expire();tree=h.render();assert.equal(h.find(tree,'Odśwież niedostępność').props.disabled,false);
+ assert.ok(JSON.stringify(tree).includes('niepotwierdzony'));
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ save.props.onPress();await h.tick();assert.equal(h.calls.filter(c=>c[0]===mode).length,1);
+ tree=h.remount('other','Q');await h.tick();tree=h.render();assert.ok(!JSON.stringify(tree).includes('niepotwierdzony'));assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);
+ tree=h.remount();await h.tick();tree=h.render();assert.ok(JSON.stringify(tree).includes('niepotwierdzony'));assert.equal(h.find(tree,'Odśwież niedostępność').props.disabled,false);
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ h.settle();await pending;await h.tick();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);assert.ok(JSON.stringify(tree).includes('potwierdzony przez odczyt'));
+ assert.equal(h.calls.filter(c=>c[0]===mode).length,1);
+});
+
+test('availability read started while mutation still pending cannot reconcile when it finishes later',async()=>{
+ const h=await pendingAvailabilityFixture('put');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Zgłoś niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Zapisz niedostępność').props.onPress();await h.tick();h.expire();tree=h.render();
+ const releaseRead=h.holdRead(),early=h.find(tree,'Odśwież niedostępność').props.onPress();await h.tick();
+ h.settle();await pending;releaseRead();await early;tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);
+ assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const [label,error,unlocked] of [
+ ['contract rejection',{status:409,code:'REVISION_CONFLICT'},true],
+ ['unknown transport',new Error('lost response'),false],
+ ['generic HTTP 409',{status:409,code:'UNKNOWN'},false],
+ ['server failure',{status:503,code:'SERVER_UNAVAILABLE'},false]
+])test('availability timeout followed by '+label+' requires fresh read; only explicit rejection unlocks',async()=>{
+ const h=await pendingAvailabilityFixture('put');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Zgłoś niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Zapisz niedostępność').props.onPress();await h.tick();h.expire();tree=h.render();
+ h.reject(error);await pending;await h.tick();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,!unlocked);
+ assert.equal(JSON.stringify(tree).includes('Serwer odrzucił zapis'),unlocked);
+ assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const delayed of [false,true])test('exact unchanged availability PUT '+(delayed?'after timeout':'without timeout')+' is an explicit no-op, not mutation success',async()=>{
+ const h=await pendingAvailabilityFixture('noop');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Edytuj niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Zapisz niedostępność').props.onPress();await h.tick();
+ if(delayed){h.expire();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);}
+ h.settle();await pending;await h.tick();tree=h.render();
+ if(delayed){assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();}
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,false);
+ assert.ok(JSON.stringify(tree).includes('Przedział nie zmienił się'));
+ assert.ok(!JSON.stringify(tree).includes('Zapis potwierdzony przez serwer.'));
+ assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const [label,overrides] of [
+ ['skipped revision',{revision:3}],
+ ['changed interval',{endsAt:null}]
+])test('actual availability DELETE malformed ACK '+label+' after timeout does not reconcile a matching forged read',async()=>{
+ const h=await pendingAvailabilityFixture('delete');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Anuluj niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Potwierdź anulowanie').props.onPress();await h.tick();
+ const original=h.calls.find(c=>c[0]==='delete');assert.equal(original[3],1);
+ h.expire();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ h.settle(overrides);await pending;await h.tick();tree=h.render();
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ assert.ok(JSON.stringify(tree).includes('niepotwierdzony'));
+ assert.ok(!JSON.stringify(tree).includes('Stan zapisu potwierdzony'));
+ assert.equal(h.calls.filter(c=>c[0]==='delete').length,1);
+});
