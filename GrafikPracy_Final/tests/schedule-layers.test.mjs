@@ -312,7 +312,7 @@ test('actual selected weekly export SlotMarks uses full distinct tile only expli
  const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');assert.match(app,/selectedKamag=forExport&&personFilter!=='all'/);assert.match(app,/\(!selectedKamag\|\|p\)&&<>/);assert.match(app,/renderExportMarks\(i,si,personFilter,true\)/);
 });
 
-test('selected weekly JPG/text/share badge uses one full source-day II, legacy unfiltered intersections remain and fact replaces plan',async()=>{
+test('weekly all/selected JPG/text/share use one full source-day II and fact replaces plan',async()=>{
  const raw={id:'11111111-1111-4111-8111-111111111111',startsAt:'2027-01-08T17:00:00Z',endsAt:'2027-01-09T05:00:00Z',actualStartsAt:null,actualEndsAt:null,cancelledAt:null,revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,corrections:[]};
  const cfg={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
  async function snapshot(){
@@ -324,10 +324,10 @@ test('selected weekly JPG/text/share badge uses one full source-day II, legacy u
  let data=await snapshot();const badges=(day,slot,person='A')=>layerModel.layerBadges(data,day,slot,people,person);
  assert.deepEqual(badges(4,0),[]);assert.deepEqual(badges(4,1).map(x=>[x.label,x.time]),[['KAMAG N','18:00–06:00 +1']]);
  assert.deepEqual(badges(5,0),[]);assert.deepEqual(badges(5,1),[]);assert.deepEqual(badges(5,'gap'),[]);assert.deepEqual(badges(4,1,'B'),[]);
- assert.equal(badges(4,0,'all')[0].time,'18:00–20:00');assert.equal(badges(4,1,'all')[0].time,'20:00–06:00 +1');
+ assert.deepEqual(badges(4,0,'all'),[]);assert.deepEqual(badges(4,1,'all'),badges(4,1));assert.deepEqual(badges(5,0,'all'),[]);assert.deepEqual(badges(5,'carry','all'),[]);
  raw.actualStartsAt='2027-01-08T23:15:00Z';raw.actualEndsAt='2027-01-09T06:30:00Z';data=await snapshot();
  assert.deepEqual(badges(4,1),[]);assert.deepEqual(badges(5,1).map(x=>[x.label,x.time]),[['KAMAG · fakt N','00:15–07:30']]);
- assert.match(layerModel.layerBadgeText(badges(5,1)[0]),/00:15–07:30.*Plan: 2027-01-08 18:00/);
+ assert.match(layerModel.layerBadgeText(badges(5,1)[0]),/00:15–07:30.*Plan: 2027-01-08 18:00/);assert.deepEqual(badges(5,1,'all'),badges(5,1));assert.deepEqual(badges(4,1,'all'),[]);
  assert.doesNotMatch(JSON.stringify(data),/11111111|Grosz|private/);
 });
 
@@ -352,8 +352,34 @@ test('selected 24-hour spring DST fact ends two Warsaw dates later in weekly bad
  const selectedKamag=layerModel.projectEffectiveKamagTiles(active.week,rows);
  const snap=layerModel.makeLayerSnapshot(active,days,cfg,[{kind:'kamag',enabled:true,ready:true,marks:{},selectedKamag},{kind:'availability',enabled:false,ready:true,marks:{}}]);
  const b=layerModel.layerBadges(snap,5,1,people,'A');
- assert.equal(b.length,1);assert.equal(b[0].time,'23:30–00:30 +2');
+ assert.equal(b.length,1);assert.equal(b[0].time,'23:30–00:30 +2');assert.deepEqual(layerModel.layerBadges(snap,5,1,people,'all'),b);
  assert.match(layerModel.layerBadgeText(b[0]),/23:30–00:30 \+2 \(\+2 = dwa dni po rozpoczęciu\).*Plan: 2027-03-27 18:00/);
  assert.deepEqual(layerModel.layerBadges(snap,6,1,people,'A'),[]);
  assert.deepEqual(layerModel.projectEffectiveKamagTiles('2027-03-29',rows)['2027-03-29'].slots,[[],[]]);
+});
+
+test('actual all-person weekly Saturday/Sunday N and D amber SlotMarks use exactly one full source tile and no continuation; invalid proof blocks export',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const code=require('@babel/core').transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ const react={createContext:()=>({}),useContext:()=>null,createElement:(type,props,...children)=>({type,props:props||{},children})};
+ const modules={react,'react-native':{View:'View',Text:'Text',StyleSheet:{create:x=>x}},'./scheduleLayers.mjs':layerModel,'./apiClient':{},'@react-native-async-storage/async-storage':{}};
+ const out={};new Function('exports','require',code)(out,n=>modules[n]);
+ const make=(id,startsAt,endsAt)=>({id,startsAt,endsAt,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,corrections:[]});
+ const raw=[make('11111111-1111-4111-8111-111111111111','2027-01-09T17:00:00Z','2027-01-10T05:00:00Z'),
+  make('22222222-2222-4222-8222-222222222222','2027-01-10T17:00:00Z','2027-01-11T05:00:00Z'),
+  make('33333333-3333-4333-8333-333333333333','2027-01-08T05:00:00Z','2027-01-08T17:00:00Z')];
+ const rows=await readLayer('kamag',scope,async()=>({read:async()=>({personKey:'A',rates:null,shifts:raw,mainShifts:[]})}));
+ const cfg={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
+ const makeSnapshot=(w,proof)=>layerModel.makeLayerSnapshot({...scope,week:w},days,cfg,[{kind:'kamag',enabled:true,ready:true,marks:project(w,days,cfg,rows),selectedKamag:proof},{kind:'availability',enabled:false,ready:true,marks:{}}]);
+ const snap=makeSnapshot(week,layerModel.projectEffectiveKamagTiles(week,rows));
+ for(const day of [5,6]){
+  assert.equal(out.SlotMarks({day,slot:0,snapshot:snap,personFilter:'all',fullKamag:true}),null);
+  const mark=out.SlotMarks({day,slot:1,snapshot:snap,personFilter:'all',fullKamag:true});
+  assert.equal(mark.children[1].length,1);assert.equal(mark.children[1][0].props.style[1].backgroundColor,'#fef3c7');
+  assert.equal(mark.children[1][0].props.accessibilityLabel,'KAMAG N 18:00–06:00 +1');
+ }
+ assert.deepEqual(layerModel.layerBadges(snap,4,0,people,'all').map(x=>[x.label,x.time]),[['KAMAG D','06:00–18:00']]);
+ const next=makeSnapshot('2027-01-11',layerModel.projectEffectiveKamagTiles('2027-01-11',rows));
+ for(const slot of [0,1,'carry','gap'])assert.deepEqual(layerModel.layerBadges(next,0,slot,people,'all'),[]);
+ const bad=makeSnapshot(week,null);assert.equal(bad.ready,false);assert.equal(layerModel.layerExportReady(bad,scope,days,cfg),false);
 });
