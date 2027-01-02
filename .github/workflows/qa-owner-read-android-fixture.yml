@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: baseline
-            source: 1531963111809587d71949d1c72fbb580cdb6526
           - label: candidate
-            source: b2316472e8f7c8c3d73361377445acd866544467
+            source: fb343dc50999f576bcfba69e4c0dc4e30136550b
     env:
       QA_OWNER_VARIANT: ${{ matrix.label }}
       QA_OWNER_SOURCE: ${{ matrix.source }}
