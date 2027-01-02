@@ -8,6 +8,37 @@ import {buildOwnerLayerRows,readOnce,watchOwner} from './ownerRead.mjs';
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
 const alwaysCurrent=()=>true;
+const visibleNow=()=>(typeof document==='undefined'||!document.hidden)&&(Platform.OS==='web'?(!AppState.currentState||AppState.currentState==='active'):AppState.currentState==='active');
+const ownerPreferenceKey=uid=>'owner-read-overlay-v1:'+uid;
+// Only the preference is queued across remounts, never a grant or schedule.
+// A failed write is fail-closed for subsequent automatic opens in this process.
+const pendingOwnerPreference=new Map();
+async function readOwnerPreference(uid){
+  // Remounts wait for the newest durable choice; an earlier pending enable
+  // cannot outrun a newer opt-out or cause an automatic open on write failure.
+  for(;;){
+    const pending=pendingOwnerPreference.get(uid);
+    if(pending){
+      try{await pending.promise;}catch{}
+      if(pendingOwnerPreference.get(uid)!==pending)continue;
+      return {enabled:pending.failed!==true&&pending.enabled,error:pending.failed===true};
+    }
+    const value=await AsyncStorage.getItem(ownerPreferenceKey(uid));
+    if(pendingOwnerPreference.has(uid))continue;
+    if(![null,'0','1'].includes(value))throw Error('OWNER_PREFERENCE');
+    return {enabled:value!=='0',error:false};
+  }
+}
+function writeOwnerPreference(uid,enabled){
+  const previous=pendingOwnerPreference.get(uid),next={enabled,failed:false};
+  const ready=previous?.promise.catch(()=>{})??Promise.resolve();
+  next.promise=ready.then(()=>AsyncStorage.setItem(ownerPreferenceKey(uid),enabled?'1':'0'));
+  pendingOwnerPreference.set(uid,next);
+  next.promise.catch(()=>{
+    if(pendingOwnerPreference.get(uid)===next){next.enabled=false;next.failed=true;}
+  });
+  return next.promise;
+}
 const label={color:'#c4d2ec',fontSize:14,lineHeight:22};
 const button={padding:12,borderRadius:12,backgroundColor:'#263958',marginVertical:6};
 
@@ -111,12 +142,21 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
   const [attempt,recheck]=useState(0),[checking,setChecking]=useState(true);
   const requested=useRef(null),failed=useRef(null),intentGeneration=useRef(0);
   const captureOwner=useRef({}).current;
+  const preferenceRef=useRef(null),[preferenceError,setPreferenceError]=useState(false);
+  if(preferenceRef.current?.uid!==user.uid)preferenceRef.current={uid:user.uid,enabled:null,serial:0};
+  const preference=preferenceRef.current;
+  const remember=enabled=>{
+    const serial=++preference.serial;
+    preference.enabled=enabled;setPreferenceError(false);
+    writeOwnerPreference(preference.uid,enabled).catch(()=>{
+      if(preferenceRef.current===preference&&preference.serial===serial){preference.enabled=false;if(authorizeParent())setPreferenceError(true);}
+    });
+  };
   const prepareOpen=()=>{intentGeneration.current++;onOverlayIntent?.(captureOwner,true);};
-  const [foreground,show]=useState(true);
+  const [foreground,show]=useState(visibleNow);
   useEffect(()=>{
     function visibility(){
-      const visible=(typeof document==='undefined'||!document.hidden)
-        && (!AppState.currentState||AppState.currentState==='active');
+      const visible=visibleNow();
       if(!visible){intentGeneration.current++;requested.current=null;failed.current=null;set(null);setRevision(null);setChecking(true);}
       show(visible);
     }
@@ -129,14 +169,15 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
     };
   },[]);
   useEffect(()=>{
-    if(!foreground||!authorizeParent())return;
+    if(!foreground||!visibleNow()||!authorizeParent())return;
     // A failed open remains a visible retry until a new explicit attempt or
     // scope/foreground change; closing it must not start another grant read.
     if(!revision&&failed.current?.user===user&&failed.current.week===week&&failed.current.attempt===attempt)return;
     let live=true,stop;
     const generation=intentGeneration.current;
-    const active=()=>live&&generation===intentGeneration.current&&authorizeParent();
+    const active=()=>live&&generation===intentGeneration.current&&visibleNow()&&authorizeParent();
     const close=()=>{
+      if(!active()){live=false;stop?.();return;}
       live=false;
       stop?.();
       requested.current=null;
@@ -151,6 +192,16 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
       if(!active())return;
       const check=()=>request(path+'/check'+query,'GET',active);
       if(!revision){
+        // Resolve local durable preference before requesting the grant proof.
+        // A slow storage write must not age that proof before automatic open.
+        if(!requested.current&&preference.enabled===null){
+          const serial=preference.serial;
+          let stored;
+          try{stored=await readOwnerPreference(user.uid);}
+          catch{stored={enabled:false,error:true};}
+          if(!active()||preferenceRef.current!==preference||preference.serial!==serial)return;
+          preference.enabled=stored.enabled;setPreferenceError(stored.error);
+        }
         const access=await check();
         if(active()&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
           const intent=requested.current;
@@ -158,9 +209,14 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
           failed.current=null;
           set({user,week,revision:access.revision,data:null});
           setChecking(false);
-          // A fresh user-requested recheck can open the same week directly.
-          // An initial successful check never starts background reads by itself.
-          if(intent?.user===user&&intent.week===week&&intent.attempt===attempt)setRevision(access.revision);
+          // A fresh explicit recheck still opens directly. A default is
+          // acted on only after this current, successful grant proof.
+          if(intent?.user===user&&intent.week===week&&intent.attempt===attempt){
+            remember(true);setRevision(access.revision);return;
+          }
+          if(active()&&preference.enabled===true){
+            prepareOpen();setRevision(access.revision);
+          }
         }else if(live)close();
         return;
       }
@@ -177,7 +233,7 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
       stop?.();
     };
   },[user,week,revision,foreground,attempt,authorizeParent]);
-  const eligible=foreground&&authorizeParent();
+  const eligible=foreground&&visibleNow()&&authorizeParent();
   const captureActive=eligible&&(open||!!requested.current);
   useLayoutEffect(()=>{onOverlayIntent?.(captureOwner,captureActive);},[onOverlayIntent,captureOwner,captureActive]);
   useLayoutEffect(()=>()=>onOverlayIntent?.(captureOwner,false),[onOverlayIntent,captureOwner]);
@@ -190,18 +246,20 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
     {unavailable&&!checking&&<Text accessibilityRole="alert" style={{...label,color:'#ffadad'}}>Nie udało się potwierdzić grafiku. Sprawdź połączenie lub dostęp i spróbuj ponownie.</Text>}
     <TouchableOpacity style={button} accessibilityRole="button"
       accessibilityState={{disabled:checking}} disabled={checking}
-      onPress={()=>{if(checking||requested.current||!authorizeParent())return;prepareOpen();failed.current=null;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
+      onPress={()=>{if(checking||requested.current||!visibleNow()||!authorizeParent())return;prepareOpen();failed.current=null;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
       <Text style={{...label,fontWeight:'800'}}>{checking?(open?'Wczytuję grafik właściciela i KAMAG…':'Sprawdzam dostęp do grafiku właściciela i KAMAG…'):'Sprawdź dostęp do grafiku właściciela i KAMAG'}</Text>
     </TouchableOpacity>
   </View>:<View style={{marginVertical:6}}>
     <TouchableOpacity style={button} accessibilityRole="switch" accessibilityState={{checked:open}} onPress={()=>{
-      if(!authorizeParent())return;
+      if(!visibleNow()||!authorizeParent())return;
+      remember(!open);
       if(!open)prepareOpen();
       else{intentGeneration.current++;set(null);}
       setRevision(open?null:snapshot.revision);
     }}>
       <Text style={{...label,fontWeight:'800'}}>Grafik właściciela i KAMAG · tylko odczyt · {open?'WŁ.':'WYŁ.'}</Text>
     </TouchableOpacity>
+    {preferenceError&&<Text accessibilityRole="alert" style={{...label,color:'#ffadad'}}>Nie udało się potwierdzić zapisu ustawienia KAMAG. Automatyczny podgląd wyłączony.</Text>}
     {data&&data.length===0&&<Text style={label}>Brak zmian KAMAG w potwierdzonym tygodniu</Text>}
     {open&&<Text style={label}>KAMAG w głównej tabeli · podgląd bez eksportu</Text>}
   </View>;

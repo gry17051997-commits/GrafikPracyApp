@@ -215,10 +215,10 @@ test('actual ScheduleLayers mounted DST status/card, scoped snapshot blocked the
   let props={scope:dstScope(d),days,times,people:{},onSnapshot:v=>snapshots.push(v)};
   const equal=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
   const effect=(fn,deps)=>{const i=cursor++,old=cells[i];if(!equal(old?.deps,deps)){cells[i]={deps,effect:true};effects.push(()=>{old?.cleanup?.();cells[i].cleanup=fn()});}};
-  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
+  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useRef(value){const i=cursor++;return cells[i]??={current:value};},useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
    useMemo:fn=>fn(),useEffect:effect,useLayoutEffect:effect,createElement(type,props,...children){if(typeof type==='function')return type({...props,children});return {type,props:props||{},children}} ,Fragment:'Fragment'};
   const storage={getItem:async k=>k.startsWith('kamag-')?'1':'0',setItem:async()=>{}};
-  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},AppState:{addEventListener:()=>({remove(){}})}},
+  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},Platform:{OS:'android'},AppState:{currentState:'active',addEventListener:()=>({remove(){}})}},
    './scheduleLayers.mjs':layerModel,'./apiClient':{openKamagSession:async()=>({read:async()=>ownSnapshot(d)})},'@react-native-async-storage/async-storage':storage};
   const out={};new Function('exports','require','setInterval','clearInterval',code)(out,n=>modules[n],()=>1,()=>{});
   const render=()=>{cursor=0;const tree=out.default(props);effects.splice(0).forEach(f=>f());return tree};
@@ -238,4 +238,47 @@ test('actual ScheduleLayers mounted DST status/card, scoped snapshot blocked the
   const off=await settle();assert.doesNotMatch(textOf(off),/potwierdzone własne przedziały|Nominalny plan zegarowy/);assert.equal(JSON.parse(snapshots.filter(Boolean).at(-1)).ready,true);
   for(const c of cells)if(c?.effect)c.cleanup?.();
  }
+});
+
+test('actual weekly availability preference missing defaults ON only for existing authorized scope',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const code=require('@babel/core').transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ for(const admin of [true,false])for(const stored of [null,'0'])for(const initialState of ['active','background',null]){
+  const cells=[],effects=[],reads=[];let cursor=0,appListener;
+  const equal=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+  const effect=(fn,deps)=>{const i=cursor++,old=cells[i];if(!equal(old?.deps,deps)){cells[i]={deps};effects.push(()=>{old?.cleanup?.();cells[i].cleanup=fn()});}};
+  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useRef(value){const i=cursor++;return cells[i]??={current:value};},useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
+   useMemo:fn=>fn(),useEffect:effect,useLayoutEffect:effect,createElement(type,props,...children){if(typeof type==='function')return type({...props,children});return {type,props:props||{},children}},Fragment:'Fragment'};
+  const storage={getItem:async k=>k.startsWith('availability-')?stored:'0',setItem:async()=>{}};
+  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},Platform:{OS:'android'},AppState:{currentState:initialState,addEventListener:(_event,fn)=>{appListener=fn;return {remove(){}};}}},
+    './scheduleLayers.mjs':{...layerModel,readLayer:async(kind,scope)=>{reads.push({kind,scope});return [];}},'./apiClient':{},'@react-native-async-storage/async-storage':storage};
+  const out={};new Function('exports','require','setInterval','clearInterval',code)(out,n=>modules[n],()=>1,()=>{});
+  const props={scope:{uid:'fixture',admin,personKey:'A',week},days,times,people:{}};
+  const render=()=>{cursor=0;const tree=out.default(props);effects.splice(0).forEach(f=>f());return tree};
+  const flatten=n=>Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...n.children.flatMap(flatten)]:[];
+  let tree;for(let i=0;i<5;i++){tree=render();await new Promise(r=>setImmediate(r));}
+  const toggle=flatten(tree).find(n=>n.props.testID==='availability-overlay-toggle');
+  assert.equal(toggle.props.accessibilityState.checked,stored===null);
+  assert.equal(reads.length,stored===null&&initialState==='active'?1:0);
+  if(stored===null&&initialState!=='active'){appListener('active');for(let i=0;i<3;i++){tree=render();await new Promise(r=>setImmediate(r));}assert.equal(reads.length,1);}
+  assert.ok(reads.every(r=>r.kind==='availability'&&r.scope.admin===admin&&r.scope.personKey==='A'));
+  for(const c of cells)c?.cleanup?.();
+ }
+});
+
+test('actual shared layer preference waits latest durable choice, isolates keys and fails closed on write/read failure',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const code=require('@babel/core').transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ const values=new Map(),pending=[];
+ const storage={getItem:async key=>{if(key==='invalid-read')throw Error('storage');return values.get(key)??null;},setItem:(key,value)=>new Promise((resolve,reject)=>pending.push({key,value,resolve:()=>{values.set(key,value);resolve();},reject}))};
+ const modules={react:{createContext:()=>({})},'react-native':{StyleSheet:{create:x=>x}},'./scheduleLayers.mjs':layerModel,'./apiClient':{},'@react-native-async-storage/async-storage':storage};
+ const out={};new Function('exports','require',code)(out,n=>modules[n]);const read=out.readScheduleLayerPreference,write=out.writeScheduleLayerPreference;
+ const tick=()=>new Promise(r=>setImmediate(r)),key='availability-overlay-v1:fixture-a';
+ const first=write(key,'1');const firstFailed=assert.rejects(first);await tick();let done=false;const reading=read(key).then(x=>{done=true;return x;});
+ await tick();assert.equal(done,false);const newest=write(key,'0');assert.deepEqual(await read('availability-overlay-v1:fixture-b'),{value:null,error:false});
+ pending[0].reject(Error('previous write failure'));await firstFailed;await tick();assert.equal(done,false);
+ pending[1].resolve();await newest;assert.deepEqual(await reading,{value:'0',error:false});
+ const fail=write(key,'1'),failed=assert.rejects(fail);await tick();pending[2].reject(Error('latest write failed'));await failed;
+ assert.deepEqual(await read(key),{value:'0',error:true});await assert.rejects(read('invalid-read'),/storage/);
+ const retry=write(key,'1');await tick();pending[3].resolve();await retry;assert.deepEqual(await read(key),{value:'1',error:false});
 });

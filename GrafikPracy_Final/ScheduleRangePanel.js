@@ -7,6 +7,7 @@ import {plusDays} from './kamagViewModel.mjs';
 import {planScheduleRange,readScheduleRange} from './scheduleRange.mjs';
 import {SCHEDULE_PRINT_PRESETS,buildScheduleExportPresentation,planScheduleJpgCapture,initialScheduleExportPages,splitScheduleExportPages,renderSchedulePrintHtml} from './scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from './scheduleRangeCapture.mjs';
+import {readScheduleLayerPreference,writeScheduleLayerPreference} from './ScheduleLayers';
 
 const modes=[['weekly','Tydzień · edycja'],['week',Platform.OS==='web'?'Podgląd tygodnia':'JPG tygodnia'],['two','2 tygodnie'],['month','Miesiąc']];
 export function ScheduleRangeSelector({mode,onMode,blockedReason=''}){
@@ -25,6 +26,7 @@ function Chip({label,onPress,selected=false,disabled=false}){
 const lastDay=plan=>plusDays(plan.end,-1);
 const monthMove=(date,step)=>{const [y,m]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,10);};
 const labelFor=(data,filter)=>filter==='all'?'Cały grafik':data?.people?.[filter]?.name||'Wybrany pracownik';
+const rangeVisible=()=>(typeof document==='undefined'||!document.hidden)&&(Platform.OS==='web'?(!AppState.currentState||AppState.currentState==='active'):AppState.currentState==='active');
 const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height,pixelRatio:PixelRatio.get()};};
 const dateDayName=value=>['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(value+'T12:00:00Z').getUTCDay()];
 const cellColor=value=>typeof value==='string'&&/^#[a-f0-9]{6}$/i.test(value)?value:'#64748b';
@@ -166,27 +168,28 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const readLayers=async()=>{
   const readId=++preferenceGeneration.current;setLayerState(null);invalidate();
   try{
-   const [k,a]=await Promise.all([scope.role==='admin'?AsyncStorage.getItem(layerKeys.kamag):Promise.resolve(null),AsyncStorage.getItem(layerKeys.availability)]);
+   const [kp,ap]=await Promise.all([scope.role==='admin'?readScheduleLayerPreference(layerKeys.kamag):Promise.resolve({value:null,error:false}),readScheduleLayerPreference(layerKeys.availability)]);
+   const k=kp.value,a=ap.value;
    if(!mounted.current||!parentCurrent()||preferenceGeneration.current!==readId)return;
    if(![null,'0','1'].includes(k)||![null,'0','1'].includes(a))throw new Error('LAYER_PREFERENCE');
-   setLayerState({session,scopeKey,value:{kamag:scope.role==='admin'&&k==='1',availability:a==='1'}});
+   setLayerState({session,scopeKey,warning:kp.error||ap.error,value:{kamag:scope.role==='admin'&&k==='1',availability:a===null||a==='1'}});
   }catch{if(mounted.current&&parentCurrent()&&preferenceGeneration.current===readId)setLayerState({session,scopeKey,error:true});}
  };
- useEffect(()=>{mounted.current=true;foreground.current=true;readLayers();return()=>{mounted.current=false;preferenceGeneration.current++;generation.current++;viewGeneration.current++;pickerRef.current?.resume?.(false);pickerRef.current=null;};},[session,scopeKey]);
+ useEffect(()=>{mounted.current=true;foreground.current=rangeVisible();readLayers();return()=>{mounted.current=false;preferenceGeneration.current++;generation.current++;viewGeneration.current++;pickerRef.current?.resume?.(false);pickerRef.current=null;};},[session,scopeKey]);
  const setLayer=async kind=>{
   if(!layers||!parentCurrent()||exporting.current||layerBusy.current)return;
   layerBusy.current=true;invalidate();const id=++preferenceGeneration.current,next={...layers,[kind]:!layers[kind]};
   setLayerState({session,scopeKey,value:next,pending:true});
-  try{await AsyncStorage.setItem(layerKeys[kind],next[kind]?'1':'0');
+  try{await writeScheduleLayerPreference(layerKeys[kind],next[kind]?'1':'0');
    if(mounted.current&&parentCurrent()&&preferenceGeneration.current===id)setLayerState({session,scopeKey,value:next});
   }catch{if(mounted.current&&parentCurrent()&&preferenceGeneration.current===id)setLayerState({session,scopeKey,error:true});}
   finally{layerBusy.current=false;}
  };
  const read=async isCurrent=>readScheduleRange({plan,scope,layers,defaultPeople,readToken:()=>AsyncStorage.getItem(API_TOKEN_KEY),request:api,isCurrent});
  const load=async()=>{
-  if(!layers||!parentCurrent()||!foreground.current||(Platform.OS==='android'&&AppState.currentState!=='active'))return;
+  if(!layers||!parentCurrent()||!foreground.current||!rangeVisible())return;
   const id=++generation.current;viewGeneration.current++;setMeasurements(null);setNotice('');
-  const current=()=>mounted.current&&foreground.current&&(Platform.OS!=='android'||AppState.currentState==='active')&&parentCurrent()&&generation.current===id&&viewRef.current.dataKey===dataKey;
+  const current=()=>mounted.current&&foreground.current&&rangeVisible()&&parentCurrent()&&generation.current===id&&viewRef.current.dataKey===dataKey;
   setState({session,key:dataKey,loading:true});
   try{const next=await read(current);if(current())setState({session,key:dataKey,data:next,confirmedAt:Date.now()});}
   catch{if(current())setState({session,key:dataKey,error:true});}
@@ -194,15 +197,19 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  useEffect(()=>{
   if(!dataKey)return;
   load();
-  const sub=AppState.addEventListener('change',value=>{
-   foreground.current=value==='active';
+  const visibility=()=>{
+   const next=rangeVisible();
+   if(next===foreground.current)return;
+   foreground.current=next;
    // Android's SAF document picker is an expected external Activity only
    // while this export explicitly owns it. Never authorize while backgrounded.
    const picker=pickerRef.current;
    if(picker&&exporting.current){if(foreground.current)picker.resume?.(true);return;}
    if(!foreground.current){invalidate();}else load();
-  });
-  return()=>{generation.current++;viewGeneration.current++;sub?.remove?.();};
+  };
+  const sub=AppState.addEventListener('change',visibility);
+  if(typeof document!=='undefined')document.addEventListener('visibilitychange',visibility);
+  return()=>{generation.current++;viewGeneration.current++;sub?.remove?.();if(typeof document!=='undefined')document.removeEventListener('visibilitychange',visibility);};
  },[session,dataKey]);
  const changeFilter=next=>{if(exporting.current)return;viewGeneration.current++;setMeasurements(null);setNotice('');setFilter(next);};
  const changePreset=next=>{if(exporting.current)return;viewGeneration.current++;setMeasurements(null);setNotice('');setPreset(next);};
@@ -285,6 +292,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   <Text style={S.title}>{plan.start} – {lastDay(plan)}</Text>
   <Text style={S.muted}>Podgląd tylko do odczytu. Edycja zmian pozostaje w widoku tygodniowym.</Text>
   {layers?<View style={S.row}>{scope.role==='admin'&&<Chip label={'KAMAG '+(layers.kamag?'WŁ.':'WYŁ.')} selected={layers.kamag} disabled={busy} onPress={()=>setLayer('kamag')}/>}<Chip label={'Niedostępność '+(layers.availability?'WŁ.':'WYŁ.')} selected={layers.availability} disabled={busy} onPress={()=>setLayer('availability')}/></View>:<><Text accessibilityLiveRegion="polite" style={S.muted}>{layerState?.error?'Nie potwierdzono ustawień warstw.':'Wczytywanie ustawień warstw…'}</Text>{layerState?.error&&<Chip label="Ponów ustawienia warstw" onPress={readLayers}/>}</>}
+  {layerState?.warning&&<Text accessibilityRole="alert" style={S.error}>Nie udało się potwierdzić zapisu ustawienia. Niepotwierdzona warstwa pozostaje wyłączona.</Text>}
   <Text style={S.muted}>Ukrycie warstwy nie wyłącza blokady kolizji. Widok przedstawia ostatni ukończony odczyt serwera.</Text>
   <View style={S.row}><Chip label="Odśwież zakres" onPress={load} disabled={!layers||busy||dataState?.loading}/></View>
   {scope.role==='admin'&&data?.people&&<><Text style={S.muted}>Pokaż pracownika</Text><View style={S.row}><Chip label="Wszyscy" selected={filter==='all'} disabled={busy} onPress={()=>changeFilter('all')}/>{Object.entries(data.people).map(([key,p])=><Chip key={key} label={p.name+(p.archived?' (archiwalny)':'')} selected={filter===key} disabled={busy} onPress={()=>changeFilter(key)}/>)}</View></>}
