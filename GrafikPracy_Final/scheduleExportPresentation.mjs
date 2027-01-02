@@ -42,7 +42,7 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
   else if(line.reason!==undefined||line.planKind!==(slot===0?'day':'night'))fail();
   const from=warsawFields(a),to=warsawFields(b),planFrom=warsawFields(pa),planTo=warsawFields(pb);
   if(from.date!==date)fail();
-  const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
+  const time=from.time+'–'+to.time+(to.date!==date?' +'+((Date.parse(to.date+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000):'');
   if(line.time!==time)fail();
   const key=JSON.stringify([pa,pb]);if(seen.has(key))fail();seen.set(key,[[a,b]]);
   const kind=line.planKind==='day'?' D':line.planKind==='night'?' N':'';

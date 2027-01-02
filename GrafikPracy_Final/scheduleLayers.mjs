@@ -189,7 +189,7 @@ export function projectEffectiveKamagTiles(week,rows,dates=Array.from({length:7}
     if(!Object.hasOwn(result,date))continue;
     const item={ownerKey:row.ownerKey,label:row.person,planKind:row.planKind,startsAt:iso(row.start),endsAt:iso(row.end),
       sourceStartsAt:iso(row.start),sourceEndsAt:iso(row.end),planStartsAt:iso(row.plannedStart),planEndsAt:iso(row.plannedEnd),
-      time:from.time+'–'+to.time+(to.date!==date?' +1':''),continued:false};
+      time:from.time+'–'+to.time+(to.date!==date?' +'+((Date.parse(to.date+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000):''),continued:false};
     if(row.planKind==='day')result[date].slots[0].push(item);
     else if(row.planKind==='night')result[date].slots[1].push(item);
     else result[date].outside.push({...item,reason:'legacy'});
@@ -263,5 +263,5 @@ export function layerBadges(snapshot,day,slot,people,personFilter='all'){
   });
 }
 export function layerBadgeText(badge){
- return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':'')+(badge.planText?' · '+badge.planText:'');
+ return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':badge.time.endsWith(' +2')?' (+2 = dwa dni po rozpoczęciu)':'')+(badge.planText?' · '+badge.planText:'');
 }

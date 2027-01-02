@@ -169,3 +169,19 @@ test('Monday D fact stays one full I tile, never preceding Sunday II or gap',()=
   assert.throws(()=>buildScheduleExportPresentation(duplicate,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
  }
 });
+
+
+test('selected range export confirms 24-hour spring DST fact ends on +2 civil day and rejects incorrect +1',()=>{
+ const f=fixture('2027-03-22',14,'two');f.layerSelection.kamag=true;
+ const d=f.weeks[0].days[5];
+ d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–06:00 +1',continued:false,interval:{startDate:'2027-03-27',startTime:'18:00',endDate:'2027-03-28',endTime:'06:00'}},
+ {kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:'23:30–00:30',continued:false,interval:{startDate:'2027-03-27',startTime:'23:30',endDate:'2027-03-29',endTime:'00:30'}});
+ withCells(f);
+ const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Fixture'}),rows=initialScheduleExportPages(m).flatMap(p=>p.days);
+ assert.equal(rows[5].kamagCells.slots[1][0].time,'23:30–00:30 +2');
+ assert.equal(rows[5].kamagCells.slots[1][0].intervalText,'2027-03-27 23:30 – 2027-03-29 00:30');
+ assert.deepEqual(rows[6].kamagCells.slots,[[],[]]);assert.deepEqual(rows[7].kamagCells.slots,[[],[]]);
+ assert.match(renderSchedulePrintHtml(m),/23:30–00:30 \+2/);
+ const bad=structuredClone(f);bad.weeks[0].days[5].kamagCells.slots[1][0].time='23:30–00:30 +1';
+ assert.throws(()=>buildScheduleExportPresentation(bad,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
+});

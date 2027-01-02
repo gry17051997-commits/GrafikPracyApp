@@ -342,3 +342,18 @@ test('selected legacy start-day interval remains a single neutral row; Warsaw DS
  assert.deepEqual(cells['2027-03-27'].slots[1].map(x=>[x.planKind,x.time]),[['night','18:00–06:00 +1']]);
  assert.deepEqual(cells['2027-03-28'],{slots:[[],[]],outside:[]});
 });
+
+
+test('selected 24-hour spring DST fact ends two Warsaw dates later in weekly badge and text, never on a second row',async()=>{
+ const raw={id:'11111111-1111-4111-8111-111111111111',startsAt:'2027-03-27T18:00:00+01:00',endsAt:'2027-03-28T06:00:00+02:00',actualStartsAt:'2027-03-27T23:30:00+01:00',actualEndsAt:'2027-03-29T00:30:00+02:00',cancelledAt:null,revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,corrections:[]};
+ const active={...scope,week:'2027-03-22'},cfg={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
+ const rows=await readLayer('kamag',active,async()=>({read:async()=>({personKey:'A',rates:null,shifts:[raw],mainShifts:[]})}));
+ assert.equal((Date.parse(raw.actualEndsAt)-Date.parse(raw.actualStartsAt))/60000,1440);
+ const selectedKamag=layerModel.projectEffectiveKamagTiles(active.week,rows);
+ const snap=layerModel.makeLayerSnapshot(active,days,cfg,[{kind:'kamag',enabled:true,ready:true,marks:{},selectedKamag},{kind:'availability',enabled:false,ready:true,marks:{}}]);
+ const b=layerModel.layerBadges(snap,5,1,people,'A');
+ assert.equal(b.length,1);assert.equal(b[0].time,'23:30–00:30 +2');
+ assert.match(layerModel.layerBadgeText(b[0]),/23:30–00:30 \+2 \(\+2 = dwa dni po rozpoczęciu\).*Plan: 2027-03-27 18:00/);
+ assert.deepEqual(layerModel.layerBadges(snap,6,1,people,'A'),[]);
+ assert.deepEqual(layerModel.projectEffectiveKamagTiles('2027-03-29',rows)['2027-03-29'].slots,[[],[]]);
+});
