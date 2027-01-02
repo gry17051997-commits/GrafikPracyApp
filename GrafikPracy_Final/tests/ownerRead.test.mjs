@@ -97,6 +97,8 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android'){
     useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
     useRef(value){const i=cursor++;return cells[i]??={current:value};},
     useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
+    useLayoutEffect(fn,deps){return react.useEffect(fn,deps);},
+    Fragment:'Fragment',
     createElement(type,props,...children){return {type,props:props||{},children};}
   };
   const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
@@ -113,15 +115,19 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android'){
   };
   const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
   const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async()=>token},
-    './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
+    './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ScheduleLayers':{OwnerKamagDisplay:'OwnerKamagDisplay'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
   const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
-  const render=()=>{cursor=0;const r=out.default({user,week:'2027-01-04'});effects.splice(0).forEach(fn=>fn());return r;};
+  let parentCurrent=true,captureOwner=null,captureGeneration=0;
+  const authorizeParent=()=>parentCurrent;
+  const onOverlayIntent=(owner,active)=>{if(active&&captureOwner!==owner){captureOwner=owner;captureGeneration++;}else if(!active&&captureOwner===owner){captureOwner=null;captureGeneration++;}};
+  const render=()=>{cursor=0;const r=out.default({user,week:'2027-01-04',children:{type:'MainGrid',children:['Dzień','I ZMIANA','II ZMIANA','FIXTURE SHARED WORKER']},onOverlayIntent,authorizeParent});effects.splice(0).forEach(fn=>fn());return r;};
   const tick=()=>new Promise(r=>setImmediate(r));
   const settle=async()=>{let tree=render();for(let i=0;i<5;i++){await tick();tree=render();}return tree;};
   function flat(x){if(Array.isArray(x))return x.flatMap(flat);if(!x||typeof x!=='object')return [];return [x,...flat(x.children)];}
   function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
   const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,settle,button,textOf,calls,transport,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+  const layer=tree=>flat(tree).find(n=>n.type==='OwnerKamagDisplay')?.props.rows;
+  return {render,settle,button,textOf,layer,capture:()=>({owner:captureOwner,generation:captureGeneration}),retireParent:()=>{parentCurrent=false;},calls,transport,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
     grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
     lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
     switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
@@ -140,11 +146,13 @@ test('mounted eligible employee can recheck newly granted KAMAG access in same w
     assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);
     const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive denial polling');
     h.grant(true);retry.props.onPress();tree=await h.settle();
-    assert.match(h.textOf(tree),/FIXTURE MAG/);
-    assert.match(h.textOf(tree),/KAMAG plan.*05\.01 06:00.*05\.01 18:00/);
-    assert.match(h.textOf(tree),/KAMAG wykonanie.*05\.01 06:15.*05\.01 17:30/);
+    assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);
+    assert.deepEqual(h.layer(tree).map(r=>[r.person,new Date(r.start).toISOString(),new Date(r.end).toISOString()]),[
+      ['KAMAG','2027-01-05T05:00:00.000Z','2027-01-05T17:00:00.000Z'],
+      ['KAMAG · fakt','2027-01-05T05:15:00.000Z','2027-01-05T16:30:00.000Z']]);
+    assert.ok(h.capture().owner);
     assert.equal(h.readCount(),1);
-    h.grant(false);tree=await h.advance(5000);
+    h.grant(false);tree=await h.advance(5000);assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.equal(h.capture().owner,null);
     assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);
     assert.ok(h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG'));
   }finally{h.stop();}
@@ -155,12 +163,12 @@ test('mounted initial grant is discoverable but reads only on intentional open; 
   try {
     let tree=await h.settle();assert.equal(h.readCount(),0);
     const open=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(open);open.props.onPress();tree=await h.settle();
-    assert.match(h.textOf(tree),/KAMAG plan/);assert.equal(h.readCount(),1);
-    h.lifecycle('background');tree=h.render();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
+    assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');assert.equal(h.readCount(),1);
+    h.lifecycle('background');tree=h.render();assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     h.lifecycle('active');tree=await h.settle();assert.equal(h.readCount(),1,'foreground does not reopen without intent');
     const again=h.button(tree,'Grafik właściciela i KAMAG');assert.ok(again);again.props.onPress();tree=await h.settle();
-    assert.match(h.textOf(tree),/KAMAG wykonanie/);
-    h.switchSession();tree=h.render();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
+    assert.equal(h.layer(tree)?.[1]?.person,'KAMAG · fakt');
+    h.switchSession();tree=h.render();assert.equal(h.layer(tree),null);assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     tree=await h.settle();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
   }finally{h.stop();}
 });
@@ -179,13 +187,13 @@ test('graphical owner week uses seven Warsaw days, combined main and KAMAG block
  for(const [week,bad] of [['2027-01-05',fixture],['2027-01-04',{main:[],kamag:[{startsAt:'invalid',endsAt:'missing'}]}],['2027-01-04',{main:[],kamag:[{startsAt:null,endsAt:null,actualStartsAt:'2027-01-04T09:00Z',actualEndsAt:null}]}]])
   assert.throws(()=>actualOwner.buildOwnerWeek(week,bad));
 });
-test('mounted delegated owner view shows dated combined graphical rows and genuine empty only after fresh grant',async()=>{
+test('mounted delegated owner keeps original main grid, gives rows only to display provider, and genuine empty only after fresh grant',async()=>{
  for(const mode of ['normal','empty']){
   const h=mountedOwner(true,mode);
   try{let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
-   assert.match(h.textOf(tree),/Poniedziałek.*04\.01\.2027/);assert.match(h.textOf(tree),/Niedziela.*10\.01\.2027/);
-   if(mode==='normal'){assert.match(h.textOf(tree),/FIXTURE MAG/);assert.match(h.textOf(tree),/KAMAG plan/);assert.match(h.textOf(tree),/KAMAG wykonanie/);}
-   else{assert.match(h.textOf(tree),/Brak zmian/);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);}
+   assert.match(h.textOf(tree),/Dzień.*I ZMIANA.*II ZMIANA.*FIXTURE SHARED WORKER/);assert.doesNotMatch(h.textOf(tree),/Poniedziałek.*04\.01\.2027|KAMAG plan|KAMAG wykonanie/);
+   if(mode==='normal'){assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');assert.equal(h.layer(tree)?.[1]?.person,'KAMAG · fakt');}
+   else{assert.deepEqual(h.layer(tree),[]);assert.match(h.textOf(tree),/Brak zmian/);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);}
   }finally{h.stop();}
  }
 });
@@ -196,10 +204,10 @@ test('mounted failed owner open stays explicit retry, does not auto recheck, and
    let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
    if(mode==='lease'){assert.match(h.textOf(tree),/Wczytuję grafik/);await h.advance(4900);h.resolveRead();await h.settle();tree=await h.advance(5100);h.resolveCheck();tree=await h.settle();}
    assert.match(h.textOf(tree),/Nie udało się potwierdzić grafiku/);
-   assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie|Brak zmian/);
+   assert.equal(h.layer(tree),null);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie|Brak zmian/);
    const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive recheck after failed open');
    const retry=h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG');assert.ok(retry);
-   h.mode('normal');retry.props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
+   h.mode('normal');retry.props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');
   }finally{h.stop();}
  }
 });
@@ -208,7 +216,7 @@ test('actual mounted owner-read opts out of cache query mutation only on native 
  for(const platform of ['android','ios','web']){
   const h=mountedOwner(true,'normal',platform);
   try{
-   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
+   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.equal(h.layer(tree)?.[0]?.person,'KAMAG');
    assert.equal(h.transport.length,5,'initial me/check and explicit me/read/check');
    for(const {path,options} of h.transport){
     assert.equal(options.expectedToken,'session-a');assert.equal(options.timeoutMs,5000);assert.equal(options.headers['Cache-Control'],'no-store');
@@ -264,4 +272,55 @@ test('delegated owner layer is display only and never captured by ordinary JPG w
  assert.match(app,/ownerOverlayCaptureRef/);
  assert.match(app,/ownerOverlayCaptureCurrent/);
  assert.match(app,/<OwnerRead[\s\S]*>\{scheduleLayerGrid\}<\/OwnerRead>/);
+});
+
+test('actual delegated display provider and SlotMarks share existing yellow cell style and ignore explicit exports',async()=>{
+ const actualLayers=await import('../scheduleLayers.mjs');
+ const source=babel.transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+ const react={createContext:value=>({value,Provider:'Provider'}),useContext:ctx=>ctx.value,useMemo:fn=>fn(),createElement:(type,props,...children)=>({type,props:props||{},children})};
+ const native={Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x}};
+ const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{},'./apiClient':{},'./scheduleLayers.mjs':actualLayers};
+ const contexts=[];react.createContext=value=>{const ctx={value,Provider:'Provider'};contexts.push(ctx);return ctx;};
+ const out={};new Function('exports','require',source)(out,name=>mods[name]);
+ const week='2027-01-04',days=Array.from({length:7},()=>({shifts:[{},{}]})),times={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
+ const rows=actualOwner.buildOwnerLayerRows(week,{main:[],kamag:[{startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z'}]});
+ const grid={type:'MainGrid'};
+ let provider=out.OwnerKamagDisplay({week,days,times,rows,geometryConfirmed:true,children:grid});
+ contexts[1].value=provider.props.value;
+ assert.equal(provider.children.at(-1),grid);
+ const cell=out.SlotMarks({day:0,slot:0}),night=out.SlotMarks({day:0,slot:1});
+ assert.equal(cell.children[1][0].props.accessibilityLabel,'KAMAG 18:00–20:00');
+ assert.equal(night.children[1][0].props.accessibilityLabel,'KAMAG 20:00–06:00 +1');
+ assert.equal(cell.children[1][0].props.style[1].backgroundColor,'#fef3c7');
+ assert.equal(out.SlotMarks({day:0,slot:0,snapshot:null}),null);
+ provider=out.OwnerKamagDisplay({week,days,times,rows,geometryConfirmed:false,children:grid});
+ contexts[1].value=provider.props.value;assert.equal(out.SlotMarks({day:0,slot:0}),null);
+});
+test('mounted explicit visibility retires capture generation and prevents parent-retired publication',async()=>{
+ const h=mountedOwner(true);
+ try{let tree=await h.settle();const before=h.capture().generation;
+  h.button(tree,'Grafik właściciela i KAMAG').props.onPress();assert.equal(h.capture().generation,before+1);
+  tree=await h.settle();assert.ok(h.layer(tree));assert.ok(h.capture().owner);
+  h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.equal(h.layer(tree),null);assert.equal(h.capture().owner,null);assert.equal(h.capture().generation,before+2);
+  h.retireParent();tree=h.render();assert.equal(h.layer(tree),null);assert.match(h.textOf(tree),/FIXTURE SHARED WORKER/);
+ }finally{h.stop();}
+});
+
+test('actual quick JPG handler rejects active overlay and open-close during capture or save',async()=>{
+ const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const start=app.indexOf('  const ownerOverlayCaptureRef='),end=app.indexOf('  const saveWeeklySummaryJpg',start);
+ const source=app.slice(start,end);
+ for(const scenario of ['normal','active','capture','save']){
+  const layerExportStateRef={ownerOverlayCapture:{owner:scenario==='active'?{}:null,generation:0}};
+  const calls=[];
+  const setOverlay=()=>{layerExportStateRef.ownerOverlayCapture={owner:{},generation:1};layerExportStateRef.ownerOverlayCapture={owner:null,generation:2};};
+  const scope={layerExportStateRef,layerExportState:{},requireConfirmedLayerExport:()=>true,Alert:{alert:()=>calls.push('alert')},
+    scheduleGraphicRef:{current:{}},Dimensions:{get:()=>({width:320})},weekStart:new Date(0),iso:String,
+    captureRef:async()=>{calls.push('capture');if(scenario==='capture')setOverlay();return 'file';},
+    saveFileToDevice:async(_uri,_mime,_name,{authorize})=>{if(scenario==='save')setOverlay();if(authorize())calls.push('write');}};
+  const handler=new Function(...Object.keys(scope),source+';return saveScheduleJpg;')(...Object.values(scope));
+  await handler();
+  assert.equal(calls.includes('capture'),scenario!=='active',scenario);
+  assert.equal(calls.includes('write'),scenario==='normal',scenario);
+ }
 });
