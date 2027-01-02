@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {AppState,Text,TouchableOpacity,View,useWindowDimensions} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {api,API_TOKEN_KEY} from './apiClient';
-import {formatRange,readOnce,watchOwner} from './ownerRead.mjs';
+import {buildOwnerWeek,readOnce,watchOwner} from './ownerRead.mjs';
 
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
@@ -106,13 +106,13 @@ export default function OwnerRead({user,week}){
   const open=!!revision;
   const [snapshot,set]=useState(null);
   const [attempt,recheck]=useState(0),[checking,setChecking]=useState(true);
-  const requested=useRef(null);
+  const requested=useRef(null),failed=useRef(null);
   const [foreground,show]=useState(true);
   useEffect(()=>{
     function visibility(){
       const visible=(typeof document==='undefined'||!document.hidden)
         && (!AppState.currentState||AppState.currentState==='active');
-      if(!visible){requested.current=null;set(null);setRevision(null);setChecking(true);}
+      if(!visible){requested.current=null;failed.current=null;set(null);setRevision(null);setChecking(true);}
       show(visible);
     }
     const sub=AppState.addEventListener('change',visibility);
@@ -125,12 +125,16 @@ export default function OwnerRead({user,week}){
   },[]);
   useEffect(()=>{
     if(!foreground)return;
+    // A failed open remains a visible retry until a new explicit attempt or
+    // scope/foreground change; closing it must not start another grant read.
+    if(!revision&&failed.current?.user===user&&failed.current.week===week&&failed.current.attempt===attempt)return;
     let live=true,stop;
     const active=()=>live;
     const close=()=>{
       live=false;
       stop?.();
       requested.current=null;
+      failed.current={user,week,attempt};
       set(null);
       setRevision(null);
       setChecking(false);
@@ -145,6 +149,7 @@ export default function OwnerRead({user,week}){
         if(live&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
           const intent=requested.current;
           requested.current=null;
+          failed.current=null;
           set({user,week,revision:access.revision,data:null});
           setChecking(false);
           // A fresh user-requested recheck can open the same week directly.
@@ -155,7 +160,7 @@ export default function OwnerRead({user,week}){
       }
       stop=watchOwner({
         revision,check,read:()=>request(path+query),
-        publish:data=>{set({user,week,revision,data});setChecking(false);},close
+        publish:data=>{const days=buildOwnerWeek(week,data);set({user,week,revision,data:days});setChecking(false);},close
       });
     }
     set(null);
@@ -170,11 +175,15 @@ export default function OwnerRead({user,week}){
   const confirmed=snapshot?.user===user&&snapshot.week===week;
   // A denied or failed initial grant check must not strand the reader. A
   // neutral explicit retry reveals no owner data and does not poll while denied.
-  if(!confirmed)return <TouchableOpacity style={button} accessibilityRole="button"
-    accessibilityState={{disabled:checking}} disabled={checking}
-    onPress={()=>{if(checking||requested.current)return;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
-    <Text style={{...label,fontWeight:'800'}}>{checking?'Sprawdzam dostęp do grafiku właściciela i KAMAG…':'Sprawdź dostęp do grafiku właściciela i KAMAG'}</Text>
-  </TouchableOpacity>;
+  const unavailable=failed.current?.user===user&&failed.current.week===week&&failed.current.attempt===attempt;
+  if(!confirmed)return <View>
+    {unavailable&&!checking&&<Text accessibilityRole="alert" style={{...label,color:'#ffadad'}}>Nie udało się potwierdzić grafiku. Sprawdź połączenie lub dostęp i spróbuj ponownie.</Text>}
+    <TouchableOpacity style={button} accessibilityRole="button"
+      accessibilityState={{disabled:checking}} disabled={checking}
+      onPress={()=>{if(checking||requested.current)return;failed.current=null;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
+      <Text style={{...label,fontWeight:'800'}}>{checking?(open?'Wczytuję grafik właściciela i KAMAG…':'Sprawdzam dostęp do grafiku właściciela i KAMAG…'):'Sprawdź dostęp do grafiku właściciela i KAMAG'}</Text>
+    </TouchableOpacity>
+  </View>;
   const data=open?snapshot.data:null;
   return <View style={{marginVertical:6}}>
     <TouchableOpacity style={button} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setRevision(open?null:snapshot.revision)}>
@@ -182,12 +191,21 @@ export default function OwnerRead({user,week}){
     </TouchableOpacity>
     {data&&<View style={{backgroundColor:'#191f2a',padding:12,borderRadius:12}}>
       <Text style={label}>Tydzień od {week} · czas polski</Text>
-      {!data.main.length&&!data.kamag.length&&<Text style={label}>Brak zmian</Text>}
-      {data.main.map((r,i)=><Text key={i} style={label}>Magazyn {r.warehouse||'—'} · zmiana {r.shift}{'\n'}{formatRange(r.startsAt,r.endsAt)}</Text>)}
-      {data.kamag.map((r,i)=><View key={i} style={{marginTop:8}}>
-        {r.startsAt&&<Text style={{...label,color:'#ffca73'}}>KAMAG plan · {formatRange(r.startsAt,r.endsAt)}</Text>}
-        {r.actualStartsAt&&<Text style={label}>KAMAG wykonanie · {formatRange(r.actualStartsAt,r.actualEndsAt)}</Text>}
-      </View>)}
+      {!data.some(day=>day.blocks.length)&&<Text style={label}>Brak zmian w potwierdzonym tygodniu</Text>}
+      {data.map(day=>{
+        const date=day.date.slice(8,10)+'.'+day.date.slice(5,7),fullDate=date+'.'+day.date.slice(0,4);
+        return <View key={day.date} style={{padding:10,marginTop:8,borderRadius:10,backgroundColor:'#222d40'}}>
+          <Text style={{...label,fontWeight:'800'}}>{day.name} · {fullDate}</Text>
+          {!day.blocks.length&&<Text style={label}>Brak zmian w tym dniu</Text>}
+          {day.blocks.map((block,i)=><View key={block.kind+':'+i} style={{marginTop:5,padding:8,borderRadius:8,
+            backgroundColor:block.kind==='main'?'#254976':block.kind==='plan'?'#744516':'#574022'}}>
+            <Text style={{...label,fontWeight:'800',color:block.kind==='main'?'#c3ddff':'#ffce87'}}>
+              {block.kind==='main'?'Magazyn '+block.warehouse+' · zmiana '+block.shift:block.kind==='plan'?'KAMAG plan':'KAMAG wykonanie'}
+              {' · '+date+' '+block.start+' – '+date+' '+block.end+(block.continued?' · kontynuacja':'')+(block.continues?' · ciąg dalszy następnego dnia':'')}
+            </Text>
+          </View>)}
+        </View>;
+      })}
     </View>}
   </View>;
 }
