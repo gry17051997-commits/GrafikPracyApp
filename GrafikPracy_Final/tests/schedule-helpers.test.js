@@ -171,7 +171,8 @@ function settingsFixture(){
     setHours:noop,setWarehouse:noop,setCloudError:noop,setCloudSettingsReady:value=>{readReady=value;},
     setSettingsConfirmation:value=>{confirmation=typeof value==='function'?value(confirmation):value;},
     setCloudSettingsSnapshotTick:noop,setCustomPeople:noop,
-    onSnapshot:(_,next,error)=>{listeners.push({next,error});return noop;},
+    globalReadCurrent:()=>true,globalReadGeneration:()=>0,globalReadEpoch:0,
+    onSnapshot:(_,options,next,error)=>{if(typeof options==='function'){error=next;next=options;options={};}listeners.push({next,error,options});return noop;},
     setTimeout:fn=>{scope.retry=fn;},clearTimeout:noop,useEffect:fn=>{scope.cleanup=fn();}};
   const mount=()=>{mounted=new Function(...Object.keys(scope),source+';return {applySharedSettings};')(...Object.values(scope));};
   mount();
@@ -520,9 +521,9 @@ test('actual pending and failed logout retire duration draft before STOP and nev
  const h=durationHandlers({week:w});wireDurationRetirement(h);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
  const code=durationRuntime.slice(durationRuntime.indexOf('  const cloudLogout ='),durationRuntime.indexOf('  useEffect(',durationRuntime.indexOf('  const cloudLogout =')));
  let reject;const b={rangeLogoutPendingRef:h.bindings.rangeLogoutPendingRef,rangeAuthRef:{current:{}},setRangeLogoutPending:()=>{},setScheduleRangeSelection:()=>{},stopVehicleLocationTracking:()=>new Promise((_r,j)=>{reject=j;}),setCloudError:()=>{}};
- const logout=new Function(...Object.keys(b),code+';return cloudLogout;')(...Object.values(b));const pending=logout();assert.equal(b.rangeLogoutPendingRef.current,1);assert.equal(h.events.repair,null);
+ const logout=new Function(...Object.keys(b),code+';return cloudLogout;')(...Object.values(b));const pending=logout();assert.equal(b.rangeLogoutPendingRef.current,1);assert.equal(b.rangeLogoutPendingRef.globalReadGeneration,1);assert.equal(h.events.repair,null);
  assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
- reject(Error('STOP failed'));await pending;assert.equal(b.rangeLogoutPendingRef.current,0);assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
+ reject(Error('STOP failed'));await pending;assert.equal(b.rangeLogoutPendingRef.current,0);assert.equal(b.rangeLogoutPendingRef.globalReadGeneration,1);assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
 });
 test('actual auth identity A→B→A before render retires old duration draft, even if same UID restored',async()=>{
  const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
@@ -530,7 +531,7 @@ test('actual auth identity A→B→A before render retires old duration draft, e
  const A={uid:'fixture',role:'admin',personKey:'P'},B={uid:'other',role:'admin',personKey:'M'};
  h.bindings.reportIdentityRef.current=identity(A);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
  const code=durationRuntime.slice(durationRuntime.indexOf('  const setCloudUser=next=>'),durationRuntime.indexOf('  if(!reportReadScopeRef.current'));
- let reportEpoch=0;const b={reportIdentityFor:identity,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},durationContextRef:h.bindings.durationContextRef,setDurationRepairDraft:()=>{},cloudRole:'admin',guestMode:false,cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
+ let reportEpoch=0;const b={reportIdentityFor:identity,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},retireGlobalReads:()=>{},durationContextRef:h.bindings.durationContextRef,setDurationRepairDraft:()=>{},cloudRole:'admin',guestMode:false,cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
  const set=new Function(...Object.keys(b),code+';return setCloudUser;')(...Object.values(b));set(B);set(A);assert.equal(reportEpoch,2);assert.equal(h.events.repair,null);
  assert.equal(draft.authorize(),false);await draft.apply();assert.equal(h.events.commits.length,0);
 });
@@ -549,9 +550,16 @@ test('actual role and guest transitions retire duration review before batched re
   const w=generateWeek();Object.assign(w[0].shifts[0],{startTime:'06:00',endTime:'16:00'});
   const h=durationHandlers({week:w});wireDurationRetirement(h);h.handlers.changeHours(8);const draft=h.events.repair;assert.equal(draft.authorize(),true);
   const code=durationRuntime.slice(durationRuntime.indexOf('  const setCloudUser=next=>'),durationRuntime.indexOf('  if(!reportReadScopeRef.current'));
-  let reportEpoch=0;const b={reportIdentityFor:()=>null,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
+  let reportEpoch=0;const b={reportIdentityFor:()=>null,reportIdentityRef:h.bindings.reportIdentityRef,reportReadScopeRef:{current:{}},setReportReadEpoch:f=>{reportEpoch=f(reportEpoch);},setCloudUserState:()=>{},retireGlobalReads:()=>{},cloudRoleRef:{current:'admin'},guestModeRef:{current:false},setCloudRoleState:()=>{},setGuestModeState:()=>{}};
   const setters=new Function(...Object.keys(b),code+';return {setCloudRole,setGuestMode};')(...Object.values(b));
   if(mode==='role'){setters.setCloudRole('employee');setters.setCloudRole('admin');}else{setters.setGuestMode(true);setters.setGuestMode(false);}
   assert.equal(reportEpoch,0);assert.equal(h.events.repair,null);assert.equal(draft.authorize(),false);
  }
+});
+
+test('settings actual subscription opts in to scoped polling and retains error retry',()=>{
+ const f=settingsFixture(),l=f.listeners[0];assert.equal(l.options.globalReadSingleFlight,true);
+ assert.equal(l.options.globalScopeCurrent(),true);assert.equal(l.options.globalScopeGeneration(),0);
+ f.send(confirmedSettings);assert.equal(f.check(),true);l.error({});assert.equal(f.check(),false);assert.equal(l.options.globalScopeCurrent(),false);
+ f.scope.retry();const next=f.listeners.at(-1);assert.equal(next.options.globalReadSingleFlight,true);assert.equal(next.options.globalScopeCurrent(),true);
 });

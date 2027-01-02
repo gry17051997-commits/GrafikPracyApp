@@ -98,7 +98,8 @@ function settingsHarness(){
   setSettingsConfirmation=v=>settingsConfirmation=typeof v==='function'?v(settingsConfirmation):v,setCloudError=v=>cloudError=v;
  const setTimeout=(fn,delay)=>{const j={fn,delay,done:false};jobs.push(j);return j},clearTimeout=j=>{if(j)j.done=true};
  const setDoc=async(_doc,data,opts)=>{puts.push({data,opts});return await saveBehavior(data,opts)},getDoc=async()=>await freshBehavior();
- const onSnapshot=(_target,next,error)=>{const sub={next,error,stopped:false};subscriptions.push(sub);return()=>sub.stopped=true;};
+ const globalReadCurrent=()=>true,globalReadGeneration=()=>0,globalReadEpoch=0;
+ const onSnapshot=(_target,options,next,error)=>{if(typeof options==='function'){error=next;next=options;options={};}const sub={next,error,options,stopped:false};subscriptions.push(sub);return()=>sub.stopped=true;};
  const useEffect=(fn,deps)=>{const i=effectIndex++,old=cells[i];if(!old||old.deps.some((x,j)=>!Object.is(x,deps[j]))){old?.cleanup?.();cells[i]={deps,cleanup:fn()}}};
  ${app.slice(from,next)}
  const render=()=>{effectIndex=0;${app.slice(next,through)}${app.slice(actualDirty,end)}};
