@@ -139,6 +139,7 @@ jobs:
             2.4) RELEASE_PR=290 ;;
             2.5) RELEASE_PR=292 ;;
             2.6) RELEASE_PR=293 ;;
+            2.7) RELEASE_PR=294 ;;
             *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
           esac
           if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -498,6 +499,13 @@ jobs:
             test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "61262107"
             echo "aeee7febc582975d216f7d7509715bb3857027167263c661ff0aad4dd0635a65  $RUNNER_TEMP/app-release.apk" | sha256sum --check
           fi
+          if [ "${{ steps.app_version.outputs.value }}" = "2.7" ]; then
+            test "$LATEST_TAG" = "v2.6"
+            test "${{ steps.app_version.outputs.code }}" = "110"
+            # Official baseline asset 990728371, exact verified bytes.
+            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "61272715"
+            echo "bafa9189ea3d16f54faf3037edd56a8a677a773a192c45177d670d32b6914e06  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
 
       - name: Verify in-place upgrade compatibility with latest release
@@ -737,6 +745,10 @@ jobs:
           if [ "$CURRENT_VERSION" = "2.6" ]; then
             test "$OLD_VERSION" = "2.5"
             test "$OLD_CODE" = "108"
+          fi
+          if [ "$CURRENT_VERSION" = "2.7" ]; then
+            test "$OLD_VERSION" = "2.6"
+            test "$OLD_CODE" = "109"
           fi
           HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
           if [ -z "$OLD_VERSION" ] || ! [[ "$OLD_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CURRENT_CODE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then
