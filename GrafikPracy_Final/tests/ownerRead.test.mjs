@@ -257,7 +257,8 @@ test('delegated display uses existing half-open main cells and redacted plan/fac
   {startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',actualStartsAt:'2027-01-04T17:15Z',actualEndsAt:'2027-01-05T04:30Z',rate:123,id:'PRIVATE'},
   {startsAt:'2027-01-06T05:00Z',endsAt:'2027-01-06T17:00Z'}
  ]});
- assert.doesNotMatch(JSON.stringify(rows),/PRIVATE|ownerKey|123/);
+ assert.doesNotMatch(JSON.stringify(rows),/PRIVATE|ownerKey/);
+ assert.ok(rows.every(row=>JSON.stringify(Object.keys(row).sort())===JSON.stringify(['end','person','start'])));
  const marks=project(week,days,times,rows);
  assert.deepEqual(marks['0:0'].map(x=>[x.person,x.time]),[['KAMAG','18:00–20:00'],['KAMAG · fakt','18:15–20:00']]);
  assert.deepEqual(marks['0:1'].map(x=>[x.person,x.time]),[['KAMAG','20:00–06:00 +1'],['KAMAG · fakt','20:00–05:30 +1']]);
