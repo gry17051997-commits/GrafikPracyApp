@@ -340,9 +340,11 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     routeEpoch===authorizationEpochRef.current&&!accessDeniedRef.current&&
     contextKey===currentKeyRef.current&&String(selected.vehicleId??'')===String(vehicleId);
   const googleRouteUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points):null;
-  const openTripInGoogleMaps=async()=>{
-    if(!googleRouteUrl||!isCurrentRoute())return;
-    try{setRouteLinkError('');await Linking.openURL(googleRouteUrl);}
+  const viaGpsUrl=isCurrentRoute()?tripGoogleMapsUrl(selected.points,{viaGpsPoints:true}):null;
+  const googleViaRouteUrl=viaGpsUrl!==googleRouteUrl?viaGpsUrl:null;
+  const openTripInGoogleMaps=async(url)=>{
+    if(!url||!isCurrentRoute())return;
+    try{setRouteLinkError('');await Linking.openURL(url);}
     catch{if(isCurrentRoute())setRouteLinkError('Nie udało się otworzyć Map Google.');}
   };
   const selectedTiming=selected?readTripTiming(selected):null;
@@ -403,10 +405,14 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
                 {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
-              <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={openTripInGoogleMaps}>
-                <Text style={buttonText}>Otwórz całą trasę w Mapach Google</Text>
+              <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={()=>openTripInGoogleMaps(googleRouteUrl)}>
+                <Text style={buttonText}>Otwórz w Google Maps (start → koniec)</Text>
               </TouchableOpacity>
-              <Text style={sub}>{googleRouteUrl?'Przybliżony przebieg przez punkty GPS. Mapy Google mogą wyznaczyć inną trasę.':'Brak wystarczających poprawnych punktów GPS.'}</Text>
+              <Text style={sub}>{googleRouteUrl?'Google Maps wyznaczy własną trasę od startu do końca. Nie odtwarza całego zapisanego śladu.':googleViaRouteUrl?'Start i koniec pokrywają się. Możesz otworzyć przybliżony przebieg przez punkty GPS.':'Brak wystarczających poprawnych punktów GPS.'}</Text>
+              {googleViaRouteUrl?<><TouchableOpacity style={button} accessibilityRole="button" onPress={()=>openTripInGoogleMaps(googleViaRouteUrl)}>
+                <Text style={buttonText}>Otwórz przez punkty GPS (przybliżenie)</Text>
+              </TouchableOpacity>
+              <Text style={sub}>Google Maps wyznaczy drogę przez maksymalnie trzy próbki GPS; mogą powstać dodatkowe objazdy. Zapisany ślad i dystans w aplikacji pozostają bez zmian.</Text></>:null}
               {routeLinkError?<Text style={[sub,{color:'#f59e0b'}]}>{routeLinkError}</Text>:null}
               <TripStops stops={selected.stops}/>
 
