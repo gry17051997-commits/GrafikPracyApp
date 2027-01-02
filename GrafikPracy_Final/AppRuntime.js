@@ -275,6 +275,11 @@ function AppContent() {
   const weeklySummaryAutoShareStartedRef = useRef(false);
   const exportRef = useRef(null);
   const scheduleGraphicRef = useRef(null);
+  const ownerOverlayIntent=useCallback((owner,active)=>{
+    const prior=layerExportStateRef.ownerOverlayCapture??{owner:null,generation:0};
+    if(active&&prior.owner!==owner)layerExportStateRef.ownerOverlayCapture={owner,generation:prior.generation+1};
+    else if(!active&&prior.owner===owner)layerExportStateRef.ownerOverlayCapture={owner:null,generation:prior.generation+1};
+  },[]);
   const summaryExportRef = useRef(null);
   const cloudApplying = useRef(false);
   const cloudUpdatedAtRef = useRef(null);
@@ -2791,10 +2796,16 @@ function AppContent() {
   const layerLines=(day,slot)=>layerBadges(exportLayers,day,slot,PEOPLE,sharePerson).map(layerBadgeText);
   const openReadyScheduleExport = () => {if(requireConfirmedLayerExport(layerExportState))setExportModal(true);};
 
+  const ownerOverlayCaptureRef=layerExportStateRef;
+  const ownerOverlayCaptureCurrent=generation=>!ownerOverlayCaptureRef.ownerOverlayCapture?.owner&&
+    (ownerOverlayCaptureRef.ownerOverlayCapture?.generation??0)===generation;
   const saveScheduleJpg = async () => {
     const guard=layerExportState;
     if(!requireConfirmedLayerExport(guard))return;
-    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!requireConfirmedLayerExport(guard))return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`,{authorize:()=>requireConfirmedLayerExport(guard)}); }
+    const ownerCaptureGeneration=ownerOverlayCaptureRef.ownerOverlayCapture?.generation??0;
+    const captureAllowed=()=>ownerOverlayCaptureCurrent(ownerCaptureGeneration)&&requireConfirmedLayerExport(guard);
+    if(!ownerOverlayCaptureCurrent(ownerCaptureGeneration)){Alert.alert('Podgląd tylko do odczytu','Wyłącz podgląd grafiku właściciela i KAMAG, aby zapisać JPG.');return;}
+    try { if(!scheduleGraphicRef.current)throw new Error('Brak widoku grafiku.'); const uri=await captureRef(scheduleGraphicRef,{format:'jpg',quality:0.95,result:'tmpfile',width:Math.min(Dimensions.get('window').width*3,1440)}); if(!ownerOverlayCaptureCurrent(ownerCaptureGeneration)||!requireConfirmedLayerExport(guard))return; await saveFileToDevice(uri,'image/jpeg',`Grafik_${iso(weekStart)}_${Date.now()}.jpg`,{authorize:captureAllowed}); }
     catch(error){console.log(error);Alert.alert('Błąd','Nie udało się zapisać grafiku JPG.');}
   };
   const saveWeeklySummaryJpg = async () => {
@@ -3093,6 +3104,25 @@ function AppContent() {
       })}
     </View>
   );
+  const ownerOverlayEligible=personalAccess&&cloudRole==='employee'&&cloudUser.role==='employee'&&!rangeLogoutPending;
+  const ownerAuthGeneration=reportIdentityRef.durationGeneration??0;
+  const ownerLogoutGeneration=rangeLogoutPendingRef.durationGeneration??0;
+  const ownerOverlayScopeRef=useRef(null);
+  const ownerOverlayScopeKey=JSON.stringify([cloudUser?.uid,wkKey,ownerOverlayEligible,ownerAuthGeneration,ownerLogoutGeneration]);
+  if(ownerOverlayScopeRef.current?.key!==ownerOverlayScopeKey)ownerOverlayScopeRef.current={key:ownerOverlayScopeKey};
+  const ownerOverlayScope=ownerOverlayScopeRef.current;
+  const ownerOverlayAuthorized=useCallback(()=>ownerOverlayScopeRef.current===ownerOverlayScope&&ownerOverlayEligible&&currentCloudUidRef.current===cloudUser?.uid&&
+    cloudRoleRef.current==='employee'&&!guestModeRef.current&&!rangeLogoutPendingRef.current&&
+    (reportIdentityRef.durationGeneration??0)===ownerAuthGeneration&&
+    (rangeLogoutPendingRef.durationGeneration??0)===ownerLogoutGeneration,
+    [ownerOverlayScope,ownerOverlayEligible,cloudUser?.uid,wkKey,ownerAuthGeneration,ownerLogoutGeneration]);
+  const ownerGeometryConfirmed=!!weeks[wkKey]&&weekPlanValidation.ok&&scheduleExportOwnerRef.current===cloudUser?.uid;
+  const scheduleLayerGrid=canViewMine ? <ScheduleLayers
+    key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
+    scope={layerScope}
+    days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef} onSnapshot={receiveLayerSnapshot}>
+    {scheduleGrid}
+  </ScheduleLayers> : <View ref={scheduleGraphicRef} collapsable={false}>{scheduleGrid}</View>;
   const rangeSession=exportSessionRef.current;
   const rangeScope={uid:cloudUser?.uid||null,role:cloudRole,personKey:cloudUser?.personKey||null};
   const rangeScopeKey=JSON.stringify(rangeScope);
@@ -3285,13 +3315,9 @@ function AppContent() {
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='list'&&S.active]} onPress={()=>setViewMode('list')}><Text style={S.btnText}>☰ LISTA</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1},viewMode==='cards'&&S.active]} onPress={()=>setViewMode('cards')}><Text style={S.btnText}>▣ KARTY</Text></TouchableOpacity>
       </View>
-      {personalAccess && cloudRole==='employee' && cloudUser.role==='employee' && <OwnerRead key={cloudUser.uid+':'+wkKey} user={cloudUser} week={wkKey}/>}
-      {canViewMine ? <ScheduleLayers
-        key={JSON.stringify([cloudUser.uid,cloudRole,cloudUser.personKey,wkKey])}
-        scope={layerScope}
-        days={currentWeek} times={currentWeekTimes} people={PEOPLE} graphicRef={scheduleGraphicRef} onSnapshot={receiveLayerSnapshot}>
-        {scheduleGrid}
-      </ScheduleLayers> : <View ref={scheduleGraphicRef} collapsable={false}>{scheduleGrid}</View>}
+      {ownerOverlayEligible?<OwnerRead key={JSON.stringify([cloudUser.uid,wkKey,ownerAuthGeneration,ownerLogoutGeneration])}
+        user={cloudUser} week={wkKey} days={currentWeek} times={currentWeekTimes} geometryConfirmed={ownerGeometryConfirmed}
+        authorizeParent={ownerOverlayAuthorized} onOverlayIntent={ownerOverlayIntent}>{scheduleLayerGrid}</OwnerRead>:scheduleLayerGrid}
       <View style={[S.row,{marginTop:4}]}>
         <TouchableOpacity style={[S.generate,{minWidth:105}]} onPress={openReadyScheduleExport}><Text style={S.btnText}>📤 UDOSTĘPNIJ GRAFIK</Text></TouchableOpacity>
         <TouchableOpacity style={[S.btn,{flex:1,minWidth:105}]} onPress={saveScheduleJpg}><Text style={S.btnText}>💾 ZAPISZ JPG</Text></TouchableOpacity>

@@ -2,9 +2,10 @@ import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useStat
 import {AppState,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
-import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges} from './scheduleLayers.mjs';
+import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,project} from './scheduleLayers.mjs';
 
 const Layers=createContext(null);
+const DelegatedKamag=createContext(null);
 const empty={};
 function useLayer(kind,scope,allowed,days,times){
   const {uid,admin,personKey,week}=scope;
@@ -84,10 +85,28 @@ function Control({layer,label,legend}){
   </View>;
 }
 
+// The delegated grant is view-only. This provider never publishes to the
+// ordinary layer snapshot or any explicit export renderer.
+export function OwnerKamagDisplay({week,days,times,rows,geometryConfirmed,children}){
+  const projection=useMemo(()=>{
+    if(!rows||!geometryConfirmed)return null;
+    try{
+      if(!Array.isArray(days)||days.length!==7||days.some(day=>day?.shifts?.length!==2))throw Error('INVALID_SLOT');
+      return {projected:[{kind:'kamag',marks:project(week,days,times,rows)}]};
+    }catch{return null;}
+  },[week,days,times,rows,geometryConfirmed]);
+  return <DelegatedKamag.Provider value={projection}>
+    {rows&&rows.length>0&&!projection&&<Text accessibilityRole="alert" style={styles.hint}>Nie można potwierdzić godzin głównego grafiku. Oznaczenia KAMAG nie zostały rozmieszczone.</Text>}
+    {children}
+  </DelegatedKamag.Provider>;
+}
+
 export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all'}){
   const context=useContext(Layers);
   const current=snapshot===undefined?context?.snapshot:snapshot;
-  const labels=layerBadges(current,day,slot,people||context?.people||{},personFilter);
+  const delegated=useContext(DelegatedKamag);
+   const labels=[...layerBadges(current,day,slot,people||context?.people||{},personFilter),
+     ...(snapshot===undefined?layerBadges(delegated,day,slot,{},personFilter):[])];
   if(!labels.length)return null;
   return <View style={styles.badges}>
     {slot==='gap'&&<Text style={styles.gap}>Poza zmianami</Text>}

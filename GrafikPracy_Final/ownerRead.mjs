@@ -40,6 +40,18 @@ export function buildOwnerWeek(week,data){
   return days;
 }
 
+// Preserve complete validated UTC intervals for the exact existing main-grid
+// geometry (including cross-midnight slots). Never carry private fields.
+export function buildOwnerLayerRows(week,data){
+  buildOwnerWeek(week,data);
+  const rows=[];
+  for(const row of data.kamag){
+    if(row.startsAt!=null)rows.push({start:ownerInstant(row.startsAt),end:ownerInstant(row.endsAt),person:'KAMAG'});
+    if(row.actualStartsAt!=null)rows.push({start:ownerInstant(row.actualStartsAt),end:ownerInstant(row.actualEndsAt),person:'KAMAG · fakt'});
+  }
+  return rows.sort((a,b)=>a.start-b.start);
+}
+
 const clock=new Intl.DateTimeFormat('pl-PL',{
   timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
 });

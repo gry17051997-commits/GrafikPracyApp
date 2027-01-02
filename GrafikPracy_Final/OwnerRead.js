@@ -1,11 +1,13 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {AppState,Platform,Text,TouchableOpacity,View,useWindowDimensions} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {api,API_TOKEN_KEY} from './apiClient';
-import {buildOwnerWeek,readOnce,watchOwner} from './ownerRead.mjs';
+import {OwnerKamagDisplay} from './ScheduleLayers';
+import {buildOwnerLayerRows,readOnce,watchOwner} from './ownerRead.mjs';
 
 const token=()=>AsyncStorage.getItem(API_TOKEN_KEY);
 const path='/owner-read';
+const alwaysCurrent=()=>true;
 const label={color:'#c4d2ec',fontSize:14,lineHeight:22};
 const button={padding:12,borderRadius:12,backgroundColor:'#263958',marginVertical:6};
 
@@ -102,18 +104,20 @@ export function useOwnerGrants(user,users,rosterCheck={generation:0,verified:tru
   };
 }
 
-export default function OwnerRead({user,week}){
+export default function OwnerRead({user,week,days,times,geometryConfirmed,authorizeParent=alwaysCurrent,onOverlayIntent,children}){
   const [revision,setRevision]=useState(null);
   const open=!!revision;
   const [snapshot,set]=useState(null);
   const [attempt,recheck]=useState(0),[checking,setChecking]=useState(true);
-  const requested=useRef(null),failed=useRef(null);
+  const requested=useRef(null),failed=useRef(null),intentGeneration=useRef(0);
+  const captureOwner=useRef({}).current;
+  const prepareOpen=()=>{intentGeneration.current++;onOverlayIntent?.(captureOwner,true);};
   const [foreground,show]=useState(true);
   useEffect(()=>{
     function visibility(){
       const visible=(typeof document==='undefined'||!document.hidden)
         && (!AppState.currentState||AppState.currentState==='active');
-      if(!visible){requested.current=null;failed.current=null;set(null);setRevision(null);setChecking(true);}
+      if(!visible){intentGeneration.current++;requested.current=null;failed.current=null;set(null);setRevision(null);setChecking(true);}
       show(visible);
     }
     const sub=AppState.addEventListener('change',visibility);
@@ -125,12 +129,13 @@ export default function OwnerRead({user,week}){
     };
   },[]);
   useEffect(()=>{
-    if(!foreground)return;
+    if(!foreground||!authorizeParent())return;
     // A failed open remains a visible retry until a new explicit attempt or
     // scope/foreground change; closing it must not start another grant read.
     if(!revision&&failed.current?.user===user&&failed.current.week===week&&failed.current.attempt===attempt)return;
     let live=true,stop;
-    const active=()=>live;
+    const generation=intentGeneration.current;
+    const active=()=>live&&generation===intentGeneration.current&&authorizeParent();
     const close=()=>{
       live=false;
       stop?.();
@@ -143,11 +148,11 @@ export default function OwnerRead({user,week}){
     const query='?week='+encodeURIComponent(week);
     async function load(){
       const request=await session(user,active);
-      if(!live)return;
-      const check=()=>request(path+'/check'+query);
+      if(!active())return;
+      const check=()=>request(path+'/check'+query,'GET',active);
       if(!revision){
         const access=await check();
-        if(live&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
+        if(active()&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
           const intent=requested.current;
           requested.current=null;
           failed.current=null;
@@ -160,8 +165,8 @@ export default function OwnerRead({user,week}){
         return;
       }
       stop=watchOwner({
-        revision,check,read:()=>request(path+query),
-        publish:data=>{const days=buildOwnerWeek(week,data);set({user,week,revision,data:days});setChecking(false);},close
+        revision,check,read:()=>request(path+query,'GET',active),
+        publish:data=>{const rows=buildOwnerLayerRows(week,data);if(active()){set({user,week,revision,data:rows});setChecking(false);}},close
       });
     }
     set(null);
@@ -171,42 +176,34 @@ export default function OwnerRead({user,week}){
       live=false;
       stop?.();
     };
-  },[user,week,revision,foreground,attempt]);
-  if(!foreground)return null;
-  const confirmed=snapshot?.user===user&&snapshot.week===week;
+  },[user,week,revision,foreground,attempt,authorizeParent]);
+  const eligible=foreground&&authorizeParent();
+  const captureActive=eligible&&(open||!!requested.current);
+  useLayoutEffect(()=>{onOverlayIntent?.(captureOwner,captureActive);},[onOverlayIntent,captureOwner,captureActive]);
+  useLayoutEffect(()=>()=>onOverlayIntent?.(captureOwner,false),[onOverlayIntent,captureOwner]);
+  const confirmed=eligible&&snapshot?.user===user&&snapshot.week===week;
   // A denied or failed initial grant check must not strand the reader. A
   // neutral explicit retry reveals no owner data and does not poll while denied.
   const unavailable=failed.current?.user===user&&failed.current.week===week&&failed.current.attempt===attempt;
-  if(!confirmed)return <View>
+  const data=confirmed&&open?snapshot.data:null;
+  const control=!eligible?null:!confirmed?<View>
     {unavailable&&!checking&&<Text accessibilityRole="alert" style={{...label,color:'#ffadad'}}>Nie udało się potwierdzić grafiku. Sprawdź połączenie lub dostęp i spróbuj ponownie.</Text>}
     <TouchableOpacity style={button} accessibilityRole="button"
       accessibilityState={{disabled:checking}} disabled={checking}
-      onPress={()=>{if(checking||requested.current)return;failed.current=null;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
+      onPress={()=>{if(checking||requested.current||!authorizeParent())return;prepareOpen();failed.current=null;requested.current={user,week,attempt:attempt+1};setChecking(true);recheck(n=>n+1);}}>
       <Text style={{...label,fontWeight:'800'}}>{checking?(open?'Wczytuję grafik właściciela i KAMAG…':'Sprawdzam dostęp do grafiku właściciela i KAMAG…'):'Sprawdź dostęp do grafiku właściciela i KAMAG'}</Text>
     </TouchableOpacity>
-  </View>;
-  const data=open?snapshot.data:null;
-  return <View style={{marginVertical:6}}>
-    <TouchableOpacity style={button} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>setRevision(open?null:snapshot.revision)}>
-      <Text style={{...label,fontWeight:'800'}}>{open?'▴':'▾'} Grafik właściciela i KAMAG · tylko odczyt</Text>
+  </View>:<View style={{marginVertical:6}}>
+    <TouchableOpacity style={button} accessibilityRole="switch" accessibilityState={{checked:open}} onPress={()=>{
+      if(!authorizeParent())return;
+      if(!open)prepareOpen();
+      else{intentGeneration.current++;set(null);}
+      setRevision(open?null:snapshot.revision);
+    }}>
+      <Text style={{...label,fontWeight:'800'}}>Grafik właściciela i KAMAG · tylko odczyt · {open?'WŁ.':'WYŁ.'}</Text>
     </TouchableOpacity>
-    {data&&<View style={{backgroundColor:'#191f2a',padding:12,borderRadius:12}}>
-      <Text style={label}>Tydzień od {week} · czas polski</Text>
-      {!data.some(day=>day.blocks.length)&&<Text style={label}>Brak zmian w potwierdzonym tygodniu</Text>}
-      {data.map(day=>{
-        const date=day.date.slice(8,10)+'.'+day.date.slice(5,7),fullDate=date+'.'+day.date.slice(0,4);
-        return <View key={day.date} style={{padding:10,marginTop:8,borderRadius:10,backgroundColor:'#222d40'}}>
-          <Text style={{...label,fontWeight:'800'}}>{day.name} · {fullDate}</Text>
-          {!day.blocks.length&&<Text style={label}>Brak zmian w tym dniu</Text>}
-          {day.blocks.map((block,i)=><View key={block.kind+':'+i} style={{marginTop:5,padding:8,borderRadius:8,
-            backgroundColor:block.kind==='main'?'#254976':block.kind==='plan'?'#744516':'#574022'}}>
-            <Text style={{...label,fontWeight:'800',color:block.kind==='main'?'#c3ddff':'#ffce87'}}>
-              {block.kind==='main'?'Magazyn '+block.warehouse+' · zmiana '+block.shift:block.kind==='plan'?'KAMAG plan':'KAMAG wykonanie'}
-              {' · '+date+' '+block.start+' – '+date+' '+block.end+(block.continued?' · kontynuacja':'')+(block.continues?' · ciąg dalszy następnego dnia':'')}
-            </Text>
-          </View>)}
-        </View>;
-      })}
-    </View>}
+    {data&&data.length===0&&<Text style={label}>Brak zmian KAMAG w potwierdzonym tygodniu</Text>}
+    {open&&<Text style={label}>KAMAG w głównej tabeli · podgląd bez eksportu</Text>}
   </View>;
+  return <>{control}<OwnerKamagDisplay week={week} days={days} times={times} rows={data} geometryConfirmed={geometryConfirmed}>{children}</OwnerKamagDisplay></>;
 }

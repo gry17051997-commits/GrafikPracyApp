@@ -2344,7 +2344,7 @@ test('GP 1.89 PR272 runs every E3 gate against the pinned official 1.88/91 and m
   const pr = await read('../../.github/workflows/pr-validation.yml');
   const release = await read('../../.github/workflows/build-apk.yml');
   const app = JSON.parse(await read('../app.json')).expo;
-  // Historical mapping retained; current version and package tested by PR271 below.
+  // Historical mapping retained; current version and package tested by PR273 below.
   assert.equal(app.android.package,'pl.grafikpracy.app');
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/ownerRead\.test\.mjs/);
   const notes=await read('../RELEASE_NOTES_v1.89.md');
@@ -2375,7 +2375,7 @@ test('GP 1.89 PR272 runs every E3 gate against the pinned official 1.88/91 and m
   assert.match(release,/gh release create "v\$VERSION"/);
 });
 
-test('GP 1.90 PR271 runs every E3 gate against the pinned official 1.89/92 and maps exact release approval', async () => {
+test('GP 1.90 PR273 runs every E3 gate against the pinned official 1.89/92 and maps exact release approval', async () => {
   const fs = await import('node:fs/promises');
   const read = path => fs.readFile(new URL(path, import.meta.url), 'utf8');
   const pr = await read('../../.github/workflows/pr-validation.yml');
@@ -2387,29 +2387,30 @@ test('GP 1.90 PR271 runs every E3 gate against the pinned official 1.89/92 and m
   assert.match(JSON.parse(await read('../package.json')).scripts.test,/tests\/ownerRead\.test\.mjs/);
   const notes=await read('../RELEASE_NOTES_v1.90.md');
   assert.match(notes,/1\.89\/92/);
-  assert.match(notes,/czterech globalnych odczytów/);
-  assert.match(notes,/A→B→A/);
+  assert.match(notes,/głównej tabeli grafiku/);
+  assert.match(notes,/bez osobnej rozpiski/);
+  assert.match(notes,/Bez eksportu prywatnej warstwy/);
   assert.match(notes,/KAMAG/);
   assert.match(notes,/Bez zmian backendu, uprawnień, bazy/);
   const conditions = pr.split('\n').filter(line => /(?:runs-on:|if:).*github\.event\.pull_request\.number == 208/.test(line));
   assert.equal(conditions.length,8);
-  const all=[199,201,202,203,208,209,212,217,218,221,222,223,229,232,240,241,242,252,253,254,257,259,261,263,264,265,195,196,267,268,269,270,272,271];
+  const all=[199,201,202,203,208,209,212,217,218,221,222,223,229,232,240,241,242,252,253,254,257,259,261,263,264,265,195,196,267,268,269,270,272,273];
   for (const line of conditions) for (const number of all) assert.ok(line.includes('github.event.pull_request.number == '+number));
   assert.match(conditions[0],/ubuntu-24\.04/);
   const checksum='35f8d0ca678a892eaf25d0cf9ab42752b88d71e9c1234362bd385aeeae8c0f57';
-  assert.ok(pr.includes('271) tag=v1.89; checksum='+checksum+' ;;'));
-  assert.ok(pr.includes('if [ "$PR_NUMBER" = "271" ]; then\n            # Official baseline asset 986970522, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/e3-baseline/app-release.apk")" = "59786703"\n          fi'));
-  assert.match(pr,/271\) OLD_VERSION=1\.89; OLD_CODE=92; NEW_VERSION=1\.90; NEW_CODE=93 ;;/);
+  assert.ok(pr.includes('273) tag=v1.89; checksum='+checksum+' ;;'));
+  assert.ok(pr.includes('if [ "$PR_NUMBER" = "273" ]; then\n            # Official baseline asset 986970522, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/e3-baseline/app-release.apk")" = "59786703"\n          fi'));
+  assert.match(pr,/273\) OLD_VERSION=1\.89; OLD_CODE=92; NEW_VERSION=1\.90; NEW_CODE=93 ;;/);
   assert.match(pr,/diff -u "\$RUNNER_TEMP\/OLD-certs\.txt" "\$RUNNER_TEMP\/NEW-certs\.txt"/);
   assert.match(pr,/test "\$WEB_RESULT" = success\s+test "\$ANDROID_RESULT" = success/);
-  assert.match(release,/1\.90\) RELEASE_PR=271 ;;/);
-  assert.equal(release.split('1.90) RELEASE_PR=271 ;;').length,2);
+  assert.match(release,/1\.90\) RELEASE_PR=273 ;;/);
+  assert.equal(release.split('1.90) RELEASE_PR=273 ;;').length,2);
   assert.ok(release.includes('if [ "${{ steps.app_version.outputs.value }}" = "1.90" ]; then\n            test "$LATEST_TAG" = "v1.89"\n            test "${{ steps.app_version.outputs.code }}" = "93"\n            # Official baseline asset 986970522, exact verified bytes.\n            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59786703"\n            echo "'+checksum+'  $RUNNER_TEMP/app-release.apk" | sha256sum --check\n          fi'));
   assert.match(release,/if \[ "\$CURRENT_VERSION" = "1\.90" \]; then\s+test "\$OLD_VERSION" = "1\.89"\s+test "\$OLD_CODE" = "92"\s+fi\s+HIGHEST_VERSION=.*"\$OLD_VERSION"/);
   assert.match(release,/\.merge_commit_sha == \$sha and \.base\.ref == "main"/);
   assert.match(release,/\.body == \$expected/);
   assert.match(release,/\.created_at > \$merged and \.updated_at == \.created_at/);
-  assert.match(pr,/if \[ "\$PR_NUMBER" = "271" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=93" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.90"; fi/);
+  assert.match(pr,/if \[ "\$PR_NUMBER" = "273" \]; then adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionCode=93" && adb shell dumpsys package pl\.grafikpracy\.app \| grep -F "versionName=1\.90"; fi/);
   assert.doesNotMatch(pr,/gh release create|gh release upload/);
   assert.match(release,/gh release create "v\$VERSION"/);
 });
