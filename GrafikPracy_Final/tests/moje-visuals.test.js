@@ -92,3 +92,32 @@ test('asset is the unmodified user-provided 1774×887 RGBA PNG',()=>{
   assert.equal(data[25],6);
   assert.equal(createHash('sha256').update(data).digest('hex'),'94b99d8d090d8ef39a075faad8eca373acf96059f5f05943e16b4f18e40a21dd');
 });
+
+test('deployed WWW CSS bounds the viewport, keeps only app scroll regions and leaves horizontal gestures available',()=>{
+  const css=fs.readFileSync(new URL('../web-mobile.css',import.meta.url),'utf8').replace(/\/\*[\s\S]*?\*\//g,'');
+  const block=(selector)=>{
+    const escaped=selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const re=new RegExp('(?:^|})\\s*'+escaped+'\\s*\\{([^}]*)\\}','m');
+    const found=css.match(re);
+    assert.ok(found,'missing viewport rule '+selector);
+    return found[1].replace(/\s+/g,'');
+  };
+  const shared=block('html, body, #root');
+  assert.match(shared,/width:100%;/);
+  assert.match(shared,/min-width:0;/);
+  assert.match(shared,/min-height:0;/);
+  assert.match(shared,/overflow:hidden;/);
+  const dynamic=block('body, #root');
+  assert.match(dynamic,/height:100vh;height:100dvh;/,'usable viewport with fallback rather than mismatched min-height');
+  const root=block('#root');
+  assert.match(root,/display:flex;flex-direction:column;/);
+  assert.match(root,/padding-bottom:env\(safe-area-inset-bottom,0px\);/);
+  const shell=block('#root > div');
+  for(const property of ['width:100%!important','max-width:100%!important','min-width:0!important','height:100%!important','min-height:0!important','flex:110%!important','overflow:hidden!important'])assert.ok(shell.includes(property),property);
+  assert.match(css,/@media\s*\(min-width:701px\)\s*\{\s*#root > div\s*\{\s*max-width:960px !important;\s*margin:0 auto;/);
+  assert.doesNotMatch(css,/width:\s*100vw|overflow-y:\s*auto|scrollbar-gutter:\s*stable|touch-action:\s*pan-y|position:\s*(fixed|sticky)/);
+  assert.match(css,/touch-action:\s*auto/);
+  assert.match(app,/webNav:\{flexShrink:0,width:'100%'/,'normal flex footer, no overlay hack');
+  assert.match(app,/\{Platform\.OS==='web' && <View style=\{S\.webNav\}>/);
+  assert.match(app,/\{Platform\.OS!=='web' && <View style=\{\[S\.nav,/);
+});
