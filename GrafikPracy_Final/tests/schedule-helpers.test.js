@@ -985,8 +985,13 @@ test('actual schedules listener admits summary proof only from explicit current 
  await read([row(key,{shifts:{}},2,true)]);assert.equal(proof.current.weeks.has(key),false);
  current=false;await read([row(key,{shifts:{}})]);assert.equal(proof.current.weeks.has(key),false);
  current=true;await read([row(key,{shifts:{}},'1')]);const ticksBefore=confirmationTicks;
- await assert.doesNotReject(read([row(key,{week:[null]},'1')]));
+ const previousMap=b.remoteShiftMapByWeekRef.current,previousConfig=b.remoteWeekConfigByWeekRef.current,previousRevision={...b.committedRevisionByWeekRef.current},previousUpdatedAt={...b.cloudUpdatedAtByWeekRef.current};
+ await assert.doesNotReject(read([row(other,{shifts:{[('shift_'+other+'_1')]:{person:'P',shift:1}}},2),row(key,{week:[null]},'1')]));
+ assert.equal(owner.current,null,'same invalidation as schedule read error');
+ assert.equal(b.remoteShiftMapByWeekRef.current,previousMap);assert.equal(b.remoteWeekConfigByWeekRef.current,previousConfig);
+ assert.deepEqual(b.committedRevisionByWeekRef.current,previousRevision);assert.deepEqual(b.cloudUpdatedAtByWeekRef.current,previousUpdatedAt);
  assert.equal(proof.current,null,'decode failure cannot keep prior confirmation');assert.equal(confirmationTicks,ticksBefore+1);
  assert.match(errors.at(-1),/Nie można potwierdzić danych wspólnego grafiku/);
+ await read([row(key,{shifts:{}},'1')]);assert.equal(owner.current,'fixture');assert.equal(proof.current.weeks.has(key),true);
  cleanup();assert.equal(proof.current,null);
 });

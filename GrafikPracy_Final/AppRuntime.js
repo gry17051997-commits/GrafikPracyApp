@@ -863,17 +863,17 @@ function AppContent() {
         const remoteWeeks = {};
         const remoteConfigs = {};
         const previousMaps=remoteShiftMapByWeekRef.current,previousConfigs=remoteWeekConfigByWeekRef.current;
-        remoteShiftMapByWeekRef.current = {};
-        remoteWeekConfigByWeekRef.current = {};
+        const nextMaps={},nextConfigs={},nextRevisions={...committedRevisionByWeekRef.current},nextUpdatedAt={...cloudUpdatedAtByWeekRef.current};
 
+        try{
         weekDocs.forEach(d => {
           if (d.metadata.hasPendingWrites) return;
           const data = d.data() || {};
-          if(Number.isSafeInteger(committedRevisionByWeekRef.current[d.id])&&(!Number.isSafeInteger(d.revision)||d.revision<committedRevisionByWeekRef.current[d.id])){
-            if(previousMaps[d.id])remoteShiftMapByWeekRef.current[d.id]=previousMaps[d.id];
-            if(previousConfigs[d.id]){remoteConfigs[d.id]=previousConfigs[d.id];remoteWeekConfigByWeekRef.current[d.id]=previousConfigs[d.id];}return;
+          if(Number.isSafeInteger(nextRevisions[d.id])&&(!Number.isSafeInteger(d.revision)||d.revision<nextRevisions[d.id])){
+            if(previousMaps[d.id])nextMaps[d.id]=previousMaps[d.id];
+            if(previousConfigs[d.id]){remoteConfigs[d.id]=previousConfigs[d.id];nextConfigs[d.id]=previousConfigs[d.id];}return;
           }
-          if(Number.isSafeInteger(d.revision))committedRevisionByWeekRef.current[d.id]=d.revision;
+          if(Number.isSafeInteger(d.revision))nextRevisions[d.id]=d.revision;
           const shiftMap = data.shifts && typeof data.shifts === 'object'
             ? data.shifts
             : weekToShiftMap(data.week || [], d.id);
@@ -898,20 +898,29 @@ function AppContent() {
               data.week.every(day=>plain(day)&&Array.isArray(day.shifts)&&day.shifts.length<=2&&day.shifts.every((row,index)=>validRow(row,index+1)));
             if(explicitMap||explicitLegacyWeek)confirmedSummaryWeeks.add(d.id);
           }
-          remoteShiftMapByWeekRef.current[d.id] = shiftMap;
+          nextMaps[d.id] = shiftMap;
           if (data.config) {
             remoteConfigs[d.id] = data.config;
-            remoteWeekConfigByWeekRef.current[d.id] = data.config;
+            nextConfigs[d.id] = data.config;
           }
-          cloudUpdatedAtByWeekRef.current[d.id] = data.updatedAt?.toMillis?.() ?? null;
+          nextUpdatedAt[d.id] = data.updatedAt?.toMillis?.() ?? null;
         });
 
-        if(mainWriteLockRef.current)for(const [key,map] of Object.entries(previousMaps))if(!Object.hasOwn(remoteShiftMapByWeekRef.current,key)&&Number.isSafeInteger(committedRevisionByWeekRef.current[key])){remoteShiftMapByWeekRef.current[key]=map;if(previousConfigs[key]){remoteConfigs[key]=previousConfigs[key];remoteWeekConfigByWeekRef.current[key]=previousConfigs[key];}}
-        cloudApplying.current = true;
-        Object.entries(remoteShiftMapByWeekRef.current).forEach(([key, shiftMap]) => {
-          const fallback = emptyWeek(remoteWeekConfigByWeekRef.current[key]?.warehouse || warehouse);
+        if(mainWriteLockRef.current)for(const [key,map] of Object.entries(previousMaps))if(!Object.hasOwn(nextMaps,key)&&Number.isSafeInteger(nextRevisions[key])){nextMaps[key]=map;if(previousConfigs[key]){remoteConfigs[key]=previousConfigs[key];nextConfigs[key]=previousConfigs[key];}}
+        Object.entries(nextMaps).forEach(([key, shiftMap]) => {
+          const fallback = emptyWeek(nextConfigs[key]?.warehouse || warehouse);
           remoteWeeks[key] = shiftMapToWeek(shiftMap, fallback, key);
         });
+        }catch(error){
+          if(active&&globalReadCurrent()&&globalReadGeneration()===readGeneration&&currentCloudUidRef.current===ownerUid){
+            scheduleExportOwnerRef.current=null;
+            setCloudError('Nie można potwierdzić danych wspólnego grafiku.');
+          }
+          return;
+        }
+        remoteShiftMapByWeekRef.current=nextMaps;remoteWeekConfigByWeekRef.current=nextConfigs;
+        committedRevisionByWeekRef.current=nextRevisions;cloudUpdatedAtByWeekRef.current=nextUpdatedAt;
+        cloudApplying.current = true;
         scheduleExportOwnerRef.current=ownerUid;
         summaryWeekConfirmationRef.current={scope:globalReadScope,generation:readGeneration,weeks:confirmedSummaryWeeks};
         if(ownerUid)legacyScheduleCacheRef.current=null;
