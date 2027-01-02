@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path');
+const app=path.resolve(process.argv[2]),dest=path.resolve(process.argv[3]),h=__dirname;
+if(fs.existsSync(dest))throw Error('fixture destination already exists');
+fs.mkdirSync(dest,{recursive:true});
+const files=['ScheduleRangePanel.js','ScheduleLayers.js','scheduleRange.mjs','scheduleLayers.mjs','scheduleRangeCapture.mjs','scheduleExportPresentation.mjs','KamagCalendar.js','kamagCalendar.mjs','kamagViewModel.mjs','TripHistoryPanel.js','TripStops.js','warehouseLocations.js','validTripStops.js','tripActivityStatus.mjs','tripTimingEvidence.mjs','tripGoogleMapsUrl.js','visibleTripHistoryExport.mjs'];
+for(const f of files)fs.copyFileSync(path.join(app,f),path.join(dest,f));
+for(const f of ['App.js','apiClient.js','check.py'])fs.copyFileSync(path.join(h,f),path.join(dest,f));
+fs.copyFileSync(path.join(app,'scripts/e3-android-smoke.py'),path.join(dest,'e3-android-smoke.py'));
+const pkg=JSON.parse(fs.readFileSync(path.join(app,'package.json'),'utf8'));
+fs.writeFileSync(path.join(dest,'package.json'),JSON.stringify({name:'combined-visual-fixture',version:'1.0.0',private:true,main:'index.js',dependencies:pkg.dependencies,devDependencies:pkg.devDependencies}));
+fs.symlinkSync(path.join(app,'node_modules'),path.join(dest,'node_modules'),'dir');
+fs.writeFileSync(path.join(dest,'index.js'),"import {registerRootComponent} from 'expo';import App from './App';registerRootComponent(App);");
+fs.writeFileSync(path.join(dest,'app.json'),JSON.stringify({expo:{name:'Combined fixture only',slug:'combined-visual-fixture',version:'1.0.0',android:{package:'com.example.gpcombinedfixture',versionCode:1},web:{bundler:'metro'}}}));
+console.log('FIXTURE exact source SHA256');for(const f of files)console.log(require('crypto').createHash('sha256').update(fs.readFileSync(path.join(dest,f))).digest('hex'),f);
