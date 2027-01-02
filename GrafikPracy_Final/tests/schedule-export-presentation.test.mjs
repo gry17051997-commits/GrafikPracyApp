@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as rangeModel from '../scheduleRange.mjs';
 import * as layerModel from '../scheduleLayers.mjs';
 import {localIso,kamagPlanKind,warsawFields} from '../kamagViewModel.mjs';
 import {buildScheduleExportPresentation,renderSchedulePrintHtml,planScheduleJpgCapture,SCHEDULE_PRINT_PRESETS,initialScheduleExportPages,splitScheduleExportPages} from '../scheduleExportPresentation.mjs';
@@ -21,11 +22,13 @@ function withCells(f){
   const meta={planKind:kamagPlanKind(new Date(plan.start).toISOString(),new Date(plan.end).toISOString()),plannedStart:plan.start,plannedEnd:plan.end};
   effective.push({...plan,...meta,effective:!fact});if(fact)effective.push({...fact,...meta,effective:true});
  }
+ const allSeen=new Map();
  for(const w of f.weeks){
   const sample=w.days[0].shifts,times={s1:sample[0].startTime,e1:sample[0].endTime,s2:sample[1].startTime,e2:sample[1].endTime};
   const days=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===date(w.week,i))||{shifts:sample});
   const cells=layerModel.projectEffectiveKamagTiles?layerModel.projectEffectiveKamagTiles(w.week,effective,w.dates):layerModel.projectKamagCells(w.week,days,times,all,w.dates);
-  for(const d of w.days)d.kamagCells=cells[d.date];
+  let marks=null;try{marks=rangeModel.projectAllKamagRangeMarks?.(w.week,days,times,all,w.dates,allSeen);}catch{}
+  for(const d of w.days){d.kamagCells=cells[d.date];if(marks)d.allKamagMarks=marks[d.date];}
  }
  return f;
 }
@@ -138,6 +141,9 @@ test('selected model keeps normal shift and one full fact II tile with planned i
  assert.equal(sat.kamagCells.slots[1][0].intervalText,'2027-01-09 18:15 – 2027-01-10 05:30');assert.equal(sat.kamagCells.slots[1][0].planText,'Plan: 2027-01-09 18:00 – 2027-01-10 06:00');
  assert.equal(sat.layers.filter(x=>x.kind==='kamag').length,1);assert.equal(sun.layers.filter(x=>x.kind==='kamag').length,0);
  const all=buildScheduleExportPresentation(f);assert.equal(all.pages[0].days[5].kamagCells,undefined);
+ assert.deepEqual(all.pages[0].days[5].allKamagMarks?.slots.map(xs=>xs.map(x=>x.time)),[['18:00–20:00','18:15–20:00'],['20:00–06:00 +1','20:00–05:30 +1']]);
+ assert.ok(!all.pages[0].days[5].layers.some(x=>x.kind==='kamag'));
+ assert.doesNotMatch(renderSchedulePrintHtml(all),/18:00–00:00/);
  const bad=structuredClone(f);bad.weeks[0].days[5].kamagCells.slots[1][0].time='09:00–10:00';
  assert.throws(()=>buildScheduleExportPresentation(bad,{person:'P',personLabel:'FIXTURE'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
@@ -184,4 +190,19 @@ test('selected range export confirms 24-hour spring DST fact ends on +2 civil da
  assert.match(renderSchedulePrintHtml(m),/23:30–00:30 \+2/);
  const bad=structuredClone(f);bad.weeks[0].days[5].kamagCells.slots[1][0].time='23:30–00:30 +1';
  assert.throws(()=>buildScheduleExportPresentation(bad,{person:'P',personLabel:'Fixture'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
+});
+
+test('all-person range print uses identical pale chips in I/II plus true outside annotations; malformed proof never exports',()=>{
+ const f=fixture();f.layerSelection.kamag=true;
+ const day=f.weeks[0].days[0];day.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–00:00 +1',continued:false,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
+ for(const w of f.weeks)for(const d of w.days){Object.assign(d.shifts[0],{startTime:'08:00',endTime:'20:00'});Object.assign(d.shifts[1],{startTime:'20:00',endTime:'08:00'});}
+ withCells(f);const model=buildScheduleExportPresentation(f),row=model.pages[0].days[0];
+ assert.deepEqual(row.allKamagMarks?.slots,[[{label:'KAMAG',time:'18:00–20:00'}],[{label:'KAMAG',time:'20:00–06:00 +1'}]]);
+ assert.equal(row.shifts[1].status,'free');assert.ok(!row.layers.some(x=>x.kind==='kamag'));
+ const html=renderSchedulePrintHtml(model);assert.match(html,/<td class="shift occupied"[^>]*>.*?<div class="kamag-slot"><b>KAMAG<\/b><br>18:00–20:00<\/div><\/td><td class="shift free"><b>Wolna<\/b><div class="kamag-slot"><b>KAMAG<\/b><br>20:00–06:00 \+1<\/div><\/td>/);
+ assert.doesNotMatch(html,/18:00–00:00|ownerKey|38000/);
+ const missing=structuredClone(f);delete missing.weeks[0].days[0].allKamagMarks;assert.throws(()=>buildScheduleExportPresentation(missing),/SCHEDULE_EXPORT_UNAVAILABLE/);
+ const bad=structuredClone(f);bad.weeks[0].days[0].allKamagMarks.slots[0][0].ownerKey='P';assert.throws(()=>buildScheduleExportPresentation(bad),/SCHEDULE_EXPORT_UNAVAILABLE/);
+ const selected=buildScheduleExportPresentation(f,{person:'P',personLabel:'Fixture'});assert.equal(selected.pages[0].days[0].allKamagMarks,undefined);
+ assert.equal(selected.pages[0].days[0].kamagCells.slots[1][0].time,'18:00–06:00 +1');
 });
