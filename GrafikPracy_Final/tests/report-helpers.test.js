@@ -202,7 +202,7 @@ function mountedReportConsumerHarness(){
    previousUser=cloudUser;hasRendered=true;authState=cloudUser;
    let effect,dependencies,cursor=0;
    const args={
-    CENTRAL_API_ENABLED:true,db:{},cloudUser,cloudRole,rangeLogoutPendingRef,
+    CENTRAL_API_ENABLED:true,db:{},cloudUser,cloudRole,rangeLogoutPendingRef,retireGlobalReads:()=>{},
     setCloudUserState:next=>{authState=next;},
     useState:()=>[epoch,next=>{epoch=typeof next==='function'?next(epoch):next;}],
     useRef:value=>{const i=cursor++;return refs[i]??={current:value};},useEffect:(fn,deps)=>{effect=fn;dependencies=deps;},
