@@ -575,3 +575,220 @@ test('KAMAG one-tile presentation never changes Friday night collision on Saturd
  assert.throws(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'05:00',endTime:'14:00'}},{hours:8},month),/KAMAG_COLLISION/);
  assert.doesNotThrow(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'06:00',endTime:'14:00'}},{hours:8},month));
 });
+
+test('guest summary never selects remembered payroll and central employee uses only the current confirmed binding',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ // Execute the actual selection and day-list declarations with a synthetic
+ // previous-account fixture. The older code selects fixture-old in guest mode.
+ const start=app.indexOf('  const summaryAllowed=')>=0?app.indexOf('  const summaryAllowed='):app.indexOf('  const summaryViewPerson =');
+ const end=app.indexOf('\n\nconst settings',start);
+ assert.ok(start>=0&&end>start);
+ const actual=app.slice(start,end);
+ const personKeys=['fixture-old','fixture-current'];
+ const week=[{shifts:[{person:personKeys[0]},{person:personKeys[1]}]}];
+ const employee={uid:'fixture-B',role:'employee',personKey:personKeys[1]};
+ const admin={uid:'fixture-A',role:'admin',personKey:personKeys[0]};
+ const identity=u=>u?JSON.stringify([u.uid,u.role,u.personKey,u.disabled===true]):null;
+ const evaluate=(overrides={})=>{
+  const bindings={
+   CENTRAL_API_ENABLED:true,guestMode:false,guestModeRef:{current:false},
+   rangeLogoutPending:false,rangeLogoutPendingRef:{current:0},cloudRole:'employee',cloudRoleRef:{current:'employee'},
+   personalAccess:true,cloudUser:employee,reportIdentityFor:identity,reportIdentityRef:{current:identity(employee)},
+   summaryPerson:'all',myPerson:personKeys[0],PERSON_KEYS:personKeys,ACTIVE_PERSON_KEYS:personKeys,
+   currentWeek:week,DAYS:['Poniedziałek'],shortDate:()=> '01.01',addDays:()=>new Date(0),weekStart:new Date(0),
+   ...overrides
+  };
+  return new Function(...Object.keys(bindings),actual+';return {allowed:typeof summaryAllowed==="undefined"?true:summaryAllowed,summaryViewPerson,selectedSummaryKeys,selectedWorkDays};')(...Object.values(bindings));
+ };
+ const noPrivate=state=>{assert.equal(state.allowed,false);assert.equal(state.summaryViewPerson,null);assert.deepEqual(state.selectedSummaryKeys,[]);assert.deepEqual(state.selectedWorkDays,[]);};
+ noPrivate(evaluate({guestMode:true,guestModeRef:{current:true},personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ noPrivate(evaluate({guestModeRef:{current:true}}));
+ noPrivate(evaluate({rangeLogoutPending:true}));
+ noPrivate(evaluate({rangeLogoutPendingRef:{current:1}}));
+ noPrivate(evaluate({personalAccess:false}));
+ noPrivate(evaluate({cloudRoleRef:{current:'admin'}}));
+ noPrivate(evaluate({reportIdentityRef:{current:identity(admin)}}));
+ // Same UID with a newly authenticated role/binding must not authorize the
+ // previous render; only the rebound, fully current account can disclose.
+ const rebound={...employee,personKey:personKeys[0]};
+ noPrivate(evaluate({reportIdentityRef:{current:identity(rebound)}}));
+ assert.deepEqual(evaluate({cloudUser:rebound,reportIdentityRef:{current:identity(rebound)},myPerson:personKeys[1]}).selectedSummaryKeys,[personKeys[0]]);
+ noPrivate(evaluate({reportIdentityRef:{current:identity({...employee,disabled:true})}}));
+ noPrivate(evaluate({cloudUser:{...employee,personKey:null},reportIdentityRef:{current:identity({...employee,personKey:null})}}));
+ noPrivate(evaluate({ACTIVE_PERSON_KEYS:[personKeys[0]]}));
+ noPrivate(evaluate({cloudRole:'locator',cloudRoleRef:{current:'locator'},cloudUser:{...employee,role:'locator'},reportIdentityRef:{current:identity({...employee,role:'locator'})}}));
+ const current=evaluate();assert.deepEqual(current.selectedSummaryKeys,[personKeys[1]]);
+ assert.deepEqual(current.selectedWorkDays[0].shifts.map(x=>x.person),[personKeys[1]]);
+ assert.deepEqual(evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)}}).selectedSummaryKeys,personKeys);
+ assert.deepEqual(evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)},summaryPerson:personKeys[0]}).selectedSummaryKeys,[personKeys[0]]);
+ assert.deepEqual(evaluate({CENTRAL_API_ENABLED:false,personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}).selectedSummaryKeys,[personKeys[0]]);
+ noPrivate(evaluate({CENTRAL_API_ENABLED:false,guestMode:true,guestModeRef:{current:true},personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ noPrivate(evaluate({CENTRAL_API_ENABLED:true,personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ const summary=app.slice(app.indexOf("tab==='summary' ? ("),app.indexOf("{Platform.OS==='web' && <View style={S.webNav}>"));
+ assert.match(summary,/\{!summaryAllowed\?<View testID="summary-access-notice"/);
+ const protectedStart=summary.indexOf('</View>:<>');
+ assert.ok(protectedStart>0);
+ assert.doesNotMatch(summary.slice(0,protectedStart),/item\.money|selectedSummaryKeys\.map|currentWeek\.map|WYPŁATA|Wszyscy/);
+ assert.match(summary.slice(protectedStart),/selectedSummaryKeys\.map\(key=>/);
+ assert.match(summary.slice(protectedStart),/item\.money/);
+ assert.match(summary.slice(protectedStart),/Kalendarz przepracowanych dni/);
+ assert.match(summary.slice(0,protectedStart),/onPress=\{returnToLogin\}/);
+ // Render the actual shared Android/WWW summary JSX, not a surrogate model.
+ const {createRequire}=await import('node:module');const require=createRequire(import.meta.url),babel=require('@babel/core');
+ const markupStart=summary.indexOf("tab==='summary' ? (")+"tab==='summary' ? (".length;
+ const markupEnd=summary.indexOf("</ScrollView>) : cloudRole==='locator'")+ "</ScrollView>".length;
+ assert.ok(markupEnd>markupStart);
+ const jsx=summary.slice(markupStart,markupEnd);
+ const renderedCode=babel.transformSync('function renderSummary(){return ('+jsx+');}',{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
+ const React={Fragment:Symbol('Fragment'),createElement(type,props,...children){return {type,props:props||{},children}}};
+ const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
+ const allText=x=>Array.isArray(x)?x.flatMap(allText):x&&typeof x==='object'?allText(x.children):typeof x==='string'||typeof x==='number'?[String(x)]:[];
+ let returnCalls=0;
+ const mount=(os,selection,overrides={})=>{
+  const bindings={React,View:'View',Text:'Text',ScrollView:'ScrollView',TouchableOpacity:'TouchableOpacity',S:{},header:null,
+   Platform:{OS:os},summaryAllowed:selection.allowed,summaryViewPerson:selection.summaryViewPerson,
+   selectedSummaryKeys:selection.selectedSummaryKeys,selectedWorkDays:selection.selectedWorkDays,
+   cloudRole:'employee',guestMode:false,summaryPerson:'all',setSummaryPerson:()=>{},returnToLogin:()=>returnCalls++,
+   PEOPLE:{[personKeys[0]]:{name:'FIXTURE OLD PRIVATE'},[personKeys[1]]:{name:'FIXTURE CURRENT'}},
+   PERSON_KEYS:personKeys,currentWeek:week,totals:{[personKeys[0]]:{shifts:9,hours:90,money:720},[personKeys[1]]:{shifts:1,hours:10,money:300}},
+   personColor:()=> '#111111',fullDate:()=> '01.01.2027',shortDate:()=> '01.01',addDays:()=>new Date(0),weekStart:new Date(0),DAYS:['Poniedziałek'],
+   ...overrides};
+  return new Function(...Object.keys(bindings),renderedCode+';return renderSummary();')(...Object.values(bindings));
+ };
+ for(const os of ['android','web']){
+  // Deliberately pass stale private selection/totals to test the render barrier.
+  const guest=mount(os,{...evaluate(),allowed:false},{guestMode:true,summaryViewPerson:personKeys[0],selectedSummaryKeys:[personKeys[0]]});
+  const guestText=allText(guest).join(' ');
+  assert.match(guestText,/Zaloguj się/);
+  assert.doesNotMatch(guestText,/FIXTURE OLD PRIVATE|720|WYPŁATA|Kalendarz przepracowanych dni|Wszyscy/);
+  flatten(guest).find(x=>x.props.accessibilityLabel==='Wróć do logowania').props.onPress();
+  const employeeTree=mount(os,current);const employeeText=allText(employeeTree).join(' ');
+  assert.match(employeeText,/FIXTURE CURRENT/);assert.match(employeeText,/300/);
+  assert.doesNotMatch(employeeText,/FIXTURE OLD PRIVATE|720|Wszyscy/);
+  const adminTree=mount(os,evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)}}),{cloudRole:'admin'});
+  assert.match(allText(adminTree).join(' '),/FIXTURE OLD PRIVATE/);
+ }
+ assert.equal(returnCalls,2);
+ const publicWrapper=fs.readFileSync(new URL('../App.js',import.meta.url),'utf8');
+ assert.match(publicWrapper,/if \(\['P','M','L'\]\.includes\(publicPerson\)\) return <PublicScheduleView personKey=\{publicPerson\}\/>/);
+});
+
+
+function guestAuthHarness(app,options={}){
+ const modernStart=app.indexOf('  const authScreenGeneration=');
+ const start=modernStart>=0?modernStart:app.indexOf('  const cloudLogin = async () =>'),end=app.indexOf('  const cloudLogout = async () =>',start);
+ assert.ok(start>=0&&end>start);
+ const actual=app.slice(start,end),calls=[];
+ const identity=u=>u?JSON.stringify([u.uid,u.role,u.personKey??null,u.disabled===true]):null;
+ const state={ready:options.ready??true,user:options.user??null,role:options.user?.role??'employee'};
+ const cloudReadyRef={current:state.ready},guestModeRef={current:false},authBusyRef={current:false};
+ const reportIdentityRef={current:identity(state.user),durationGeneration:0},rangeLogoutPendingRef={current:0,durationGeneration:0};
+ const record=key=>value=>calls.push([key,value]);
+ const setGuestMode=v=>{if(guestModeRef.current!==v)reportIdentityRef.durationGeneration++;guestModeRef.current=v;calls.push(['guest',v]);};
+ const setCloudUser=v=>{const next=identity(v);if(reportIdentityRef.current!==next)reportIdentityRef.durationGeneration++;reportIdentityRef.current=next;state.user=v;calls.push(['user',v]);};
+ const setCloudRole=v=>{if(state.role!==v)reportIdentityRef.durationGeneration++;state.role=v;calls.push(['role',v]);};
+ const setCloudReady=v=>{cloudReadyRef.current=v;state.ready=v;calls.push(['ready',v]);};
+ let resolveLogin,resolveRegister;
+ const loginDeferred=new Promise(resolve=>{resolveLogin=resolve;});
+ const registerDeferred=new Promise(resolve=>{resolveRegister=resolve;});
+ const render=()=>{
+  const bindings={cloudReady:state.ready,cloudUser:state.user,cloudReadyRef,guestModeRef,authBusyRef,reportIdentityRef,rangeLogoutPendingRef,
+   setGuestMode,setTab:record('tab'),setAuthEmail:record('email'),setAuthPassword:record('password'),setCloudError:record('error'),
+   setAuthBusy:record('busy'),setRememberLogin:record('remember'),setCloudUser,setCloudRole,setCloudReady,
+   AsyncStorage:{setItem:async(...args)=>calls.push(['storage',...args])},REMEMBER_LOGIN_KEY:'fixture',authEmail:'fixture@example.invalid',authPassword:'fixture-only',
+   apiLogin:()=>{calls.push(['login']);return loginDeferred;},api:()=>{calls.push(['register']);return registerDeferred;}};
+  return new Function(...Object.keys(bindings),actual+';return {cloudLogin,cloudRegister,enterGuestMode,returnToLogin};')(...Object.values(bindings));
+ };
+ const finishBoot=user=>{setCloudUser(user);setCloudRole(user?.role??'employee');setGuestMode(false);setCloudReady(true);};
+ const beginLogout=()=>{rangeLogoutPendingRef.current++;rangeLogoutPendingRef.durationGeneration++;};
+ const finishLogout=()=>{setCloudUser(null);setCloudRole('employee');setCloudReady(true);rangeLogoutPendingRef.current--;};
+ return {calls,state,cloudReadyRef,guestModeRef,authBusyRef,reportIdentityRef,rangeLogoutPendingRef,render,resolveLogin,resolveRegister,finishBoot,beginLogout,finishLogout};
+}
+
+test('guest admission and visible return action do not race session verification or login/register',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ for(const options of [{ready:false},{user:{uid:'fixture',role:'employee'}}]){
+  const h=guestAuthHarness(app,options);h.render().enterGuestMode();assert.deepEqual(h.calls,[]);
+ }
+ const busy=guestAuthHarness(app);busy.authBusyRef.current=true;busy.render().enterGuestMode();assert.deepEqual(busy.calls,[]);
+ const h=guestAuthHarness(app),entry=h.render();entry.enterGuestMode();
+ assert.deepEqual(h.calls,[['email',''],['password',''],['error',''],['guest',true],['tab','teraz']]);
+ assert.equal(h.guestModeRef.current,true);
+ const previous=h.calls.slice();entry.enterGuestMode();await entry.cloudLogin();await entry.cloudRegister();assert.deepEqual(h.calls,previous);
+ const guest=h.render();guest.returnToLogin();assert.deepEqual(h.calls.slice(-5),[['email',''],['password',''],['error',''],['guest',false],['tab','grafik']]);
+ assert.equal(h.guestModeRef.current,false);
+ const ended=h.calls.slice();guest.returnToLogin();assert.deepEqual(h.calls,ended);
+ const pending=guestAuthHarness(app),loginScreen=pending.render(),login=loginScreen.cloudLogin();assert.equal(pending.authBusyRef.current,true);
+ const before=pending.calls.slice();loginScreen.enterGuestMode();assert.deepEqual(pending.calls,before);
+ await loginScreen.cloudLogin();await loginScreen.cloudRegister();
+ pending.resolveLogin({uid:'fixture',role:'employee'});await login;
+ assert.equal(pending.calls.filter(x=>x[0]==='login').length,1);assert.equal(pending.calls.filter(x=>x[0]==='register').length,0);
+ assert.equal(pending.authBusyRef.current,false);assert.equal(pending.guestModeRef.current,false);
+ const registering=guestAuthHarness(app),registerScreen=registering.render(),registration=registerScreen.cloudRegister();assert.equal(registering.authBusyRef.current,true);
+ const registerBefore=registering.calls.slice();registerScreen.enterGuestMode();assert.deepEqual(registering.calls,registerBefore);
+ await registerScreen.cloudLogin();await registerScreen.cloudRegister();
+ registering.resolveRegister({token:'fixture-token',user:{uid:'fixture',role:'employee'}});await registration;
+ assert.equal(registering.calls.filter(x=>x[0]==='register').length,1);assert.equal(registering.calls.filter(x=>x[0]==='login').length,0);
+ assert.equal(registering.authBusyRef.current,false);assert.equal(registering.guestModeRef.current,false);
+ assert.equal(h.calls.some(x=>x[0]==='storage'||x[0]==='remember'),false);
+ assert.equal((app.match(/accessibilityLabel="Wróć do logowania"[^>]+onPress=\{returnToLogin\}/g)||[]).length,2);
+ for(const handler of ['cloudLogin','cloudRegister','enterGuestMode']){
+  const button=app.match(new RegExp('<TouchableOpacity[^>]+onPress=\\{'+handler+'\\}'));
+  assert.ok(button);assert.match(button[0],/disabled=\{!cloudReady\|\|authBusy\|\|rangeLogoutPending\}/);
+ }
+ assert.match(app,/if \(CENTRAL_API_ENABLED && \(!cloudUser \|\| !cloudReady\) && !guestMode\)/);
+ assert.match(app,/\{!guestMode&&!guestModeRef\.current&&<>\s*<Text style=\{S\.section\}>Mój profil/);
+});
+
+test('completed auth and logout epochs retire stale login and guest callbacks, including A→logout→A',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const user={uid:'fixture-A',role:'admin',personKey:'fixture'};
+ const h=guestAuthHarness(app),oldScreen=h.render(),login=oldScreen.cloudLogin();
+ h.resolveLogin(user);h.resolveRegister({token:'fixture-token',user});await login;
+ assert.ok(h.reportIdentityRef.current);
+ // The old closure still captured null cloudUser, even though the
+ // synchronous setter now knows the authenticated UID.
+ let before=h.calls.slice();oldScreen.enterGuestMode();
+ assert.equal(h.guestModeRef.current,false,'stale guest callback admitted an authenticated account');
+ assert.deepEqual(h.calls,before);
+ await oldScreen.cloudLogin();await oldScreen.cloudRegister();assert.deepEqual(h.calls,before);
+ h.beginLogout();const duringLogout=h.render();before=h.calls.slice();
+ duringLogout.enterGuestMode();await duringLogout.cloudLogin();await duringLogout.cloudRegister();assert.deepEqual(h.calls,before);
+ h.finishLogout();before=h.calls.slice();
+ assert.equal(h.reportIdentityRef.current,null);
+ oldScreen.enterGuestMode();await oldScreen.cloudLogin();await oldScreen.cloudRegister();assert.deepEqual(h.calls,before,'old anonymous callback revived after logout');
+ const anonymous=h.render();anonymous.enterGuestMode();assert.equal(h.guestModeRef.current,true);
+ const firstGuest=h.render();firstGuest.returnToLogin();assert.equal(h.guestModeRef.current,false);
+ const newAnonymous=h.render();newAnonymous.enterGuestMode();assert.equal(h.guestModeRef.current,true);
+ before=h.calls.slice();firstGuest.returnToLogin();assert.deepEqual(h.calls,before,'old guest callback revived in a later guest session');
+ h.render().returnToLogin();assert.equal(h.guestModeRef.current,false);
+ const current=h.render();await current.cloudLogin();assert.ok(h.reportIdentityRef.current);assert.equal(h.guestModeRef.current,false);
+ // The registration success path retires a captured guest callback too.
+ const r=guestAuthHarness(app),registerScreen=r.render(),registration=registerScreen.cloudRegister();
+ r.resolveRegister({token:'fixture-token',user});await registration;before=r.calls.slice();
+ registerScreen.enterGuestMode();assert.equal(r.guestModeRef.current,false);assert.deepEqual(r.calls,before);
+});
+
+test('boot apiMe must settle before new authentication and its old render never becomes admissible',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const a={uid:'fixture-A',role:'admin'},b={uid:'fixture-B',role:'employee',personKey:'fixture'};
+ const h=guestAuthHarness(app,{ready:false}),oldBoot=h.render();
+ h.resolveLogin(b);h.resolveRegister({token:'fixture-token',user:b});
+ await oldBoot.cloudLogin();await oldBoot.cloudRegister();oldBoot.enterGuestMode();
+ assert.deepEqual(h.calls,[],'login/register sent before initial apiMe settled');
+ h.finishBoot(a);const before=h.calls.slice();
+ oldBoot.enterGuestMode();await oldBoot.cloudLogin();await oldBoot.cloudRegister();assert.deepEqual(h.calls,before);
+ assert.equal(h.state.user,a);assert.equal(h.guestModeRef.current,false);
+ // A boot that confirms no session allows the fresh login render, never
+ // the disabled callback captured before that confirmation.
+ const none=guestAuthHarness(app,{ready:false}),disabled=none.render();
+ none.resolveLogin(b);none.resolveRegister({token:'fixture-token',user:b});none.finishBoot(null);
+ const calls=none.calls.slice();await disabled.cloudLogin();await disabled.cloudRegister();disabled.enterGuestMode();assert.deepEqual(none.calls,calls);
+ await none.render().cloudLogin();assert.equal(none.state.user,b);
+ assert.match(app,/const \[cloudReady,setCloudReadyState\] = useState\(!CENTRAL_API_ENABLED\);/);
+ assert.match(app,/const cloudReadyRef=useRef\(cloudReady\);/);
+ assert.match(app,/const setCloudReady=next=>\{cloudReadyRef\.current=next;setCloudReadyState\(next\);\};/);
+ const boot=app.slice(app.indexOf("const user=await apiMe();"),app.indexOf("  },[]);",app.indexOf("const user=await apiMe();")));
+ assert.match(boot,/setCloudUser\(user\|\|null\)/);
+ assert.match(boot,/finally\{\s*if\(mounted\)setCloudReady\(true\)/);
+});

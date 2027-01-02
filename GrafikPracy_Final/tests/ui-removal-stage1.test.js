@@ -106,14 +106,20 @@ test('E3: formularz logowania zachowuje akcje, dostępność i przewijanie', () 
     /accessibilityLabel="Hasło" value=\{authPassword\} onChangeText=\{setAuthPassword\} secureTextEntry/,
     /accessibilityRole="checkbox" accessibilityState=\{\{checked:rememberLogin\}\}/,
     /onPress=\{\(\)=>setRememberLogin\(v=>!v\)\}/,
-    /disabled=\{authBusy\} onPress=\{cloudLogin\}/,
+    /disabled=\{!cloudReady\|\|authBusy\|\|rangeLogoutPending\} accessibilityState=\{\{disabled:!cloudReady\|\|authBusy\|\|rangeLogoutPending\}\} onPress=\{cloudLogin\}/,
     /authBusy\?'LOGOWANIE…':'ZALOGUJ SIĘ'/,
-    /disabled=\{authBusy\} onPress=\{cloudRegister\}/,
-    /onPress=\{\(\)=>\{setGuestMode\(true\);setTab\('teraz'\)\}\}/,
+    /disabled=\{!cloudReady\|\|authBusy\|\|rangeLogoutPending\} accessibilityState=\{\{disabled:!cloudReady\|\|authBusy\|\|rangeLogoutPending\}\} onPress=\{cloudRegister\}/,
+    /accessibilityRole="button" disabled=\{!cloudReady\|\|authBusy\|\|rangeLogoutPending\} accessibilityState=\{\{disabled:!cloudReady\|\|authBusy\|\|rangeLogoutPending\}\}[^>]*onPress=\{enterGuestMode\}/,
     /\{!!cloudError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
     /\{!!localStorageError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite"/,
     /<\/ScrollView><\/KeyboardAvoidingView><\/SafeAreaView>/,
   ]) assert.match(form, pattern);
+  // All three actions must independently reject stale or unready sessions,
+  // not merely appear disabled in the rendered form.
+  assert.match(runtime,/const authScreenCurrent=\(\)=>cloudReady&&cloudReadyRef\.current&&!authBusyRef\.current&&\s*!rangeLogoutPendingRef\.current&&reportIdentityRef\.current===null&&\s*\(reportIdentityRef\.durationGeneration\?\?0\)===authScreenGeneration&&\s*\(rangeLogoutPendingRef\.durationGeneration\?\?0\)===authLogoutGeneration;/);
+  assert.match(runtime,/const cloudLogin = async \(\) => \{\s*if\(!authScreenCurrent\(\)\|\|guestModeRef\.current\)return;/);
+  assert.match(runtime,/const cloudRegister = async \(\) => \{\s*if\(!authScreenCurrent\(\)\|\|guestModeRef\.current\)return;/);
+  assert.match(runtime,/const enterGuestMode=\(\)=>\{\s*if\(!authScreenCurrent\(\)\|\|guestModeRef\.current\)return;/);
   const card = runtime.match(/loginCard:\{([^}]+)\}/)?.[1];
   assert.ok(card && card.includes("width:'100%'") && card.includes('maxWidth:480'));
   assert.match(card, /flexShrink:0/);
