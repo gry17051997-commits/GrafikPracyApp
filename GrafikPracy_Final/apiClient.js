@@ -6,22 +6,30 @@ export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize,authorizationErrorCode='API_REQUEST_STALE',ownerReadNativeCacheHeaderOnly=false}={}){
+export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize,authorizationErrorCode='API_REQUEST_STALE',ownerReadNativeCacheHeaderOnly=false,gpsVehiclesTransport}={}){
   if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
   const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
   let timeoutId;
+  // Narrow opt-in for Teraz: a logical timeout is not proof that fetch/JSON
+  // has physically settled. Other API callers retain their existing path.
+  const trackedGps=path==='/gps/vehicles'&&method==='GET'&&typeof authorize==='function'&&
+    typeof gpsVehiclesTransport?.onDispatch==='function'&&typeof gpsVehiclesTransport?.onSettled==='function';
   const request=async()=>{
+    try{
     const t=await token();if(expectedToken!==undefined && (!expectedToken || t!==expectedToken))throw new Error('KAMAG_SESSION_CHANGED');const h={'Content-Type':'application/json',...headers};if(t)h.Authorization='Bearer '+t;
     // Last synchronous admission after the API's own asynchronous token read.
     // No effect on callers that do not supply a guard.
     if(authorize!==undefined&&(typeof authorize!=='function'||authorize()!==true))throw Object.assign(new Error(authorizationErrorCode),{code:authorizationErrorCode});
+    if(trackedGps&&(!t||controller?.signal.aborted))throw Object.assign(new Error(authorizationErrorCode),{code:authorizationErrorCode});
     // RN can append a cachebuster for the fetch cache option; the owner week
     // endpoints accept exactly ?week=. The explicit native opt-in keeps the
     // no-store header and expected-token guard, without changing any other GET.
     const headerOnly=ownerReadNativeCacheHeaderOnly===true&&method==='GET'&&!!expectedToken&&h['Cache-Control']==='no-store'&&/^\/owner-read(?:\/check)?\?week=\d{4}-\d{2}-\d{2}$/.test(path);
+    if(trackedGps)gpsVehiclesTransport.onDispatch();
     const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined&&!headerOnly?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
     let data=null;try{data=await r.json();}catch{}
     if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
+    }finally{if(trackedGps)gpsVehiclesTransport.onSettled();}
   };
   if(!controller)return request();
   try{
@@ -38,6 +46,7 @@ export async function apiPatchSchedule(w,p){return api('/schedules/'+encodeURICo
 export async function apiApproveProposal(id,p){return api('/proposals/'+encodeURIComponent(id)+'/approve',{method:'POST',body:p});}
 export async function apiRejectProposal(id){return api('/proposals/'+encodeURIComponent(id)+'/reject',{method:'POST',body:{}});}
 export async function apiGetGps(){return (await api('/gps/vehicles',{timeoutMs:20000}))?.vehicles;}
+export async function apiGetGpsSingleFlight({authorize,transport}){return (await api('/gps/vehicles',{timeoutMs:20000,authorize,authorizationErrorCode:'GPS_READ_STALE',gpsVehiclesTransport:transport}))?.vehicles;}
 export async function apiGetMatchedHistory(vehicleId){return api('/gps/'+encodeURIComponent(vehicleId)+'/history?matched=1',{timeoutMs:20000});}
 export async function apiGetMyGps(){return (await api('/gps/mine')).vehicle;}
 export async function apiPostGps(payload,deviceToken){
