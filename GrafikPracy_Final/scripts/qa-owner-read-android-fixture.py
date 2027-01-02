@@ -165,7 +165,16 @@ def scroll_find(label, clickable=False):
         tree=e3.dump()
         if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Application crash boundary")
         bounds=e3.find(tree,label,clickable=clickable)
-        if bounds: return bounds
+        if bounds:
+            if clickable:
+                for node in tree.iter("node"):
+                    if node.get("clickable")!="true" or node.get("enabled")!="true": continue
+                    actual=node.get("text","")+" "+node.get("content-desc","")
+                    node_bounds=[int(x) for x in re.findall(r"\d+",node.get("bounds",""))]
+                    if label in actual and node_bounds==bounds:
+                        print("OWNER READ actual clickable match",json.dumps({"requested":label,"actual":actual.strip(),"bounds":bounds},ensure_ascii=False),flush=True)
+                        break
+            return bounds
         e3.adb("shell","input","swipe","180","550","180","170","300")
         time.sleep(.5)
     raise AssertionError("Missing visible owner fixture label: "+label)
@@ -183,6 +192,7 @@ def open_owner():
         for label in ("Sprawdź dostęp do grafiku właściciela i KAMAG","Grafik właściciela i KAMAG"):
             b=e3.find(tree,label,clickable=True)
             if b:
+                print("OWNER READ explicit retry/toggle tap",json.dumps({"requested":label,"bounds":b},ensure_ascii=False),flush=True)
                 e3.tap(b)
                 return
         e3.adb("shell","input","swipe","180","550","180","170","250")
@@ -252,12 +262,17 @@ def run():
         wait_click("ZALOGUJ SIĘ")
         wait_count("/api/auth/login","normal")
         e3.wait("Pracownik",seconds=45)
-        wait_click("Grafik")
+        # AppRuntime starts on tab="grafik". Do not tap substring "Grafik":
+        # it also matches the granted owner disclosure control.
         e3.wait("TABELA",seconds=45)
         wait_count("/api/owner-read/check","normal")
         # Initial grant must remain collapsed until explicit tap.
-        assert count("/api/owner-read","normal")==0
-        e3.tap(scroll_find("Grafik właściciela i KAMAG",clickable=True))
+        owner_bounds=scroll_find("Grafik właściciela i KAMAG",clickable=True)
+        e3.capture("owner-initial-collapsed")
+        before=count("/api/owner-read","normal")
+        print("OWNER READ before explicit owner disclosure tap",before,"bounds",owner_bounds,flush=True)
+        assert before==0
+        e3.tap(owner_bounds)
         wait_count("/api/owner-read","normal")
         wait_count("/api/owner-read/check","normal",min_count=2)
         scroll_find("FIXTURE MAG")
