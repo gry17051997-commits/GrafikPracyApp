@@ -563,3 +563,15 @@ test('settings actual subscription opts in to scoped polling and retains error r
  f.send(confirmedSettings);assert.equal(f.check(),true);l.error({});assert.equal(f.check(),false);assert.equal(l.options.globalScopeCurrent(),false);
  f.scope.retry();const next=f.listeners.at(-1);assert.equal(next.options.globalReadSingleFlight,true);assert.equal(next.options.globalScopeCurrent(),true);
 });
+
+test('KAMAG one-tile presentation never changes Friday night collision on Saturday or exact endpoint',()=>{
+ const windows=[{personKey:'P',startsAt:'2027-01-08T17:00:00Z',endsAt:'2027-01-09T05:00:00Z'}];
+ const slot=start=>({'shift_2027-01-09_1':{person:'P',startTime:start,endTime:'14:00'}});
+ assert.throws(()=>checkMainAvailability(slot('05:00'),{hours:8},windows),/KAMAG_COLLISION/);
+ assert.doesNotThrow(()=>checkMainAvailability(slot('06:00'),{hours:8},windows));
+ assert.doesNotThrow(()=>checkMainAvailability(slot('06:30'),{hours:8},windows));
+ assert.doesNotThrow(()=>checkMainAvailability({'shift_2027-01-09_1':{person:'M',startTime:'05:00',endTime:'14:00'}},{hours:8},windows));
+ const month=[{personKey:'P',startsAt:'2027-01-31T17:00:00Z',endsAt:'2027-02-01T05:00:00Z'}];
+ assert.throws(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'05:00',endTime:'14:00'}},{hours:8},month),/KAMAG_COLLISION/);
+ assert.doesNotThrow(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'06:00',endTime:'14:00'}},{hours:8},month));
+});

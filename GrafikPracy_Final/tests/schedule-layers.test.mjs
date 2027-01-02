@@ -311,3 +311,34 @@ test('actual selected weekly export SlotMarks uses full distinct tile only expli
  const all=out.SlotMarks({day:0,slot:0,snapshot,personFilter:'all',fullKamag:true});assert.equal(all.children[1][0].props.style[1].backgroundColor,'#fef3c7');
  const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');assert.match(app,/selectedKamag=forExport&&personFilter!=='all'/);assert.match(app,/\(!selectedKamag\|\|p\)&&<>/);assert.match(app,/renderExportMarks\(i,si,personFilter,true\)/);
 });
+
+test('selected weekly JPG/text/share badge uses one full source-day II, legacy unfiltered intersections remain and fact replaces plan',async()=>{
+ const raw={id:'11111111-1111-4111-8111-111111111111',startsAt:'2027-01-08T17:00:00Z',endsAt:'2027-01-09T05:00:00Z',actualStartsAt:null,actualEndsAt:null,cancelledAt:null,revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,corrections:[]};
+ const cfg={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
+ async function snapshot(){
+  const rows=await readLayer('kamag',scope,async()=>({read:async()=>({personKey:'A',rates:null,shifts:[raw],mainShifts:[]})}));
+  const dates=Array.from({length:7},(_,i)=>'2027-01-'+String(i+4).padStart(2,'0'));
+  const selectedKamag=layerModel.projectEffectiveKamagTiles?layerModel.projectEffectiveKamagTiles(week,rows,dates):layerModel.projectKamagCells(week,days,cfg,rows,dates);
+  return layerModel.makeLayerSnapshot(scope,days,cfg,[{kind:'kamag',enabled:true,ready:true,marks:project(week,days,cfg,rows),selectedKamag},{kind:'availability',enabled:false,ready:true,marks:{}}]);
+ }
+ let data=await snapshot();const badges=(day,slot,person='A')=>layerModel.layerBadges(data,day,slot,people,person);
+ assert.deepEqual(badges(4,0),[]);assert.deepEqual(badges(4,1).map(x=>[x.label,x.time]),[['KAMAG N','18:00–06:00 +1']]);
+ assert.deepEqual(badges(5,0),[]);assert.deepEqual(badges(5,1),[]);assert.deepEqual(badges(5,'gap'),[]);assert.deepEqual(badges(4,1,'B'),[]);
+ assert.equal(badges(4,0,'all')[0].time,'18:00–20:00');assert.equal(badges(4,1,'all')[0].time,'20:00–06:00 +1');
+ raw.actualStartsAt='2027-01-08T23:15:00Z';raw.actualEndsAt='2027-01-09T06:30:00Z';data=await snapshot();
+ assert.deepEqual(badges(4,1),[]);assert.deepEqual(badges(5,1).map(x=>[x.label,x.time]),[['KAMAG · fakt N','00:15–07:30']]);
+ assert.match(layerModel.layerBadgeText(badges(5,1)[0]),/00:15–07:30.*Plan: 2027-01-08 18:00/);
+ assert.doesNotMatch(JSON.stringify(data),/11111111|Grosz|private/);
+});
+
+test('selected legacy start-day interval remains a single neutral row; Warsaw DST night full label not elapsed-hour guess',async()=>{
+ const make=(id,startsAt,endsAt)=>({id,startsAt,endsAt,actualStartsAt:null,actualEndsAt:null,cancelledAt:null,revision:1,shiftGrosz:0,overtimeHourGrosz:0,overtimeMinutes:0,corrections:[]});
+ const rows=await readLayer('kamag',{...scope,week:'2027-03-22'},async()=>({read:async()=>({personKey:'A',rates:null,shifts:[
+  make('11111111-1111-4111-8111-111111111111','2027-03-26T17:00:00+01:00','2027-03-26T21:00:00+01:00'),
+  make('22222222-2222-4222-8222-222222222222','2027-03-27T18:00:00+01:00','2027-03-28T06:00:00+02:00')],mainShifts:[]})}));
+ const dates=Array.from({length:7},(_,i)=>'2027-03-'+String(22+i));
+ const cells=layerModel.projectEffectiveKamagTiles?layerModel.projectEffectiveKamagTiles('2027-03-22',rows,dates):layerModel.projectKamagCells('2027-03-22',days,{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'},rows,dates);
+ assert.deepEqual(cells['2027-03-26'].slots,[[],[]]);assert.deepEqual(cells['2027-03-26'].outside.map(x=>[x.reason,x.time]),[['legacy','17:00–21:00']]);
+ assert.deepEqual(cells['2027-03-27'].slots[1].map(x=>[x.planKind,x.time]),[['night','18:00–06:00 +1']]);
+ assert.deepEqual(cells['2027-03-28'],{slots:[[],[]],outside:[]});
+});

@@ -83,7 +83,7 @@ for(const os of ['web','android']){
 // Exercise the active panel and its initial-trip effect with isolated native controls.
 for(const os of ['web','android'])for(const legacy of [false,true]){
   test(os+' detail renders synchronized marker and row counts, legacy='+legacy,async()=>{
-    const trip={id:'route',vehicleId:'A',startedAt:first.startedAt,endedAt:second.endedAt,
+    const trip={id:'route',vehicleId:'A',driverKey:'P',...(!legacy?{driverColor:'#f97316'}:{}),startedAt:first.startedAt,endedAt:second.endedAt,
       points:[first,second].map(s=>({...s,observedAt:s.startedAt})),
       ...legacy?{}:{stops:[first,{...first,durationSeconds:null},second]}};
     const hooks=[],effects=[];
@@ -113,7 +113,7 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
     ]});
     const out={};
     new Function('exports','require',compiled.code)(out,id=>modules[id]);
-    const render=()=>{cursor=0;effects.length=0;out.default({vehicleId:'A',initialTripId:'route'});};
+    const render=()=>{cursor=0;effects.length=0;out.default({vehicleId:'A',initialTripId:'route',personColors:{P:'#f97316'}});};
     render();
     hooks[hooks.findIndex(Array.isArray)]=[trip];
     render();
@@ -122,6 +122,26 @@ for(const os of ['web','android'])for(const legacy of [false,true]){
     render();
     assert.deepEqual(rows,legacy?[]:[first,second]);
     assert.ok(html.includes('"markers":'+JSON.stringify(legacy?[]:[[51,17,1],[52,17,2]])));
+    // Exercise the generated shared SVG script, not only a source regex.
+    const element=(tag,namespaceURI=null)=>({tag,namespaceURI,style:{},attributes:{},children:[],
+      setAttribute(key,value){this.attributes[key]=String(value);},appendChild(node){this.children.push(node);return node;}});
+    const root=Object.assign(element('div'),{clientWidth:320,clientHeight:260});
+    const document={getElementById:id=>{assert.equal(id,'map');return root;},createElement:tag=>element(tag),
+      createElementNS:(namespace,tag)=>element(tag,namespace)};
+    const script=html.match(/<script>([\s\S]*)<\/script>/)?.[1];assert.ok(script);
+    new Function('document',script)(document);
+    const svg=root.children.find(node=>node.tag==='svg');assert.ok(svg);
+    const [casing,trace]=svg.children.filter(node=>node.tag==='polyline');
+    assert.equal(svg.children.filter(node=>node.tag==='polyline').length,2);
+    assert.equal(casing.attributes.stroke,'#ffffff');assert.equal(casing.attributes['stroke-width'],'4.2');
+    assert.equal(casing.attributes['stroke-opacity'],'0.72');assert.equal(trace.attributes.stroke,'#6d28d9');
+    assert.equal(trace.attributes['stroke-width'],'2.4');assert.equal(trace.attributes.points,casing.attributes.points);
+    assert.equal(trace.attributes['vector-effect'],'non-scaling-stroke');assert.equal(casing.attributes['vector-effect'],'non-scaling-stroke');
+    assert.deepEqual(svg.children.filter(node=>node.tag==='circle').map(node=>node.attributes.fill),['#22c55e','#ef4444']);
+    assert.equal(root.children.filter(node=>/^Postój /.test(node.title||'')).length,legacy?0:2);
+    assert.ok(root.children.some(node=>node.textContent==='© OpenStreetMap contributors'));
+    assert.ok(html.includes('"segments":'+JSON.stringify([[[51,17],[52,17]]])));
+
   });
 }
 
