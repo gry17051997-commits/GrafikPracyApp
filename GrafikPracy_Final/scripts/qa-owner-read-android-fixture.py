@@ -27,6 +27,7 @@ VARIANT = os.environ["QA_OWNER_VARIANT"]
 LOCK = threading.Lock()
 MODE = "normal"
 PARTIAL_WEEK = None
+VIEWPORT = (0,62,360,636)
 BAD = []
 EVIDENCE.mkdir(parents=True, exist_ok=True)
 spec = importlib.util.spec_from_file_location("e3", Path(__file__).with_name("e3-android-smoke.py"))
@@ -127,6 +128,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p=="/api/me": self.reply(200,{"user":USER}); return
         if p=="/api/store/settings/main":
             self.reply(200,settings()); return
+        if p=="/api/store/warehouseZones/main":
+            # Existing confirmed empty synthetic doc avoids legacy admin bootstrap PUT.
+            self.reply(200,{"exists":True,"id":"main","revision":1,"data":{"warehouseGeo":{}}});return
         if p=="/api/store/schedules":
             monday=now_monday()
             self.reply(200,{"docs":[schedule((monday+dt.timedelta(days=i*7)).isoformat()) for i in range(-8,9)]}); return
@@ -236,14 +240,18 @@ def exact_button(label,seconds=50,tap=True):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
         tree=e3.dump()
+        update_viewport(tree)
         for node in tree.iter("node"):
             if node.get("clickable")!="true" or node.get("enabled")!="true":continue
             if (node.get("text") or "").strip()!=label and (node.get("content-desc") or "").strip()!=label:continue
             b=bounds(node)
-            if visible(node):
-                print("RANGE FIXTURE actual action",json.dumps({"label":label,"bounds":b},ensure_ascii=False),flush=True)
+            if visible(node) and b[3]-b[1]>=40:
+                print("RANGE FIXTURE actual action",json.dumps({"label":label,"bounds":b,"viewport":VIEWPORT},ensure_ascii=False),flush=True)
                 if tap:e3.tap(b)
                 return b
+            if len(b)==4:
+                actual_scroll(1 if b[1]>(VIEWPORT[1]+VIEWPORT[3])/2 else -1,90)
+                break
         time.sleep(.5)
     raise AssertionError("Enabled exact range button unavailable: "+label)
 
@@ -261,9 +269,13 @@ def bounds(row):
     return [int(x) for x in re.findall(r"\d+",row.get("bounds",""))]
 def view_text(node):
     return normalized((node.get("text","")+" "+node.get("content-desc","")).strip())
+def update_viewport(tree):
+    global VIEWPORT
+    candidates=[bounds(n) for n in tree.iter("node") if n.get("scrollable")=="true" and len(bounds(n))==4 and bounds(n)[2]-bounds(n)[0]>250 and bounds(n)[3]-bounds(n)[1]>200]
+    if candidates:VIEWPORT=tuple(max(candidates,key=lambda b:(b[2]-b[0])*(b[3]-b[1])))
 def visible(node):
     b=bounds(node)
-    return len(b)==4 and b[2]-b[0]>=12 and b[3]-b[1]>=12 and 62<=b[1]<b[3]<=636
+    return len(b)==4 and b[2]-b[0]>=12 and b[3]-b[1]>=12 and VIEWPORT[1]<=b[1]<b[3]<=VIEWPORT[3]
 def assert_no_detached_board(tree):
     for node in tree.iter("node"):
         t=view_text(node)
@@ -349,6 +361,7 @@ def row_slots(row,date):
     candidates.sort(key=lambda n:bounds(n)[0])
     return candidates[-2:] if len(candidates)>=3 else []
 def range_rows(tree,expected,selected):
+    update_viewport(tree)
     out={}
     for date in expected:
         node=row_node(tree,date)
@@ -362,7 +375,7 @@ def range_rows(tree,expected,selected):
         if not ("FIXTURE A" in ltext and "08:00-20:00" in ltext and "FX"+date[-2:] in ltext):continue
         if selected:
             if "FIXTURE B" in rtext:raise AssertionError("Other employee leaked into selected column")
-            if "—" not in rtext:continue
+            if not re.fullmatch(r"-(?:\s+-)*",rtext.strip()):continue
             if "Wolna" in rtext:raise AssertionError("Filtered row mislabeled free")
         else:
             if not ("FIXTURE B" in rtext and "20:00-08:00" in rtext and "FX"+date[-2:] in rtext):continue
@@ -375,6 +388,7 @@ def scan_range(expected,selected,label):
     found={}; ordered=[]; headers_seen=set(); header_weeks=set(); last=None; unchanged=0; save=None; kamag_seen=False
     for _ in range(75):
         tree=e3.dump()
+        update_viewport(tree)
         assert not e3.find(tree,"BŁĄD APLIKACJI"),"Application crash boundary"
         visible_text=[view_text(n) for n in tree.iter("node") if visible(n)]
         assert not any("Nie można potwierdzić" in t or "JPG zablokowany" in t for t in visible_text),"Range unexpectedly unconfirmed"
@@ -431,6 +445,7 @@ def verify_partial(expected,missing_week):
     neutral=False;false_free=False;enabled=False;last=None;unchanged=0;unknown=set()
     for _ in range(65):
         tree=e3.dump()
+        update_viewport(tree)
         tx=[view_text(n) for n in tree.iter("node") if visible(n)]
         neutral=neutral or any(("Niepotwierdzone dane" in t and "wolne" in t) or "Nie można potwierdzić pełnego zakresu" in t for t in tx)
         # Missing week must have no invented date rows, slots or false free.
