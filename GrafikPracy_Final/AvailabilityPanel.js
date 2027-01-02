@@ -105,7 +105,9 @@ function AvailabilitySession({ownerUid,personKey}){
    // its revision only for an identical interval (no mutation). Ordinary
    // write confirmation still requires a strictly newer revision.
    const noop=!remove&&input.revision>0&&row.id===input.id&&row.revision===input.revision&&row.cancelledAt==null&&sameInstant(row.startsAt,payload.startsAt)&&sameInstant(row.endsAt,payload.endsAt);
-   if(row.id!==input.id||(!noop&&row.revision<=input.revision)||(remove?!row.cancelledAt:row.cancelledAt!=null||!sameInstant(row.startsAt,payload.startsAt)||!sameInstant(row.endsAt,payload.endsAt)))throw new Error('INVALID_RESPONSE');
+   if(row.id!==input.id||(remove
+    ?row.revision!==input.revision+1||!row.cancelledAt||!sameInstant(row.startsAt,ticket.expected.startsAt)||!sameInstant(row.endsAt,ticket.expected.endsAt)
+    :(!noop&&row.revision<=input.revision)||row.cancelledAt!=null||!sameInstant(row.startsAt,payload.startsAt)||!sameInstant(row.endsAt,payload.endsAt)))throw new Error('INVALID_RESPONSE');
    ticket.noop=noop;
    ticket.response=row;
    if(!matches(gen,startedScope)||ticket.uncertain)return;
