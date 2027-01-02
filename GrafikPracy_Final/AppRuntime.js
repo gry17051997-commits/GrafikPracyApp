@@ -228,7 +228,13 @@ function AppContent() {
   const [hours,setHours] = useState(10);
   const [rotation,setRotation] = useState('P');
   const [warehouse,setWarehouse] = useState('PNT B');
-  const [weekStart,setWeekStart] = useState(monday(new Date()));
+  const [weekStart,setWeekStartState] = useState(monday(new Date()));
+  const swapWeekRef=useRef(iso(weekStart)),swapWeekEpochRef=useRef(0);
+  const setWeekStart=next=>{
+    const key=iso(next);
+    if(swapWeekRef.current!==key){swapWeekRef.current=key;swapWeekEpochRef.current++;}
+    setWeekStartState(next);
+  };
   const [scheduleRangeSelection,setScheduleRangeSelection] = useState(null);
   const rangeAuthRef=useRef(null);
   const rangeLogoutPendingRef=useRef(0);
@@ -389,7 +395,7 @@ function AppContent() {
   const [recoveryCorrectionReason,setRecoveryCorrectionReason] = useState('');
   const [swapModal,setSwapModalState] = useState(null);
   const [swapBusy,setSwapBusy]=useState(false),[swapError,setSwapError]=useState(''),[swapNotice,setSwapNotice]=useState(null);
-  const swapModalRef=useRef(null),swapSubmitRef=useRef(null),swapWeekRef=useRef(null);
+  const swapModalRef=useRef(null),swapSubmitRef=useRef(null);
   const [swapTarget,setSwapTarget] = useState('');
   const [swapTargetDay,setSwapTargetDay] = useState(0);
   const [swapTargetShift,setSwapTargetShift] = useState(1);
@@ -407,7 +413,7 @@ function AppContent() {
   useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
-  swapWeekRef.current=wkKey;
+  const swapWeekEpoch=swapWeekEpochRef.current;
   const DEFAULT_BUSINESS_CONDITIONS = [
     {id:'default-sunday-l-1',type:'must',person:'L',dayIndex:6,shift:1,source:'business-default'},
     {id:'default-sunday-l-2',type:'must',person:'L',dayIndex:6,shift:2,source:'business-default'}
@@ -2338,12 +2344,12 @@ function AppContent() {
     setOffModal(null);
   };
 
-  const swapModalCurrent=entry=>!!entry&&swapModalRef.current===entry&&entry.scope===globalReadScopeRef.current&&entry.generation===globalReadGeneration()&&entry.weekKey===swapWeekRef.current&&!rangeLogoutPendingRef.current&&!guestModeRef.current;
+  const swapModalCurrent=entry=>!!entry&&swapModalRef.current===entry&&entry.scope===globalReadScopeRef.current&&entry.generation===globalReadGeneration()&&entry.weekKey===swapWeekRef.current&&entry.weekEpoch===swapWeekEpochRef.current&&!rangeLogoutPendingRef.current&&!guestModeRef.current;
   const setSwapModal=value=>{if(value===null)swapModalRef.current=null;setSwapModalState(value);};
   const openSwapProposal=(dayIndex,shiftIndex,person)=>{
-    if(swapSubmitRef.current||!cloudUser||!globalReadCurrent()||guestModeRef.current)return;
+    if(swapSubmitRef.current||!cloudUser||!globalReadCurrent()||guestModeRef.current||swapWeekRef.current!==wkKey||swapWeekEpochRef.current!==swapWeekEpoch)return;
     const value={dayIndex,shiftIndex,person};
-    swapModalRef.current={value,scope:globalReadScope,generation:globalReadGeneration(),weekKey:wkKey,failed:false};
+    swapModalRef.current={value,scope:globalReadScope,generation:globalReadGeneration(),weekKey:wkKey,weekEpoch:swapWeekEpoch,failed:false};
     setSwapError('');setSwapNotice(null);setSwapTarget('');setSwapTargetDay(0);setSwapTargetShift(1);setSwapModal(value);
   };
   const closeSwapProposal=()=>{if(swapSubmitRef.current)return;setSwapModal(null);setSwapError('');setSwapTarget('');};
@@ -2397,7 +2403,7 @@ function AppContent() {
         if(result?.ok!==true||typeof result.id!=='string'||!result.id)throw new Error('PROPOSAL_UNCONFIRMED');
       }else if(current())setProposals(p=>[{id:`${Date.now()}`,...proposal},...p]);
       if(!current())return;
-      setSwapNotice({scope:entry.scope,generation:entry.generation,weekKey:entry.weekKey,text:'Propozycja zamiany czeka na zatwierdzenie administratora.'});
+      setSwapNotice({scope:entry.scope,generation:entry.generation,weekKey:entry.weekKey,weekEpoch:entry.weekEpoch,text:'Propozycja zamiany czeka na zatwierdzenie administratora.'});
       setSwapModal(null);setSwapTarget('');
       Alert.alert('Wysłano','Propozycja zamiany czeka na zatwierdzenie administratora.');
     }catch(e){if(current()){
@@ -3381,7 +3387,7 @@ function AppContent() {
         <TouchableOpacity style={S.weekBtn} onPress={()=>moveWeek(1)}><Text style={S.btnText}>Następny ›</Text></TouchableOpacity>
       </View>
 
-      {swapNotice?.scope===globalReadScope&&swapNotice?.generation===globalReadGeneration()&&swapNotice?.weekKey===wkKey&&<Text accessibilityLiveRegion="polite" style={S.helpLine}>{swapNotice.text}</Text>}
+      {swapNotice?.scope===globalReadScope&&swapNotice?.generation===globalReadGeneration()&&swapNotice?.weekKey===wkKey&&swapNotice?.weekEpoch===swapWeekEpoch&&<Text accessibilityLiveRegion="polite" style={S.helpLine}>{swapNotice.text}</Text>}
       <TouchableOpacity style={S.swapBtn} onPress={()=>setTab('ustawienia')}>
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
