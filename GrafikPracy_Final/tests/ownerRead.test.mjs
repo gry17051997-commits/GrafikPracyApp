@@ -240,3 +240,28 @@ test('actual api transport omits cache field for narrowly opted-in owner week GE
  await api('/owner-read?week=2027-01-04',{...base,method:'PUT',ownerReadNativeCacheHeaderOnly:true});assert.equal(transport.at(-1).options.cache,'no-store');
  const before=transport.length;await assert.rejects(api('/owner-read?week=2027-01-04',{...base,expectedToken:'wrong',ownerReadNativeCacheHeaderOnly:true}));assert.equal(transport.length,before);
 });
+
+test('delegated display uses existing half-open main cells and redacted plan/fact only',async()=>{
+ const {project}=await import('../scheduleLayers.mjs');
+ const week='2027-01-04',days=Array.from({length:7},()=>({shifts:[{},{}]})),times={s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'};
+ const rows=actualOwner.buildOwnerLayerRows(week,{main:[{shift:1,warehouse:'PRIVATE',startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T19:00Z'}],kamag:[
+  {startsAt:'2027-01-03T17:00Z',endsAt:'2027-01-04T05:00Z'},
+  {startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',actualStartsAt:'2027-01-04T17:15Z',actualEndsAt:'2027-01-05T04:30Z',rate:123,id:'PRIVATE'},
+  {startsAt:'2027-01-06T05:00Z',endsAt:'2027-01-06T17:00Z'}
+ ]});
+ assert.doesNotMatch(JSON.stringify(rows),/PRIVATE|ownerKey|123/);
+ const marks=project(week,days,times,rows);
+ assert.deepEqual(marks['0:0'].map(x=>[x.person,x.time]),[['KAMAG','18:00–20:00'],['KAMAG · fakt','18:15–20:00']]);
+ assert.deepEqual(marks['0:1'].map(x=>[x.person,x.time]),[['KAMAG','20:00–06:00 +1'],['KAMAG · fakt','20:00–05:30 +1']]);
+ assert.equal(marks['0:carry'][0].time,'00:00–06:00');
+ assert.equal(marks['1:1'][0].time,'06:00–08:00 +1');
+ assert.equal(marks['2:0'][0].time,'08:00–18:00');
+});
+test('delegated owner layer is display only and never captured by ordinary JPG while active',()=>{
+ const app=readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const marks=readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8');
+ assert.match(marks,/snapshot===undefined[\s\S]*delegated/);
+ assert.match(app,/ownerOverlayCaptureRef/);
+ assert.match(app,/ownerOverlayCaptureCurrent/);
+ assert.match(app,/<OwnerRead[\s\S]*>\{scheduleLayerGrid\}<\/OwnerRead>/);
+});
