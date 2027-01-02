@@ -22,6 +22,7 @@ PASSWORD = "fixture-only"
 USER = {"uid":"fixture-employee","id":"fixture-employee","email":EMAIL,"role":"employee",
         "disabled":False,"personKey":None,"displayName":"Fixture Employee"}
 COUNTS = collections.Counter()
+EVENTS = []
 WEEKS = set()
 VARIANT = os.environ["QA_OWNER_VARIANT"]
 LOCK = threading.Lock()
@@ -94,6 +95,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with LOCK:
             state=MODE
             COUNTS[(p,state)]+=1
+            EVENTS.append((p,state))
             return state
     def do_POST(self):
         p=urlparse(self.path).path
@@ -420,24 +422,19 @@ def run():
         wait_count("/api/store/schedules","normal")
         wait_count("/api/store/settings/main","normal")
         wait_count("/api/owner-read/check","normal")
-        with LOCK: weeks=list(WEEKS)
-        assert len(weeks)==1, weeks
-        monday=week_date(weeks[0])
-        columns=headers()
-        verify_normal_cell(monday,0,columns,1)
-        verify_normal_cell(monday,0,columns,2)
-        assert_no_visible_badges(e3.dump())
-        e3.capture("grid-normal-before-owner")
-        owner_bounds,owner_label=owner_toggle()
-        e3.capture("owner-initial-collapsed")
-        before=count("/api/owner-read","normal")
-        print("OWNER GRID before explicit owner disclosure tap",before,"label",owner_label,"bounds",owner_bounds,flush=True)
-        assert before==0
-        e3.tap(owner_bounds)
         wait_count("/api/owner-read","normal")
         wait_count("/api/owner-read/check","normal",min_count=2)
+        with LOCK:
+            weeks=list(WEEKS)
+            events=list(EVENTS)
+        assert len(weeks)==1, weeks
+        first_check=events.index(("/api/owner-read/check","normal"))
+        first_read=events.index(("/api/owner-read","normal"))
+        assert first_check<first_read, "Projection preceded grant proof"
+        print("OWNER DEFAULT auto-on after initial grant check without a tap PASS",flush=True)
+        monday=week_date(weeks[0])
         scroll_find("KAMAG w głównej tabeli · podgląd bez eksportu")
-        e3.capture("owner-enabled-no-export")
+        e3.capture("owner-default-enabled-no-export")
         columns=headers()
         verify_carry(monday,columns)
         e3.capture("grid-sunday-carry-above-monday")
@@ -464,34 +461,71 @@ def run():
         verify_badge(monday,5,columns,2,"20:00–05:30 +1",True)
         e3.capture("grid-saturday-actual-II")
         print("OWNER GRID actual native in-cell normal+KAMAG plan/fact/carry PASS",flush=True)
-        mode("revoked")
-        wait_count("/api/owner-read","revoked")
+        # Foreground visit completed, background must not issue delegated reads.
+        e3.adb("shell","input","keyevent","3")
+        time.sleep(2)
+        background=count("/api/owner-read","normal")
+        time.sleep(18)
+        assert count("/api/owner-read","normal")==background,"Background projection request"
+        print("OWNER DEFAULT no physical projection read while backgrounded PASS",flush=True)
+        result=e3.adb("shell","am","start","-W","--user","0","-n",e3.LAUNCHER)
+        assert "Status: ok" in result
+        wait_count("/api/owner-read","normal",min_count=background+1)
+        scroll_find("KAMAG w głównej tabeli · podgląd bez eksportu")
+        b,label=owner_toggle()
+        assert "WŁ." in label,label
+        e3.tap(b)
+        scroll_find("Grafik właściciela i KAMAG · tylko odczyt · WYŁ.")
         verify_absent(monday,columns)
-        e3.capture("owner-revoked")
-        print("OWNER GRID revoked clears delegated badges, ordinary names remain PASS",flush=True)
-        mode("error")
-        open_owner()
-        wait_count("/api/owner-read","error")
-        scroll_find("Nie udało się potwierdzić grafiku")
-        assert_no_visible_badges(e3.dump())
-        e3.capture("owner-error-explicit-retry")
-        mode("timeout")
-        open_owner()
-        wait_count("/api/owner-read","timeout")
-        scroll_find("Wczytuję")
-        e3.capture("owner-slow-loading")
-        scroll_find("Nie udało się potwierdzić grafiku")
-        assert_no_visible_badges(e3.dump())
-        e3.capture("owner-timeout-explicit-retry")
-        mode("normal")
+        e3.capture("owner-manual-off")
         before=count("/api/owner-read","normal")
+        time.sleep(7)
+        assert count("/api/owner-read","normal")==before
+        # Force-stop deliberately, without clearing application preferences.
+        e3.adb("shell","am","force-stop","--user","0",PKG)
+        result=e3.adb("shell","am","start","-W","--user","0","-n",e3.LAUNCHER)
+        assert "Status: ok" in result
+        # Session may persist or require a new synthetic login, but local UID preference must persist.
+        deadline=time.monotonic()+90
+        while time.monotonic()<deadline:
+            tree=e3.dump()
+            if e3.find(tree,"TABELA"): break
+            if e3.find(tree,"E-mail"):
+                e3.tap(e3.wait("E-mail"))
+                e3.adb("shell","input","text",EMAIL)
+                e3.tap(e3.wait("Hasło"))
+                e3.adb("shell","input","text",PASSWORD)
+                e3.adb("shell","input","keyevent","4")
+                wait_click("ZALOGUJ SIĘ")
+                e3.wait("TABELA",seconds=45)
+                break
+            time.sleep(.5)
+        else: raise AssertionError("Cold restart did not reach synthetic schedule")
+        top()
+        scroll_find("Grafik właściciela i KAMAG · tylko odczyt · WYŁ.")
+        time.sleep(7)
+        assert count("/api/owner-read","normal")==before,"Stored OFF did not survive process restart"
+        columns=headers()
+        verify_absent(monday,columns)
+        e3.capture("owner-restart-keeps-off")
+        print("OWNER DEFAULT stored manual OFF survives actual process restart PASS",flush=True)
         open_owner()
         wait_count("/api/owner-read","normal",min_count=before+1)
         columns=headers()
         verify_badge(monday,5,columns,1,"18:00–20:00",False)
         verify_badge(monday,5,columns,2,"20:00–06:00 +1",False)
-        e3.capture("owner-retry-restored")
-        print("OWNER GRID candidate error, slow timeout and explicit retry restores in-cell plan PASS",flush=True)
+        mode("revoked")
+        wait_count("/api/owner-read","revoked")
+        verify_absent(monday,columns)
+        e3.capture("owner-revoked")
+        print("OWNER DEFAULT revoked removes delegated badges and leaves normal grid PASS",flush=True)
+        revoked_before=count("/api/owner-read","revoked")
+        open_owner()
+        scroll_find("Nie udało się potwierdzić grafiku")
+        time.sleep(7)
+        assert count("/api/owner-read","revoked")==revoked_before,"Denied grant dispatched projection"
+        e3.capture("owner-denied-no-projection")
+        print("OWNER DEFAULT denied explicit check dispatches no projection PASS",flush=True)
 
         isolation()
         with LOCK: assert not BAD, BAD
