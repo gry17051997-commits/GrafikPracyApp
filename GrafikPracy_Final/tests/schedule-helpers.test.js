@@ -575,3 +575,151 @@ test('KAMAG one-tile presentation never changes Friday night collision on Saturd
  assert.throws(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'05:00',endTime:'14:00'}},{hours:8},month),/KAMAG_COLLISION/);
  assert.doesNotThrow(()=>checkMainAvailability({'shift_2027-02-01_1':{person:'P',startTime:'06:00',endTime:'14:00'}},{hours:8},month));
 });
+
+test('guest summary never selects remembered payroll and central employee uses only the current confirmed binding',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ // Execute the actual selection and day-list declarations with a synthetic
+ // previous-account fixture. The older code selects fixture-old in guest mode.
+ const start=app.indexOf('  const summaryAllowed=')>=0?app.indexOf('  const summaryAllowed='):app.indexOf('  const summaryViewPerson =');
+ const end=app.indexOf('\n\nconst settings',start);
+ assert.ok(start>=0&&end>start);
+ const actual=app.slice(start,end);
+ const personKeys=['fixture-old','fixture-current'];
+ const week=[{shifts:[{person:personKeys[0]},{person:personKeys[1]}]}];
+ const employee={uid:'fixture-B',role:'employee',personKey:personKeys[1]};
+ const admin={uid:'fixture-A',role:'admin',personKey:personKeys[0]};
+ const identity=u=>u?JSON.stringify([u.uid,u.role,u.personKey,u.disabled===true]):null;
+ const evaluate=(overrides={})=>{
+  const bindings={
+   CENTRAL_API_ENABLED:true,guestMode:false,guestModeRef:{current:false},
+   rangeLogoutPending:false,rangeLogoutPendingRef:{current:0},cloudRole:'employee',cloudRoleRef:{current:'employee'},
+   personalAccess:true,cloudUser:employee,reportIdentityFor:identity,reportIdentityRef:{current:identity(employee)},
+   summaryPerson:'all',myPerson:personKeys[0],PERSON_KEYS:personKeys,ACTIVE_PERSON_KEYS:personKeys,
+   currentWeek:week,DAYS:['Poniedziałek'],shortDate:()=> '01.01',addDays:()=>new Date(0),weekStart:new Date(0),
+   ...overrides
+  };
+  return new Function(...Object.keys(bindings),actual+';return {allowed:typeof summaryAllowed==="undefined"?true:summaryAllowed,summaryViewPerson,selectedSummaryKeys,selectedWorkDays};')(...Object.values(bindings));
+ };
+ const noPrivate=state=>{assert.equal(state.allowed,false);assert.equal(state.summaryViewPerson,null);assert.deepEqual(state.selectedSummaryKeys,[]);assert.deepEqual(state.selectedWorkDays,[]);};
+ noPrivate(evaluate({guestMode:true,guestModeRef:{current:true},personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ noPrivate(evaluate({guestModeRef:{current:true}}));
+ noPrivate(evaluate({rangeLogoutPending:true}));
+ noPrivate(evaluate({rangeLogoutPendingRef:{current:1}}));
+ noPrivate(evaluate({personalAccess:false}));
+ noPrivate(evaluate({cloudRoleRef:{current:'admin'}}));
+ noPrivate(evaluate({reportIdentityRef:{current:identity(admin)}}));
+ // Same UID with a newly authenticated role/binding must not authorize the
+ // previous render; only the rebound, fully current account can disclose.
+ const rebound={...employee,personKey:personKeys[0]};
+ noPrivate(evaluate({reportIdentityRef:{current:identity(rebound)}}));
+ assert.deepEqual(evaluate({cloudUser:rebound,reportIdentityRef:{current:identity(rebound)},myPerson:personKeys[1]}).selectedSummaryKeys,[personKeys[0]]);
+ noPrivate(evaluate({reportIdentityRef:{current:identity({...employee,disabled:true})}}));
+ noPrivate(evaluate({cloudUser:{...employee,personKey:null},reportIdentityRef:{current:identity({...employee,personKey:null})}}));
+ noPrivate(evaluate({ACTIVE_PERSON_KEYS:[personKeys[0]]}));
+ noPrivate(evaluate({cloudRole:'locator',cloudRoleRef:{current:'locator'},cloudUser:{...employee,role:'locator'},reportIdentityRef:{current:identity({...employee,role:'locator'})}}));
+ const current=evaluate();assert.deepEqual(current.selectedSummaryKeys,[personKeys[1]]);
+ assert.deepEqual(current.selectedWorkDays[0].shifts.map(x=>x.person),[personKeys[1]]);
+ assert.deepEqual(evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)}}).selectedSummaryKeys,personKeys);
+ assert.deepEqual(evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)},summaryPerson:personKeys[0]}).selectedSummaryKeys,[personKeys[0]]);
+ assert.deepEqual(evaluate({CENTRAL_API_ENABLED:false,personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}).selectedSummaryKeys,[personKeys[0]]);
+ noPrivate(evaluate({CENTRAL_API_ENABLED:false,guestMode:true,guestModeRef:{current:true},personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ noPrivate(evaluate({CENTRAL_API_ENABLED:true,personalAccess:false,cloudUser:null,reportIdentityRef:{current:null}}));
+ const summary=app.slice(app.indexOf("tab==='summary' ? ("),app.indexOf("{Platform.OS==='web' && <View style={S.webNav}>"));
+ assert.match(summary,/\{!summaryAllowed\?<View testID="summary-access-notice"/);
+ const protectedStart=summary.indexOf('</View>:<>');
+ assert.ok(protectedStart>0);
+ assert.doesNotMatch(summary.slice(0,protectedStart),/item\.money|selectedSummaryKeys\.map|currentWeek\.map|WYPŁATA|Wszyscy/);
+ assert.match(summary.slice(protectedStart),/selectedSummaryKeys\.map\(key=>/);
+ assert.match(summary.slice(protectedStart),/item\.money/);
+ assert.match(summary.slice(protectedStart),/Kalendarz przepracowanych dni/);
+ assert.match(summary.slice(0,protectedStart),/onPress=\{returnToLogin\}/);
+ // Render the actual shared Android/WWW summary JSX, not a surrogate model.
+ const {createRequire}=await import('node:module');const require=createRequire(import.meta.url),babel=require('@babel/core');
+ const markupStart=summary.indexOf("tab==='summary' ? (")+"tab==='summary' ? (".length;
+ const markupEnd=summary.indexOf("</ScrollView>) : cloudRole==='locator'")+ "</ScrollView>".length;
+ assert.ok(markupEnd>markupStart);
+ const jsx=summary.slice(markupStart,markupEnd);
+ const renderedCode=babel.transformSync('function renderSummary(){return ('+jsx+');}',{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx']}).code;
+ const React={Fragment:Symbol('Fragment'),createElement(type,props,...children){return {type,props:props||{},children}}};
+ const flatten=x=>Array.isArray(x)?x.flatMap(flatten):x&&typeof x==='object'?[x,...flatten(x.children)]:[];
+ const allText=x=>Array.isArray(x)?x.flatMap(allText):x&&typeof x==='object'?allText(x.children):typeof x==='string'||typeof x==='number'?[String(x)]:[];
+ let returnCalls=0;
+ const mount=(os,selection,overrides={})=>{
+  const bindings={React,View:'View',Text:'Text',ScrollView:'ScrollView',TouchableOpacity:'TouchableOpacity',S:{},header:null,
+   Platform:{OS:os},summaryAllowed:selection.allowed,summaryViewPerson:selection.summaryViewPerson,
+   selectedSummaryKeys:selection.selectedSummaryKeys,selectedWorkDays:selection.selectedWorkDays,
+   cloudRole:'employee',guestMode:false,summaryPerson:'all',setSummaryPerson:()=>{},returnToLogin:()=>returnCalls++,
+   PEOPLE:{[personKeys[0]]:{name:'FIXTURE OLD PRIVATE'},[personKeys[1]]:{name:'FIXTURE CURRENT'}},
+   PERSON_KEYS:personKeys,currentWeek:week,totals:{[personKeys[0]]:{shifts:9,hours:90,money:720},[personKeys[1]]:{shifts:1,hours:10,money:300}},
+   personColor:()=> '#111111',fullDate:()=> '01.01.2027',shortDate:()=> '01.01',addDays:()=>new Date(0),weekStart:new Date(0),DAYS:['Poniedziałek'],
+   ...overrides};
+  return new Function(...Object.keys(bindings),renderedCode+';return renderSummary();')(...Object.values(bindings));
+ };
+ for(const os of ['android','web']){
+  // Deliberately pass stale private selection/totals to test the render barrier.
+  const guest=mount(os,{...evaluate(),allowed:false},{guestMode:true,summaryViewPerson:personKeys[0],selectedSummaryKeys:[personKeys[0]]});
+  const guestText=allText(guest).join(' ');
+  assert.match(guestText,/Zaloguj się/);
+  assert.doesNotMatch(guestText,/FIXTURE OLD PRIVATE|720|WYPŁATA|Kalendarz przepracowanych dni|Wszyscy/);
+  flatten(guest).find(x=>x.props.accessibilityLabel==='Wróć do logowania').props.onPress();
+  const employeeTree=mount(os,current);const employeeText=allText(employeeTree).join(' ');
+  assert.match(employeeText,/FIXTURE CURRENT/);assert.match(employeeText,/300/);
+  assert.doesNotMatch(employeeText,/FIXTURE OLD PRIVATE|720|Wszyscy/);
+  const adminTree=mount(os,evaluate({cloudRole:'admin',cloudRoleRef:{current:'admin'},cloudUser:admin,reportIdentityRef:{current:identity(admin)}}),{cloudRole:'admin'});
+  assert.match(allText(adminTree).join(' '),/FIXTURE OLD PRIVATE/);
+ }
+ assert.equal(returnCalls,2);
+ const publicWrapper=fs.readFileSync(new URL('../App.js',import.meta.url),'utf8');
+ assert.match(publicWrapper,/if \(\['P','M','L'\]\.includes\(publicPerson\)\) return <PublicScheduleView personKey=\{publicPerson\}\/>/);
+});
+
+test('guest admission and visible return action do not race session verification or login/register',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const start=app.indexOf('  const cloudLogin = async () =>'),end=app.indexOf('  const cloudLogout = async () =>',start);
+ assert.ok(start>=0&&end>start);
+ const actual=app.slice(start,end);
+ const make=(overrides={})=>{
+  const calls=[],guestModeRef={current:false},authBusyRef={current:false};
+  const record=key=>value=>calls.push([key,value]);
+  let resolveLogin;
+  const deferred=new Promise(resolve=>{resolveLogin=resolve;});
+  const bindings={cloudReady:true,cloudUser:null,guestModeRef,authBusyRef,
+   setGuestMode:v=>{guestModeRef.current=v;calls.push(['guest',v]);},setTab:record('tab'),
+   setAuthEmail:record('email'),setAuthPassword:record('password'),setCloudError:record('error'),
+   setAuthBusy:record('busy'),setRememberLogin:record('remember'),setCloudUser:record('user'),setCloudRole:record('role'),setCloudReady:record('ready'),
+   AsyncStorage:{setItem:async(...args)=>calls.push(['storage',...args])},REMEMBER_LOGIN_KEY:'fixture',authEmail:'fixture@example.invalid',authPassword:'fixture-only',
+   apiLogin:()=>{calls.push(['login']);return deferred;},api:()=>{calls.push(['register']);return deferred;},...overrides};
+  const handlers=new Function(...Object.keys(bindings),actual+';return {cloudLogin,cloudRegister,enterGuestMode,returnToLogin};')(...Object.values(bindings));
+  return {calls,guestModeRef,authBusyRef,handlers,resolveLogin};
+ };
+ for(const overrides of [{cloudReady:false},{cloudUser:{uid:'fixture'}}]){
+  const h=make(overrides);h.handlers.enterGuestMode();assert.deepEqual(h.calls,[]);
+ }
+ const busy=make();busy.authBusyRef.current=true;busy.handlers.enterGuestMode();assert.deepEqual(busy.calls,[]);
+ const h=make();h.handlers.enterGuestMode();
+ assert.deepEqual(h.calls,[['email',''],['password',''],['error',''],['guest',true],['tab','teraz']]);
+ assert.equal(h.guestModeRef.current,true);
+ const previous=h.calls.slice();h.handlers.enterGuestMode();await h.handlers.cloudLogin();await h.handlers.cloudRegister();assert.deepEqual(h.calls,previous);
+ h.handlers.returnToLogin();assert.deepEqual(h.calls.slice(-5),[['email',''],['password',''],['error',''],['guest',false],['tab','grafik']]);
+ assert.equal(h.guestModeRef.current,false);
+ const ended=h.calls.slice();h.handlers.returnToLogin();assert.deepEqual(h.calls,ended);
+ const pending=make();const login=pending.handlers.cloudLogin();assert.equal(pending.authBusyRef.current,true);
+ const before=pending.calls.slice();pending.handlers.enterGuestMode();assert.deepEqual(pending.calls,before);
+ await pending.handlers.cloudLogin();await pending.handlers.cloudRegister();
+ pending.resolveLogin({uid:'fixture',role:'employee'});await login;
+ assert.equal(pending.calls.filter(x=>x[0]==='login').length,1);assert.equal(pending.calls.filter(x=>x[0]==='register').length,0);
+ assert.equal(pending.authBusyRef.current,false);assert.equal(pending.guestModeRef.current,false);
+ // Registration has the same synchronous exclusion; guest entry never sets
+ // a remember preference or writes storage during the enter/return sequence.
+ const registering=make();const registration=registering.handlers.cloudRegister();assert.equal(registering.authBusyRef.current,true);
+ const registerBefore=registering.calls.slice();registering.handlers.enterGuestMode();assert.deepEqual(registering.calls,registerBefore);
+ await registering.handlers.cloudLogin();await registering.handlers.cloudRegister();
+ registering.resolveLogin({token:'fixture-token',user:{uid:'fixture',role:'employee'}});await registration;
+ assert.equal(registering.calls.filter(x=>x[0]==='register').length,1);assert.equal(registering.calls.filter(x=>x[0]==='login').length,0);
+ assert.equal(registering.authBusyRef.current,false);assert.equal(registering.guestModeRef.current,false);
+ assert.equal(h.calls.some(x=>x[0]==='storage'||x[0]==='remember'),false);
+ assert.equal((app.match(/accessibilityLabel="Wróć do logowania"[^>]+onPress=\{returnToLogin\}/g)||[]).length,2);
+ assert.match(app,/disabled=\{!cloudReady\|\|authBusy\}[^>]+onPress=\{enterGuestMode\}/);
+ assert.match(app,/if \(CENTRAL_API_ENABLED && \(!cloudUser \|\| !cloudReady\) && !guestMode\)/);
+ assert.match(app,/\{!guestMode&&!guestModeRef\.current&&<>\s*<Text style=\{S\.section\}>Mój profil/);
+});
