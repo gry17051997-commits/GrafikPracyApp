@@ -889,7 +889,7 @@ test('actual weekly summary proof requires current account/scope/generation and 
  const scope={},other={},key='2027-01-04',user={uid:'employee-fixture'};
  const base={CENTRAL_API_ENABLED:true,cloudUser:user,wkKey:key,weeks:{[key]:emptyWeek('SP3')},
   scheduleExportOwnerRef:{current:user.uid},globalReadScope:scope,globalReadCurrent:()=>true,globalReadGeneration:()=>0,
-  summaryWeekConfirmationRef:{current:{scope,generation:0,weeks:new Set([key])}}};
+  summaryWeekConfirmationRef:{current:{scope,generation:0,weeks:new Set([key])}},mainWriteBusy:false,mainWriteLockRef:{current:false},localDirtyShiftKeysRef:{current:{}},localDirtyWeekConfigRef:{current:{}}};
  const run=(o={})=>{const values={...base,...o};return new Function(...Object.keys(values),actual+';return summaryWeekConfirmed;')(...Object.values(values));};
  assert.equal(run(),true,'confirmed intentionally empty');
  assert.equal(run({weeks:{}}),false,'missing even if previous proof exists');
@@ -901,6 +901,10 @@ test('actual weekly summary proof requires current account/scope/generation and 
  assert.equal(run({globalReadCurrent:()=>false}),false,'pending logout');
  assert.equal(run({globalReadGeneration:()=>1}),false,'failed logout still retires old proof');
  assert.equal(run({globalReadGeneration:()=>1,summaryWeekConfirmationRef:{current:{scope,generation:1,weeks:new Set([key])}}}),true,'fresh same week after logout failure');
+ assert.equal(run({mainWriteBusy:true}),false,'pending main write');
+ assert.equal(run({mainWriteLockRef:{current:true}}),false,'synchronous pending main write');
+ assert.equal(run({localDirtyShiftKeysRef:{current:{[key]:['slot']}}}),false,'dirty local week');
+ assert.equal(run({localDirtyWeekConfigRef:{current:{[key]:true}}}),false,'dirty config');
  assert.equal(run({CENTRAL_API_ENABLED:false,summaryWeekConfirmationRef:{current:null},weeks:{}}),true,'offline legacy policy unchanged');
 });
 
@@ -942,7 +946,7 @@ test('actual schedules listener admits summary proof only from explicit current 
   globalReadCurrent:()=>current,globalReadGeneration:()=>generation,globalReadEpoch:0,
   summaryWeekConfirmationRef:proof,setSummaryWeekConfirmationTick:fn=>{confirmationTicks=fn(confirmationTicks);},scheduleExportOwnerRef:owner,committedRevisionByWeekRef:ref({}),remoteShiftMapByWeekRef:ref({}),remoteWeekConfigByWeekRef:ref({}),cloudUpdatedAtByWeekRef:ref({}),
   mainWriteLockRef:ref(false),cloudApplying:ref(false),legacyScheduleCacheRef:ref(null),localDirtyShiftKeysRef:ref({}),localDirtyWeekConfigRef:ref({}),cloudDirtyRef:ref(false),
-  warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:()=>({}),
+  warehouse:'SP3',emptyWeek,shiftMapToWeek:(_,fallback)=>fallback,weekToShiftMap:()=>({}),weekDateKey:(week,i)=>{const d=new Date(week+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)},
   useEffect:fn=>{cleanup=fn();},onSnapshot:(_,options,callback,error)=>{subscription={options,callback,error};return()=>{}},collection:()=>({}),setWeeks:v=>rendered=v,setWeekConfigs:()=>{},setCloudUpdated:()=>{},setCloudError:()=>{},setTimeout:()=>{}};
  new Function(...Object.keys(b),actual)(...Object.values(b));
  const row=(id,data,revision=1,pending=false)=>({id,data:()=>data,revision,metadata:{hasPendingWrites:pending}});
@@ -957,6 +961,24 @@ test('actual schedules listener admits summary proof only from explicit current 
  await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.generation,1);assert.equal(proof.current.weeks.has(key),true);
  subscription.error({code:'DENIED'});assert.equal(confirmationTicks,2,'repeat same error must rerender summary');
  await read([row(key,{shifts:{}},'1')]);assert.equal(proof.current.weeks.has(key),true);
+ const validSlot='shift_'+key+'_1';
+ const invalidShapes=[
+  {shifts:{junk:{person:null}}},
+  {shifts:{['shift_'+other+'_1']:{person:'P',shift:1}}},
+  {shifts:{[validSlot]:{shift:1}}},
+  {shifts:{[validSlot]:{person:42,shift:1}}},
+  {shifts:{[validSlot]:{person:null,shift:2}}},
+  {shifts:{[validSlot]:null}},
+  {shifts:null,week:[]},
+  {shifts:{},weekId:other},
+  {week:[{}]},
+  {week:[{shifts:[{}]}]},
+  {week:[{shifts:[{person:null},{person:null},{person:null}]}]}
+ ];
+ for(const shape of invalidShapes){await read([row(key,shape,'1')]);assert.equal(proof.current.weeks.has(key),false,'malformed '+JSON.stringify(shape));}
+ for(const shape of [{shifts:{}},{shifts:{[validSlot]:{person:'P',shift:1}}},{shifts:{[validSlot]:{person:null}}},{week:[]},{week:[{shifts:[{person:null}]}]}]){
+  await read([row(key,shape,'1')]);assert.equal(proof.current.weeks.has(key),true,'authoritative explicit valid sparse or empty '+JSON.stringify(shape));
+ }
  await read([row(key,{shifts:{}},2,true)]);assert.equal(proof.current.weeks.has(key),false);
  current=false;await read([row(key,{shifts:{}})]);assert.equal(proof.current.weeks.has(key),false);
  cleanup();assert.equal(proof.current,null);
