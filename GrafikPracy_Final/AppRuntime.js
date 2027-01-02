@@ -158,6 +158,8 @@ function AppContent() {
   };
   // Retain a physical fleet read across Teraz unmount/remount, not its data.
   const fleetSlotRef=useRef(null);
+  // Distinct slot: administrative roster reads never share Teraz transport.
+  const adminRosterSlotRef=useRef(null);
   const [showScheduleControls,setShowScheduleControls] = useState(false);
   const [appUpdate,setAppUpdate] = useState(null);
   const [updateCheckBusy,setUpdateCheckBusy] = useState(false);
@@ -3395,6 +3397,12 @@ function AppContent() {
     return shifts.length ? {day:DAYS[i],date:shortDate(addDays(weekStart,i)),shifts} : null;
   }).filter(Boolean);
 
+  const adminRosterTabScope=tabScopeRef.current,adminRosterGeneration=globalReadGeneration();
+  const adminRosterEnabled=personalAccess&&cloudUser?.role==='admin'&&cloudRole==='admin'&&tab==='ustawienia'&&!rangeLogoutPending&&!rangeLogoutPendingRef.current;
+  const adminRosterCurrent=()=>adminRosterEnabled&&tabScopeRef.current===adminRosterTabScope&&adminRosterTabScope.value==='ustawienia'&&
+    globalReadCurrent()&&globalReadGeneration()===adminRosterGeneration;
+  const adminRosterScopeKey=JSON.stringify([globalReadEpoch,tabEpoch,adminRosterGeneration,cloudUser?.uid,cloudRole,guestMode]);
+
 const settings = (
     <ScrollView style={S.content} contentContainerStyle={{paddingBottom:110}}>
       {header}
@@ -3424,7 +3432,7 @@ const settings = (
         </View>
       </View>}
 
-      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser}/>} 
+      {CENTRAL_API_ENABLED && cloudUser && cloudRole==='admin' && <AdminUsersPanel cloudUser={cloudUser} rosterEnabled={adminRosterEnabled} rosterCurrent={adminRosterCurrent} rosterScopeKey={adminRosterScopeKey} rosterSlotRef={adminRosterSlotRef}/>} 
       {(!CENTRAL_API_ENABLED || cloudRole==='admin') && <>
         <Text style={S.section}>📅 Cotygodniowe podsumowanie</Text>
         <Text style={S.helpLine}>Domyślnie raport jest przypominany w każdą niedzielę o 20:00. Możesz przesunąć tylko najbliższy termin, bez zmiany stałego harmonogramu.</Text>
