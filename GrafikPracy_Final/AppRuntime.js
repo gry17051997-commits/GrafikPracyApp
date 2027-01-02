@@ -34,6 +34,7 @@ import {CENTRAL_API_ENABLED, db} from './firebaseConfig';
 import {apiLogin,apiLogout,apiMe,api,apiPatchSchedule,apiApproveProposal,apiRejectProposal,collection,doc,setDoc,getDoc,onSnapshot,serverTimestamp,addDoc,query,where,updateDoc,deleteField,orderBy,limit,runTransaction} from './apiClient';
 import NowDashboard from './NowDashboard';
 import KamagPanel from './KamagPanel';
+import {MojeBackdrop,MojeTruckIcon} from './MojeVisuals';
 import ScheduleLayers,{SlotMarks} from './ScheduleLayers';
 import ScheduleRangePanel,{ScheduleRangeSelector} from './ScheduleRangePanel';
 import {layerScopeKey,layerGeometryKey,layerExportReady,layerBadges,layerBadgeText} from './scheduleLayers.mjs';
@@ -4332,6 +4333,7 @@ const settings = (
   return (
     <ImageBackground source={require('./icon-512.png')} resizeMode="cover" style={S.background}>
       <View style={S.scrim}>
+        {tab==='moje' && canViewMine&&<MojeBackdrop/>}
         <SafeAreaView edges={['top','left','right']} style={S.container}>
           <AppUpdateBanner update={appUpdate} onDismiss={()=>setAppUpdate(null)}/>
           {cloudUpdated && !scheduleConfirmation && !settingsConfirmation && <View pointerEvents="none" style={S.cloudBannerOverlay}><View style={S.cloudBanner}><Text accessibilityLiveRegion="polite" style={S.cloudBannerText}>☁️ Odczytano aktualizację grafiku z serwera</Text></View></View>}
@@ -4384,10 +4386,10 @@ const settings = (
           {Platform.OS==='web' && <View style={S.webNav}>
             {[
               ['teraz','🟢','Teraz'],...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),['auto','📍','Auto / GPS'],
-              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewMine ? [['moje','💼','MOJE']] : []),['ustawienia','⚙️','Ustawienia']
+              ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),...(canViewMine ? [['moje',null,'MOJE']] : []),['ustawienia','⚙️','Ustawienia']
             ].map(([key,icon,label])=>
               <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}} aria-pressed={tab===key} style={[S.webNavBtn,tab===key&&S.webNavActive]} onPress={()=>setTab(key)}>
-                <Text style={S.webNavIcon}>{icon}</Text><Text style={S.webNavText}>{label}</Text>
+                {key==='moje'?<MojeTruckIcon/>:<Text style={S.webNavIcon}>{icon}</Text>}<Text style={S.webNavText}>{label}</Text>
               </TouchableOpacity>
             )}
           </View>}
@@ -4416,12 +4418,12 @@ const settings = (
                 ...(cloudRole==='locator' ? [] : [['grafik','📅','Grafik']]),
                 ['auto','📍','Auto'],
                 ...(cloudRole==='locator' ? [] : [['summary','📊','Mój tydzień']]),
-                ...(canViewMine ? [['moje','💼','MOJE']] : []),
+                ...(canViewMine ? [['moje',null,'MOJE']] : []),
                 ['ustawienia','⚙️','Ustaw.']
               ].map(([key,icon,label])=>(
                 <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected:tab===key}}
                   style={[S.navBtn,tab===key&&S.navActive]} onPress={()=>setTab(key)} activeOpacity={0.78}>
-                  <Text style={S.navIcon}>{icon}</Text>
+                  {key==='moje'?<MojeTruckIcon/>:<Text style={S.navIcon}>{icon}</Text>}
                   <Text numberOfLines={2} style={[S.navText,tab===key&&S.navTextActive]}>{label}</Text>
                 </TouchableOpacity>
               ))}

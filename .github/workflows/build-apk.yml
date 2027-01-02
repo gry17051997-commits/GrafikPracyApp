@@ -127,6 +127,7 @@ jobs:
             1.92) RELEASE_PR=274 ;;
             1.93) RELEASE_PR=275 ;;
             1.94) RELEASE_PR=277 ;;
+            1.95) RELEASE_PR=278 ;;
             *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
           esac
           if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -402,6 +403,13 @@ jobs:
             test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59800619"
             echo "429959f4661310cd22909dc693954c5cf258281c87e4b0c14c781d5fb8c9b43d  $RUNNER_TEMP/app-release.apk" | sha256sum --check
           fi
+          if [ "${{ steps.app_version.outputs.value }}" = "1.95" ]; then
+            test "$LATEST_TAG" = "v1.94"
+            test "${{ steps.app_version.outputs.code }}" = "98"
+            # Official baseline asset 987870314, exact verified bytes.
+            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "59810435"
+            echo "4a2c022fa68369c502840821cf964ee537bb57aba2c5497548d3cba720284e76  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
           OLD_APK="$RUNNER_TEMP/latest-grafik-pracy.apk"
           NEW_APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -588,6 +596,10 @@ jobs:
           if [ "$CURRENT_VERSION" = "1.94" ]; then
             test "$OLD_VERSION" = "1.93"
             test "$OLD_CODE" = "96"
+          fi
+          if [ "$CURRENT_VERSION" = "1.95" ]; then
+            test "$OLD_VERSION" = "1.94"
+            test "$OLD_CODE" = "97"
           fi
           HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
           if [ -z "$OLD_VERSION" ] || ! [[ "$OLD_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CURRENT_CODE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then
