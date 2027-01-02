@@ -94,9 +94,11 @@ function useLayer(kind,scope,allowed,days,times){
       if(generation===preferenceGeneration.current){setData(null);setPreference({key,enabled:false});setSaveError(true);}
     });
   }
-  const status=enabled&&reason?layerProjectionMessage(reason):enabled&&current?.error?'Nie udało się potwierdzić danych':
-    enabled&&!current?'Pobieranie…':enabled&&!Object.keys(marks).length?'Brak oznaczeń w tygodniu':'';
-  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError,intervals,...(kind==='kamag'?{selectedKamag}:{})};
+  const sourceReady=kind!=='kamag'||!!selectedKamag;
+  const hasMarks=kind==='kamag'&&selectedKamag?Object.values(selectedKamag).some(day=>day.slots.some(list=>list.length)||day.outside.length):!!marks&&Object.keys(marks).length>0;
+  const status=enabled&&reason?layerProjectionMessage(reason):enabled&&(current?.error||current?.rows&&!sourceReady)?'Nie udało się potwierdzić danych':
+    enabled&&!current?'Pobieranie…':enabled&&!hasMarks?'Brak oznaczeń w tygodniu':'';
+  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error&&sourceReady,marks:marks||empty,toggle,status,saveError,intervals,...(kind==='kamag'?{selectedKamag}:{})};
 }
 
 const durationLabel=minutes=>Math.floor(minutes/60)+' h'+(minutes%60?' '+minutes%60+' min':'');

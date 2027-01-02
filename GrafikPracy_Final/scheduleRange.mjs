@@ -1,5 +1,5 @@
 import {plusDays,periodBounds,localIso,warsawFields} from './kamagViewModel.mjs';
-import {readLayer,layerPresentation,projectEffectiveKamagTiles,project} from './scheduleLayers.mjs';
+import {readLayer,layerPresentation,projectEffectiveKamagTiles} from './scheduleLayers.mjs';
 
 const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -83,46 +83,6 @@ function layerRowsForDay(kind,rows,date,people,scope,kamagBinding){
  }
  return output;
 }
-// All-person long range keeps the weekly slot intersections (plan and fact).
-// Only carry pieces not already represented in an earlier visible slot survive;
-// a partial first week may expose a verified piece from a hidden prior column.
-export function projectAllKamagRangeMarks(week,days,times,rows,dates,seen=new Map()){
- const result=Object.fromEntries(dates.map(date=>[date,{slots:[[],[]],outside:[]}]));
- const all=Array.from({length:7},(_,i)=>plusDays(week,i)),first=all.indexOf(dates[0]);
- if(first<0||!dates.length||dates.some((date,i)=>date!==all[first+i]))throw err('RANGE_LAYER_UNAVAILABLE');
- const projected=project(week,days,times,rows,{withBounds:true});
- const next=new Map([...seen].map(([key,list])=>[key,list.slice()]));
- const keyOf=m=>JSON.stringify([m.ownerKey,m.person,m.sourceStart,m.sourceEnd]);
- const midnight=date=>Date.parse(localIso(date,'00:00')),short=date=>date.slice(8,10)+'.'+date.slice(5,7);
- function record(mark,date,destination,reason){
-  if(!['KAMAG','KAMAG · fakt'].includes(mark.person)||typeof mark.ownerKey!=='string'||!mark.ownerKey||
-    ![mark.start,mark.end,mark.sourceStart,mark.sourceEnd].every(Number.isSafeInteger)||mark.start>=mark.end||
-    mark.sourceStart>mark.start||mark.end>mark.sourceEnd)throw err('RANGE_LAYER_UNAVAILABLE');
-  const from=warsawFields(mark.start),to=warsawFields(mark.end);
-  const label={label:mark.person,time:from.time+'–'+to.time+(to.date!==date?' +1':''),...(reason?{reason}:{}),
-   ...(reason==='carry'?{continuation:short(warsawFields(mark.sourceStart).date)+'/'+short(date)}:{})};
-  destination.push(label);
-  const key=keyOf(mark),list=next.get(key)||[];list.push({start:mark.start,end:mark.end});next.set(key,list);
- }
- for(const date of dates){
-  const i=all.indexOf(date),day=result[date];
-  for(const slot of [0,1])for(const mark of projected[i+':'+slot]||[])record(mark,date,day.slots[slot]);
-  for(const mark of projected[i+':gap']||[])record(mark,date,day.outside,'gap');
- }
- function carry(mark,date,reason){
-  let pieces=[{start:Math.max(mark.start,midnight(date)),end:Math.min(mark.end,midnight(plusDays(date,1)))}].filter(p=>p.start<p.end);
-  for(const prior of next.get(keyOf(mark))||[])pieces=pieces.flatMap(p=>prior.start>=p.end||prior.end<=p.start?[p]:
-   [{start:p.start,end:Math.min(p.end,prior.start)},{start:Math.max(p.start,prior.end),end:p.end}].filter(p=>p.start<p.end));
-  for(const piece of pieces)record({...mark,...piece},date,result[date].outside,reason);
- }
- if(first===0)for(const mark of projected['0:carry']||[])carry(mark,dates[0],'carry');
- else for(const slot of [0,1])for(const mark of projected[(first-1)+':'+slot]||[]){
-  const reason=warsawFields(mark.sourceStart).date<dates[0]?'carry':'hidden';
-  carry(mark,dates[0],reason);
- }
- seen.clear();for(const [key,list] of next)seen.set(key,list);
- return result;
-}
 // Dedicated read-only seam. Every call uses the same captured credential and
 // current scope. No token, private rates/reasons, raw server payload or write
 // operation is returned. Multiple docs are verified independently; this is
@@ -162,14 +122,14 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
   kamagBinding=data.personKey;return data;
  },unavailability:week=>cached('/kamag/unavailability?weekId='+encodeURIComponent(week))});
  const openEmployee=async()=>({read:range=>cached('/availability?from='+encodeURIComponent(range.from)+'&to='+encodeURIComponent(range.to))});
- const weeks=[],allKamagSeen=new Map();
+ const weeks=[];
  for(const part of canonical.weeks){
   let checked;
   try{checked=checkedWeek(await get('/store/schedules/'+encodeURIComponent(part.week)),part.week,settings.people);}
   catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;weeks.push({week:part.week,status:'unavailable',dates:part.dates,days:[]});continue;}
   const layerScope={uid:scope.uid,admin:scope.role==='admin',personKey:scope.personKey??null,week:part.week};
   const ranges=[];
-  let layerReady=true,kamagCells=null,allKamagMarks=null;
+  let layerReady=true,kamagCells=null;
   for(const kind of ['kamag','availability']){
    if(!layers[kind])continue;
    try{
@@ -179,17 +139,16 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
     const presentation=layerPresentation(kind,layerScope,checked.days,checked.times,rows);
     if(!presentation.marks)throw err(presentation.reason||'RANGE_LAYER_UNAVAILABLE');
     if(kind==='kamag'){
-     // Legacy all-person layer readiness is independent of the selected
-     // source-record projection. Preserve confirmed civil-day legacy marks.
+     // One canonical effective source record is shared by both visual filters.
+     // Legacy intersections still validate existing schedule geometry.
      try{kamagCells=projectEffectiveKamagTiles(part.week,rows,part.dates);}catch{kamagCells=null;}
-     if(canonical.mode!=='week')try{allKamagMarks=projectAllKamagRangeMarks(part.week,checked.days,checked.times,rows,part.dates,allKamagSeen);}catch{allKamagMarks=null;}
     }
     ranges.push([kind,rows]);
    }catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;layerReady=false;}
   }
   const days=checked.days.filter(d=>part.dates.includes(d.date)).map(day=>({...day,
    layers:ranges.flatMap(([kind,rows])=>layerRowsForDay(kind,rows,day.date,settings.people,layerScope,kamagBinding)),
-   ...(kamagCells?{kamagCells:kamagCells[day.date]}:{}),...(allKamagMarks?{allKamagMarks:allKamagMarks[day.date]}:{})}));
+   ...(kamagCells?{kamagCells:kamagCells[day.date]}:{})}));
   weeks.push({week:part.week,status:'confirmed',revision:checked.revision,hours:checked.hours,dates:part.dates,days,layerReady,rosterReady:checked.rosterReady});
  }
  const finalSettings=checkedSettings(await get('/store/settings/main'),defaultPeople);

@@ -236,7 +236,8 @@ export const layerGeometryKey=(days,times)=>JSON.stringify([days.map(day=>day.sh
 export function makeLayerSnapshot(scope,days,times,layers){
   const kinds=scope.admin?['kamag','availability']:['availability'];
   const selected=kinds.map(kind=>layers.find(layer=>layer.kind===kind));
-  const ready=selected.every(layer=>layer&&(layer.enabled===false||layer.enabled===true&&layer.ready===true));
+  const ready=selected.every(layer=>layer&&(layer.enabled===false||layer.enabled===true&&layer.ready===true&&
+    (layer.kind!=='kamag'||!Object.prototype.hasOwnProperty.call(layer,'selectedKamag')||!!layer.selectedKamag)));
   const projected=selected.filter(layer=>layer?.enabled===true&&layer.ready===true).map(layer=>({kind:layer.kind,marks:Object.fromEntries(Object.entries(layer.marks||{}).map(([key,rows])=>[key,rows.filter(row=>scope.admin||row.person===scope.personKey).map(row=>({person:row.person,time:row.time,...(layer.kind==='kamag'?{ownerKey:row.ownerKey??null}:{}),...(row.continuation?{continuation:row.continuation}:{})}))])),...(layer.kind==='kamag'&&Object.prototype.hasOwnProperty.call(layer,'selectedKamag')?{selectedKamag:layer.selectedKamag}:{})}));
   return {scope:layerScopeKey(scope),geometry:layerGeometryKey(days,times),ready,projected};
 }
@@ -246,10 +247,10 @@ export function layerExportReady(snapshot,scope,days,times){
 export function layerBadges(snapshot,day,slot,people,personFilter='all'){
   if(!snapshot)return [];
   return snapshot.projected.flatMap(layer=>{
-    if(layer.kind==='kamag'&&personFilter!=='all'&&Object.prototype.hasOwnProperty.call(layer,'selectedKamag')){
+    if(layer.kind==='kamag'&&Object.prototype.hasOwnProperty.call(layer,'selectedKamag')){
       const date=Object.keys(layer.selectedKamag||{})[day],selected=layer.selectedKamag?.[date];
       const rows=slot==='gap'?selected?.outside:slot===0||slot===1?selected?.slots?.[slot]:[];
-      return (rows||[]).filter(row=>row.ownerKey===personFilter).map(row=>{
+      return (rows||[]).filter(row=>personFilter==='all'||row.ownerKey===personFilter).map(row=>{
         const suffix=row.planKind==='day'?' D':row.planKind==='night'?' N':'';
         const fact=row.label==='KAMAG · fakt',a=warsawFields(row.planStartsAt),b=warsawFields(row.planEndsAt);
         return {kind:'kamag',label:row.label+suffix,time:row.time,...(row.reason==='legacy'?{legacy:true}:{}),
