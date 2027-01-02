@@ -235,7 +235,7 @@ async function pendingAvailabilityFixture(mode){
  const find=(tree,title)=>flatten(tree).find(x=>x.type==='Button'&&x.props.title===title);
  const tick=()=>new Promise(r=>setImmediate(r));
  function remount(uid='fixture',key='P'){for(const cell of cells)cell?.cleanup?.();cells=[];effects=[];root=out.default({ownerUid:uid,personKey:key});return render();}
- return {calls,render,find,tick,remount,holdRead(){let release;readGate=new Promise(r=>release=r);return release;},expire(){const timer=[...timers.values()].find(x=>x.ms===15000);assert.ok(timer,'bounded UI uncertainty timer');timer.fn();},settle(){items=items.filter(x=>x.id!==writeRow.id).concat(writeRow);resolveWrite({interval:writeRow})},reject(e){rejectWrite(e)}};
+ return {calls,render,find,tick,remount,holdRead(){let release;readGate=new Promise(r=>release=r);return release;},expire(){const timer=[...timers.values()].find(x=>x.ms===15000);assert.ok(timer,'bounded UI uncertainty timer');timer.fn();},settle(overrides={}){const row={...writeRow,...overrides};if(overrides.endsAt===null)row.endsAt=new Date(Date.parse(writeRow.endsAt)+3600000).toISOString();items=items.filter(x=>x.id!==row.id).concat(row);resolveWrite({interval:row})},reject(e){rejectWrite(e)}};
 }
 for(const mode of ['put','delete'])test('actual availability '+mode+' timeout allows read but not a second mutation; reconciliation survives remount',async()=>{
  const h=await pendingAvailabilityFixture(mode);h.render();await h.tick();let tree=h.render(),save;
@@ -290,4 +290,20 @@ for(const delayed of [false,true])test('exact unchanged availability PUT '+(dela
  assert.ok(JSON.stringify(tree).includes('Przedział nie zmienił się'));
  assert.ok(!JSON.stringify(tree).includes('Zapis potwierdzony przez serwer.'));
  assert.equal(h.calls.filter(c=>c[0]==='put').length,1);
+});
+
+for(const [label,overrides] of [
+ ['skipped revision',{revision:3}],
+ ['changed interval',{endsAt:null}]
+])test('actual availability DELETE malformed ACK '+label+' after timeout does not reconcile a matching forged read',async()=>{
+ const h=await pendingAvailabilityFixture('delete');h.render();await h.tick();let tree=h.render();
+ h.find(tree,'Anuluj niedostępność').props.onPress();tree=h.render();const pending=h.find(tree,'Potwierdź anulowanie').props.onPress();await h.tick();
+ const original=h.calls.find(c=>c[0]==='delete');assert.equal(original[3],1);
+ h.expire();tree=h.render();assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ h.settle(overrides);await pending;await h.tick();tree=h.render();
+ await h.find(tree,'Odśwież niedostępność').props.onPress();tree=h.render();
+ assert.equal(h.find(tree,'Zgłoś niedostępność').props.disabled,true);
+ assert.ok(JSON.stringify(tree).includes('niepotwierdzony'));
+ assert.ok(!JSON.stringify(tree).includes('Stan zapisu potwierdzony'));
+ assert.equal(h.calls.filter(c=>c[0]==='delete').length,1);
 });
