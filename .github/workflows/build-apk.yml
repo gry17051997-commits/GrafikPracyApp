@@ -135,6 +135,8 @@ jobs:
             2.0) RELEASE_PR=284 ;;
             2.1) RELEASE_PR=285 ;;
             2.2) RELEASE_PR=286 ;;
+            2.3) RELEASE_PR=288 ;;
+            2.4) RELEASE_PR=290 ;;
             *) echo "::error::Release version is not mapped to an approved PR; publication blocked."; exit 1 ;;
           esac
           if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -240,7 +242,7 @@ jobs:
           unzip -t android/app/build/outputs/apk/release/app-release.apk >/dev/null
           ls -lh android/app/build/outputs/apk/release/app-release.apk
 
-      - name: Verify in-place upgrade compatibility with latest release
+      - name: Download and verify official upgrade baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -466,8 +468,27 @@ jobs:
             test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "61234655"
             echo "af37de62569b3b767483d1aad275d1c47f2087c7197d67d7832666c467f7fa14  $RUNNER_TEMP/app-release.apk" | sha256sum --check
           fi
+          if [ "${{ steps.app_version.outputs.value }}" = "2.3" ]; then
+            test "$LATEST_TAG" = "v2.2"
+            test "${{ steps.app_version.outputs.code }}" = "106"
+            # Official baseline asset 989314921, exact verified bytes.
+            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "61258219"
+            echo "4ba0a7f35f6fbbcf27012f01101179928c2a3d5781a1234d42282a998c30ece5  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
+          if [ "${{ steps.app_version.outputs.value }}" = "2.4" ]; then
+            test "$LATEST_TAG" = "v2.3"
+            test "${{ steps.app_version.outputs.code }}" = "107"
+            # Official baseline asset 989732377, exact verified bytes.
+            test "$(stat -c%s "$RUNNER_TEMP/app-release.apk")" = "61258243"
+            echo "463e9197443c6edb1006bb7c19b5e56335fcfaf828e1696bfb935d900a5b91a1  $RUNNER_TEMP/app-release.apk" | sha256sum --check
+          fi
           cp "$RUNNER_TEMP/app-release.apk" "$RUNNER_TEMP/latest-grafik-pracy.apk"
+
+      - name: Verify in-place upgrade compatibility with latest release
+        run: |
+          set -euo pipefail
           OLD_APK="$RUNNER_TEMP/latest-grafik-pracy.apk"
+          test -s "$OLD_APK"
           NEW_APK="android/app/build/outputs/apk/release/app-release.apk"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           APKSIGNER="$BUILD_TOOLS/apksigner"
@@ -684,6 +705,14 @@ jobs:
           if [ "$CURRENT_VERSION" = "2.2" ]; then
             test "$OLD_VERSION" = "2.1"
             test "$OLD_CODE" = "104"
+          fi
+          if [ "$CURRENT_VERSION" = "2.3" ]; then
+            test "$OLD_VERSION" = "2.2"
+            test "$OLD_CODE" = "105"
+          fi
+          if [ "$CURRENT_VERSION" = "2.4" ]; then
+            test "$OLD_VERSION" = "2.3"
+            test "$OLD_CODE" = "106"
           fi
           HIGHEST_VERSION="$(printf '%s\n' "$OLD_VERSION" "$CURRENT_VERSION" | sort -V | tail -n1)"
           if [ -z "$OLD_VERSION" ] || ! [[ "$OLD_CODE" =~ ^[0-9]+$ ]] || ! [[ "$CURRENT_CODE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" != "$HIGHEST_VERSION" ] || [ "$CURRENT_VERSION" = "$OLD_VERSION" ] || [ "$CURRENT_CODE" -le "$OLD_CODE" ]; then

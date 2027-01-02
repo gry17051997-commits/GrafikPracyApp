@@ -12,7 +12,10 @@ export function markDays(rows){
  for(const row of rows||[]){
   const a=Date.parse(row.startsAt),b=Date.parse(row.endsAt);
   if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a||b-a>86400000)continue;
-  const start=warsawFields(a).date,end=warsawFields(b-1).date;
+  const start=warsawFields(a).date;
+  // KAMAG is a shift assigned to its planned Warsaw start day, not
+  // an availability interval. Keep the full row (and end time) unchanged.
+  const end=row.source==='kamag'?start:warsawFields(b-1).date;
   for(let d=start;d<=end;d=plusDays(d,1))(marks[d]??=[]).push(row);
  }
  return marks;
