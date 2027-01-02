@@ -673,53 +673,122 @@ test('guest summary never selects remembered payroll and central employee uses o
  assert.match(publicWrapper,/if \(\['P','M','L'\]\.includes\(publicPerson\)\) return <PublicScheduleView personKey=\{publicPerson\}\/>/);
 });
 
+
+function guestAuthHarness(app,options={}){
+ const modernStart=app.indexOf('  const authScreenGeneration=');
+ const start=modernStart>=0?modernStart:app.indexOf('  const cloudLogin = async () =>'),end=app.indexOf('  const cloudLogout = async () =>',start);
+ assert.ok(start>=0&&end>start);
+ const actual=app.slice(start,end),calls=[];
+ const identity=u=>u?JSON.stringify([u.uid,u.role,u.personKey??null,u.disabled===true]):null;
+ const state={ready:options.ready??true,user:options.user??null,role:options.user?.role??'employee'};
+ const cloudReadyRef={current:state.ready},guestModeRef={current:false},authBusyRef={current:false};
+ const reportIdentityRef={current:identity(state.user),durationGeneration:0},rangeLogoutPendingRef={current:0,durationGeneration:0};
+ const record=key=>value=>calls.push([key,value]);
+ const setGuestMode=v=>{if(guestModeRef.current!==v)reportIdentityRef.durationGeneration++;guestModeRef.current=v;calls.push(['guest',v]);};
+ const setCloudUser=v=>{const next=identity(v);if(reportIdentityRef.current!==next)reportIdentityRef.durationGeneration++;reportIdentityRef.current=next;state.user=v;calls.push(['user',v]);};
+ const setCloudRole=v=>{if(state.role!==v)reportIdentityRef.durationGeneration++;state.role=v;calls.push(['role',v]);};
+ const setCloudReady=v=>{cloudReadyRef.current=v;state.ready=v;calls.push(['ready',v]);};
+ let resolveLogin,resolveRegister;
+ const loginDeferred=new Promise(resolve=>{resolveLogin=resolve;});
+ const registerDeferred=new Promise(resolve=>{resolveRegister=resolve;});
+ const render=()=>{
+  const bindings={cloudReady:state.ready,cloudUser:state.user,cloudReadyRef,guestModeRef,authBusyRef,reportIdentityRef,rangeLogoutPendingRef,
+   setGuestMode,setTab:record('tab'),setAuthEmail:record('email'),setAuthPassword:record('password'),setCloudError:record('error'),
+   setAuthBusy:record('busy'),setRememberLogin:record('remember'),setCloudUser,setCloudRole,setCloudReady,
+   AsyncStorage:{setItem:async(...args)=>calls.push(['storage',...args])},REMEMBER_LOGIN_KEY:'fixture',authEmail:'fixture@example.invalid',authPassword:'fixture-only',
+   apiLogin:()=>{calls.push(['login']);return loginDeferred;},api:()=>{calls.push(['register']);return registerDeferred;}};
+  return new Function(...Object.keys(bindings),actual+';return {cloudLogin,cloudRegister,enterGuestMode,returnToLogin};')(...Object.values(bindings));
+ };
+ const finishBoot=user=>{setCloudUser(user);setCloudRole(user?.role??'employee');setGuestMode(false);setCloudReady(true);};
+ const beginLogout=()=>{rangeLogoutPendingRef.current++;rangeLogoutPendingRef.durationGeneration++;};
+ const finishLogout=()=>{setCloudUser(null);setCloudRole('employee');setCloudReady(true);rangeLogoutPendingRef.current--;};
+ return {calls,state,cloudReadyRef,guestModeRef,authBusyRef,reportIdentityRef,rangeLogoutPendingRef,render,resolveLogin,resolveRegister,finishBoot,beginLogout,finishLogout};
+}
+
 test('guest admission and visible return action do not race session verification or login/register',async()=>{
  const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
- const start=app.indexOf('  const cloudLogin = async () =>'),end=app.indexOf('  const cloudLogout = async () =>',start);
- assert.ok(start>=0&&end>start);
- const actual=app.slice(start,end);
- const make=(overrides={})=>{
-  const calls=[],guestModeRef={current:false},authBusyRef={current:false};
-  const record=key=>value=>calls.push([key,value]);
-  let resolveLogin;
-  const deferred=new Promise(resolve=>{resolveLogin=resolve;});
-  const bindings={cloudReady:true,cloudUser:null,guestModeRef,authBusyRef,
-   setGuestMode:v=>{guestModeRef.current=v;calls.push(['guest',v]);},setTab:record('tab'),
-   setAuthEmail:record('email'),setAuthPassword:record('password'),setCloudError:record('error'),
-   setAuthBusy:record('busy'),setRememberLogin:record('remember'),setCloudUser:record('user'),setCloudRole:record('role'),setCloudReady:record('ready'),
-   AsyncStorage:{setItem:async(...args)=>calls.push(['storage',...args])},REMEMBER_LOGIN_KEY:'fixture',authEmail:'fixture@example.invalid',authPassword:'fixture-only',
-   apiLogin:()=>{calls.push(['login']);return deferred;},api:()=>{calls.push(['register']);return deferred;},...overrides};
-  const handlers=new Function(...Object.keys(bindings),actual+';return {cloudLogin,cloudRegister,enterGuestMode,returnToLogin};')(...Object.values(bindings));
-  return {calls,guestModeRef,authBusyRef,handlers,resolveLogin};
- };
- for(const overrides of [{cloudReady:false},{cloudUser:{uid:'fixture'}}]){
-  const h=make(overrides);h.handlers.enterGuestMode();assert.deepEqual(h.calls,[]);
+ for(const options of [{ready:false},{user:{uid:'fixture',role:'employee'}}]){
+  const h=guestAuthHarness(app,options);h.render().enterGuestMode();assert.deepEqual(h.calls,[]);
  }
- const busy=make();busy.authBusyRef.current=true;busy.handlers.enterGuestMode();assert.deepEqual(busy.calls,[]);
- const h=make();h.handlers.enterGuestMode();
+ const busy=guestAuthHarness(app);busy.authBusyRef.current=true;busy.render().enterGuestMode();assert.deepEqual(busy.calls,[]);
+ const h=guestAuthHarness(app),entry=h.render();entry.enterGuestMode();
  assert.deepEqual(h.calls,[['email',''],['password',''],['error',''],['guest',true],['tab','teraz']]);
  assert.equal(h.guestModeRef.current,true);
- const previous=h.calls.slice();h.handlers.enterGuestMode();await h.handlers.cloudLogin();await h.handlers.cloudRegister();assert.deepEqual(h.calls,previous);
- h.handlers.returnToLogin();assert.deepEqual(h.calls.slice(-5),[['email',''],['password',''],['error',''],['guest',false],['tab','grafik']]);
+ const previous=h.calls.slice();entry.enterGuestMode();await entry.cloudLogin();await entry.cloudRegister();assert.deepEqual(h.calls,previous);
+ const guest=h.render();guest.returnToLogin();assert.deepEqual(h.calls.slice(-5),[['email',''],['password',''],['error',''],['guest',false],['tab','grafik']]);
  assert.equal(h.guestModeRef.current,false);
- const ended=h.calls.slice();h.handlers.returnToLogin();assert.deepEqual(h.calls,ended);
- const pending=make();const login=pending.handlers.cloudLogin();assert.equal(pending.authBusyRef.current,true);
- const before=pending.calls.slice();pending.handlers.enterGuestMode();assert.deepEqual(pending.calls,before);
- await pending.handlers.cloudLogin();await pending.handlers.cloudRegister();
+ const ended=h.calls.slice();guest.returnToLogin();assert.deepEqual(h.calls,ended);
+ const pending=guestAuthHarness(app),loginScreen=pending.render(),login=loginScreen.cloudLogin();assert.equal(pending.authBusyRef.current,true);
+ const before=pending.calls.slice();loginScreen.enterGuestMode();assert.deepEqual(pending.calls,before);
+ await loginScreen.cloudLogin();await loginScreen.cloudRegister();
  pending.resolveLogin({uid:'fixture',role:'employee'});await login;
  assert.equal(pending.calls.filter(x=>x[0]==='login').length,1);assert.equal(pending.calls.filter(x=>x[0]==='register').length,0);
  assert.equal(pending.authBusyRef.current,false);assert.equal(pending.guestModeRef.current,false);
- // Registration has the same synchronous exclusion; guest entry never sets
- // a remember preference or writes storage during the enter/return sequence.
- const registering=make();const registration=registering.handlers.cloudRegister();assert.equal(registering.authBusyRef.current,true);
- const registerBefore=registering.calls.slice();registering.handlers.enterGuestMode();assert.deepEqual(registering.calls,registerBefore);
- await registering.handlers.cloudLogin();await registering.handlers.cloudRegister();
- registering.resolveLogin({token:'fixture-token',user:{uid:'fixture',role:'employee'}});await registration;
+ const registering=guestAuthHarness(app),registerScreen=registering.render(),registration=registerScreen.cloudRegister();assert.equal(registering.authBusyRef.current,true);
+ const registerBefore=registering.calls.slice();registerScreen.enterGuestMode();assert.deepEqual(registering.calls,registerBefore);
+ await registerScreen.cloudLogin();await registerScreen.cloudRegister();
+ registering.resolveRegister({token:'fixture-token',user:{uid:'fixture',role:'employee'}});await registration;
  assert.equal(registering.calls.filter(x=>x[0]==='register').length,1);assert.equal(registering.calls.filter(x=>x[0]==='login').length,0);
  assert.equal(registering.authBusyRef.current,false);assert.equal(registering.guestModeRef.current,false);
  assert.equal(h.calls.some(x=>x[0]==='storage'||x[0]==='remember'),false);
  assert.equal((app.match(/accessibilityLabel="Wróć do logowania"[^>]+onPress=\{returnToLogin\}/g)||[]).length,2);
- assert.match(app,/disabled=\{!cloudReady\|\|authBusy\}[^>]+onPress=\{enterGuestMode\}/);
+ for(const handler of ['cloudLogin','cloudRegister','enterGuestMode']){
+  const button=app.match(new RegExp('<TouchableOpacity[^>]+onPress=\\{'+handler+'\\}'));
+  assert.ok(button);assert.match(button[0],/disabled=\{!cloudReady\|\|authBusy\|\|rangeLogoutPending\}/);
+ }
  assert.match(app,/if \(CENTRAL_API_ENABLED && \(!cloudUser \|\| !cloudReady\) && !guestMode\)/);
  assert.match(app,/\{!guestMode&&!guestModeRef\.current&&<>\s*<Text style=\{S\.section\}>Mój profil/);
+});
+
+test('completed auth and logout epochs retire stale login and guest callbacks, including A→logout→A',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const user={uid:'fixture-A',role:'admin',personKey:'fixture'};
+ const h=guestAuthHarness(app),oldScreen=h.render(),login=oldScreen.cloudLogin();
+ h.resolveLogin(user);h.resolveRegister({token:'fixture-token',user});await login;
+ assert.ok(h.reportIdentityRef.current);
+ // The old closure still captured null cloudUser, even though the
+ // synchronous setter now knows the authenticated UID.
+ let before=h.calls.slice();oldScreen.enterGuestMode();
+ assert.equal(h.guestModeRef.current,false,'stale guest callback admitted an authenticated account');
+ assert.deepEqual(h.calls,before);
+ await oldScreen.cloudLogin();await oldScreen.cloudRegister();assert.deepEqual(h.calls,before);
+ h.beginLogout();const duringLogout=h.render();before=h.calls.slice();
+ duringLogout.enterGuestMode();await duringLogout.cloudLogin();await duringLogout.cloudRegister();assert.deepEqual(h.calls,before);
+ h.finishLogout();before=h.calls.slice();
+ assert.equal(h.reportIdentityRef.current,null);
+ oldScreen.enterGuestMode();await oldScreen.cloudLogin();await oldScreen.cloudRegister();assert.deepEqual(h.calls,before,'old anonymous callback revived after logout');
+ const anonymous=h.render();anonymous.enterGuestMode();assert.equal(h.guestModeRef.current,true);
+ const firstGuest=h.render();firstGuest.returnToLogin();assert.equal(h.guestModeRef.current,false);
+ const newAnonymous=h.render();newAnonymous.enterGuestMode();assert.equal(h.guestModeRef.current,true);
+ before=h.calls.slice();firstGuest.returnToLogin();assert.deepEqual(h.calls,before,'old guest callback revived in a later guest session');
+ h.render().returnToLogin();assert.equal(h.guestModeRef.current,false);
+ const current=h.render();await current.cloudLogin();assert.ok(h.reportIdentityRef.current);assert.equal(h.guestModeRef.current,false);
+ // The registration success path retires a captured guest callback too.
+ const r=guestAuthHarness(app),registerScreen=r.render(),registration=registerScreen.cloudRegister();
+ r.resolveRegister({token:'fixture-token',user});await registration;before=r.calls.slice();
+ registerScreen.enterGuestMode();assert.equal(r.guestModeRef.current,false);assert.deepEqual(r.calls,before);
+});
+
+test('boot apiMe must settle before new authentication and its old render never becomes admissible',async()=>{
+ const fs=await import('node:fs');const app=fs.readFileSync(new URL('../AppRuntime.js',import.meta.url),'utf8');
+ const a={uid:'fixture-A',role:'admin'},b={uid:'fixture-B',role:'employee',personKey:'fixture'};
+ const h=guestAuthHarness(app,{ready:false}),oldBoot=h.render();
+ h.resolveLogin(b);h.resolveRegister({token:'fixture-token',user:b});
+ await oldBoot.cloudLogin();await oldBoot.cloudRegister();oldBoot.enterGuestMode();
+ assert.deepEqual(h.calls,[],'login/register sent before initial apiMe settled');
+ h.finishBoot(a);const before=h.calls.slice();
+ oldBoot.enterGuestMode();await oldBoot.cloudLogin();await oldBoot.cloudRegister();assert.deepEqual(h.calls,before);
+ assert.equal(h.state.user,a);assert.equal(h.guestModeRef.current,false);
+ // A boot that confirms no session allows the fresh login render, never
+ // the disabled callback captured before that confirmation.
+ const none=guestAuthHarness(app,{ready:false}),disabled=none.render();
+ none.resolveLogin(b);none.resolveRegister({token:'fixture-token',user:b});none.finishBoot(null);
+ const calls=none.calls.slice();await disabled.cloudLogin();await disabled.cloudRegister();disabled.enterGuestMode();assert.deepEqual(none.calls,calls);
+ await none.render().cloudLogin();assert.equal(none.state.user,b);
+ assert.match(app,/const \[cloudReady,setCloudReadyState\] = useState\(!CENTRAL_API_ENABLED\);/);
+ assert.match(app,/const cloudReadyRef=useRef\(cloudReady\);/);
+ assert.match(app,/const setCloudReady=next=>\{cloudReadyRef\.current=next;setCloudReadyState\(next\);\};/);
+ const boot=app.slice(app.indexOf("const user=await apiMe();"),app.indexOf("  },[]);",app.indexOf("const user=await apiMe();")));
+ assert.match(boot,/setCloudUser\(user\|\|null\)/);
+ assert.match(boot,/finally\{\s*if\(mounted\)setCloudReady\(true\)/);
 });
