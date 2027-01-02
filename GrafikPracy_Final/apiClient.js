@@ -6,7 +6,7 @@ export const API_BASE_URL=API_ORIGIN ? API_ORIGIN+'/api' : '';
 export const API_TOKEN_KEY='grafik-pracy-api-token-v1';
 
 async function token(){return AsyncStorage.getItem(API_TOKEN_KEY);}
-export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize,authorizationErrorCode='API_REQUEST_STALE'}={}){
+export async function api(path,{method='GET',body,headers={},timeoutMs=0,expectedToken,authorize,authorizationErrorCode='API_REQUEST_STALE',ownerReadNativeCacheHeaderOnly=false}={}){
   if(!API_BASE_URL)throw new Error('Brak EXPO_PUBLIC_API_URL. Aplikacja nie ma skonfigurowanego centralnego API.');
   const controller=method==='GET'&&timeoutMs>0?new AbortController():null;
   let timeoutId;
@@ -15,7 +15,11 @@ export async function api(path,{method='GET',body,headers={},timeoutMs=0,expecte
     // Last synchronous admission after the API's own asynchronous token read.
     // No effect on callers that do not supply a guard.
     if(authorize!==undefined&&(typeof authorize!=='function'||authorize()!==true))throw Object.assign(new Error(authorizationErrorCode),{code:authorizationErrorCode});
-    const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
+    // RN can append a cachebuster for the fetch cache option; the owner week
+    // endpoints accept exactly ?week=. The explicit native opt-in keeps the
+    // no-store header and expected-token guard, without changing any other GET.
+    const headerOnly=ownerReadNativeCacheHeaderOnly===true&&method==='GET'&&!!expectedToken&&h['Cache-Control']==='no-store'&&/^\/owner-read(?:\/check)?\?week=\d{4}-\d{2}-\d{2}$/.test(path);
+    const r=await fetch(API_BASE_URL+path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),...(expectedToken!==undefined&&!headerOnly?{cache:'no-store'}:{}),...(controller?{signal:controller.signal}:{})});
     let data=null;try{data=await r.json();}catch{}
     if(!r.ok){const e=new Error(data?.error||'API_ERROR');e.status=r.status;e.code=data?.error;e.details=data;e.conflicts=Array.isArray(data?.conflicts)?data.conflicts:[];throw e;}return data;
   };
