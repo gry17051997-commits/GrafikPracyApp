@@ -213,7 +213,37 @@ export function onSnapshot(target,options,callback,errorCallback){
 export async function runTransaction(_db,fn){const pending=[];const tx={get:getDoc,update:(r,d)=>{const p=updateDoc(r,d);pending.push(p);return p;},set:(r,d)=>{const p=setDoc(r,d);pending.push(p);return p;}};const result=await fn(tx);await Promise.all(pending);return result;}
 
 function assertHistoryVehicle(value,vehicleId){if(!vehicleId||String(value?.vehicleId??'')!==String(vehicleId))throw new Error('HISTORY_VEHICLE_MISMATCH');}
-export async function apiGetGpsTrips(vehicleId,{range='recent'}={}){const suffix=range==='older'?'?range=older':'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);return data.trips;}
+export async function apiGetGpsTrips(vehicleId,{range='recent',includeWarehouseStops=false}={}){
+  const suffix=range==='older'?'?range=older':'';
+  const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips'+suffix,{timeoutMs:20000});
+  assertHistoryVehicle(data,vehicleId);
+  if(!Array.isArray(data.trips))throw new Error('HISTORY_INVALID_RESPONSE');
+  for(const trip of data.trips)assertHistoryVehicle(trip,vehicleId);
+  if(!includeWarehouseStops)return data.trips;
+  // A legacy response omitting the field is not evidence that no stops exist.
+  if(data.warehouseStops===undefined)return {trips:data.trips,warehouseStops:null};
+  if(!Array.isArray(data.warehouseStops))throw new Error('HISTORY_INVALID_RESPONSE');
+  const ids=new Set(data.trips.map(trip=>trip.id));
+  // The backend emits ISO UTC timestamps. Reject normalized invalid dates
+  // (e.g. February 29 on a non-leap year) rather than inventing a stop.
+  const stopTimestamp=value=>{
+    const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/.exec(value);
+    if(!match)return NaN;
+    const time=Date.parse(value);
+    return Number.isFinite(time)&&new Date(time).toISOString()===match[1]+'.'+(match[2]||'').padEnd(3,'0')+'Z'?time:NaN;
+  };
+  for(const row of data.warehouseStops){
+    if(!row||row.type!=='warehouse_stop'||typeof row.id!=='string'||!row.id||ids.has(row.id)||
+       typeof row.warehouseName!=='string'||!row.warehouseName.trim()||row.warehouseName.length>80||/[\u0000-\u001f\u007f-\u009f]/.test(row.warehouseName)||
+       typeof row.startedAt!=='string'||typeof row.endedAt!=='string')throw new Error('HISTORY_INVALID_RESPONSE');
+    assertHistoryVehicle(row,vehicleId);
+    const interval=stopTimestamp(row.endedAt)-stopTimestamp(row.startedAt);
+    if(!Number.isFinite(interval)||interval<600000||!Number.isSafeInteger(row.durationSeconds)||
+       row.durationSeconds!==Math.round(interval/1000))throw new Error('HISTORY_INVALID_RESPONSE');
+    ids.add(row.id);
+  }
+  return {trips:data.trips,warehouseStops:data.warehouseStops};
+}
 export async function apiGetGpsTrip(vehicleId,tripId,{matched=false,range='recent'}={}){const params=new URLSearchParams();if(matched)params.set('matched','1');if(range==='older')params.set('range','older');const suffix=params.toString()?'?'+params.toString():'';const data=await api('/gps/'+encodeURIComponent(vehicleId)+'/trips/'+encodeURIComponent(tripId)+suffix,{timeoutMs:20000});assertHistoryVehicle(data,vehicleId);assertHistoryVehicle(data.trip,vehicleId);if(!tripId||String(data.trip.id??'')!==String(tripId))throw new Error('HISTORY_TRIP_MISMATCH');return matched?data:data.trip;}
 export async function apiPatchGpsPoint(vehicleId,pointId,payload){return api('/gps/'+encodeURIComponent(vehicleId)+'/points/'+encodeURIComponent(pointId),{method:'PATCH',body:payload});}
 

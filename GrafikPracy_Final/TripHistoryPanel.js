@@ -25,6 +25,10 @@ const DETAIL_ROUTE_TRACE_COLOR = '#6d28d9';
 const paletteTripColor = id => ['#2d7cff','#f97316','#a855f7','#14b8a6','#eab308','#ec4899','#22c55e','#ef4444'][[...String(id)].reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%8];
 const formatDistanceKm=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+' km':'brak danych';
 const formatAverage=value=>Number.isFinite(value)?value.toFixed(1)+' km/h':'brak danych';
+const formatWarehouseStopPeriod=stop=>{
+  const format=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+  return format.format(new Date(stop.startedAt))+' → '+format.format(new Date(stop.endedAt));
+};
 const tripMapHtml = (points, routeId = '', matchedSegments = [], warehouseGeo = {}, stops = []) => {
   const cleanPoints = (points || []).filter(p => {
     const lat=Number(p.latitude),lon=Number(p.longitude);
@@ -86,6 +90,7 @@ function ActivityStatusText({trip,allowRecent=true,listTrip,style}){
 
 export default function TripHistoryPanel({vehicleId,initialTripId='',personColors={P:'#4f8cff',M:'#8f6cff',L:'#35c98a'},shiftTimes={},warehouseGeo={}}) {
   const [tripRows, setTrips] = useState([]);
+  const [warehouseStopRows,setWarehouseStops]=useState(null);
   const tripContextRef = useRef(0);
   const detailMapRef=useRef(null);
   const [historyRange,setHistoryRange] = useState('recent');
@@ -95,6 +100,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const [loadedKey,setLoadedKey]=useState(contextKey);
   const hasHistory=loadedKey===contextKey;
   const trips=hasHistory?tripRows:[];
+  const warehouseStops=hasHistory?warehouseStopRows:null;
   const [historyError,setHistoryError]=useState('');
   const loaderRef=useRef(null);
   const detailSequenceRef=useRef(0);
@@ -139,7 +145,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     authorizationEpochRef.current++;
     accessDeniedRef.current=true;
     exportEvidenceRef.current=null;exportRevisionRef.current++;setExportPending(false);
-    setTrips([]);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
+    setTrips([]);setWarehouseStops(null);setLoadedKey(null);setRefreshing(false);closeDetail();setError('');
     setHistoryError('Brak dostępu do historii tras.');
   };
   const deniedOrInvalid=e=>isAccessDenied(e)||['HISTORY_VEHICLE_MISMATCH','HISTORY_TRIP_MISMATCH','HISTORY_INVALID_RESPONSE'].includes(e?.message);
@@ -155,7 +161,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     const isCurrentContext=()=>active&&contextId===tripContextRef.current&&contextKey===currentKeyRef.current;
     accessDeniedRef.current=false;
     exportEvidenceRef.current=null;exportRevisionRef.current++;
-    setTrips([]);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
+    setTrips([]);setWarehouseStops(null);setLoadedKey(null);setHistoryError('');setRefreshing(false);closeDetail();setError('');
     const loadTrips=(manual=false)=>{
       if(!isCurrentContext()||!vehicleId)return;
       const epoch=authorizationEpochRef.current;
@@ -182,20 +188,22 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       const operation=(async()=>{
         try{
           const activityStarted=activityClock();
-          const rows=await apiGetGpsTrips(vehicleId,{range:historyRange});
+          const data=await apiGetGpsTrips(vehicleId,{range:historyRange,includeWarehouseStops:true});
           if(!isCurrent())return;
-          if(!Array.isArray(rows))throw new Error('HISTORY_INVALID_RESPONSE');
-          if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
+          const rows=data?.trips,stops=data?.warehouseStops;
+          if(!Array.isArray(rows)||(stops!==null&&!Array.isArray(stops)))throw new Error('HISTORY_INVALID_RESPONSE');
+          if(rows.some(row=>String(row?.vehicleId??'')!==String(vehicleId))||
+             (stops??[]).some(row=>String(row?.vehicleId??'')!==String(vehicleId)))throw new Error('HISTORY_VEHICLE_MISMATCH');
           accessDeniedRef.current=false;
           const nextRows=rows.map(row=>captureActivityEvidence(row,activityStarted));
           if(revision===exportRevisionRef.current&&queuedManualEpoch!==epoch)
             exportEvidenceRef.current={contextKey,contextId,epoch,revision,rows:nextRows,started:activityStarted};
-          setTrips(nextRows);setLoadedKey(contextKey);setHistoryError('');
+          setTrips(nextRows);setWarehouseStops(stops);setLoadedKey(contextKey);setHistoryError('');
         }catch(e){
           if(!isCurrent())return;
           exportEvidenceRef.current=null;exportRevisionRef.current++;
           if(isAccessDenied(e)){invalidateAccess();return;}
-          if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();}
+          if(deniedOrInvalid(e)){setTrips([]);setWarehouseStops(null);setLoadedKey(null);closeDetail();}
           setHistoryError(String(e?.message||'Nie udało się pobrać historii tras'));
         }finally{
           if(inFlightEpoch===epoch){inFlightEpoch=null;inFlightPromise=null;}
@@ -246,7 +254,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     openedInitialTrip.current=String(initialTripId);
     openTrip(trip);
   },[initialTripId,vehicleId,trips]);
-  const filteredTrips=trips.filter(trip=>{
+  const matchesHistoryFilters=trip=>{
     if(driverFilter!=='all'&&(trip.driverKey||'UNASSIGNED')!==driverFilter)return false;
     const d=new Date(trip.startedAt),now=new Date();
     if(periodFilter==='day'&&d.toDateString()!==now.toDateString())return false;
@@ -260,7 +268,9 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
       if((shiftFilter==='first')!==assignedFirst)return false;
     }
     return true;
-  });
+  };
+  const filteredTrips=trips.filter(matchesHistoryFilters);
+  const filteredWarehouseStops=(warehouseStops??[]).filter(matchesHistoryFilters);
   // Export only the confirmed visible list. A stale handler, context switch,
   // refresh result, known access revocation or unmount invalidates the guard.
   const exportFilters={historyRange,periodFilter,dateFilter,driverFiltered:driverFilter!=='all',shiftFilter};
@@ -326,11 +336,14 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }catch(e){
       if(isAccessDenied(e)&&isCurrentAuthorization()){invalidateAccess();return;}
       if(!isCurrent())return;
-      if(deniedOrInvalid(e)){setTrips([]);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
+      if(deniedOrInvalid(e)){setTrips([]);setWarehouseStops(null);setLoadedKey(null);closeDetail();setHistoryError(String(e?.message||'Nie udało się odczytać historii po korekcie'));}
       else setEditError(String(e?.message||'Nie udało się zapisać korekty'));
     }
   };
   const historyStats = aggregateTripTiming(filteredTrips);
+  const timeline=[...filteredTrips.map(trip=>({kind:'trip',item:trip})),
+    ...filteredWarehouseStops.map(stop=>({kind:'warehouse_stop',item:stop}))]
+    .sort((a,b)=>Date.parse(b.item.startedAt)-Date.parse(a.item.startedAt));
   const routeSelectionRef=useRef(selected);
   routeSelectionRef.current=selected;
   const routeSequence=detailSequenceRef.current,routeContext=tripContextRef.current;
@@ -356,7 +369,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
   const buttonText = {color:'#fff',fontWeight:'800'};
   return <View style={card}>
     <Text style={title}>HISTORIA TRAS</Text>
-    <Text style={sub}>Podsumowanie zapisanych przejazdów. Wybierz trasę, aby zobaczyć jej przebieg na mapie.</Text>
+    <Text style={sub}>Zapisane przejazdy i postoje magazynowe. Wybierz trasę, aby zobaczyć jej przebieg na mapie.</Text>
     <View style={{flexDirection:'row',backgroundColor:'#202a38',borderRadius:12,padding:3,marginTop:12,marginBottom:8}}>
       {[["recent","30 dni"],["older","Powyżej 30 dni"]].map(([key,label])=><TouchableOpacity key={key} onPress={()=>setHistoryRange(key)} style={{flex:1,padding:11,borderRadius:10,backgroundColor:historyRange===key?'#344152':'transparent',alignItems:'center'}}><Text style={{color:'#fff',fontWeight:'800'}}>{label}</Text></TouchableOpacity>)}
     </View>
@@ -375,12 +388,19 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     </TouchableOpacity>
     <Text style={sub}>Tylko widoczne trasy wybranego pojazdu i bieżące filtry ({filteredTrips.length}). Nie jest to pełna historia ani kopia zapasowa.</Text>
     {exportNotice&&(exportNotice.key===null||exportNotice.key===exportNoticeKey)?<Text style={sub}>{exportNotice.text}</Text>:null}
-    {filteredTrips.length ? filteredTrips.map(trip => {const timing=readTripTiming(trip);return <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
+    {hasHistory&&!historyError&&warehouseStops===null?<Text style={sub}>Dane o postojach magazynowych niedostępne.</Text>:null}
+    {timeline.length ? timeline.map(({kind,item})=>{
+      if(kind==='warehouse_stop')return <View key={'stop-'+item.id} testID="warehouse-stop-row" style={[row,{borderLeftWidth:4,borderLeftColor:'#eab308',paddingLeft:10,backgroundColor:'#1b2029'}]}>
+        <Text style={{color:'#aeb8c8',fontSize:13}}>{formatWarehouseStopPeriod(item)}</Text>
+        <Text style={{color:'#fbbf24',fontSize:16,fontWeight:'900',marginTop:5}}>🏭 POSTÓJ: {item.warehouseName}</Text>
+        <Text style={sub}>Czas postoju: {formatTimingMs(item.durationSeconds*1000)} · poza czasem trasy</Text>
+      </View>;
+      const trip=item,timing=readTripTiming(trip);return <TouchableOpacity key={trip.id} style={[row,{paddingVertical:14}]} disabled={loading} onPress={() => openTrip(trip)}>
       <Text style={{color:'#aeb8c8',fontSize:13}}>{formatTripPeriod(trip)}</Text>
       <Text style={{color:'#fff',fontSize:17,fontWeight:'900',marginTop:5}}>{formatDistanceKm(trip.distanceKm)} · jazda: {formatTimingMs(timing.evidence?.recognizedDrivingMs)}</Text>
       <ActivityStatusText trip={trip} allowRecent={!historyError&&historyRange==='recent'} style={sub}/>
       <Text style={sub}>Szacowana średnia rozpoznanej jazdy: {formatAverage(timing.averageKmh)} ›</Text>{routeForTrip(trip).label ? <Text style={{color:'#fbbf24',fontSize:13,fontWeight:'800',marginTop:5}}>🏭 {routeForTrip(trip).label}</Text> : null}
-    </TouchableOpacity>}) : hasHistory&&!historyError ? <Text style={sub}>Brak zapisanych przejazdów w tym zakresie.</Text> : null}
+    </TouchableOpacity>}) : hasHistory&&!historyError ? <Text style={sub}>{warehouseStops===null?'Brak zapisanych przejazdów w tym zakresie.':'Brak zapisanych przejazdów i postojów w tym zakresie.'}</Text> : null}
     <Modal visible={!!selected} transparent animationType="slide" onRequestClose={closeDetail}>
       <View style={{flex:1,backgroundColor:'rgba(0,0,0,0.78)',justifyContent:'center',padding:12}}>
         <View style={{backgroundColor:'#141922',borderRadius:18,padding:14,maxHeight:'94%',borderWidth:1,borderColor:'#303a4a'}}>

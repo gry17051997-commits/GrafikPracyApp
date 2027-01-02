@@ -29,6 +29,30 @@ test('list accepts valid rows and empty array; archive query preserved',async()=
  assert.deepEqual(await api.apiGetGpsTrips('A',{range:'older'}),[trip]);
  assert.ok(urls[1].endsWith('?range=older'));
 });
+const warehouseStop={id:'warehouse-stop-synthetic',type:'warehouse_stop',vehicleId:'A',warehouseName:'TEST DC',
+ startedAt:'2027-01-02T18:50:00Z',endedAt:'2027-01-02T19:10:00Z',durationSeconds:1200};
+test('list optionally preserves authoritative warehouse stops with trip array compatibility',async()=>{
+ const api=createClient(async()=>({...list,warehouseStops:[warehouseStop]}));
+ assert.deepEqual(await api.apiGetGpsTrips('A'),[trip]);
+ assert.deepEqual(await api.apiGetGpsTrips('A',{includeWarehouseStops:true}),{trips:[trip],warehouseStops:[warehouseStop]});
+ const legacy=createClient(async()=>list);
+ assert.deepEqual(await legacy.apiGetGpsTrips('A',{includeWarehouseStops:true}),{trips:[trip],warehouseStops:null});
+ const empty=createClient(async()=>({...list,warehouseStops:[]}));
+ assert.deepEqual(await empty.apiGetGpsTrips('A',{includeWarehouseStops:true}),{trips:[trip],warehouseStops:[]});
+});
+for(const [name,stops] of [
+ ['null',null],['not array',{}],['foreign vehicle',[{...warehouseStop,vehicleId:'B'}]],
+ ['missing vehicle',[{...warehouseStop,vehicleId:''}]],['invalid name',[{...warehouseStop,warehouseName:' '}]],
+ ['short stop',[{...warehouseStop,endedAt:'2027-01-02T18:59:59Z',durationSeconds:599}]],
+ ['duration mismatch',[{...warehouseStop,durationSeconds:1800}]],['duplicate',[warehouseStop,warehouseStop]],
+ ['id collision',[{...warehouseStop,id:trip.id}]],['type',[{...warehouseStop,type:'trip'}]],
+ ['invalid dates',[{...warehouseStop,startedAt:'invalid'}]],
+ ['nonexistent calendar day',[{...warehouseStop,startedAt:'2027-02-29T10:00:00Z',endedAt:'2027-02-29T10:20:00Z'}]],
+ ['ambiguous local timestamps',[{...warehouseStop,startedAt:'2027-01-02T18:50:00',endedAt:'2027-01-02T19:10:00'}]]
+])test('list rejects malformed warehouse stops: '+name,async()=>{
+ const api=createClient(async()=>({...list,warehouseStops:stops}));
+ await assert.rejects(api.apiGetGpsTrips('A',{includeWarehouseStops:true}),/HISTORY_/);
+});
 for(const [name,value] of [
  ['wrong envelope',{...detail,vehicleId:'B'}],
  ['wrong inner vehicle',{...detail,trip:{...trip,vehicleId:'B'}}],
@@ -52,7 +76,7 @@ const compile=new Function('hooks',`
  const validTripStops=x=>x||[],getTripWarehouseRoute=()=>({}),warehouseGeo={};
  return vehicleId=>{
  ${body}
- return {trips,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
+ return {trips,warehouseStops,selected,loading,refreshing,error,historyError,hasHistory,refreshTrips,openTrip,setHistoryRange,setEditPoint,savePointEdit};
  };`);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function boot(){
@@ -63,7 +87,7 @@ async function boot(){
   useState(x){const k=i++;if(!(k in cells))cells[k]=x;return [cells[k],v=>cells[k]=v]},
   useRef(x){return cells[i++]??={current:x}},
   useEffect(f,deps){const k=i++,prev=cells[k];if(JSON.stringify(prev?.deps)!==JSON.stringify(deps)){prev?.cleanup?.();cells[k]={deps,cleanup:f()}}},setInterval(fn){timer=fn;return 0;},clearInterval:()=>{},
-  apiGetGpsTrips:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,resolve,reject})),
+  apiGetGpsTrips:(vehicleId,options)=>new Promise((resolve,reject)=>gets.push({vehicleId,options,resolve:value=>resolve(Array.isArray(value)?{trips:value,warehouseStops:[]}:value),reject})),
   apiGetGpsTrip:(vehicleId,id,options)=>new Promise((resolve,reject)=>details.push({vehicleId,id,options,resolve,reject})),
   apiPatchGpsPoint:(vehicleId,id,payload)=>new Promise((resolve,reject)=>patches.push({vehicleId,id,payload,resolve,reject}))
  });
@@ -94,6 +118,25 @@ test('auth denial on refresh removes previously visible history',async()=>{
 test('foreign row in a valid list clears data and reports invalid history',async()=>{
  const {render,gets}=await boot();const op=render().refreshTrips();gets.shift().resolve([{...trip,vehicleId:'B'}]);await op;
  assert.deepEqual(render().trips,[]);assert.equal(render().hasHistory,false);assert.equal(render().historyError,'HISTORY_VEHICLE_MISMATCH');
+});
+test('warehouse-only history is scoped and clears on 403 or vehicle changes',async()=>{
+ const {render,gets}=await boot();
+ let op=render().refreshTrips();assert.equal(gets[0].options.includeWarehouseStops,true);
+ gets.shift().resolve({trips:[],warehouseStops:[warehouseStop]});await op;
+ assert.deepEqual(render().trips,[]);assert.deepEqual(render().warehouseStops,[warehouseStop]);
+ const pending=render().refreshTrips(),old=gets.shift();
+ render('B');const fresh=gets.shift();fresh.resolve({trips:[],warehouseStops:[]});await tick();
+ old.resolve({trips:[],warehouseStops:[warehouseStop]});await pending;
+ assert.deepEqual(render('B').warehouseStops,[]);
+ render('A');gets.shift().resolve({trips:[],warehouseStops:[warehouseStop]});await tick();
+ op=render().refreshTrips();gets.shift().reject({status:403});await op;
+ assert.equal(render().warehouseStops,null);
+});
+test('foreign warehouse row cannot be retained or rendered',async()=>{
+ const {render,gets}=await boot();
+ const op=render().refreshTrips();gets.shift().resolve({trips:[trip],warehouseStops:[{...warehouseStop,vehicleId:'B'}]});await op;
+ assert.equal(render().warehouseStops,null);assert.deepEqual(render().trips,[]);
+ assert.equal(render().historyError,'HISTORY_VEHICLE_MISMATCH');
 });
 test('transient failure retains only valid same-context list as stale',async()=>{
  const {render,gets}=await boot();const op=render().refreshTrips();gets.shift().reject({status:503,message:'API_ERROR'});await op;
