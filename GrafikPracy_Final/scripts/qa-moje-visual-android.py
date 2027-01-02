@@ -217,6 +217,13 @@ def wait_exact(label,click=False,seconds=45):
     while time.monotonic()<deadline:
         tree=e3.dump()
         assert not e3.find(tree,"BŁĄD APLIKACJI"),"Crash boundary"
+        # pm clear revokes the initial install -g notification grant. The
+        # exact synthetic permission prompt is an OS overlay, not app UI.
+        # Deny only this fixture prompt after each fresh session, never grant.
+        if exact(tree,"Allow QA OwnerRead Fixture to send you notifications?") is not None:
+            deny=exact(tree,"Don’t allow",True)
+            assert deny is not None,"Exact fixture notification denial unavailable"
+            e3.tap(bounds(deny));print("MOJE QA dismissed synthetic OS notification dialog",flush=True);time.sleep(.4);continue
         n=exact(tree,label,click)
         if n is not None:return n
         time.sleep(.5)
