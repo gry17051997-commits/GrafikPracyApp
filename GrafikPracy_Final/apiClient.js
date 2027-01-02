@@ -224,12 +224,20 @@ export async function apiGetGpsTrips(vehicleId,{range='recent',includeWarehouseS
   if(data.warehouseStops===undefined)return {trips:data.trips,warehouseStops:null};
   if(!Array.isArray(data.warehouseStops))throw new Error('HISTORY_INVALID_RESPONSE');
   const ids=new Set(data.trips.map(trip=>trip.id));
+  // The backend emits ISO UTC timestamps. Reject normalized invalid dates
+  // (e.g. February 29 on a non-leap year) rather than inventing a stop.
+  const stopTimestamp=value=>{
+    const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/.exec(value);
+    if(!match)return NaN;
+    const time=Date.parse(value);
+    return Number.isFinite(time)&&new Date(time).toISOString()===match[1]+'.'+(match[2]||'').padEnd(3,'0')+'Z'?time:NaN;
+  };
   for(const row of data.warehouseStops){
     if(!row||row.type!=='warehouse_stop'||typeof row.id!=='string'||!row.id||ids.has(row.id)||
        typeof row.warehouseName!=='string'||!row.warehouseName.trim()||row.warehouseName.length>80||/[\u0000-\u001f\u007f-\u009f]/.test(row.warehouseName)||
        typeof row.startedAt!=='string'||typeof row.endedAt!=='string')throw new Error('HISTORY_INVALID_RESPONSE');
     assertHistoryVehicle(row,vehicleId);
-    const interval=Date.parse(row.endedAt)-Date.parse(row.startedAt);
+    const interval=stopTimestamp(row.endedAt)-stopTimestamp(row.startedAt);
     if(!Number.isFinite(interval)||interval<600000||!Number.isSafeInteger(row.durationSeconds)||
        row.durationSeconds!==Math.round(interval/1000))throw new Error('HISTORY_INVALID_RESPONSE');
     ids.add(row.id);
