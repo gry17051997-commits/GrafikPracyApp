@@ -177,7 +177,7 @@ test('only explicit Google Maps URL with correct encoding',()=>{const url=tripGo
 test('invalid explicit accuracy and booleans are rejected',()=>{const q=query([p(10,20),p(10.01,20,1,-1),p(10.02,20,2,'unknown'),p(10.03,20,3,true),p(10.04,20,4)]);assert.equal(q.get('waypoints'),null);});
 
 // Exercise the actual JSX, effects and callbacks; mock Link.openURL, no network.
-function routePanelHarness(os,fixtures){
+function routePanelHarness(os,fixtures,warehouseStops=[]){
   const cells=[],effects=[],links=[],fileExports=[];
   let cursor=0,vehicleId='A',denied=false,foreign=false,linkImplementation,exportImplementation,listImplementation,autoRefresh;
   const react={
@@ -199,7 +199,12 @@ function routePanelHarness(os,fixtures){
     './TripStops':'TripStops','./validTripStops.js':{validTripStops},'./tripGoogleMapsUrl.js':{tripGoogleMapsUrl},
     './warehouseLocations':{getWarehouseLocations:()=>[],getTripWarehouseRoute:()=>({})},
     './apiClient':{
-      apiGetGpsTrips:async id=>{if(listImplementation)return listImplementation(id);if(denied)throw {status:403};return fixtures.filter(t=>t.vehicleId===id);},
+      apiGetGpsTrips:async (id,options)=>{
+        assert.equal(options.includeWarehouseStops,true);
+        const data=listImplementation?await listImplementation(id):denied?null:fixtures.filter(t=>t.vehicleId===id);
+        if(denied&&!listImplementation)throw {status:403};
+        return Array.isArray(data)?{trips:data,warehouseStops:warehouseStops===null?null:warehouseStops.filter(t=>t.vehicleId===id)}:data;
+      },
       apiGetGpsTrip:async (id,tripId)=>({vehicleId:id,trip:foreign?{...fixtures.find(t=>t.id===tripId),vehicleId:'B'}:fixtures.find(t=>t.id===tripId)}),
       apiPatchGpsPoint:async()=>({ok:true})
     }};
@@ -212,7 +217,7 @@ function routePanelHarness(os,fixtures){
   const flatten=node=>Array.isArray(node)?node.flatMap(flatten):node&&typeof node==='object'?[node,...node.children.flatMap(flatten)]:[];
   const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.children):typeof node==='string'||typeof node==='number'?String(node):'';
   const button=(tree,label)=>flatten(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,button,textOf,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
+  return {render,button,textOf,flatten,links,fileExports,autoRefresh:()=>autoRefresh(),setListImplementation:fn=>listImplementation=fn,setExportImplementation:fn=>exportImplementation=fn,activityNodes:tree=>flatten(tree).filter(n=>typeof n.type==='function'&&n.type.name==='ActivityStatusText'),selectVehicle:id=>vehicleId=id,deny:()=>denied=true,setForeign:()=>foreign=true,setLinkImplementation:fn=>linkImplementation=fn};
 }
 const routeTrip=(id,lat,vehicleId='A',points=2)=>({
   id,vehicleId,startedAt:'2026-01-01T10:00:00Z',endedAt:'2026-01-01T10:10:00Z',
@@ -437,6 +442,32 @@ test('actual detail displays recognized short distance in metres instead of roun
  assert.match(text,/Szacowana średnia rozpoznanej jazdy: 43\.2 km\/h/);
 });
 
+const warehouseDwell={id:'warehouse-stop-synthetic',type:'warehouse_stop',vehicleId:'A',warehouseName:'TEST DC',
+  startedAt:'2027-01-02T22:50:00Z',endedAt:'2027-01-02T23:10:00Z',durationSeconds:1200};
+for(const os of ['web','android'])test(os+' warehouse stops interleave with trips and are excluded from route stats and CSV',async()=>{
+  const before={...routeTrip('before',10),startedAt:'2027-01-02T22:00:00Z',endedAt:'2027-01-02T22:50:00Z'};
+  const after={...routeTrip('after',11),startedAt:'2027-01-02T23:10:00Z',endedAt:'2027-01-02T23:50:00Z'};
+  const h=routePanelHarness(os,[before,after],[warehouseDwell,{...warehouseDwell,id:'other',vehicleId:'B',warehouseName:'OTHER'}]);
+  h.render();await settle();const tree=h.render(),nodes=h.flatten(tree);
+  const a=nodes.findIndex(n=>n.props.key==='after'),stop=nodes.findIndex(n=>n.props.testID==='warehouse-stop-row'),b=nodes.findIndex(n=>n.props.key==='before');
+  assert.ok(a>=0&&a<stop&&stop<b);
+  const card=nodes[stop];assert.equal(card.type,'View');assert.equal(card.props.onPress,undefined);
+  assert.match(h.textOf(card),/02\.01\.2027.*23:50.*03\.01\.2027.*00:10.*POSTÓJ: TEST DC.*20 min.*poza czasem trasy/);
+  assert.doesNotMatch(h.textOf(tree),/OTHER/);
+  assert.match(h.textOf(tree),/Dystans tras \(2\/2\)/);
+  assert.match(h.textOf(tree),/Tylko widoczne trasy.*\(2\)/);
+  await h.button(tree,'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.onPress();
+  assert.equal(h.fileExports[0].rowCount,2);assert.doesNotMatch(h.fileExports[0].csv,/TEST DC/);
+});
+test('warehouse-only history is not empty and has no route export; legacy absent stops are unknown',async()=>{
+  const h=routePanelHarness('android',[],[warehouseDwell]);h.render();await settle();const tree=h.render();
+  assert.match(h.textOf(tree),/POSTÓJ: TEST DC/);assert.doesNotMatch(h.textOf(tree),/Brak zapisanych przejazdów i postojów/);
+  assert.equal(h.button(tree,'ZAPISZ WIDOCZNĄ HISTORIĘ CSV').props.disabled,true);
+  h.selectVehicle('B');h.render();await settle();assert.doesNotMatch(h.textOf(h.render()),/TEST DC/);
+  const legacy=routePanelHarness('web',[],null);legacy.render();await settle();
+  assert.match(legacy.textOf(legacy.render()),/Dane o postojach magazynowych niedostępne/);
+  assert.doesNotMatch(legacy.textOf(legacy.render()),/Brak zapisanych przejazdów i postojów/);
+});
 const visibleExportButton='ZAPISZ WIDOCZNĄ HISTORIĘ CSV';
 test('actual history export button writes only selected vehicle visible list on explicit click',async()=>{
   const h=routePanelHarness('android',[routeTrip('first',10),routeTrip('other',11,'B')]);
