@@ -115,7 +115,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android',option
     throw Error('unexpected path '+path);
   };
   const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
-  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async key=>{if(key==='fixture')return token;preferenceReads.push(key);if(options.preferenceError)throw Error('storage');return preferences.get(key)??null;},setItem:async(key,value)=>{preferenceWrites.push([key,value]);if(options.writeError)throw Error('storage');preferences.set(key,value);}},
+  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async key=>{if(key==='fixture')return token;preferenceReads.push(key);if(options.holdPreference)await options.holdPreference;if(options.preferenceError)throw Error('storage');return preferences.get(key)??null;},setItem:async(key,value)=>{preferenceWrites.push([key,value]);if(options.writeError)throw Error('storage');preferences.set(key,value);}},
     './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ScheduleLayers':{OwnerKamagDisplay:'OwnerKamagDisplay'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
   const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
   let parentCurrent=true,captureOwner=null,captureGeneration=0;
@@ -335,7 +335,7 @@ test('fresh granted reader defaults KAMAG ON only after current proof, while abs
    assert.equal(!!h.capture().owner,granted);
    assert.equal(h.preferenceWrites.length,0);
    assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
-   if(!granted){assert.equal(h.preferenceReads.length,0);const n=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,n);}
+   if(!granted){assert.equal(h.preferenceReads.length,1);const n=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,n);}
   }finally{h.stop();}
  }
 });
@@ -396,4 +396,15 @@ test('actual owner preference queue waits for durable newest write, isolates UID
  const afterFailure=read('fixture-a');deferred[2].reject(Error('storage failure'));await failedCheck;
  assert.deepEqual(await afterFailure,{enabled:false,error:true});
  assert.deepEqual(await read('fixture-a'),{enabled:false,error:true});
+});
+
+test('slow local durable preference resolves before fresh automatic grant check, without extra normal calls',async()=>{
+ let release;const holdPreference=new Promise(r=>release=r);
+ const h=mountedOwner(true,'normal','android',{preference:null,holdPreference});
+ try{let tree=await h.settle();assert.deepEqual(h.calls,['/me']);assert.equal(h.readCount(),0);assert.equal(h.capture().owner,null);
+  await h.advance(15000);assert.deepEqual(h.calls,['/me'],'no stale grant proof while local preference waits');
+  release();tree=await h.settle();
+  assert.deepEqual(h.calls,['/me','/owner-read/check?week=2027-01-04','/me','/owner-read?week=2027-01-04','/owner-read/check?week=2027-01-04']);
+  assert.equal(h.readCount(),1);assert.ok(h.layer(tree));assert.ok(h.capture().owner);
+ }finally{h.stop();}
 });

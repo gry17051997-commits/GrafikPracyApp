@@ -192,6 +192,16 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
       if(!active())return;
       const check=()=>request(path+'/check'+query,'GET',active);
       if(!revision){
+        // Resolve local durable preference before requesting the grant proof.
+        // A slow storage write must not age that proof before automatic open.
+        if(!requested.current&&preference.enabled===null){
+          const serial=preference.serial;
+          let stored;
+          try{stored=await readOwnerPreference(user.uid);}
+          catch{stored={enabled:false,error:true};}
+          if(!active()||preferenceRef.current!==preference||preference.serial!==serial)return;
+          preference.enabled=stored.enabled;setPreferenceError(stored.error);
+        }
         const access=await check();
         if(active()&&access?.ok===true&&typeof access.revision==='string'&&access.revision){
           const intent=requested.current;
@@ -200,17 +210,9 @@ export default function OwnerRead({user,week,days,times,geometryConfirmed,author
           set({user,week,revision:access.revision,data:null});
           setChecking(false);
           // A fresh explicit recheck still opens directly. A default is
-          // consulted only after this current, successful grant proof.
+          // acted on only after this current, successful grant proof.
           if(intent?.user===user&&intent.week===week&&intent.attempt===attempt){
             remember(true);setRevision(access.revision);return;
-          }
-          if(preference.enabled===null){
-            const serial=preference.serial;
-            let stored;
-            try{stored=await readOwnerPreference(user.uid);}
-            catch{stored={enabled:false,error:true};}
-            if(!active()||preferenceRef.current!==preference||preference.serial!==serial)return;
-            preference.enabled=stored.enabled;setPreferenceError(stored.error);
           }
           if(active()&&preference.enabled===true){
             prepareOpen();setRevision(access.revision);
