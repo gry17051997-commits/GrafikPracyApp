@@ -1,3 +1,45 @@
+import {plusDays,localIso,warsawFields} from './kamagViewModel.mjs';
+
+const OWNER_DAYS=['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota','Niedziela'];
+function ownerInstant(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z$/.test(value))throw Error('OWNER_READ_INVALID_DATA');
+  const ms=Date.parse(value);
+  if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,16)!==value.slice(0,16))throw Error('OWNER_READ_INVALID_DATA');
+  return ms;
+}
+// The server has already scoped this DTO. Project only the granted redacted
+// intervals into Warsaw civil days, never private pay/notes/identifiers.
+export function buildOwnerWeek(week,data){
+  if(typeof week!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(week)||plusDays(week,0)!==week||
+    new Date(week+'T00:00:00Z').getUTCDay()!==1||!Array.isArray(data?.main)||!Array.isArray(data?.kamag))throw Error('OWNER_READ_INVALID_DATA');
+  const boundaries=Array.from({length:8},(_,i)=>Date.parse(localIso(plusDays(week,i),'00:00')));
+  const days=Array.from({length:7},(_,i)=>({date:plusDays(week,i),name:OWNER_DAYS[i],blocks:[]}));
+  const add=(start,end,kind,details={})=>{
+    if(start==null||end==null)throw Error('OWNER_READ_INVALID_DATA');
+    const from=ownerInstant(start),to=ownerInstant(end);
+    if(to<=from||to<=boundaries[0]||from>=boundaries[7])throw Error('OWNER_READ_INVALID_DATA');
+    for(let i=0;i<7;i++){
+      const lo=boundaries[i],hi=boundaries[i+1];
+      if(from>=hi||to<=lo)continue;
+      days[i].blocks.push({kind,...details,start:from<lo?'00:00':warsawFields(from).time,
+        end:to>=hi?'24:00':warsawFields(to).time,continued:from<lo,continues:to>hi});
+    }
+  };
+  for(const row of data.main){
+    if(!row||![1,2].includes(row.shift)||(row.warehouse!=null&&typeof row.warehouse!=='string'))throw Error('OWNER_READ_INVALID_DATA');
+    add(row.startsAt,row.endsAt,'main',{shift:row.shift,warehouse:row.warehouse||'—'});
+  }
+  for(const row of data.kamag){
+    if(!row)throw Error('OWNER_READ_INVALID_DATA');
+    const plan=row.startsAt!=null||row.endsAt!=null,actual=row.actualStartsAt!=null||row.actualEndsAt!=null;
+    if(!plan&&!actual)throw Error('OWNER_READ_INVALID_DATA');
+    if(plan)add(row.startsAt,row.endsAt,'plan');
+    if(actual)add(row.actualStartsAt,row.actualEndsAt,'actual');
+  }
+  for(const day of days)day.blocks.sort((a,b)=>a.start.localeCompare(b.start)||['main','plan','actual'].indexOf(a.kind)-['main','plan','actual'].indexOf(b.kind));
+  return days;
+}
+
 const clock=new Intl.DateTimeFormat('pl-PL',{
   timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
 });

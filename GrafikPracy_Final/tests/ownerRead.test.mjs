@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readOnce,formatRange} from '../ownerRead.mjs';
+import * as actualOwner from '../ownerRead.mjs';
 
 test('Warsaw Sunday into Monday and summer time',()=>{
   assert.equal(formatRange('2027-01-10T21:00Z','2027-01-11T05:00Z'),'10.01 22:00 – 11.01 06:00');
@@ -87,10 +88,10 @@ const ownerComponent=babel.transformSync(readFileSync(new URL('../OwnerRead.js',
   babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']
 }).code;
 
-function mountedOwner(initialGrant=false){
+function mountedOwner(initialGrant=false,mode='normal',platform='android'){
   let cursor=0,now=0,grant=initialGrant,revision='r1',appListener,token='session-a';
   let user={uid:'employee-a',role:'employee'},me=user;
-  const cells=[],effects=[],timers=new Map(),calls=[];
+  const cells=[],effects=[],timers=new Map(),calls=[],transport=[];let releaseRead,releaseCheck;let started=false;
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
   const react={
     useState(initial){const i=cursor++;if(!(i in cells))cells[i]=typeof initial==='function'?initial():initial;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}];},
@@ -98,21 +99,21 @@ function mountedOwner(initialGrant=false){
     useEffect(fn,deps){const i=cursor++,old=cells[i];if(!same(old?.deps,deps)){let next={deps};cells[i]=next;effects.push(()=>{old?.cleanup?.();next.cleanup=fn();});}},
     createElement(type,props,...children){return {type,props:props||{},children};}
   };
-  const native={Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
-  const data={main:[{warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
+  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
+  const data={main:[{date:'2027-01-04',warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
     startsAt:'2027-01-05T05:00Z',endsAt:'2027-01-05T17:00Z',actualStartsAt:'2027-01-05T05:15Z',actualEndsAt:'2027-01-05T16:30Z'}]};
   const api=async(path,options)=>{
-    calls.push(path);
+    calls.push(path);transport.push({path,options});
     assert.equal(options.expectedToken,token);
     if(path==='/me')return {user:me};
     if(!grant)throw Error('403');
-    if(path==='/owner-read/check?week=2027-01-04')return {ok:true,revision};
-    if(path==='/owner-read?week=2027-01-04')return data;
+    if(path==='/owner-read/check?week=2027-01-04'){if(started&&mode==='lease'){started=false;return new Promise(r=>releaseCheck=r);}if(started&&mode==='revision'){started=false;return {ok:true,revision:''};}return {ok:true,revision};}
+    if(path==='/owner-read?week=2027-01-04'){started=true;if(mode==='timeout')throw Error('GPS_READ_TIMEOUT');if(mode==='lease')return new Promise(r=>releaseRead=r);if(mode==='empty')return {main:[],kamag:[]};if(mode==='malformed')return {main:[],kamag:[{startsAt:'invalid',endsAt:'missing'}]};return data;}
     throw Error('unexpected path '+path);
   };
   const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
   const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async()=>token},
-    './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ownerRead.mjs':{readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
+    './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
   const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
   const render=()=>{cursor=0;const r=out.default({user,week:'2027-01-04'});effects.splice(0).forEach(fn=>fn());return r;};
   const tick=()=>new Promise(r=>setImmediate(r));
@@ -120,11 +121,11 @@ function mountedOwner(initialGrant=false){
   function flat(x){if(Array.isArray(x))return x.flatMap(flat);if(!x||typeof x!=='object')return [];return [x,...flat(x.children)];}
   function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
   const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
-  return {render,settle,button,textOf,calls,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+  return {render,settle,button,textOf,calls,transport,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
     grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
     lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
     switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
-    stop:()=>{for(const cell of cells)cell?.cleanup?.();}
+    resolveRead:()=>releaseRead?.(data),resolveCheck:()=>releaseCheck?.({ok:true,revision}),mode:value=>{mode=value;started=false;},stop:()=>{for(const cell of cells)cell?.cleanup?.();}
   };
 }
 
@@ -162,4 +163,80 @@ test('mounted initial grant is discoverable but reads only on intentional open; 
     h.switchSession();tree=h.render();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
     tree=await h.settle();assert.doesNotMatch(h.textOf(tree),/KAMAG plan|FIXTURE MAG/);
   }finally{h.stop();}
+});
+
+test('graphical owner week uses seven Warsaw days, combined main and KAMAG blocks, overnight carry and no private fields',()=>{
+ const fixture={main:[{date:'2027-01-03',shift:2,warehouse:'FIXTURE MAG',startsAt:'2027-01-03T19:00Z',endsAt:'2027-01-04T05:00Z',pay:123,notes:'PRIVATE'}],kamag:[
+  {startsAt:'2027-01-04T17:00Z',endsAt:'2027-01-05T05:00Z',actualStartsAt:'2027-01-04T17:15Z',actualEndsAt:'2027-01-05T04:30Z',rate:456,id:'PRIVATE'}
+ ]};
+ const days=actualOwner.buildOwnerWeek('2027-01-04',fixture);
+ assert.deepEqual(days.map(d=>d.date),['2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09','2027-01-10']);
+ assert.deepEqual(days[0].blocks.map(b=>[b.kind,b.start,b.end,b.continued]),[['main','00:00','06:00',true],['plan','18:00','24:00',false],['actual','18:15','24:00',false]]);
+ assert.deepEqual(days[1].blocks.map(b=>[b.kind,b.start,b.end,b.continued]),[['plan','00:00','06:00',true],['actual','00:00','05:30',true]]);
+ assert.equal(days[0].blocks[0].warehouse,'FIXTURE MAG');assert.equal(days.slice(2).every(d=>d.blocks.length===0),true);assert.doesNotMatch(JSON.stringify(days),/PRIVATE|123|456/);
+ const dst=actualOwner.buildOwnerWeek('2027-03-22',{main:[],kamag:[{startsAt:'2027-03-27T17:00Z',endsAt:'2027-03-28T04:00Z',actualStartsAt:null,actualEndsAt:null}]});
+ assert.deepEqual(dst.at(-1).blocks.map(b=>[b.start,b.end,b.continued]),[['00:00','06:00',true]]);
+ for(const [week,bad] of [['2027-01-05',fixture],['2027-01-04',{main:[],kamag:[{startsAt:'invalid',endsAt:'missing'}]}],['2027-01-04',{main:[],kamag:[{startsAt:null,endsAt:null,actualStartsAt:'2027-01-04T09:00Z',actualEndsAt:null}]}]])
+  assert.throws(()=>actualOwner.buildOwnerWeek(week,bad));
+});
+test('mounted delegated owner view shows dated combined graphical rows and genuine empty only after fresh grant',async()=>{
+ for(const mode of ['normal','empty']){
+  const h=mountedOwner(true,mode);
+  try{let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
+   assert.match(h.textOf(tree),/Poniedziałek.*04\.01\.2027/);assert.match(h.textOf(tree),/Niedziela.*10\.01\.2027/);
+   if(mode==='normal'){assert.match(h.textOf(tree),/FIXTURE MAG/);assert.match(h.textOf(tree),/KAMAG plan/);assert.match(h.textOf(tree),/KAMAG wykonanie/);}
+   else{assert.match(h.textOf(tree),/Brak zmian/);assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie/);}
+  }finally{h.stop();}
+ }
+});
+test('mounted failed owner open stays explicit retry, does not auto recheck, and never shows false empty/stale data',async()=>{
+ for(const mode of ['timeout','lease','revision','malformed']){
+  const h=mountedOwner(true,mode);
+  try{
+   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();
+   if(mode==='lease'){assert.match(h.textOf(tree),/Wczytuję grafik/);await h.advance(4900);h.resolveRead();await h.settle();tree=await h.advance(5100);h.resolveCheck();tree=await h.settle();}
+   assert.match(h.textOf(tree),/Nie udało się potwierdzić grafiku/);
+   assert.doesNotMatch(h.textOf(tree),/FIXTURE MAG|KAMAG plan|KAMAG wykonanie|Brak zmian/);
+   const before=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,before,'no passive recheck after failed open');
+   const retry=h.button(tree,'Sprawdź dostęp do grafiku właściciela i KAMAG');assert.ok(retry);
+   h.mode('normal');retry.props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
+  }finally{h.stop();}
+ }
+});
+
+test('actual mounted owner-read opts out of cache query mutation only on native week GETs',async()=>{
+ for(const platform of ['android','ios','web']){
+  const h=mountedOwner(true,'normal',platform);
+  try{
+   let tree=await h.settle();h.button(tree,'Grafik właściciela i KAMAG').props.onPress();tree=await h.settle();assert.match(h.textOf(tree),/KAMAG plan/);
+   assert.equal(h.transport.length,5,'initial me/check and explicit me/read/check');
+   for(const {path,options} of h.transport){
+    assert.equal(options.expectedToken,'session-a');assert.equal(options.timeoutMs,5000);assert.equal(options.headers['Cache-Control'],'no-store');
+    assert.equal(options.ownerReadNativeCacheHeaderOnly===true,platform!=='web'&&path.startsWith('/owner-read'),platform+' '+path);
+   }
+  }finally{h.stop();}
+ }
+});
+test('actual api transport omits cache field for narrowly opted-in owner week GET only, preserves token/header/URL and default web',async()=>{
+ const source=readFileSync(new URL('../apiClient.js',import.meta.url),'utf8').replace(/^import AsyncStorage from [^;]+;\s*/,'').replace(/^export /gm,'');
+ const transport=[],storage={getItem:async()=>'fixture-token'};
+ const api=new Function('AsyncStorage','fetch','process','AbortController',source+'\nreturn api;')(storage,async(url,options)=>{
+   // RN native cache:'no-store' may append a cachebuster; the strict owner
+   // endpoint accepts only the caller's single week query parameter.
+   transport.push({url,options,simulatedNativeUrl:options.cache==='no-store'?url+'&_=1':url});
+   return {ok:true,json:async()=>({ok:true})};
+ },{env:{EXPO_PUBLIC_API_URL:'https://fixture.invalid'}},AbortController);
+ const base={expectedToken:'fixture-token',headers:{'Cache-Control':'no-store'},timeoutMs:5000};
+ for(const path of ['/owner-read/check?week=2027-01-04','/owner-read?week=2027-01-04']){
+  await api(path,{...base,ownerReadNativeCacheHeaderOnly:true});
+  const native=transport.at(-1);assert.equal(native.url,'https://fixture.invalid/api'+path);assert.equal(native.simulatedNativeUrl,native.url);
+  assert.equal(Object.hasOwn(native.options,'cache'),false);assert.equal(native.options.headers.Authorization,'Bearer fixture-token');
+  assert.equal(native.options.headers['Cache-Control'],'no-store');assert.ok(native.options.signal);
+  await api(path,base);assert.equal(transport.at(-1).options.cache,'no-store');
+ }
+ for(const path of ['/me','/kamag','/owner-read/grants','/owner-read/check?week=2027-01-04&other=1']){
+  await api(path,{...base,ownerReadNativeCacheHeaderOnly:true});assert.equal(transport.at(-1).options.cache,'no-store');
+ }
+ await api('/owner-read?week=2027-01-04',{...base,method:'PUT',ownerReadNativeCacheHeaderOnly:true});assert.equal(transport.at(-1).options.cache,'no-store');
+ const before=transport.length;await assert.rejects(api('/owner-read?week=2027-01-04',{...base,expectedToken:'wrong',ownerReadNativeCacheHeaderOnly:true}));assert.equal(transport.length,before);
 });
