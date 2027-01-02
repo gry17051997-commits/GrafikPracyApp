@@ -5,6 +5,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import ssl
 import threading
@@ -41,8 +42,9 @@ def count(path, state):
     with LOCK: return COUNTS[(path,state)]
 
 def projection(week):
+    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}',week), 'week is not exact ISO civil date'
     monday = dt.date.fromisoformat(week)
-    assert monday.weekday() == 0
+    assert monday.weekday() == 0, "week civil date is not Monday"
     day = monday + dt.timedelta(days=1)
     def utc(date, hour, minute=0):
         # The exact test dates/times are derived using Warsaw TZ, including DST.
@@ -99,11 +101,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p in ("/api/owner-read","/api/owner-read/check"):
             qs=parse_qs(u.query)
             try:
-                assert set(qs)=={"week"} and len(qs["week"])==1
+                print("OWNER READ synthetic query",json.dumps({"path":p,"query":u.query}),flush=True)
+                assert set(qs)=={"week"} and len(qs["week"])==1, "unexpected query keys/count"
                 data=projection(qs["week"][0])
                 with LOCK: WEEKS.add(qs["week"][0])
-            except (ValueError,AssertionError,KeyError):
-                with LOCK: BAD.append(("invalid week",p))
+            except (ValueError,AssertionError,KeyError) as error:
+                print("OWNER READ fixture week rejection",type(error).__name__,repr(error),flush=True)
+                with LOCK: BAD.append(("invalid week",p,u.query,type(error).__name__,str(error)))
                 self.reply(400,{"error":"INVALID_WEEK"}); return
             if state=="revoked":
                 self.reply(403,{"error":"OWNER_READ_UNAVAILABLE"}); return
@@ -203,6 +207,14 @@ def verify_absent(label):
 
 def run():
     e3.test_isolation()
+    known=projection("2026-12-28")
+    assert known["main"][0]["startsAt"]=="2026-12-28T07:00:00Z"
+    assert known["kamag"][0]["actualStartsAt"]=="2026-12-29T05:15:00Z"
+    for invalid in ("2026-12-29","20261228","bad"):
+        try: projection(invalid)
+        except (ValueError,AssertionError): pass
+        else: raise AssertionError("Fixture accepted invalid production week")
+    print("OWNER READ fixture projection known Monday self-test PASS",flush=True)
     assert e3.adb("shell","getprop","ro.kernel.qemu")=="1", "Refuse physical device"
     e3.adb("root")
     deadline=time.monotonic()+180
