@@ -57,8 +57,8 @@ test('measured oversized week chunks split into exact contiguous whole-month cov
  assert.throws(()=>splitScheduleExportPages(model,split.slice(1),[]),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
 
-test('personal fridge print suppresses unrelated tiles and repeats the name only as page heading',()=>{
- const f=fixture();f.weeks[0].days[0].shifts[1]={...f.weeks[0].days[0].shifts[1],person:'R',name:'OTHER_PRIVATE',warehouse:'OTHER_WAREHOUSE'};
+test('personal weekly fridge print suppresses unrelated tiles and repeats the name only as page heading',()=>{
+ const f=fixture('2027-01-04',7,'week');f.weeks[0].days[0].shifts[1]={...f.weeks[0].days[0].shifts[1],person:'R',name:'OTHER_PRIVATE',warehouse:'OTHER_WAREHOUSE'};
  f.layerSelection.kamag=true;
  f.weeks[0].days[0].layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–00:00 +1',continued:false,interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}});
  const m=buildScheduleExportPresentation(f,{person:'P',personLabel:'Żaneta Testowa-Długa',preset:'print-modern'});
@@ -67,7 +67,7 @@ test('personal fridge print suppresses unrelated tiles and repeats the name only
  assert.equal((html.match(/Żaneta Testowa-Długa/g)||[]).length,1);
  assert.doesNotMatch(html,/Poza wybraną osobą|OTHER_PRIVATE|OTHER_WAREHOUSE|>Wolna</);
  assert.match(html,/KAMAG N/);assert.match(html,/2027-01-04 18:00/);assert.match(html,/2027-01-05 06:00/);
- assert.equal(m.pages.flatMap(p=>p.days).length,14);
+ assert.equal(m.pages.flatMap(p=>p.days).length,7);
 });
 
 test('seven-day personal export uses full own intervals with one ordered row per calendar day',()=>{
@@ -89,6 +89,7 @@ test('multi-range filtered JPG retains each semantic calendar week independently
   assert.equal(pages.length,m.pages.length);
   assert.deepEqual(pages.map(p=>p.days.map(d=>d.date)),m.pages.map(p=>p.days.map(d=>d.date)));
   assert.ok(pages.every(p=>p.days.length<=7));
+  const html=renderSchedulePrintHtml(m);assert.equal((html.match(/<thead>/g)||[]).length,pages.length);assert.equal((html.match(/<th scope="col">Dzień<\/th>/g)||[]).length,pages.length);
   const split=splitScheduleExportPages(m,pages,pages.filter(p=>p.days.length>1).map(p=>p.chunkId));
   assert.deepEqual(split.flatMap(p=>p.days.map(d=>d.date)),Array.from({length:count},(_,i)=>date(start,i)));
   assert.ok(split.every(p=>p.days.every(d=>m.pages.find(w=>w.week===p.week).days.includes(d))));

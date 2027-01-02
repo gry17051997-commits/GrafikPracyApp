@@ -26,7 +26,72 @@ const lastDay=plan=>plusDays(plan.end,-1);
 const monthMove=(date,step)=>{const [y,m]=date.split('-').map(Number);return new Date(Date.UTC(y,m-1+step,1)).toISOString().slice(0,10);};
 const labelFor=(data,filter)=>filter==='all'?'Cały grafik':data?.people?.[filter]?.name||'Wybrany pracownik';
 const safeMeasure=event=>{const {width,height}=event.nativeEvent.layout;return {width,height,pixelRatio:PixelRatio.get()};};
+const dateDayName=value=>['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(value+'T12:00:00Z').getUTCDay()];
+const cellColor=value=>typeof value==='string'&&/^#[a-f0-9]{6}$/i.test(value)?value:'#64748b';
+const contrastOn=hex=>{
+ const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+ return 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]>0.179?'#000000':'#ffffff';
+};
+const dayColumn={width:'24%',minWidth:0,padding:5};
+const shiftColumn={flex:1,minWidth:0,padding:5};
+function WeekTable({page,model,register,measure,selection,showKamag,status}){
+ const c=SCHEDULE_PRINT_PRESETS[model.preset];
+ const headerText={color:c.headerText,fontSize:12,fontWeight:'800'};
+ return <View testID={'range-week-table-'+page.week+'-'+page.start} collapsable={false} ref={register} onLayout={measure} style={{padding:6,backgroundColor:c.background,borderColor:c.line,borderWidth:1,borderRadius:8,marginBottom:8}}>
+  <View style={{backgroundColor:c.header,padding:8,borderRadius:5}}>
+   <Text style={{color:c.headerText,fontSize:13,fontWeight:'800'}}>GRAFIK PRACY · {model.personLabel}</Text>
+   <Text style={{color:c.headerText,fontSize:17,fontWeight:'900'}}>{page.start} – {page.end}</Text>
+   <Text style={{color:c.headerText,fontSize:11}}>{page.hours?'System '+page.hours+' h · ':''}Tydzień {page.weekNumber}{page.totalPages?' · strona '+page.pageNumber+' z '+page.totalPages:''}</Text>
+   {!!status&&<Text accessibilityRole="alert" style={{color:c.headerText,fontSize:11,fontWeight:'700'}}>{status}</Text>}
+  </View>
+  <View testID="range-table-header" style={{flexDirection:'row',marginTop:6,backgroundColor:c.header,borderWidth:1,borderColor:c.line}}>
+   <Text style={[dayColumn,headerText]}>Dzień</Text>
+   <Text style={[shiftColumn,headerText,{borderLeftWidth:1,borderColor:c.line}]}>I ZMIANA</Text>
+   <Text style={[shiftColumn,headerText,{borderLeftWidth:1,borderColor:c.line}]}>II ZMIANA</Text>
+  </View>
+  {page.days.map(day=><View key={day.date}>
+   <View testID={'range-table-date-'+day.date} style={{flexDirection:'row',borderWidth:1,borderTopWidth:0,borderColor:c.line}}>
+    <View style={[dayColumn,{backgroundColor:c.surface,justifyContent:'center'}]}>
+     <Text style={{color:c.text,fontSize:11,fontWeight:'800'}}>{day.dayName}</Text>
+     <Text style={{color:c.muted,fontSize:10,fontWeight:'700'}}>{day.date}</Text>
+    </View>
+    {day.shifts.map(slot=>{
+     const occupied=slot.status==='occupied',background=occupied?cellColor(slot.accent):c.surface,ink=occupied?contrastOn(background):c.muted;
+     return <View key={slot.shift} testID={'range-table-slot-'+day.date+'-'+slot.shift} style={[shiftColumn,{backgroundColor:background,borderLeftWidth:1,borderColor:c.line,justifyContent:'center'}]}>
+      <Text style={{color:ink,fontSize:12,fontWeight:'800'}}>{slot.status==='filtered'?'—':slot.name}</Text>
+      {!!slot.warehouse&&<Text style={{color:ink,fontSize:11}}>{slot.warehouse}</Text>}
+      {!!slot.time&&<Text style={{color:ink,fontSize:11,fontWeight:'700'}}>{slot.time}</Text>}
+     </View>;
+    })}
+   </View>
+   {day.layers.map((line,i)=><View key={i} testID={'range-table-layer-'+day.date+'-'+i} style={{backgroundColor:line.kind==='kamag'?'#fef3c7':'#dbeafe',padding:4,borderColor:c.line,borderWidth:1,borderTopWidth:0}}>
+    <Text style={{color:line.kind==='kamag'?'#78350f':'#1e3a8a',fontSize:11,fontWeight:'700'}}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>
+   </View>)}
+  </View>)}
+  <Text style={{color:c.muted,fontSize:10,marginTop:5}}>+1 = następny dzień{model.personal?' · — = inny pracownik':''} · {model.personLabel}</Text>
+  <Text style={{color:c.muted,fontSize:10}}>{showKamag?(selection.kamag?'KAMAG: włączona · ':'KAMAG: wyłączona · '):''}{selection.availability?'Niedostępność: włączona':'Niedostępność: wyłączona'}</Text>
+ </View>;
+}
+// The partial preview keeps requested dates, but never invents empty shifts
+// or extends a known layer into an unconfirmed week.
+function partialTablePage(week,index,filter,selection){
+ const days=week.dates.map(date=>{
+  const day=week.status==='confirmed'&&Array.isArray(week.days)?week.days.find(d=>d.date===date):null;
+  const unknown=shift=>({shift,status:'unknown',name:'Niepotwierdzona',warehouse:null,time:null,accent:null});
+  const shifts=[1,2].map(shift=>{
+   const slot=Array.isArray(day?.shifts)?day.shifts.find(s=>s.shift===shift):null;
+   if(!slot||!Object.prototype.hasOwnProperty.call(slot,'person')||slot.person!==null&&typeof slot.person!=='string')return unknown(shift);
+   if(slot.person===null)return {shift,status:'free',name:'Wolna',warehouse:null,time:null,accent:null};
+   if(filter!=='all'&&filter!==slot.person)return {shift,status:'filtered',name:'Poza wybraną osobą',warehouse:null,time:null,accent:null};
+   return {shift,status:'occupied',name:slot.name,warehouse:slot.warehouse,time:slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''),accent:slot.color};
+  });
+  const layers=(Array.isArray(day?.layers)?day.layers:[]).filter(line=>selection?.[line.kind]===true&&(filter==='all'||filter===line.ownerKey));
+  return {date,dayName:dateDayName(date),shifts,layers};
+ });
+ return {week:week.week,start:week.dates[0],end:week.dates.at(-1),weekNumber:index+1,hours:week.status==='confirmed'?week.hours:null,days};
+}
 function Page({page,model,register,measure,selection,showKamag}){
+ if(model.mode==='two'||model.mode==='month')return <WeekTable page={page} model={model} register={register} measure={measure} selection={selection} showKamag={showKamag}/>;
  if(model.personal)return <View collapsable={false} ref={register} onLayout={measure} style={{padding:6,backgroundColor:'#ffffff',borderColor:'#cbd5e1',borderWidth:1}}>
   <View style={{borderBottomWidth:2,borderColor:'#334155',paddingBottom:5}}>
    <Text style={{color:'#172033',fontSize:18,fontWeight:'900'}}>{model.personLabel}</Text>
@@ -87,7 +152,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
  const dataKey=layers?JSON.stringify([scopeKey,plan,layers]):null;
  const dataState=state?.session===session&&state?.key===dataKey?state:null;
  const data=dataState?.data??null;
- const model=useMemo(()=>{if(Platform.OS==='web'||!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter]);
+ const model=useMemo(()=>{if((Platform.OS==='web'&&mode==='week')||!data?.ready||filter!=='all'&&!data.people?.[filter])return null;try{return buildScheduleExportPresentation(data,{preset,person:filter,personLabel:labelFor(data,filter)});}catch{return null;}},[data,preset,filter,mode]);
  const baseKey=model?JSON.stringify([dataKey,preset,filter,viewGeneration.current]):null;
  const initialPages=useMemo(()=>model?initialScheduleExportPages(model):[],[model]);
  const pagePlan=partition?.key===baseKey&&model?partition.pages:initialPages;
@@ -148,7 +213,7 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   setMeasurements(prev=>({...(prev?.key===key?prev:{key,pages:{}}),...(page==='all'?{all:value}:{pages:{...(prev?.key===key?prev.pages:{}),[page]:value}})}));
  };
  const measuredAll=!!measurement?.all&&pagePlan.length>0&&pagePlan.every(page=>measurement.pages[page.chunkId]);
- const oversized=measuredAll&&!planScheduleJpgCapture(measurement.all).ok?
+ const oversized=Platform.OS==='android'&&measuredAll&&!planScheduleJpgCapture(measurement.all).ok?
    pagePlan.filter(page=>page.days.length>1&&planScheduleJpgCapture(measurement.pages[page.chunkId]).reason==='PAGE_REQUIRED').map(page=>page.chunkId):[];
  useEffect(()=>{
   if(!model||!oversized.length||exporting.current)return;
@@ -226,8 +291,13 @@ export default function ScheduleRangePanel({mode,onMode,initialAnchor,scope,sess
   {Platform.OS!=='web'&&<><Text style={S.muted}>Szablon JPG</Text><View style={S.row}>{Object.entries(SCHEDULE_PRINT_PRESETS).map(([key,p])=><Chip key={key} label={p.label} selected={preset===key} disabled={busy} onPress={()=>changePreset(key)}/>)}</View></>}
   {!!dataState?.confirmedAt&&<Text style={S.muted}>Stan odczytu: {new Date(dataState.confirmedAt).toLocaleString('pl-PL')} · odśwież, aby sprawdzić zmiany.</Text>}
   {dataState?.error?<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić grafiku wybranego zakresu. Ponów odczyt.</Text>:!data?<Text accessibilityLiveRegion="polite" style={S.muted}>Ładowanie zakresu…</Text>:null}
-  {data&&!model&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
-  {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:model.personal?'#ffffff':SCHEDULE_PRINT_PRESETS[preset].background}}>
+  {data&&!model&&mode==='week'&&<View>{Platform.OS==='web'&&data.ready?<Text style={S.title}>Podgląd grafiku</Text>:<Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>}{data.weeks.map(week=><View key={week.week} style={S.partial}><Text style={S.title}>{week.dates[0]} – {week.dates.at(-1)}</Text><Text style={S.muted}>{week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}</Text>{week.days.map(day=><View key={day.date} style={S.partialDay}><Text style={S.muted}>{Platform.OS==='web'?['Niedziela','Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'][new Date(day.date+'T12:00:00Z').getUTCDay()]+' · ':''}{day.date}</Text>{day.shifts.map(slot=><Text key={slot.shift} style={S.chipText}>{slot.shift}. {slot.person===null?'Wolna':filter==='all'||filter===slot.person?slot.name+(Platform.OS==='web'&&slot.warehouse?' · '+slot.warehouse:'')+' · '+slot.startTime+'–'+slot.endTime+(slot.endTime<slot.startTime?' +1':''):'Poza wybraną osobą'}</Text>)}{day.layers.filter(line=>filter==='all'||filter===line.ownerKey).map((line,i)=><Text key={i} style={S.muted}>{line.label} · {line.time}{line.continued?' · kontynuacja':''}</Text>)}</View>)}</View>)}</View>}
+  {data&&!model&&mode!=='week'&&<View>
+   <Text accessibilityRole="alert" style={S.error}>Nie można potwierdzić pełnego zakresu lub widocznych oznaczeń. {Platform.OS==='web'?'Sprawdź status tygodni poniżej.':'JPG zablokowany.'}</Text>
+   {data.weeks.map((week,i)=><WeekTable key={week.week} page={partialTablePage(week,i,filter,layers)} model={{preset,personal:filter!=='all',personLabel:labelFor(data,filter)}} selection={layers} showKamag={scope.role==='admin'} status={week.status==='confirmed'?(week.layerReady&&week.rosterReady?'Potwierdzono tydzień':'Brak pełnego potwierdzenia oznaczeń lub pracowników'):'Niepotwierdzone dane – nie oznaczamy dni jako wolne'}/>)}
+  </View>}
+  {Platform.OS==='web'&&model&&mode!=='week'&&<Text style={S.title}>Podgląd grafiku</Text>}
+  {model&&<View key={renderKey} collapsable={false} ref={sheetRef} onLayout={event=>updateMeasurement(renderKey,'all',event)} style={{backgroundColor:model.personal&&model.mode==='week'?'#ffffff':SCHEDULE_PRINT_PRESETS[preset].background}}>
    {pagePlan.map(page=><Page key={page.chunkId} page={page} model={model} selection={layers} showKamag={scope.role==='admin'} register={node=>{pageRefs.current[page.chunkId]=node;}} measure={event=>updateMeasurement(renderKey,page.chunkId,event)}/>)}
   </View>}
   {Platform.OS==='web'?null:Platform.OS!=='android'?<Text style={S.muted}>Zapis JPG zakresu jest dostępny na Androidzie.</Text>:<><Chip label={busy?'Zapisywanie…':pages?.length>1?'Zapisz '+pages.length+' ponumerowanych plików JPG':'Zapisz JPG zakresu'} disabled={!saveEnabled} onPress={()=>runExport()}/>{personalWeekly&&typeof shareFile==='function'&&<Chip label="Udostępnij osobisty JPG" disabled={!saveEnabled||pages?.length!==1} onPress={()=>runExport('jpg','share')}/>}

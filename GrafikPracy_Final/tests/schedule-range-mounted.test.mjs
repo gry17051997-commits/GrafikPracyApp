@@ -50,7 +50,7 @@ function mounted(role='admin',platform='android',options={}){
   if(!guard.authorize()||!await guard.authorizeFresh()||!guard.authorize())return false;
   saved.push(name);return true;
  };
- const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,ownerReadBack:options.ownerReadBack,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);if(holdPrint)await holdPrint;return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
+ const render=()=>{cursor=0;const r=out.default({mode,onMode:v=>{mode=v},initialAnchor:options.anchor||'2027-01-04',scope,session,authorizeParent:()=>active,defaultPeople:{P,R},saveFile,initialPerson:options.initialPerson,ownerReadBack:options.ownerReadBack,shareFile:async(uri,mime,title,authorize,authorizeFresh)=>{if(!authorize()||!await authorizeFresh()||!authorize())return false;shared.push({uri,mime,title});return true;},printPdf:async html=>{printed.push(html);if(holdPrint)await holdPrint;return 'fixture://pdf';}});effects.splice(0).forEach(fn=>fn());return r;};
  function flatten(x){
   if(Array.isArray(x))return x.flatMap(flatten);if(!x||typeof x!=='object')return [];
   if(typeof x.type==='function')return flatten(x.type({...x.props,children:x.children}));
@@ -61,7 +61,7 @@ function mounted(role='admin',platform='android',options={}){
  const tick=()=>new Promise(r=>setImmediate(r));
  const ready=async()=>{let tree=render();await tick();tree=render();await tick();return render();};
  const measure=(tree,wholeHeight=500,width=320,pageHeight=350)=>{const layouts=flatten(tree).filter(x=>x.type==='View'&&typeof x.props.onLayout==='function');assert.ok(layouts.length);layouts.forEach((v,i)=>{const ref=v.props.ref;if(typeof ref==='function')ref({id:i});else if(ref)ref.current={id:i};v.props.onLayout({nativeEvent:{layout:{width,height:i===0?wholeHeight:pageHeight}}});});return render();};
- return {render,ready,button,textOf,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,holdPrint:p=>holdPrint=p,mode:v=>mode=v,modeValue:()=>mode,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
+ return {render,ready,button,textOf,flatten,measure,tick,reads,captures,saved,shared,printed,selector:out.ScheduleRangeSelector,rev:()=>revision++,missing:()=>{missing=true;},session:()=>{session={};},hold:p=>holdCapture=p,holdPrint:p=>holdPrint=p,mode:v=>mode=v,modeValue:()=>mode,stop:()=>active=false,picker:opts=>picker=opts,lifecycle,holdPreference:p=>holdPreference=p,holdPreferenceWrite:p=>holdPreferenceWrite=p,density:n=>density=n};
 }
 test('actual mounted two-week view filter changes presentation but not authenticated identity',async()=>{
  const h=mounted(),tree=await h.ready();assert.match(h.textOf(tree),/2027-01-04\s+–\s+2027-01-17/);assert.match(h.textOf(tree),/MAG B/);
@@ -417,5 +417,44 @@ test('actual two/month preview renders Dzień and both shift columns for every s
   assert.equal((text.match(/II ZMIANA/g)||[]).length,count);
   assert.equal((text.match(/MAG A/g)||[]).length,mode==='two'?14:31);
   if(role==='employee')assert.doesNotMatch(text,/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
+ }
+});
+
+test('actual multi-range table cells preserve date rows, colors, layer rows and no foreign data at both widths',async()=>{
+ for(const [anchor,mode,count] of [['2027-01-04','two',14],['2027-02-01','month',28],['2028-02-01','month',29],['2027-04-01','month',30],['2027-05-01','month',31]])for(const width of [320,360]){
+  const h=mounted('admin','android',{mode,anchor,kamag:true});let tree=await h.ready();
+  const ids=(prefix)=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(prefix));
+  const plan=h.reads[0].plan,dates=plan.weeks.flatMap(w=>w.dates);
+  assert.equal(ids('range-table-header').length,plan.weeks.length);
+  assert.deepEqual(ids('range-table-date-').map(n=>n.props.testID.slice(17)),dates);
+  assert.equal(ids('range-table-slot-').length,count*2);
+  assert.equal(ids('range-table-slot-')[0].props.style[1].backgroundColor,'#123456');
+  assert.equal(ids('range-table-slot-')[1].props.style[1].backgroundColor,'#654321');
+  assert.ok(ids('range-table-layer-').some(n=>n.props.style.backgroundColor==='#dbeafe'));
+  if(mode==='two')assert.ok(ids('range-table-layer-').some(n=>n.props.style.backgroundColor==='#fef3c7'));
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  assert.equal(ids('range-table-header').length,plan.weeks.length);
+  assert.deepEqual(ids('range-table-date-').map(n=>n.props.testID.slice(17)),dates);
+  assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
+  assert.equal(h.textOf(ids('range-table-slot-')[1]).trim(),'—');
+  tree=h.measure(tree,1800,width,350);
+  const save=h.button(tree,'Zapisz '+plan.weeks.length+' ponumerowanych plików JPG');assert.ok(save);assert.equal(save.props.disabled,false);
+  await save.props.onPress();assert.equal(h.saved.length,plan.weeks.length);assert.equal(h.captures.length,plan.weeks.length);
+ }
+});
+test('partial month shows every requested date with neutral unknown cells, never enables JPG',async()=>{
+ for(const platform of ['android','web']){
+  const h=mounted('employee',platform,{mode:'month',anchor:'2027-05-01'});h.missing();
+  const tree=await h.ready(),nodes=h.flatten(tree),plan=h.reads[0].plan;
+  const ids=prefix=>nodes.filter(n=>String(n.props.testID||'').startsWith(prefix));
+  assert.equal(ids('range-table-header').length,6);
+  assert.deepEqual(ids('range-table-date-').map(n=>n.props.testID.slice(17)),plan.weeks.flatMap(w=>w.dates));
+  for(const date of plan.weeks[1].dates){
+   const cells=ids('range-table-slot-'+date);
+   assert.equal(cells.length,2);assert.ok(cells.every(n=>h.textOf(n).trim()==='Niepotwierdzona'));
+  }
+  assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
+  if(platform==='android')assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,true);
+  else assert.equal(h.button(tree,'Zapisz JPG zakresu'),undefined);
  }
 });

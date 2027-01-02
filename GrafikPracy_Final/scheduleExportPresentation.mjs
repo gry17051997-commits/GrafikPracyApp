@@ -61,7 +61,7 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
   });
   return {week,start:dates[0],end:dates.at(-1),hours:w.hours,pageNumber:i+1,days};
  });
- const model=freeze({preset,personal:person!=='all',personLabel,start:p.start,end:dateAdd(p.end,-1),dayCount:p.dayCount,pages});
+ const model=freeze({preset,mode:p.mode,personal:person!=='all',personLabel,start:p.start,end:dateAdd(p.end,-1),dayCount:p.dayCount,pages});
  verifiedModels.add(model);return model;
 }
 // Adaptive JPG pagination keeps the branded, verified model immutable.
@@ -70,7 +70,7 @@ const chunkId=(week,days)=>week+':'+days[0].date+':'+days.at(-1).date;
 const finalizeChunks=chunks=>freeze(chunks.map((p,i)=>({...p,chunkId:chunkId(p.week,p.days),pageNumber:i+1,totalPages:chunks.length})));
 export function initialScheduleExportPages(model){
  if(!verifiedModels.has(model))fail();
- if(model.personal){const first=model.pages[0],last=model.pages.at(-1);return finalizeChunks([{week:first.week,weekStart:first.start,weekEnd:last.end,weekNumber:1,hours:null,start:first.start,end:last.end,days:model.pages.flatMap(p=>p.days)}]);}
+ if(model.personal&&model.mode==='week'){const first=model.pages[0],last=model.pages.at(-1);return finalizeChunks([{week:first.week,weekStart:first.start,weekEnd:last.end,weekNumber:1,hours:null,start:first.start,end:last.end,days:model.pages.flatMap(p=>p.days)}]);}
  return finalizeChunks(model.pages.map(p=>({week:p.week,weekStart:p.start,weekEnd:p.end,weekNumber:p.pageNumber,hours:p.hours,start:p.start,end:p.end,days:p.days})));
 }
 export function splitScheduleExportPages(model,current,oversized){
@@ -95,7 +95,7 @@ const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 // dense week, but must repeat the table header and never clip/scale to fit.
 export function renderSchedulePrintHtml(model){
  if(!model||!own(SCHEDULE_PRINT_PRESETS,model.preset)||!Array.isArray(model.pages)||!verifiedModels.has(model))fail();
- if(model.personal){
+ if(model.personal&&model.mode==='week'){
   const sections=initialScheduleExportPages(model).map(page=>`<section class="week-page"><header><h1>${esc(model.personLabel)}</h1><p>${esc(page.start)} — ${esc(page.end)}</p></header><table><tbody>${page.days.map(d=>`<tr><th>${esc(d.dayName.slice(0,3))} · ${esc(d.date.slice(8))}.${esc(d.date.slice(5,7))}</th><td>${d.shifts.filter(s=>s.status==='occupied').map(s=>`<div class="own"><strong>${esc(s.time)}</strong> · ${esc(s.warehouse)}</div>`).join('')||'<span>Brak własnej zmiany w grafiku</span>'}${d.layers.map(l=>`<div class="${l.kind==='kamag'?'kamag':'neutral'}"><b>${esc(l.label)}</b> · ${esc(l.intervalText||l.time)}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`).join('')}</tbody></table></section>`).join('');
   return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:8mm}body{font-family:Arial,sans-serif;color:#172033;background:white;font-size:12pt}header{border-bottom:2px solid #334155}h1{font-size:20pt;margin:0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #cbd5e1}th{width:23%}.own{color:#174c85;font-size:14pt}.kamag{border:2px solid #92400e;background:#fff3d6;padding:3px;color:#78350f}tr{break-inside:avoid}.week-page{break-after:page}.week-page:last-child{break-after:auto}</style></head><body>${sections}</body></html>`;
  }
