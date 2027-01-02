@@ -1,12 +1,15 @@
-/* Mobile-first layout for Expo Web */
-html, body, #root { width:100%; min-width:0; max-width:100%; height:100%; margin:0; padding:0; }
-html { overflow-x:hidden; }
-body { overflow-x:hidden; overflow-y:auto; -webkit-text-size-adjust:100%; text-size-adjust:100%; touch-action:pan-y; }
+/* Mobile-first bounded viewport for Expo Web. The app owns its ScrollViews. */
+html, body, #root { width:100%; min-width:0; max-width:100%; height:100%; min-height:0; margin:0; padding:0; overflow:hidden; }
+/* vh fallback for older browsers; dvh follows the moving mobile toolbar. */
+body, #root { height:100vh; height:100dvh; }
+body { -webkit-text-size-adjust:100%; text-size-adjust:100%; touch-action:auto; }
+/* Keep a single viewport-sized flex column. Only the screen ScrollView
+   scrolls vertically; nested horizontal tables/carousels retain touch panning. */
+#root { display:flex; flex-direction:column; padding-bottom:env(safe-area-inset-bottom,0px); }
 * { box-sizing:border-box; }
-#root, #root > div { width:100% !important; max-width:100vw !important; min-width:0 !important; overflow-x:hidden !important; }
-@media (min-width:701px) { #root > div { max-width:900px !important; margin:0 auto; } }
-@media (max-width:700px) { html,body,#root { width:100vw; max-width:100vw; min-width:0; } input,textarea,select,button { max-width:100%; font-size:16px !important; } button { min-height:44px; } a { -webkit-tap-highlight-color:transparent; } }
-@media (max-width:430px) { body { font-size:15px; } #root { min-height:100dvh; } }
+#root > div { width:100% !important; max-width:100% !important; min-width:0 !important; height:100% !important; min-height:0 !important; flex:1 1 0% !important; overflow:hidden !important; }
+@media (max-width:700px) { input,textarea,select,button { max-width:100%; font-size:16px !important; } button { min-height:44px; } a { -webkit-tap-highlight-color:transparent; } }
+@media (max-width:430px) { body { font-size:15px; } }
 
 /* UX polish: consistent touch targets, focus states, readable desktop layout */
 :root {
@@ -17,7 +20,7 @@ body { overflow-x:hidden; overflow-y:auto; -webkit-text-size-adjust:100%; text-s
   --gp-text:#f8fafc;
   --gp-muted:#9299a8;
 }
-html { background:var(--gp-bg); scrollbar-gutter:stable; }
+html { background:var(--gp-bg); scrollbar-gutter:auto; }
 body {
   background:var(--gp-bg);
   color:var(--gp-text);
@@ -35,7 +38,7 @@ input::placeholder, textarea::placeholder { color:#6f7888; opacity:1; }
 ::-webkit-scrollbar-track { background:transparent; }
 ::-webkit-scrollbar-thumb { background:#354155; border-radius:99px; }
 @media (min-width:701px) {
-  #root > div { max-width:960px !important; }
+  #root > div { max-width:960px !important; margin:0 auto; }
 }
 @media (max-width:700px) {
   body { overscroll-behavior-y:none; }

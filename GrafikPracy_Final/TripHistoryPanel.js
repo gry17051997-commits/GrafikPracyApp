@@ -21,10 +21,11 @@ const exportEvidenceFresh=(started,now=activityClock())=>{
     wall>=0&&mono>=0&&Math.max(wall,mono)<EXPORT_FRESH_MS;
 };
 
+const DETAIL_ROUTE_TRACE_COLOR = '#6d28d9';
 const paletteTripColor = id => ['#2d7cff','#f97316','#a855f7','#14b8a6','#eab308','#ec4899','#22c55e','#ef4444'][[...String(id)].reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%8];
 const formatDistanceKm=value=>Number.isFinite(value)&&value>=0?value.toFixed(1)+' km':'brak danych';
 const formatAverage=value=>Number.isFinite(value)?value.toFixed(1)+' km/h':'brak danych';
-const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor = '#2d7cff', warehouseGeo = {}, stops = []) => {
+const tripMapHtml = (points, routeId = '', matchedSegments = [], warehouseGeo = {}, stops = []) => {
   const cleanPoints = (points || []).filter(p => {
     const lat=Number(p.latitude),lon=Number(p.longitude);
     const stamp=p.observedAt||p.observed_at;
@@ -42,7 +43,7 @@ const tripMapHtml = (points, routeId = '', matchedSegments = [], assignedColor =
   const warehouses=getWarehouseLocations(warehouseGeo).map(w=>({name:w.name,latitude:Number(w.latitude),longitude:Number(w.longitude)}))
     .filter(w=>Number.isFinite(w.latitude)&&Number.isFinite(w.longitude));
   const markers=validTripStops(stops).map((s,i)=>[s.latitude,s.longitude,i+1]);
-  const payload=JSON.stringify({segments,warehouses,markers,color:assignedColor}).replace(/</g,'\\u003c');
+  const payload=JSON.stringify({segments,warehouses,markers,color:DETAIL_ROUTE_TRACE_COLOR}).replace(/</g,'\\u003c');
   const script=[
     '(()=>{const data=',payload,';const root=document.getElementById("map");',
     'const W=Math.max(280,root.clientWidth||320),H=Math.max(220,root.clientHeight||260),tile=256;',
@@ -305,7 +306,6 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
     }catch{if(authorize())setExportNotice({key:exportNoticeKey,text:'Nie udało się zapisać CSV.'});}
     finally{exportBusyRef.current=false;if(exportAliveRef.current)setExportBusy(false);}
   };
-  const colorForTrip=trip=>trip.driverColor||personColors[trip.driverKey]||'#94a3b8';
   const tripsByDriver = filteredTrips.reduce((groups,trip)=>{const key=trip.driverKey||'UNASSIGNED';let group=groups.find(item=>item.key===key);if(!group){group={key,label:trip.driverName||'Nieprzypisany kierowca',trips:[]};groups.push(group);}group.trips.push(trip);return groups;},[]);
   const shiftSummary=filteredTrips.reduce((groups,trip)=>{const d=new Date(trip.startedAt);const shiftDate=trip.shiftDate||d.toLocaleDateString('sv-SE');const shiftNumber=Number(trip.shiftNumber)||(()=>{const minute=d.getHours()*60+d.getMinutes(),firstStart=Number(shiftTimes.firstStart??360),firstEnd=Number(shiftTimes.firstEnd??1080);return firstEnd>firstStart?(minute>=firstStart&&minute<firstEnd?1:2):(minute>=firstStart||minute<firstEnd?1:2);})();const first=shiftNumber===1;const key=(trip.driverKey||'UNASSIGNED')+'_'+shiftDate+'_'+shiftNumber;let g=groups.find(x=>x.key===key);if(!g){g={key,driver:trip.driverName||'Nieprzypisany',date:new Date(shiftDate+'T12:00:00').toLocaleDateString('pl-PL'),shift:first?'I':'II',count:0,distance:0,driving:0,stops:0,max:0};groups.push(g);}g.count++;g.distance+=Number(trip.distanceKm)||0;g.driving+=Number(trip.drivingSeconds)||0;g.stops+=Number(trip.stopSeconds)||0;g.max=Math.max(g.max,Number(trip.maxSpeedKmh)||0);return groups;},[]);
   const savePointEdit=async()=>{
@@ -401,7 +401,7 @@ export default function TripHistoryPanel({vehicleId,initialTripId='',personColor
               <Text style={sub}>Średnia z całego okresu i maksymalna prędkość: brak niezależnie zweryfikowanych danych.</Text>
               <Text style={sub}>Znaczniki postojów ≥10 min: {selected.stopListAvailable?selected.stops.length:'brak danych'} · szacowane wg API: {selected.stopListAvailable?selected.stops.filter(stop=>stop.estimated===true).length:'brak danych'}</Text>
               <View style={{height:260,marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#101722'}}>
-                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, colorForTrip(selected), warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
+                {Platform.OS === 'web' ? <iframe title="Mapa wybranego przejazdu" srcDoc={tripMapHtml(selected.points, selected.id, matchedSegments, warehouseGeo, selected.stops)} style={{width:'100%',height:'100%',border:0}} /> : <WebView ref={detailMapRef} key={selected.id} originWhitelist={['*']} mixedContentMode="compatibility" setSupportMultipleWindows={false} scrollEnabled={false} source={{html:tripMapHtml(selected.points, selected.id, matchedSegments, warehouseGeo, selected.stops),baseUrl:'https://www.openstreetmap.org/'}} javaScriptEnabled domStorageEnabled androidLayerType="hardware" onLayout={event=>{const {width,height}=event.nativeEvent.layout;if(width>0&&height>0)detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize('+Math.round(width)+','+Math.round(height)+'); true;');}} onLoadEnd={()=>detailMapRef.current?.injectJavaScript('window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight); setTimeout(()=>window.setTripMapSize&&window.setTripMapSize(window.innerWidth,window.innerHeight),250); true;')} onMessage={event => { try { const message = JSON.parse(event.nativeEvent.data); if (message?.type === "gpsPoint" && message.point) setSelectedPoint(message.point); } catch {} }} style={{flex:1,width:"100%",alignSelf:"stretch"}} />}
               </View>
               <TouchableOpacity style={[button,!googleRouteUrl?{opacity:0.5}:null]} accessibilityRole="button" disabled={!googleRouteUrl} onPress={openTripInGoogleMaps}>
                 <Text style={buttonText}>Otwórz całą trasę w Mapach Google</Text>

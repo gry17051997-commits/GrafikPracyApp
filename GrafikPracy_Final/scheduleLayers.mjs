@@ -23,10 +23,20 @@ export async function readLayer(kind,{uid,admin,personKey,week},openAdmin,openEm
   const session=await openAdmin(uid);
   if(kind==='kamag'){
     const {shifts,personKey:ownerKey}=validateKamag(await session.read());
-    const actual=shifts.filter(r=>r.actualStartsAt).map(r=>({
-      startsAt:r.actualStartsAt,endsAt:r.actualEndsAt,cancelledAt:r.cancelledAt
-    }));
-    return [...windows(shifts,'KAMAG'),...windows(actual,'KAMAG · fakt')].map(row=>({...row,ownerKey}));
+    const plans=[],facts=[];
+    for(const shift of shifts){
+      if(shift.cancelledAt!=null)continue;
+      const plan=windows([shift],'KAMAG')[0],planKind=kamagPlanKind(shift.startsAt,shift.endsAt);
+      const meta={ownerKey,planKind,plannedStart:plan.start,plannedEnd:plan.end};
+      plans.push({...plan,...meta,effective:!shift.actualStartsAt});
+      if(shift.actualStartsAt){
+        const fact=windows([{startsAt:shift.actualStartsAt,endsAt:shift.actualEndsAt}],'KAMAG · fakt')[0];
+        facts.push({...fact,...meta,effective:true});
+      }
+    }
+    // Preserve legacy plan/fact ordering and exact intervals used by the
+    // unfiltered projection; selected view alone consumes the new metadata.
+    return [...plans.sort((a,b)=>a.start-b.start),...facts.sort((a,b)=>a.start-b.start)];
   }
   // Admin windows are clipped by the API at Monday midnight.
   const [previous,current,next]=await Promise.all([plusDays(week,-7),week,plusDays(week,7)].map(async key=>{
@@ -156,6 +166,38 @@ export function projectKamagCells(week,days,times,rows,dates){
   return result;
 }
 
+// Selected-person tiles are source records, not main-shift intersections.
+// The verified planned kind chooses I/II; confirmed actual takes precedence
+// and belongs solely to its Warsaw start date. Legacy intervals stay neutral.
+export function projectEffectiveKamagTiles(week,rows,dates=Array.from({length:7},(_,i)=>plusDays(week,i))){
+  if(!Array.isArray(rows)||!Array.isArray(dates)||!dates.length||dates.length>7)throw Error('INVALID_LAYER_PROJECTION');
+  const all=Array.from({length:7},(_,i)=>plusDays(week,i)),first=all.indexOf(dates[0]);
+  if(first<0||dates.some((date,i)=>date!==all[first+i]))throw Error('INVALID_LAYER_PROJECTION');
+  const result=Object.fromEntries(dates.map(date=>[date,{slots:[[],[]],outside:[]}]));
+  const iso=value=>new Date(value).toISOString(),seen=new Set();
+  for(const row of rows){
+    if(!row||!['KAMAG','KAMAG · fakt'].includes(row.person)||typeof row.ownerKey!=='string'||!row.ownerKey||
+      typeof row.effective!=='boolean'||![row.start,row.end,row.plannedStart,row.plannedEnd].every(Number.isSafeInteger)||
+      row.start>=row.end||row.plannedStart>=row.plannedEnd||
+      row.planKind!==kamagPlanKind(iso(row.plannedStart),iso(row.plannedEnd))||
+      (row.person==='KAMAG'&&(row.start!==row.plannedStart||row.end!==row.plannedEnd))||
+      (row.person==='KAMAG · fakt'&&!row.effective))throw Error('INVALID_LAYER_PROJECTION');
+    if(!row.effective)continue;
+    const from=warsawFields(row.start),to=warsawFields(row.end),date=from.date;
+    const key=JSON.stringify([row.ownerKey,row.plannedStart,row.plannedEnd]);
+    if(seen.has(key))throw Error('INVALID_LAYER_PROJECTION');seen.add(key);
+    if(!Object.hasOwn(result,date))continue;
+    const item={ownerKey:row.ownerKey,label:row.person,planKind:row.planKind,startsAt:iso(row.start),endsAt:iso(row.end),
+      sourceStartsAt:iso(row.start),sourceEndsAt:iso(row.end),planStartsAt:iso(row.plannedStart),planEndsAt:iso(row.plannedEnd),
+      time:from.time+'–'+to.time+(to.date!==date?' +'+((Date.parse(to.date+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000):''),continued:false};
+    if(row.planKind==='day')result[date].slots[0].push(item);
+    else if(row.planKind==='night')result[date].slots[1].push(item);
+    else result[date].outside.push({...item,reason:'legacy'});
+  }
+  for(const day of Object.values(result))for(const list of [...day.slots,day.outside])list.sort((a,b)=>a.startsAt.localeCompare(b.startsAt)||a.label.localeCompare(b.label));
+  return result;
+}
+
 // Presentation only: keep the strict projection exception. A confirmed
 // private plan is still readable as its original interval without placing
 // it into an ambiguous main schedule cell or changing collision/pay logic.
@@ -195,7 +237,7 @@ export function makeLayerSnapshot(scope,days,times,layers){
   const kinds=scope.admin?['kamag','availability']:['availability'];
   const selected=kinds.map(kind=>layers.find(layer=>layer.kind===kind));
   const ready=selected.every(layer=>layer&&(layer.enabled===false||layer.enabled===true&&layer.ready===true));
-  const projected=selected.filter(layer=>layer?.enabled===true&&layer.ready===true).map(layer=>({kind:layer.kind,marks:Object.fromEntries(Object.entries(layer.marks||{}).map(([key,rows])=>[key,rows.filter(row=>scope.admin||row.person===scope.personKey).map(row=>({person:row.person,time:row.time,...(layer.kind==='kamag'?{ownerKey:row.ownerKey??null}:{}),...(row.continuation?{continuation:row.continuation}:{})}))]))}));
+  const projected=selected.filter(layer=>layer?.enabled===true&&layer.ready===true).map(layer=>({kind:layer.kind,marks:Object.fromEntries(Object.entries(layer.marks||{}).map(([key,rows])=>[key,rows.filter(row=>scope.admin||row.person===scope.personKey).map(row=>({person:row.person,time:row.time,...(layer.kind==='kamag'?{ownerKey:row.ownerKey??null}:{}),...(row.continuation?{continuation:row.continuation}:{})}))])),...(layer.kind==='kamag'&&Object.prototype.hasOwnProperty.call(layer,'selectedKamag')?{selectedKamag:layer.selectedKamag}:{})}));
   return {scope:layerScopeKey(scope),geometry:layerGeometryKey(days,times),ready,projected};
 }
 export function layerExportReady(snapshot,scope,days,times){
@@ -203,11 +245,23 @@ export function layerExportReady(snapshot,scope,days,times){
 }
 export function layerBadges(snapshot,day,slot,people,personFilter='all'){
   if(!snapshot)return [];
-  return snapshot.projected.flatMap(layer=>(layer.marks[day+':'+slot]||[]).filter(row=>personFilter==='all'||(layer.kind==='kamag'?row.ownerKey:row.person)===personFilter).map(row=>({
-    kind:layer.kind,label:layer.kind==='kamag'?row.person:'N · '+(people[row.person]?.name||'Niedostępność'),time:row.time,
-    ...(row.continuation?{continuation:row.continuation}:{})
-  })));
+  return snapshot.projected.flatMap(layer=>{
+    if(layer.kind==='kamag'&&personFilter!=='all'&&Object.prototype.hasOwnProperty.call(layer,'selectedKamag')){
+      const date=Object.keys(layer.selectedKamag||{})[day],selected=layer.selectedKamag?.[date];
+      const rows=slot==='gap'?selected?.outside:slot===0||slot===1?selected?.slots?.[slot]:[];
+      return (rows||[]).filter(row=>row.ownerKey===personFilter).map(row=>{
+        const suffix=row.planKind==='day'?' D':row.planKind==='night'?' N':'';
+        const fact=row.label==='KAMAG · fakt',a=warsawFields(row.planStartsAt),b=warsawFields(row.planEndsAt);
+        return {kind:'kamag',label:row.label+suffix,time:row.time,...(row.reason==='legacy'?{legacy:true}:{}),
+          ...(fact&&(row.startsAt!==row.planStartsAt||row.endsAt!==row.planEndsAt)?{planText:'Plan: '+a.date+' '+a.time+' – '+b.date+' '+b.time}:{})};
+      });
+    }
+    return (layer.marks[day+':'+slot]||[]).filter(row=>personFilter==='all'||(layer.kind==='kamag'?row.ownerKey:row.person)===personFilter).map(row=>({
+      kind:layer.kind,label:layer.kind==='kamag'?row.person:'N · '+(people[row.person]?.name||'Niedostępność'),time:row.time,
+      ...(row.continuation?{continuation:row.continuation}:{})
+    }));
+  });
 }
 export function layerBadgeText(badge){
- return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':'');
+ return (badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+' · ':'')+badge.label+' · '+badge.time+(badge.time.endsWith(' +1')?' (+1 = następny dzień)':badge.time.endsWith(' +2')?' (+2 = dwa dni po rozpoczęciu)':'')+(badge.planText?' · '+badge.planText:'');
 }

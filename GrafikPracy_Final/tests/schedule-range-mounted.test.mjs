@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {planScheduleRange} from '../scheduleRange.mjs';
-import {projectKamagCells} from '../scheduleLayers.mjs';
-import {localIso,plusDays} from '../kamagViewModel.mjs';
+import * as layerModel from '../scheduleLayers.mjs';
+import {localIso,plusDays,kamagPlanKind,warsawFields} from '../kamagViewModel.mjs';
 import * as presentation from '../scheduleExportPresentation.mjs';
 import {captureVerifiedScheduleRange} from '../scheduleRangeCapture.mjs';
 const require=createRequire(import.meta.url),babel=require('@babel/core');
@@ -27,9 +27,15 @@ function fixture(plan,layers,revision=1,main12=false,crossWeek=false,earlyDay=fa
   for(const w of snapshot.weeks)for(const day of w.days)for(const l of day.layers)if(l.kind==='kamag'&&l.interval){
    const x=l.interval;rows.set(JSON.stringify([l.ownerKey,l.label,x]),{ownerKey:l.ownerKey,person:l.label==='FOREIGN_KAMAG'?'KAMAG':l.label,start:Date.parse(localIso(x.startDate,x.startTime)),end:Date.parse(localIso(x.endDate,x.endTime))});
   }
+  const effective=[],all=[...rows.values()];
+  for(const plan of all.filter(r=>r.person==='KAMAG')){
+   const fact=all.find(r=>r.person==='KAMAG · fakt'&&r.ownerKey===plan.ownerKey&&warsawFields(r.start).date===warsawFields(plan.start).date);
+   const meta={planKind:kamagPlanKind(new Date(plan.start).toISOString(),new Date(plan.end).toISOString()),plannedStart:plan.start,plannedEnd:plan.end};
+   effective.push({...plan,...meta,effective:!fact});if(fact)effective.push({...fact,...meta,effective:true});
+  }
   for(const w of snapshot.weeks){
-   const days=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===plusDays(w.week,i))||{shifts:[{startTime:times.s1,endTime:times.e1},{startTime:times.s2,endTime:times.e2}]});
-   const cells=projectKamagCells(w.week,days,times,[...rows.values()],w.dates);
+   const legacyDays=Array.from({length:7},(_,i)=>w.days.find(d=>d.date===plusDays(w.week,i))||{shifts:[{startTime:times.s1,endTime:times.e1},{startTime:times.s2,endTime:times.e2}]});
+   const cells=layerModel.projectEffectiveKamagTiles?layerModel.projectEffectiveKamagTiles(w.week,effective,w.dates):layerModel.projectKamagCells(w.week,legacyDays,times,all,w.dates);
    for(const day of w.days)day.kamagCells=cells[day.date];
   }
  }
@@ -53,7 +59,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek,options.earlyDay);if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek,options.earlyDay);if(options.stack){const d=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-04');if(d)d.shifts[1]={...d.shifts[1],person:'P',name:P.name,color:P.color,warehouse:'MAG A II'};}if(options.ambiguous){for(const d of f.weeks[0].days){delete d.kamagCells;d.shifts[0].endTime='22:00';}}if(options.malformedSunday){const sunday=f.weeks.flatMap(w=>w.days).find(d=>d.date==='2027-01-10');if(sunday?.kamagCells){const slots=sunday.kamagCells.slots[1];if(slots.length)slots.push({...slots[0],time:'23:59–00:00 +1'});}}if(missing){const i=options.missingIndex??1;f.ready=false;f.weeks[i]={week:f.weeks[i].week,status:'unavailable',days:[],dates:f.weeks[i].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -294,7 +300,7 @@ test('web previews 14 days and full month without JPG, respects employee scope',
 
 test('weekly selected personal range mounts seven ordered dates, full overnight KAMAG and no other employee details',async()=>{
  const h=mounted('admin','android',{mode:'week',initialPerson:'P',kamag:true});let tree=await h.ready();
- const text=h.textOf(tree);assert.match(text,/KAMAG N/);assert.match(text,/2027-01-04 18:00 – 2027-01-05 06:00/);assert.match(text,/kontynuacja/);
+ const text=h.textOf(tree);assert.match(text,/KAMAG N/);assert.match(text,/2027-01-04 18:00 – 2027-01-05 06:00/);assert.doesNotMatch(text,/kontynuacja/);
  assert.doesNotMatch(text,/FOREIGN_KAMAG|MAG B|Poza wybraną osobą/);
  assert.equal((text.match(/06:00–16:00/g)||[]).length,7);
  assert.deepEqual(h.reads[0].plan.weeks[0].dates,['2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09','2027-01-10']);
@@ -544,15 +550,15 @@ test('actual weekly and range availability share durable latest preference durin
 });
 
 
-test('actual filtered weekly/two/month full KAMAG shift tiles retain normal and distinct plan/fact, not assigned strips',async()=>{
+test('actual filtered weekly/two/month one full effective fact tile retains normal and planned hours, no strips',async()=>{
  for(const mode of ['week','two','month']){
   const h=mounted('admin','android',{mode,kamag:true,main12:true,initialPerson:mode==='week'?'P':null});let tree=await h.ready();
   if(mode!=='week'){h.button(tree,'Pracownik A').props.onPress();tree=h.render();}
   const nodes=h.flatten(tree),tiles=nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-2027-01-04'));
-  assert.equal(tiles.length,4,mode);assert.ok(tiles.some(n=>n.props.testID.includes('-1-')&&h.textOf(n).includes('18:00–20:00')));
-  assert.ok(tiles.some(n=>n.props.testID.includes('-2-')&&h.textOf(n).includes('20:00–06:00 +1')));
-  assert.ok(tiles.some(n=>n.props.style.backgroundColor==='#5b21b6'));assert.ok(tiles.some(n=>n.props.style.backgroundColor==='#1e3a8a'));
-  const day=nodes.find(n=>n.props.testID==='range-table-slot-2027-01-04-1');assert.match(h.textOf(day),/MAG A.*08:00–20:00.*KAMAG/);
+  assert.equal(tiles.length,1,mode);assert.ok(tiles.every(n=>n.props.testID.includes('-2-')));
+  assert.match(h.textOf(tiles[0]),/18:15–05:30 \+1.*Plan: 2027-01-04 18:00/);
+  assert.equal(tiles[0].props.style.backgroundColor,'#1e3a8a');
+  const day=nodes.find(n=>n.props.testID==='range-table-slot-2027-01-04-1');assert.match(h.textOf(day),/MAG A.*08:00–20:00/);assert.doesNotMatch(h.textOf(day),/KAMAG/);
   assert.doesNotMatch(h.textOf(tree),/FOREIGN_KAMAG|MAG B/);
   assert.equal(nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&h.textOf(n).includes('KAMAG')).length,0);
   tree=h.measure(tree);assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,false);
@@ -560,19 +566,19 @@ test('actual filtered weekly/two/month full KAMAG shift tiles retain normal and 
  }
 });
 
-test('actual two-week selected table keeps Sunday night in tiles and dedupes already represented Monday carry',async()=>{
+test('actual two-week Sunday N full II only without Monday carry',async()=>{
  for(const main12 of [true,false]){
   const h=mounted('admin','android',{mode:'two',anchor:'2027-01-04',kamag:true,main12,crossWeek:true});let tree=await h.ready();
   h.button(tree,'Pracownik A').props.onPress();tree=h.render();
   const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
   assert.equal(ids('range-table-kamag-2027-01-10-2-').length,1);
-  assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),main12?/20:00–06:00 \+1/:/18:00–02:00 \+1/);
+  assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),/18:00–06:00 \+1/);
   const carry=ids('range-table-kamag-outside-2027-01-11-');
-  assert.equal(carry.length,main12?0:1);if(carry.length)assert.match(h.textOf(carry[0]),/02:00–06:00/);
+  assert.equal(carry.length,0);
  }
 });
 
-test('partial month dedupes adjacent confirmed Sunday and Monday but retains carry after an unknown week',async()=>{
+test('partial month selected only confirms start-day tile and never shows previous fragment after unknown week',async()=>{
  for(const platform of ['android','web'])for(const missingIndex of [1,3]){
   const h=mounted('admin',platform,{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex});h.missing();
   let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
@@ -580,23 +586,22 @@ test('partial month dedupes adjacent confirmed Sunday and Monday but retains car
   assert.equal(ids('range-table-date-').length,31);
   assert.equal(ids('range-table-kamag-2027-01-10-2-').length,missingIndex===1?0:1);
   const carry=ids('range-table-kamag-outside-2027-01-11-');
-  assert.equal(carry.length,missingIndex===1?1:0);
-  if(carry.length)assert.match(h.textOf(carry[0]),/00:00–06:00/);
+  assert.equal(carry.length,0);
   if(platform==='android')assert.match(h.textOf(tree),/JPG zablokowany/);
  }
 });
 
-test('partial malformed Sunday cannot commit earlier decoded-but-unrendered slots or hide next confirmed Monday carry',async()=>{
- const h=mounted('admin','android',{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex:3,malformedSunday:true});h.missing();
+test('partial malformed Sunday cannot hide independent confirmed Monday D start-day tile',async()=>{
+ const h=mounted('admin','android',{mode:'month',anchor:'2027-01-01',kamag:true,main12:true,crossWeek:true,missingIndex:3,malformedSunday:true,earlyDay:true});h.missing();
  let tree=await h.ready();h.button(tree,'Pracownik A').props.onPress();tree=h.render();
  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
  assert.equal(ids('range-table-kamag-2027-01-10-').length,0);
  const carry=ids('range-table-kamag-outside-2027-01-11-');
- assert.equal(carry.length,1);assert.match(h.textOf(carry[0]),/00:00–06:00/);
+ assert.equal(carry.length,0);assert.equal(ids('range-table-kamag-2027-01-11-1-').length,1);assert.match(h.textOf(ids('range-table-kamag-2027-01-11-1-')[0]),/06:15–17:30/);
  assert.match(h.textOf(tree),/Niepotwierdzone rozmieszczenie KAMAG/);assert.match(h.textOf(tree),/JPG zablokowany/);
 });
 
-test('ambiguous selected geometry retains all-person legacy strips and selected weekly/two preview is neutral with blocked JPG',async()=>{
+test('missing selected effective proof retains all-person legacy strips and selected weekly/two preview is neutral with blocked JPG',async()=>{
  for(const mode of ['week','two'])for(const platform of ['android','web']){
   const h=mounted('admin',platform,{mode,anchor:'2027-01-04',kamag:true,main12:true,ambiguous:true});let tree=await h.ready();
   assert.match(h.textOf(tree),/KAMAG/);
@@ -609,28 +614,45 @@ test('ambiguous selected geometry retains all-person legacy strips and selected 
  }
 });
 
-test('actual month Dec1 daytime plan/fact preserve visible I and truthful hidden prior-column prefix; both selections ready',async()=>{
+test('actual month Dec1 daytime fact full I only, no hidden prior-column prefix, both selections ready',async()=>{
  for(const platform of ['android','web']){
   const h=mounted('admin',platform,{mode:'month',anchor:'2026-12-28',kamag:true,main12:true,earlyDay:true});let tree=await h.ready();
   h.button(tree,'Pracownik A').props.onPress();tree=h.render();
   const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
   assert.equal(ids('range-table-date-').length,31);
-  assert.deepEqual(ids('range-table-kamag-2026-12-01-1-').map(n=>h.textOf(n).match(/08:00–(?:18:00|17:30)/)?.[0]),['08:00–18:00','08:00–17:30']);
+  assert.deepEqual(ids('range-table-kamag-2026-12-01-1-').map(n=>h.textOf(n).match(/06:15–17:30/)?.[0]),['06:15–17:30']);
   assert.equal(ids('range-table-kamag-2026-12-01-2-').length,0);
-  const outside=ids('range-table-kamag-outside-2026-12-01-');assert.equal(outside.length,2);
-  assert.match(h.textOf(outside[0]),/Fragment w kolumnie poprzedniego dnia spoza zakresu.*06:00–08:00/);
-  assert.match(h.textOf(outside[1]),/06:15–08:00/);assert.doesNotMatch(h.textOf(outside[0]),/kontynuacja/i);
+  const outside=ids('range-table-kamag-outside-2026-12-01-');assert.equal(outside.length,0);
   assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany|MAG B/);
   h.button(tree,'Pracownik B').props.onPress();tree=h.render();assert.equal(ids('range-table-date-').length,31);assert.equal(ids('range-table-kamag-').length,0);assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany|MAG A/);
  }
 });
-test('actual two-week Monday D plan/fact preceding Sunday II does not duplicate Monday gap, current I stays',async()=>{
+test('actual two-week Monday D fact full I and Sunday N full II separate start-day tiles',async()=>{
  const h=mounted('admin','android',{mode:'two',anchor:'2027-01-04',kamag:true,main12:true,crossWeek:true,earlyDay:true});let tree=await h.ready();
  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
- assert.equal(ids('range-table-kamag-2027-01-10-2-').length,3);
- assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[1]),/06:00–08:00 \+1/);
- assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[2]),/06:15–08:00 \+1/);
- assert.equal(ids('range-table-kamag-2027-01-11-1-').length,2);
+ assert.equal(ids('range-table-kamag-2027-01-10-2-').length,1);
+ assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),/18:00–06:00 \+1/);
+ assert.equal(ids('range-table-kamag-2027-01-11-1-').length,1);assert.match(h.textOf(ids('range-table-kamag-2027-01-11-1-')[0]),/06:15–17:30/);
  assert.equal(ids('range-table-kamag-outside-2027-01-11-').length,0);assert.doesNotMatch(h.textOf(tree),/Nie można potwierdzić|JPG zablokowany/);
+});
+
+test('owner requested selected weekly N is one full II start-day tile and never split/carry',async()=>{
+ const h=mounted('admin','android',{mode:'week',anchor:'2027-01-04',kamag:true,initialPerson:'P'});let tree=await h.ready();
+ const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+ assert.equal(ids('range-table-kamag-2027-01-04-2-').length,1);
+ assert.match(h.textOf(ids('range-table-kamag-2027-01-04-2-')[0]),/18:00–06:00 \+1/);
+ assert.equal(ids('range-table-kamag-2027-01-04-1-').length,0);
+ assert.equal(ids('range-table-kamag-2027-01-05-').length,0);
+ assert.equal(ids('range-table-kamag-outside-').length,0);
+ tree=h.measure(tree);assert.equal(h.button(tree,'Udostępnij osobisty JPG').props.disabled,false);
+ await h.button(tree,'Udostępnij osobisty JPG').props.onPress();assert.equal(h.shared.length,1);
+});
+
+test('same selected normal II and N KAMAG remain stacked, one effective tile in JPG/share source',async()=>{
+ const h=mounted('admin','android',{mode:'week',anchor:'2027-01-04',kamag:true,main12:true,stack:true,initialPerson:'P'});let tree=await h.ready();
+ const nodes=h.flatten(tree),slot=nodes.find(n=>n.props.testID==='range-table-slot-2027-01-04-2');
+ assert.match(h.textOf(slot),/MAG A II.*20:00–08:00.*KAMAG · fakt N.*18:15–05:30 \+1/);
+ assert.equal(nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-kamag-2027-01-04-2-')).length,1);
+ tree=h.measure(tree);await h.button(tree,'Udostępnij osobisty JPG').props.onPress();assert.equal(h.shared.length,1);
 });

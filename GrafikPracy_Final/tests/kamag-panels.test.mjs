@@ -107,3 +107,72 @@ test('actual AvailabilityPanel actions use own session, revisioned save/cancel a
  assert.equal(find(tree,'Zapisz niedostępność').props.disabled,true);
  assert.ok(JSON.stringify(tree).includes('Wpis zmienił się na serwerze'));
 });
+
+test('MOJE monthly days distinguish main/blue and KAMAG/orange, preserving selected and cancelled state; availability stays generic',async()=>{
+ const fs=await import('node:fs');const {createRequire}=await import('node:module');
+ const require=createRequire(import.meta.url),babel=require('@babel/core');
+ const model=await import('../kamagViewModel.mjs'),calendar=await import('../kamagCalendar.mjs');
+ const react={createElement(type,props,...children){return {type,props:props||{},children}}};
+ const native={Platform:{OS:'android'},StyleSheet:{create:x=>x}};
+ for(const n of ['View','Text','TextInput','TouchableOpacity'])native[n]=n;
+ const modules={react,'react-native':native,'./kamagViewModel.mjs':model,'./kamagCalendar.mjs':calendar};
+ const source=fs.readFileSync(new URL('../KamagCalendar.js',import.meta.url),'utf8');
+ const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
+ const out={};new Function('exports','require',code)(out,id=>modules[id]);
+ const row=(source,startsAt,endsAt,cancelledAt=null)=>({source,startsAt,endsAt,cancelledAt});
+ const rows=[
+  row('main','2027-01-05T07:00:00Z','2027-01-05T19:00:00Z'),
+  row('kamag','2027-01-05T17:00:00Z','2027-01-06T05:00:00Z'),
+  row('kamag','2027-01-06T05:00:00Z','2027-01-06T17:00:00Z','2027-01-04T07:00:00Z'),
+  row('kamag','2027-01-07T05:00:00Z','2027-01-07T17:00:00Z','2027-01-04T07:00:00Z'),
+  row('main','2027-01-08T07:00:00Z','2027-01-08T19:00:00Z')
+ ];
+ const expand=x=>Array.isArray(x)?x.flatMap(expand):x&&typeof x==='object'?(typeof x.type==='function'?expand(x.type({...x.props,children:x.children})):[x,...expand(x.children)]):[];
+ const texts=x=>Array.isArray(x)?x.flatMap(texts):x&&typeof x==='object'?(typeof x.type==='function'?texts(x.type({...x.props,children:x.children})):texts(x.children)):typeof x==='string'||typeof x==='number'?[String(x)]:[];
+ const style=x=>Object.assign({},...(Array.isArray(x)?x.filter(Boolean):[x]));
+ let chosen=null;
+ const render=(os,distinguishSources=true,items=rows,disabled=false)=>{
+  native.Platform.OS=os;
+  return out.MonthCalendar({date:'2027-01-05',onDate:v=>{chosen=v;},rows:items,distinguishSources,disabled});
+ };
+ const findDay=(tree,day)=>expand(tree).find(x=>x.type==='TouchableOpacity'&&x.props.accessibilityLabel.startsWith(day));
+ const marks=day=>expand(day.children).filter(x=>x.props.testID?.startsWith('calendar-mark-')).map(x=>({kind:x.props.testID,...style(x.props.style)}));
+ const checkRaw=(node,parent=null)=>{
+  if(node==null||typeof node==='boolean')return;
+  if(Array.isArray(node)){for(const child of node)checkRaw(child,parent);return;}
+  if(typeof node==='string'||typeof node==='number'){assert.equal(parent,'Text');return;}
+  if(typeof node.type==='function'){checkRaw(node.type({...node.props,children:node.children}),parent);return;}
+  checkRaw(node.children,node.type);
+ };
+ for(const os of ['android','web']){
+  const tree=render(os);checkRaw(tree);
+  const both=findDay(tree,'2027-01-05');
+  assert.equal(both.props.accessibilityState.selected,true);
+  assert.equal(both.props['aria-pressed'],os==='web'?true:undefined);
+  assert.equal(style(both.props.style).backgroundColor,'#274d8c');
+  assert.match(both.props.accessibilityLabel,/Grafik główny: aktywne 1, anulowane 0/);
+  assert.match(both.props.accessibilityLabel,/KAMAG: aktywne 1, anulowane 0/);
+  assert.deepEqual(marks(both).map(x=>[x.kind,x.borderColor,x.backgroundColor]),[
+   ['calendar-mark-main','#83b8ff','#83b8ff'],['calendar-mark-kamag','#ffad4d','#ffad4d']
+  ]);
+  assert.equal(marks(both).reduce((sum,m)=>sum+m.width,0)+4,20,'two dots fit compact day cell');
+  const next=findDay(tree,'2027-01-06');assert.match(next.props.accessibilityLabel,/KAMAG: aktywne 1, anulowane 1/);
+  assert.equal(marks(next)[0].backgroundColor,'#ffad4d','active and cancelled same source remain active marker');
+  const cancelled=findDay(tree,'2027-01-07');assert.equal(marks(cancelled)[0].borderColor,'#ffad4d');
+  assert.equal(marks(cancelled)[0].backgroundColor,'transparent');
+  assert.match(cancelled.props.accessibilityLabel,/KAMAG: aktywne 0, anulowane 1/);
+  assert.deepEqual(marks(findDay(tree,'2027-01-08')).map(x=>x.kind),['calendar-mark-main']);
+  next.props.onPress();assert.equal(chosen,'2027-01-06');
+  const legend=texts(tree).join(' ');assert.match(legend,/Grafik główny/);assert.match(legend,/KAMAG/);assert.match(legend,/○ tylko anulowane/);
+  assert.match(texts(render(os,true,[])).join(' '),/Grafik główny.*KAMAG/);
+  assert.equal(findDay(render(os,true,rows,true),'2027-01-05').props.disabled,true);
+  const generic=render(os,false,rows);
+  assert.equal(marks(findDay(generic,'2027-01-05')).length,0);
+  assert.equal(findDay(generic,'2027-01-05').props.accessibilityLabel,'2027-01-05 · wpisy: 2');
+  assert.match(texts(findDay(generic,'2027-01-05')).join(' '),/●/);
+  assert.match(texts(generic).join(' '),/○ anulowany/);
+  assert.doesNotMatch(texts(generic).join(' '),/Grafik główny|KAMAG/);
+ }
+ assert.match(fs.readFileSync(new URL('../KamagPanel.js',import.meta.url),'utf8'),/<MonthCalendar[^>]+rows=\{calendarRows\} distinguishSources /);
+ assert.doesNotMatch(fs.readFileSync(new URL('../AvailabilityPanel.js',import.meta.url),'utf8'),/distinguishSources/);
+});

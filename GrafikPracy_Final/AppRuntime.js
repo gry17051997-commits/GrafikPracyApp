@@ -2789,7 +2789,7 @@ function AppContent() {
     layerGeometryKey(currentWeek,currentWeekTimes),weekToShiftMap(currentWeek,wkKey),currentWeekHours,currentWeekWarehouse,
     PERSON_KEYS.map(key=>[key,PEOPLE[key]?.name]),sharePerson,shareFormat,viewMode]);
   const layerExportState={key:layerStateKey,snapshot:canViewMine?layerSnapshotText:null,
-    needsLayers:canViewMine,ready:layerReady&&layerNamesConfirmed()};
+    needsLayers:canViewMine,ready:layerReady&&layerNamesConfirmed()&&(sharePerson==='all'||!exportLayers?.projected.some(layer=>layer.kind==='kamag'&&layer.selectedKamag===null))};
   layerExportStateRef.current=layerExportState;
   const requireConfirmedLayerExport=guard=>{
     const latest=layerExportStateRef.current;
@@ -2849,7 +2849,7 @@ function AppContent() {
         const date=addDays(weekStart,i);
         const cells=d.shifts.map((s,si)=>{
           const visible=s.person && (sharePerson==='all'||s.person===sharePerson);
-          const name=visible?PEOPLE[s.person].name:'WOLNA';
+          const name=visible?PEOPLE[s.person].name:sharePerson!=='all'&&layerBadges(exportLayers,i,si,PEOPLE,sharePerson).some(b=>b.kind==='kamag')?'':'WOLNA';
           const wh=visible?(s.warehouse||d.warehouse||currentWeekWarehouse):'';
           return `<td><b>${escapeHtml(name)}</b><br><span>${escapeHtml(wh)}</span><br><span>${visible?escapeHtml(shiftTime(currentWeekTimes,si+1,d.shifts[si])):''}</span>${layerHtml(i,si)?'<br>'+layerHtml(i,si):''}</td>`;
         }).join('');
@@ -2860,7 +2860,7 @@ function AppContent() {
         body=currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
           const items=d.shifts.filter(s=>s.person && (sharePerson==='all'||s.person===sharePerson)).map(s=>`${PEOPLE[s.person].name} · ${shiftTime(currentWeekTimes,s.shift,s)} · ${s.warehouse||d.warehouse||warehouse}`);
-          return `<div style="border-bottom:1px solid #ccc;padding:7px 0">${layerHtml(i,'carry')?layerHtml(i,'carry')+'<br>':''}<b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):'WOLNE'}${[0,1,'gap'].map(slot=>layerHtml(i,slot)).filter(Boolean).map(html=>'<br>'+html).join('')}</div>`;
+          return `<div style="border-bottom:1px solid #ccc;padding:7px 0">${layerHtml(i,'carry')?layerHtml(i,'carry')+'<br>':''}<b>${DAYS[i]} ${shortDate(date)}</b><br>${items.length?items.map(escapeHtml).join('<br>'):sharePerson!=='all'&&[0,1,'gap'].some(slot=>layerBadges(exportLayers,i,slot,PEOPLE,sharePerson).some(b=>b.kind==='kamag'))?'':'WOLNE'}${[0,1,'gap'].map(slot=>layerHtml(i,slot)).filter(Boolean).map(html=>'<br>'+html).join('')}</div>`;
         }).join('');
         body=`<div style="font-size:12px">${body}</div>`;
       } else {
@@ -2888,6 +2888,7 @@ function AppContent() {
         {currentWeek.map((d,i)=>{
           const date=addDays(weekStart,i);
           const items=d.shifts.filter(s=>s.person && (personFilter==='all'||s.person===personFilter));
+          const hasKamag=personFilter!=='all'&&[0,1,'gap'].some(slot=>layerBadges(exportLayers,i,slot,PEOPLE,personFilter).some(b=>b.kind==='kamag'));
           return <View key={d.dayIndex} style={[
             S.listExportRow,
             theme==='colorful'&&{backgroundColor:'#ffedd5',paddingHorizontal:12,paddingVertical:11,borderLeftWidth:5,borderLeftColor:'#ea580c',borderBottomWidth:0,borderRadius:8,marginTop:6},
@@ -2895,7 +2896,7 @@ function AppContent() {
           ]}>
             {renderExportMarks(i,'carry',personFilter)}
             <Text style={[S.listExportDay,theme==='colorful'&&{color:'#7c2d12',fontSize:15},theme==='compact'&&{fontSize:11}]}>{DAYS[i]} · {shortDate(date)}</Text>
-            {items.length?items.map(s=><Text key={s.id} style={[S.listExportItem,theme==='colorful'&&{color:personColor(s.person),fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10,marginTop:1}]}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):<Text style={S.listExportItem}>WOLNE</Text>}
+            {items.length?items.map(s=><Text key={s.id} style={[S.listExportItem,theme==='colorful'&&{color:personColor(s.person),fontSize:13,fontWeight:'900'},theme==='compact'&&{fontSize:10,marginTop:1}]}>{PEOPLE[s.person].name} · {shiftTime(currentWeekTimes,s.shift,s)} · {s.warehouse||d.warehouse||currentWeekWarehouse}</Text>):hasKamag?null:<Text style={S.listExportItem}>WOLNE</Text>}
             {[0,1,'gap'].map(slot=><React.Fragment key={slot}>{renderExportMarks(i,slot,personFilter)}</React.Fragment>)}
           </View>;
         })}
@@ -3821,7 +3822,8 @@ const settings = (
           ? d.shifts.map((s,si)=>({s,si}))
           : d.shifts.map((s,si)=>({s,si})).filter(({s})=>s.person===sharePerson);
         if(sharePerson!=='all' && shifts.length===0) {
-          lines.push('WOLNE');
+          const hasKamag=[0,1,'gap'].some(slot=>layerBadges(exportLayers,i,slot,PEOPLE,sharePerson).some(b=>b.kind==='kamag'));
+          if(!hasKamag)lines.push('WOLNE');
         } else {
           shifts.forEach(({s,si})=>{
             const name=s.person?PEOPLE[s.person].name:'WOLNA';

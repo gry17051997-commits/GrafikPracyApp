@@ -31,6 +31,52 @@ async function within(page, locator, label) {
     label + ': outside the viewport: ' + JSON.stringify(b));
 }
 
+// Exercise the exact stylesheet injected by Deploy Web; ordinary Expo exports
+// used in this isolated E3 fixture may not yet contain that production step.
+async function viewportShell(page, nav, cards, width, height) {
+  await page.setViewportSize({width,height});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const measured=await page.evaluate(()=>{
+    const root=document.getElementById('root'),shell=root?.firstElementChild,doc=document.scrollingElement;
+    const rect=node=>{
+      const r=node.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
+    };
+    return {
+      visualWidth:window.visualViewport?.width??window.innerWidth,visualHeight:window.visualViewport?.height??window.innerHeight,
+      root:root&&rect(root),shell:shell&&rect(shell),
+      scroll:{width:doc.scrollWidth,height:doc.scrollHeight,clientWidth:doc.clientWidth,clientHeight:doc.clientHeight,top:doc.scrollTop,left:doc.scrollLeft},
+      body:{width:document.body.scrollWidth,height:document.body.scrollHeight,clientWidth:document.body.clientWidth,clientHeight:document.body.clientHeight,top:document.body.scrollTop}
+    };
+  });
+  const label=width+'x'+height+' '+JSON.stringify(measured);
+  const near=(a,b,tolerance=2)=>Math.abs(a-b)<=tolerance;
+  assert.ok(measured.root&&measured.shell,'root shell missing '+label);
+  assert.ok(near(measured.root.top,0)&&near(measured.root.bottom,measured.visualHeight),'root not filling the visible viewport '+label);
+  assert.ok(near(measured.root.width,measured.visualWidth),'root width overflow/gutter '+label);
+  assert.ok(measured.scroll.width<=measured.scroll.clientWidth+2&&measured.scroll.height<=measured.scroll.clientHeight+2&&
+    measured.scroll.top===0&&measured.scroll.left===0,'document scrolls instead of the app '+label);
+  assert.ok(measured.body.width<=measured.body.clientWidth+2&&measured.body.height<=measured.body.clientHeight+2&&measured.body.top===0,'body has an extra scrollbar '+label);
+  const intendedWidth=width>=701?Math.min(measured.root.width,960):measured.root.width;
+  assert.ok(near(measured.shell.width,intendedWidth)&&near(measured.shell.left,(measured.root.width-intendedWidth)/2),'shell width/desktop centering '+label);
+  const navBox=await nav.boundingBox();
+  assert.ok(navBox&&navBox.y>=0&&navBox.x>=0&&navBox.x+navBox.width<=measured.visualWidth+2&&
+    navBox.y+navBox.height<=measured.visualHeight+2&&navBox.y+navBox.height>=measured.visualHeight-36,'bottom navigation detached from visible bottom '+label);
+  // A short viewport must still permit scrolling the content, not the page.
+  if(height===540){
+    const inner=await cards.first().evaluate(el=>{
+      for(let node=el.parentElement;node&&node.id!=='root';node=node.parentElement){
+        if(!/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)||node.scrollHeight<=node.clientHeight+4)continue;
+        const old=node.scrollTop;node.scrollTop=node.scrollHeight;const reached=node.scrollTop;node.scrollTop=old;
+        return {height:node.clientHeight,content:node.scrollHeight,reached};
+      }
+      return null;
+    });
+    assert.ok(inner&&inner.reached>0,'summary lost its inner scroll region '+label);
+  }
+  assert.equal(await nav.getAttribute('aria-pressed'),'true','resize changed selected summary tab');
+  console.log('E3 web viewport '+width+'x'+height+' root/footer/single-scroll PASS');
+}
+
 async function setup(browser, width, admin) {
   const context = await browser.newContext({ viewport: { width, height: admin ? 800 : 340 }, timezoneId: 'UTC', serviceWorkers: 'block' });
   // Do not allow service workers or any requests to reach the real API.
@@ -137,6 +183,23 @@ async function setup(browser, width, admin) {
         assert.deepEqual(await cards.locator('xpath=..').allInnerTexts(), before, 'all -> person -> all changes totals');
         const stored = await page.evaluate(key => JSON.parse(localStorage.getItem('grafik-pracy-v5')).weeks[key], weekKey);
         assert.deepEqual(stored, week, 'filter must not mutate the fixture schedule');
+        if(width===320){
+          const css=fs.readFileSync(require('node:path').resolve(__dirname,'../web-mobile.css'),'utf8');
+          // Use the ordinary spelling of the marker injected by Deploy Web.
+          const deployedCss=page.locator('style#grafik-pracy-mobile');
+          if(await deployedCss.count()){
+            assert.equal((await deployedCss.textContent()).trim(),css.trim(),'fixture loaded a different injected stylesheet');
+          }else{
+            await page.addStyleTag({content:css});
+          }
+          // Resize simulates the usable viewport changing; not actual browser toolbar/device hardware.
+          for(const viewportWidth of [320,360,393,1024]){
+            for(const viewportHeight of [540,800])await viewportShell(page,summary,cards,viewportWidth,viewportHeight);
+            if(viewportWidth===393||viewportWidth===1024)await page.screenshot({path:evidence+'/web-viewport-'+viewportWidth+'.png'});
+          }
+          await page.setViewportSize({width,height:800});
+          assert.deepEqual(await cards.locator('xpath=..').allInnerTexts(),before,'viewport resize mutated summary totals');
+        }
         assert.deepEqual(admin.runtimeErrors, []);
       } finally { await admin.context.close(); }
       console.log('E3 web ' + width + 'px: login, nav, filters and schedule fixture PASS');

@@ -1,4 +1,4 @@
-import {localIso,warsawFields} from './kamagViewModel.mjs';
+import {localIso,warsawFields,kamagPlanKind} from './kamagViewModel.mjs';
 // Pure presentation only. Caller must independently prove current range, role,
 // selected layers, revisions and export admission through capture/save/share.
 // This module cannot authorize export, fetch data, change roster or infer slots.
@@ -29,38 +29,26 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
  if(person==='all'||!selection.kamag)return null;
  const cells=day.kamagCells;
  if(!cells||!Array.isArray(cells.slots)||cells.slots.length!==2||cells.slots.some(list=>!Array.isArray(list))||!Array.isArray(cells.outside))fail();
- const midnight=Date.parse(localIso(date,'00:00')),dayEnd=Date.parse(localIso(dateAdd(date,1),'00:00'));
  const decode=(line,slot)=>{
   if(!line||typeof line.ownerKey!=='string'||!line.ownerKey||!['KAMAG','KAMAG · fakt'].includes(line.label))fail();
   bounded(line.ownerKey,128);
   if(line.ownerKey!==person)return null;
-  let a=instant(line.startsAt);const b=instant(line.endsAt),sourceStart=instant(line.sourceStartsAt),sourceEnd=instant(line.sourceEndsAt);
-  if(a>=b||sourceStart>a||sourceEnd<b||typeof line.continued!=='boolean'||line.continued!==(sourceStart<midnight))fail();
-  if(slot===null){if(!['gap','carry'].includes(line.reason)||a<midnight||b>dayEnd)fail();}
-  else{
-   if(line.reason!==undefined)fail();
-   const shift=day.shifts[slot],start=clock(shift.startTime),end=clock(shift.endTime);
-   const lo=Date.parse(localIso(date,start)),hi=Date.parse(localIso(end<start?dateAdd(date,1):date,end));
-   if(a<lo||b>hi||hi<=lo)fail();
-  }
-  const originalFrom=warsawFields(a),to=warsawFields(b),fullFrom=warsawFields(sourceStart),fullTo=warsawFields(sourceEnd);
-  if(line.time!==originalFrom.time+'–'+to.time+(to.date!==date?' +1':''))fail();
-  const key=JSON.stringify([line.label,sourceStart,sourceEnd]),known=seen.get(key)||[];
-  const overlapping=known.filter(x=>x[0]<b&&a<x[1]).sort((x,y)=>x[0]-y[0]);
-  if(overlapping.length){
-   // A preceding displayed date's actual shift column may cover the prefix
-   // of a new week's legacy carry/gap (including a Monday-starting D).
-   // Require retained row/slot provenance; same-day overlaps still fail.
-   const previousDate=dateAdd(date,-1),crossWeekGap=line.reason==='gap'&&date===monday(date);
-   if(slot!==null||line.reason!=='carry'&&!crossWeekGap||overlapping.some(x=>x[2]!==previousDate||x[3]===null))fail();
-   for(const [lo,hi] of overlapping){if(lo>a)fail();a=Math.max(a,hi);if(a>=b)return null;}
-  }
-  known.push([a,b,date,slot]);seen.set(key,known);
-  const from=warsawFields(a),time=from.time+'–'+to.time+(to.date!==date?' +1':'');
-  const kind=line.label==='KAMAG'&&fullFrom.time==='06:00'&&fullTo.time==='18:00'&&fullFrom.date===fullTo.date?' D':
-   line.label==='KAMAG'&&fullFrom.time==='18:00'&&fullTo.time==='06:00'&&dateAdd(fullFrom.date,1)===fullTo.date?' N':'';
-  return {label:line.label+kind,time,intervalText:fullFrom.date+' '+fullFrom.time+' – '+fullTo.date+' '+fullTo.time,
-    continued:line.continued,...(slot===null?{reason:line.reason}:{})};
+  const a=instant(line.startsAt),b=instant(line.endsAt),sourceStart=instant(line.sourceStartsAt),sourceEnd=instant(line.sourceEndsAt);
+  const pa=instant(line.planStartsAt),pb=instant(line.planEndsAt);
+  if(a>=b||sourceStart!==a||sourceEnd!==b||pa>=pb||line.continued!==false||line.planKind!==kamagPlanKind(line.planStartsAt,line.planEndsAt))fail();
+  const effectiveFact=line.label==='KAMAG · fakt';
+  if(!effectiveFact&&(a!==pa||b!==pb))fail();
+  if(slot===null){if(line.planKind!==null||line.reason!=='legacy')fail();}
+  else if(line.reason!==undefined||line.planKind!==(slot===0?'day':'night'))fail();
+  const from=warsawFields(a),to=warsawFields(b),planFrom=warsawFields(pa),planTo=warsawFields(pb);
+  if(from.date!==date)fail();
+  const time=from.time+'–'+to.time+(to.date!==date?' +'+((Date.parse(to.date+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000):'');
+  if(line.time!==time)fail();
+  const key=JSON.stringify([pa,pb]);if(seen.has(key))fail();seen.set(key,[[a,b]]);
+  const kind=line.planKind==='day'?' D':line.planKind==='night'?' N':'';
+  return {label:line.label+kind,time,intervalText:from.date+' '+from.time+' – '+to.date+' '+to.time,
+    continued:false,...(effectiveFact&&(a!==pa||b!==pb)?{planText:'Plan: '+planFrom.date+' '+planFrom.time+' – '+planTo.date+' '+planTo.time}:{}),
+    ...(slot===null?{reason:'legacy'}:{})};
  };
  return {slots:cells.slots.map((list,i)=>list.map(line=>decode(line,i)).filter(Boolean)),outside:cells.outside.map(line=>decode(line,null)).filter(Boolean)};
 }
@@ -104,7 +92,10 @@ export function buildScheduleExportPresentation(snapshot,{preset='print-clear',p
     return [line];
    });
    const kamagCells=selectedKamagCells(d,date,person,selection,seenKamag);
-    return {date,dayName:dayName(date),shifts,layers,...(kamagCells?{kamagCells}:{})};
+   // Selected text/PDF/share use the same source records as the JPG table.
+   // Legacy unfiltered day strips remain untouched.
+   const visibleLayers=kamagCells?[...layers.filter(l=>l.kind!=='kamag'),...[...kamagCells.slots.flat(),...kamagCells.outside].map(l=>({kind:'kamag',...l}))]:layers;
+    return {date,dayName:dayName(date),shifts,layers:visibleLayers,...(kamagCells?{kamagCells}:{})};
   });
   return {week,start:dates[0],end:dates.at(-1),hours:w.hours,pageNumber:i+1,days};
  });
@@ -143,7 +134,7 @@ const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 export function renderSchedulePrintHtml(model){
  if(!model||!own(SCHEDULE_PRINT_PRESETS,model.preset)||!Array.isArray(model.pages)||!verifiedModels.has(model))fail();
  if(model.personal&&model.mode==='week'){
-  const sections=initialScheduleExportPages(model).map(page=>`<section class="week-page"><header><h1>${esc(model.personLabel)}</h1><p>${esc(page.start)} — ${esc(page.end)}</p></header><table><tbody>${page.days.map(d=>`<tr><th>${esc(d.dayName.slice(0,3))} · ${esc(d.date.slice(8))}.${esc(d.date.slice(5,7))}</th><td>${d.shifts.filter(s=>s.status==='occupied').map(s=>`<div class="own"><strong>${esc(s.time)}</strong> · ${esc(s.warehouse)}</div>`).join('')||'<span>Brak własnej zmiany w grafiku</span>'}${d.layers.map(l=>`<div class="${l.kind==='kamag'?'kamag':'neutral'}"><b>${esc(l.label)}</b> · ${esc(l.intervalText||l.time)}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`).join('')}</tbody></table></section>`).join('');
+  const sections=initialScheduleExportPages(model).map(page=>`<section class="week-page"><header><h1>${esc(model.personLabel)}</h1><p>${esc(page.start)} — ${esc(page.end)}</p></header><table><tbody>${page.days.map(d=>`<tr><th>${esc(d.dayName.slice(0,3))} · ${esc(d.date.slice(8))}.${esc(d.date.slice(5,7))}</th><td>${d.shifts.filter(s=>s.status==='occupied').map(s=>`<div class="own"><strong>${esc(s.time)}</strong> · ${esc(s.warehouse)}</div>`).join('')||'<span>Brak własnej zmiany w grafiku</span>'}${d.layers.map(l=>`<div class="${l.kind==='kamag'?'kamag':'neutral'}"><b>${esc(l.label)}</b> · ${esc(l.intervalText||l.time)}${l.planText?' · '+esc(l.planText):''}${l.continued?' · kontynuacja':''}</div>`).join('')}</td></tr>`).join('')}</tbody></table></section>`).join('');
   return `<!doctype html><html lang="pl"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:8mm}body{font-family:Arial,sans-serif;color:#172033;background:white;font-size:12pt}header{border-bottom:2px solid #334155}h1{font-size:20pt;margin:0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #cbd5e1}th{width:23%}.own{color:#174c85;font-size:14pt}.kamag{border:2px solid #92400e;background:#fff3d6;padding:3px;color:#78350f}tr{break-inside:avoid}.week-page{break-after:page}.week-page:last-child{break-after:auto}</style></head><body>${sections}</body></html>`;
  }
  const c=SCHEDULE_PRINT_PRESETS[model.preset];

@@ -1,5 +1,5 @@
 import {plusDays,periodBounds,localIso,warsawFields} from './kamagViewModel.mjs';
-import {readLayer,layerPresentation,projectKamagCells} from './scheduleLayers.mjs';
+import {readLayer,layerPresentation,projectEffectiveKamagTiles} from './scheduleLayers.mjs';
 
 const plain=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -139,9 +139,9 @@ export async function readScheduleRange({plan,scope,layers,defaultPeople,readTok
     const presentation=layerPresentation(kind,layerScope,checked.days,checked.times,rows);
     if(!presentation.marks)throw err(presentation.reason||'RANGE_LAYER_UNAVAILABLE');
     if(kind==='kamag'){
-     // Legacy all-person layer readiness is independent of the stricter
-     // selected-cell projection. Preserve confirmed civil-day legacy marks.
-     try{kamagCells=projectKamagCells(part.week,checked.days,checked.times,rows,part.dates);}catch{kamagCells=null;}
+     // Legacy all-person layer readiness is independent of the selected
+     // source-record projection. Preserve confirmed civil-day legacy marks.
+     try{kamagCells=projectEffectiveKamagTiles(part.week,rows,part.dates);}catch{kamagCells=null;}
     }
     ranges.push([kind,rows]);
    }catch(error){await current();if(error?.status===401||error?.status===403||error?.message==='RANGE_STALE')throw error;layerReady=false;}

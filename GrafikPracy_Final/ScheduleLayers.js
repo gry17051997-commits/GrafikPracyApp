@@ -2,7 +2,7 @@ import React,{createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,
 import {AppState,Platform,Text,TouchableOpacity,View,StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {openAvailabilitySession,openKamagSession} from './apiClient';
-import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,project} from './scheduleLayers.mjs';
+import {layerPresentation,layerProjectionMessage,layerScopeKey,readLayer,makeLayerSnapshot,layerBadges,project,projectEffectiveKamagTiles} from './scheduleLayers.mjs';
 
 const Layers=createContext(null);
 const DelegatedKamag=createContext(null);
@@ -79,6 +79,11 @@ function useLayer(kind,scope,allowed,days,times){
   const current=allowed&&enabled&&data?.scopeKey===scopeKey?data:null;
   const presentation=useMemo(()=>current?.rows?layerPresentation(kind,scope,days,times,current.rows):{marks:empty,reason:null,intervals:[]},[current,kind,scopeKey,days,times]);
   const {marks,reason,intervals}=presentation;
+  const selectedKamag=useMemo(()=>{
+    if(kind!=='kamag'||!scope.admin||!current?.rows)return null;
+    try{return projectEffectiveKamagTiles(week,current.rows);}
+    catch{return null;}
+  },[current,kind,scope.admin,week]);
   function toggle(){
     if(!allowed||enabled===null)return;
     setData(null);
@@ -91,7 +96,7 @@ function useLayer(kind,scope,allowed,days,times){
   }
   const status=enabled&&reason?layerProjectionMessage(reason):enabled&&current?.error?'Nie udało się potwierdzić danych':
     enabled&&!current?'Pobieranie…':enabled&&!Object.keys(marks).length?'Brak oznaczeń w tygodniu':'';
-  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError,intervals};
+  return {kind,enabled,ready:!!current?.rows&&!!marks&&!current.error,marks:marks||empty,toggle,status,saveError,intervals,...(kind==='kamag'?{selectedKamag}:{})};
 }
 
 const durationLabel=minutes=>Math.floor(minutes/60)+' h'+(minutes%60?' '+minutes%60+' min':'');
@@ -145,12 +150,12 @@ export function SlotMarks({day,slot='gap',snapshot,people,personFilter='all',ful
   if(!labels.length)return null;
   const selectedCell=fullKamag&&snapshot!==undefined&&personFilter!=='all'&&(slot===0||slot===1);
   return <View style={[styles.badges,selectedCell&&{flexGrow:1,justifyContent:'center'}]}>
-    {slot==='gap'&&<Text style={styles.gap}>Poza zmianami</Text>}
+    {slot==='gap'&&<Text style={styles.gap}>{labels.every(b=>b.legacy)?'Dawny wpis · bez przypisania do I/II':'Poza zmianami'}</Text>}
     {labels.map((badge,i)=>{
       const continuation=badge.continuation?'Kontynuacja '+(badge.kind==='kamag'?'zmiany ':'niedostępności ')+badge.continuation+'\n':'';
-      if(selectedCell&&badge.kind==='kamag')return <View key={badge.kind+i} testID={'selected-kamag-cell-'+day+'-'+slot+'-'+i} style={{alignSelf:'stretch',flexGrow:1,minHeight:44,justifyContent:'center',padding:5,backgroundColor:badge.label==='KAMAG · fakt'?'#1e3a8a':'#5b21b6',borderRadius:3}}><Text style={{color:'#ffffff',fontSize:12,fontWeight:'900',textAlign:'center'}}>{badge.label}</Text><Text style={{color:'#ffffff',fontSize:13,fontWeight:'900',textAlign:'center'}} accessibilityLabel={continuation+badge.label+' '+badge.time}>{badge.time}</Text></View>;
+      if(selectedCell&&badge.kind==='kamag')return <View key={badge.kind+i} testID={'selected-kamag-cell-'+day+'-'+slot+'-'+i} style={{alignSelf:'stretch',flexGrow:1,minHeight:44,justifyContent:'center',padding:5,backgroundColor:badge.label.startsWith('KAMAG · fakt')?'#1e3a8a':'#5b21b6',borderRadius:3}}><Text style={{color:'#ffffff',fontSize:12,fontWeight:'900',textAlign:'center'}}>{badge.label}</Text><Text style={{color:'#ffffff',fontSize:13,fontWeight:'900',textAlign:'center'}} accessibilityLabel={continuation+badge.label+' '+badge.time} >{badge.time}</Text>{!!badge.planText&&<Text style={{color:'#ffffff',fontSize:10,fontWeight:'700',textAlign:'center'}}>{badge.planText}</Text>}</View>;
       return <Text key={badge.kind+i} style={[styles.label,styles[badge.kind]]}
-        accessibilityLabel={continuation+badge.label+' '+badge.time}>{continuation+badge.label+'\n'+badge.time}</Text>;
+        accessibilityLabel={continuation+badge.label+' '+badge.time}>{continuation+badge.label+'\n'+badge.time+(badge.planText?'\n'+badge.planText:'')}</Text>;
     })}
   </View>;
 }
