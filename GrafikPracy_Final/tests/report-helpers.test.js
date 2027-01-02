@@ -309,3 +309,98 @@ test('batched A→B→A without intermediate render still retires old scope and 
  assert.equal(fresh.options.reportScopeCurrent(),true);fresh.callback(reportSnapshot([reportRow('fresh')]));
  assert.equal(h.history.at(-1)[0].id,'fresh');dispose();
 });
+
+
+const globalTargets=h=>[
+ h.api.collection(null,'schedules'),h.api.doc(null,'settings','main'),h.api.doc(null,'warehouseZones','main'),
+ h.api.query(h.api.collection(null,'proposals'),h.api.where('fromUid','==','fixture-user'))];
+const globalSubscribe=(h,target,current=()=>true,generation=()=>0)=>{
+ const values=[],errors=[];
+ const unsubscribe=h.api.onSnapshot(target,{globalReadSingleFlight:true,globalScopeCurrent:current,globalScopeGeneration:generation,includeMetadataChanges:true},
+  snapshot=>values.push(snapshot),error=>errors.push(error));
+ return {values,errors,unsubscribe};
+};
+const globalData=(target,rev=1)=>target.kind==='doc'?{exists:true,id:'main',data:{fixture:rev},revision:rev,updatedAt:'2027-01-02T00:00:00Z'}:{docs:[{id:'one',fixture:rev,_revision:rev}]};
+test('four global opt-in reads retain 4s cadence and exact legacy decoder but never overlap slow headers or JSON',async()=>{
+ const h=reportPollingHarness(),targets=globalTargets(h),s=targets.map(t=>globalSubscribe(h,t));await flushReports();assert.equal(h.fetches.length,4);
+ assert.deepEqual(h.fetches.map(r=>r.url),['https://fixture.invalid/api/store/schedules','https://fixture.invalid/api/store/settings/main','https://fixture.invalid/api/store/warehouseZones/main','https://fixture.invalid/api/store/proposals?whereField=fromUid&whereValue=fixture-user']);
+ for(let i=0;i<2;i++)await h.tick();assert.equal(h.fetches.length,4,'no overlapping physical headers');
+ const bodies=await Promise.all(targets.map((_,i)=>h.headers(i)));
+ for(let i=0;i<2;i++)await h.tick();assert.equal(h.fetches.length,4,'no overlapping JSON');
+ bodies.forEach((b,i)=>b.resolve(globalData(targets[i])));await flushReports();
+ assert.equal(h.fetches.length,4,'no catch-up read on settlement');
+ assert.equal(s.every(x=>x.values.length===1),true);
+ assert.equal(s[0].values[0].docs[0].revision,1);assert.deepEqual(s[0].values[0].docs[0].data(),{fixture:1});
+ assert.deepEqual(s[0].values[0].docs[0].metadata,{hasPendingWrites:false});assert.equal(s[1].values[0].revision,1);
+ assert.equal(s[1].values[0].updatedAt,'2027-01-02T00:00:00Z');assert.deepEqual(s[1].values[0].metadata,{hasPendingWrites:false});
+ await h.tick();assert.equal(h.fetches.length,8,'next normal tick');
+ for(let i=0;i<4;i++)await h.respond(4+i,globalData(targets[i]));assert.equal(s.every(x=>x.values.length===1),true,'identical dedupe');
+ await h.tick();assert.equal(h.fetches.length,12,'fast normal cadence');
+ for(let i=0;i<4;i++)await h.respond(8+i,globalData(targets[i],2));
+ assert.equal(s.every(x=>x.values.length===2&&x.errors.length===0),true);s.forEach(x=>x.unsubscribe());assert.equal(h.ticks.size,0);
+});
+test('global opt-in retires pending token before dispatch and suppresses late success/error on unsubscribe or scope change',async()=>{
+ for(const retirement of ['stop','scope','generation']){
+  const h=reportPollingHarness({holdToken:true});let active=true,generation=0;const targets=globalTargets(h);
+  const a=targets.map(t=>globalSubscribe(h,t,()=>active,()=>generation));assert.equal(h.tokenReads.length,4);
+  await h.tick();assert.equal(h.tokenReads.length,4);
+  if(retirement==='stop')a.forEach(s=>s.unsubscribe());if(retirement==='scope')active=false;if(retirement==='generation')generation++;
+  h.tokenReads.forEach(r=>r('fixture-only'));await flushReports();assert.equal(h.fetches.length,0);
+  assert.equal(a.every(s=>s.values.length===0&&s.errors.length===0),true);a.forEach(s=>s.unsubscribe());
+ }
+ const h=reportPollingHarness();const firstA={},b={},secondA={};let current=firstA,generation=0;
+ const a=globalSubscribe(h,globalTargets(h)[0],()=>current===firstA,()=>generation);await flushReports();const oldA=await h.headers(0);
+ current=b;const other=globalSubscribe(h,globalTargets(h)[0],()=>current===b,()=>generation);await flushReports();const oldB=await h.headers(1,{ok:false,status:500});
+ current=secondA;const next=globalSubscribe(h,globalTargets(h)[0],()=>current===secondA,()=>generation);await flushReports();
+ oldA.resolve({docs:[]});oldB.resolve({error:'RETIRED'});await flushReports();assert.deepEqual(a.values,[]);assert.deepEqual(other.errors,[]);
+ const old=await h.headers(2);generation++;old.resolve({docs:[]});await flushReports();assert.deepEqual(next.values,[]);assert.deepEqual(next.errors,[]);
+ await h.tick();assert.equal(h.fetches.length,4);await h.respond(3,{docs:[{id:'fresh',x:1}]});assert.equal(next.values[0].docs[0].id,'fresh');
+ a.unsubscribe();other.unsubscribe();next.unsubscribe();
+});
+test('global opt-in validates exact four targets only, preserves ordinary errors and missing default decoding',async()=>{
+ const h=reportPollingHarness();
+ for(const target of [h.api.collection(null,'whatsappReports'),h.api.doc(null,'settings','other'),h.api.collection(null,'warehouseZones')]){
+  const s=globalSubscribe(h,target);await flushReports();assert.equal(h.fetches.length,0);assert.equal(h.ticks.size,0);assert.equal(s.errors.length,1);s.unsubscribe();
+ }
+ const settings=globalSubscribe(h,globalTargets(h)[1]);await flushReports();
+ await h.respond(0,{error:'TEST_ERROR'},{ok:false,status:500});assert.equal(settings.errors[0].status,500);
+ await h.tick();await h.respond(1,{exists:false});assert.equal(settings.values[0].exists(),false);assert.equal(settings.values[0].id,'main');
+ await h.tick();await h.respond(2,{exists:false});assert.equal(settings.values.length,1);
+ settings.unsubscribe();
+ const proposals=globalSubscribe(h,globalTargets(h)[3]);await flushReports();await h.respond(3,{});assert.deepEqual(proposals.values[0].docs,[]);proposals.unsubscribe();
+});
+
+function mountedGlobalScopeHarness(){
+ const source=reportsRuntimeSource(),begin=source.indexOf('  const globalReadScopeRef=useRef(null);'),end=source.indexOf('  // A fresh object retires callbacks',begin);
+ assert.ok(begin>=0&&end>begin,'dedicated global polling scope');
+ const scope=source.slice(begin,end);
+ const setStart=source.indexOf('  const setCloudUser=next=>'),setEnd=source.indexOf('  if(!reportReadScopeRef.current',setStart);
+ assert.ok(setStart>=0&&setEnd>setStart);
+ const setters=source.slice(setStart,setEnd);
+ let ref=null,epoch=0;const rangeLogoutPendingRef={current:0},reportIdentityRef={current:null},reportReadScopeRef={current:null},cloudRoleRef={current:'employee'},guestModeRef={current:false};
+ const identity=user=>user?.uid??null;
+ return {rangeLogoutPendingRef,epoch:()=>epoch,render(cloudUser,cloudRole='employee',guestMode=false){
+  const args={cloudUser,cloudRole,guestMode,rangeLogoutPendingRef,reportIdentityRef,reportReadScopeRef,cloudRoleRef,guestModeRef,
+   reportIdentityFor:identity,setReportReadEpoch:()=>{},setCloudUserState:()=>{},setCloudRoleState:()=>{},setGuestModeState:()=>{},
+   useRef:v=>ref??={current:v},useState:()=>[epoch,f=>{epoch=f(epoch)}]};
+  reportIdentityRef.current=identity(cloudUser);cloudRoleRef.current=cloudRole;guestModeRef.current=guestMode;
+  return Function(...Object.keys(args),scope+setters+';return {globalReadCurrent,globalReadGeneration,setCloudUser,setCloudRole,setGuestMode};')(...Object.values(args));
+ }};
+}
+test('actual global polling scope retires A→B→A, same UID object, role/guest toggles before React cleanup and logout pending',()=>{
+ const h=mountedGlobalScopeHarness(),a={uid:'a'},b={uid:'b'};let first=h.render(a);assert.equal(first.globalReadCurrent(),true);
+ first.setCloudUser(b);first.setCloudUser(a);assert.equal(first.globalReadCurrent(),false);
+ let fresh=h.render(a);assert.equal(fresh.globalReadCurrent(),true);assert.equal(first.globalReadCurrent(),false);assert.ok(h.epoch()>=2);
+ fresh.setCloudUser({...a});assert.equal(fresh.globalReadCurrent(),false);
+ fresh=h.render(a);fresh.setCloudRole('admin');fresh.setCloudRole('employee');assert.equal(fresh.globalReadCurrent(),false);
+ fresh=h.render(a);fresh.setGuestMode(true);fresh.setGuestMode(false);assert.equal(fresh.globalReadCurrent(),false);
+ fresh=h.render(a);h.rangeLogoutPendingRef.current=1;assert.equal(fresh.globalReadCurrent(),false);h.rangeLogoutPendingRef.current=0;assert.equal(fresh.globalReadCurrent(),true);
+ const prior=fresh.globalReadGeneration();h.rangeLogoutPendingRef.globalReadGeneration=(h.rangeLogoutPendingRef.globalReadGeneration??0)+1;assert.notEqual(fresh.globalReadGeneration(),prior);
+});
+test('exact four AppRuntime legacy subscription callsites opt in while report remains separate',()=>{
+ const s=reportsRuntimeSource();
+ const markers=["collection(db,'schedules'),","onSnapshot(doc(db,'settings','main'),","onSnapshot(doc(db,'warehouseZones','main'),","const q = cloudRole === 'admin'\n      ? collection(db,'proposals')"];
+ for(const marker of markers){const at=s.indexOf(marker);assert.ok(at>=0,marker);const chunk=s.slice(at,at+500);assert.match(chunk,/globalReadSingleFlight:true/);assert.match(chunk,/globalScopeCurrent:/);assert.match(chunk,/globalScopeGeneration:globalReadGeneration/);}
+ const report=s.slice(s.indexOf("query(collection(db,'whatsappReports')"),s.indexOf("const shiftMapToWeek"));
+ assert.match(report,/reportReadSingleFlight:true/);assert.doesNotMatch(report,/globalReadSingleFlight/);
+});
