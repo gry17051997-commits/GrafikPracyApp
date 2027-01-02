@@ -149,7 +149,14 @@ function AppContent() {
   const [employeeEditor,setEmployeeEditor] = useState(null);
   const [employeeNameDraft,setEmployeeNameDraft] = useState('');
   const [ready,setReady] = useState(false);
-  const [tab,setTab] = useState('grafik');
+  const [tab,setTabState] = useState('grafik');
+  const tabScopeRef=useRef({value:'grafik'}),[tabEpoch,setTabEpoch]=useState(0);
+  const setTab=next=>{
+    if(tabScopeRef.current.value!==next){tabScopeRef.current={value:next};setTabEpoch(n=>n+1);}
+    setTabState(next);
+  };
+  // Retain a physical fleet read across Teraz unmount/remount, not its data.
+  const fleetSlotRef=useRef(null);
   const [showScheduleControls,setShowScheduleControls] = useState(false);
   const [appUpdate,setAppUpdate] = useState(null);
   const [updateCheckBusy,setUpdateCheckBusy] = useState(false);
@@ -687,6 +694,11 @@ function AppContent() {
   const globalReadScope=globalReadScopeRef.current;
   const globalReadCurrent=()=>globalReadScopeRef.current===globalReadScope&&!rangeLogoutPendingRef.current;
   const globalReadGeneration=()=>rangeLogoutPendingRef.globalReadGeneration??0;
+  const fleetTabScope=tabScopeRef.current,fleetGeneration=globalReadGeneration();
+  const fleetEnabled=personalAccess&&cloudUser?.role===cloudRole&&tab==='teraz'&&!rangeLogoutPending&&!rangeLogoutPendingRef.current;
+  const fleetCurrent=()=>fleetEnabled&&tabScopeRef.current===fleetTabScope&&fleetTabScope.value==='teraz'&&
+    globalReadCurrent()&&globalReadGeneration()===fleetGeneration;
+  const fleetKey=JSON.stringify([globalReadEpoch,tabEpoch,fleetGeneration,cloudUser?.uid,cloudRole,guestMode]);
 
   // A fresh object retires callbacks from the previous report scope before
   // its React cleanup, including A→B→A even when A is the same user object.
@@ -4342,7 +4354,7 @@ const settings = (
             {cloudError && (tab==='grafik' || !String(cloudError).includes('REVISION_CONFLICT')) ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.cloudStatusText}>⚠️ {cloudError}</Text> : null}
           </View>}
 
-          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify([rangeScope,rangeInitialPerson])} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} initialPerson={rangeInitialPerson} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder} shareFile={shareFile} printPdf={printSchedulePdf} ownerReadBack={personalAccess&&cloudRole==='employee'&&cloudUser.role==='employee'}/>:schedule) : tab==='teraz' ? <NowDashboard weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
+          {tab==='grafik' ? (rangeEligible&&scheduleRangeMode!=='weekly'?<ScheduleRangePanel key={JSON.stringify([rangeScope,rangeInitialPerson])} mode={scheduleRangeMode} onMode={selectScheduleRangeMode} initialAnchor={wkKey} initialPerson={rangeInitialPerson} scope={rangeScope} session={rangeSession} authorizeParent={rangeAuthorized} defaultPeople={DEFAULT_PEOPLE} saveFile={saveFileToDevice} forgetFolder={forgetRangeExportFolder} shareFile={shareFile} printPdf={printSchedulePdf} ownerReadBack={personalAccess&&cloudRole==='employee'&&cloudUser.role==='employee'}/>:schedule) : tab==='teraz' ? <NowDashboard key={fleetKey} fleetEnabled={fleetEnabled} fleetCurrent={fleetCurrent} fleetSlotRef={fleetSlotRef} weeks={weeks} rotation={rotation} warehouse={warehouse} times={times} personColors={personColors} weekConfigs={weekConfigs} cloudUser={cloudUser} vehicleRegistration={vehicleRegistration} people={PEOPLE}/> : tab==='auto' ? <LiveLocationDashboard vehicleRegistration={vehicleRegistration} warehouseGeo={warehouseGeo} reportHistory={reportHistory} onApplySuggestion={applyLocationSuggestion} cloudUser={cloudUser} personColors={personColors} times={times} weeks={weeks} weekConfigs={weekConfigs} hours={hours}/> : tab==='moje' && canViewKamag ? <KamagPanel key={cloudUser.uid} ownerUid={cloudUser.uid} role={cloudRole} people={PEOPLE} activeKeys={ACTIVE_PERSON_KEYS}/> : tab==='moje' && canViewAvailability ? <AvailabilityPanel key={`${cloudUser.uid}:${cloudUser.personKey}`} ownerUid={cloudUser.uid} personKey={cloudUser.personKey}/> : tab==='summary' ? (    <ScrollView style={S.content} contentContainerStyle={{paddingBottom:130}}>
       {header}
       <View style={S.summaryHero}>
         <Text style={S.summaryEyebrow}>ROZLICZENIE CZASU I WYNAGRODZEŃ</Text>

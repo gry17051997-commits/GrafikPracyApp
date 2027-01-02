@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import useSecondTicker from './hooks/useSecondTicker';
-import {View, Text, StyleSheet, ScrollView, Platform, Linking, TouchableOpacity} from 'react-native';
+import {View, Text, StyleSheet, ScrollView, Platform, Linking, TouchableOpacity, AppState} from 'react-native';
 import {apiGetGps} from './apiClient';
 import {WebView} from 'react-native-webview';
 
@@ -97,26 +97,72 @@ function FleetVehicleCard({vehicle}) {
  </View>;
 }
 
-export default function NowDashboard({weeks,rotation,warehouse,times,personColors,weekConfigs,cloudUser,vehicleRegistration,people}) {
+const fleetVisible=()=>(typeof document==='undefined'||!document.hidden)&&
+ (Platform.OS==='web'?(!AppState.currentState||AppState.currentState==='active'):AppState.currentState==='active');
+const noFleetAccess=()=>false;
+export default function NowDashboard({weeks,rotation,warehouse,times,personColors,weekConfigs,cloudUser,vehicleRegistration,people,fleetEnabled=false,fleetCurrent=noFleetAccess,fleetSlotRef}) {
  const personName=key=>people?.[key]?.name||people?.[key]||DEFAULT_PEOPLE[key]||key||'Nieznany pracownik';
  const [fleet,setFleet]=useState([]);
  const [fleetError,setFleetError]=useState('');
+ const pollScope=useRef(null);
  useSecondTicker(1000);
  const gpsRefreshTick=useSecondTicker(10000);
+ // A tick no longer retires a slow successful response. Only actual scope,
+ // foreground or lifetime changes do; the parent slot outlives tab remounts.
  useEffect(()=>{
-   let cancelled=false;
-   const load=async()=>{
+   const scope={active:true,visible:fleetVisible(),generation:0,request:null,latest:null};
+   pollScope.current=scope;
+   setFleet([]);setFleetError(fleetEnabled?'':'Zaloguj się, aby zobaczyć lokalizację floty.');
+   const retire=()=>{
+     scope.generation++;
+     const pending=scope.request;
+     if(pending){pending.expired=true;if(!pending.dispatched)pending.release();}
+   };
+   const visibility=()=>{
+     const next=fleetVisible();
+     if(next===scope.visible)return;
+     scope.visible=next;retire();
+   };
+   const sub=AppState.addEventListener('change',visibility);
+   if(typeof document!=='undefined')document.addEventListener('visibilitychange',visibility);
+   return ()=>{
+     scope.active=false;retire();
+     if(pollScope.current===scope)pollScope.current=null;
+     sub?.remove?.();
+     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',visibility);
+   };
+ },[fleetEnabled,fleetSlotRef]);
+ useEffect(()=>{
+   const scope=pollScope.current;
+   if(!scope?.active||!scope.visible||!fleetVisible()||!fleetEnabled||!fleetCurrent()||!fleetSlotRef||fleetSlotRef.current)return;
+   const request={generation:scope.generation,dispatched:false,expired:false};
+   const release=()=>{
+     if(fleetSlotRef.current===request)fleetSlotRef.current=null;
+     if(scope.request===request)scope.request=null;
+   };
+   request.release=release;scope.request=request;scope.latest=request;fleetSlotRef.current=request;
+   const current=()=>pollScope.current===scope&&scope.active&&scope.visible&&fleetVisible()&&
+     scope.generation===request.generation&&scope.latest===request&&!request.expired&&fleetCurrent();
+   async function load(){
      try{
-       const rows=await apiGetGps();
-       if(cancelled)return;
+       const rows=await apiGetGps({authorize:()=>current()&&fleetSlotRef.current===request,
+         transport:{onDispatch:()=>{request.dispatched=true;},onSettled:release}});
+       if(!current())return;
        const ordered=(Array.isArray(rows)?rows:[]).slice().sort((a,b)=>String(a.registration||a.name||a.id).localeCompare(String(b.registration||b.name||b.id),'pl'));
        setFleet(ordered);
        setFleetError(ordered.length?'':'Brak aktywnych pojazdów w bazie floty.');
-     }catch(e){if(!cancelled)setFleetError('Nie udało się pobrać lokalizacji floty: '+String(e?.message||'błąd połączenia'));}
-   };
+     }catch(e){
+       if(current())setFleetError('Nie udało się pobrać lokalizacji floty: '+String(e?.message||'błąd połączenia'));
+       request.expired=true;
+     }finally{
+       // A deadline before dispatch prevents a late token read from fetching.
+       // Once handed to fetch, only the underlying headers+JSON settlement
+       // may release this slot, even if AbortSignal is ignored.
+       if(!request.dispatched)release();
+     }
+   }
    load();
-   return()=>{cancelled=true;};
- },[cloudUser?.uid,cloudUser?.role,gpsRefreshTick]);
+ },[gpsRefreshTick,fleetEnabled,fleetSlotRef]);
  const info=useMemo(()=>{
    const now=new Date(),base=monday(now),all=[];
    for(let wo=0;wo<3;wo++){
