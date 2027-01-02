@@ -42,14 +42,22 @@ function writeOwnerPreference(uid,enabled){
 const label={color:'#c4d2ec',fontSize:14,lineHeight:22};
 const button={padding:12,borderRadius:12,backgroundColor:'#263958',marginVertical:6};
 
-async function session(user,live){
-  const expectedToken=await token();
+async function session(user,live,authorizeReads=false){
+  // Only roster/grant sessions opt in to synchronous parent-read admission.
+  // Keep the personal owner-read polling and its native cache path unchanged.
+  const sessionToken=authorizeReads?async()=>{
+    if(!live())throw Error('SESSION_CHANGED');
+    const value=await token();
+    if(!live())throw Error('SESSION_CHANGED');
+    return value;
+  }:token;
+  const expectedToken=await sessionToken();
   const request=(url,method='GET',authorize)=>{
     const admission=()=>live()&&(!authorize||authorize());
-    return readOnce(expectedToken,token,()=>api(url,{
+    return readOnce(expectedToken,sessionToken,()=>api(url,{
       method,expectedToken,timeoutMs:5000,headers:{'Cache-Control':'no-store'},
       ...(method==='GET'&&/^\/owner-read(?:\/check)?\?week=\d{4}-\d{2}-\d{2}$/.test(url)&&Platform.OS!=='web'?{ownerReadNativeCacheHeaderOnly:true}:{}),
-      ...(authorize?{authorize:admission,authorizationErrorCode:'OWNER_GRANT_STALE'}:{})
+      ...(authorizeReads||authorize?{authorize:admission,authorizationErrorCode:'OWNER_GRANT_STALE'}:{})
     }),admission);
   };
   const me=(await request('/me')).user;
@@ -78,13 +86,19 @@ export function useOwnerGrants(user,users,rosterCheck={generation:0,verified:tru
   contextRef.current={user,users,generation,verified,retry};
   useEffect(()=>{
     let live=true;
+    const liveRoster=()=>{
+      const context=contextRef.current;
+      return live&&verified&&rosterCurrent()&&context?.user===user&&context.users===users&&
+        context.generation===generation&&context.verified===true&&context.retry===retry;
+    };
     set(null);
-    if(!verified)return ()=>{live=false;};
-    session(user,()=>live).then(async request=>{
+    if(!liveRoster())return ()=>{live=false;};
+    session(user,liveRoster,true).then(async request=>{
+      if(!liveRoster())return;
       const {uids}=await request(path+'/grants');
       if(!Array.isArray(uids)||uids.some(uid=>typeof uid!=='string'))throw Error('INVALID_GRANTS_RESPONSE');
-      if(live)set({user,users,generation,retry,request,uids});
-    }).catch(()=>{if(live)set({user,users,generation,retry,error:true});});
+      if(liveRoster())set({user,users,generation,retry,request,uids});
+    }).catch(()=>{if(liveRoster())set({user,users,generation,retry,error:true});});
     return ()=>{live=false;};
   },[user,users,generation,verified,retry]);
   const current=verified&&rosterCurrent()&&state?.user===user&&state.users===users&&state.generation===generation&&state.retry===retry&&(!state.request||state.request!==retiredRequestRef.current)?state:null;
