@@ -88,9 +88,10 @@ const ownerComponent=babel.transformSync(readFileSync(new URL('../OwnerRead.js',
   babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']
 }).code;
 
-function mountedOwner(initialGrant=false,mode='normal',platform='android'){
+function mountedOwner(initialGrant=false,mode='normal',platform='android',options={}){
   let cursor=0,now=0,grant=initialGrant,revision='r1',appListener,token='session-a';
   let user={uid:'employee-a',role:'employee'},me=user;
+  const preferences=new Map([['owner-read-overlay-v1:employee-a',Object.hasOwn(options,'preference')?options.preference:'0']]),preferenceWrites=[];
   const cells=[],effects=[],timers=new Map(),calls=[],transport=[];let releaseRead,releaseCheck;let started=false;
   const same=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
   const react={
@@ -101,7 +102,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android'){
     Fragment:'Fragment',
     createElement(type,props,...children){return {type,props:props||{},children};}
   };
-  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
+  const native={Platform:{OS:platform},Text:'Text',View:'View',TouchableOpacity:'TouchableOpacity',AppState:{currentState:options.initialState||'active',addEventListener(_evt,fn){appListener=fn;return {remove(){appListener=null;}};}}};
   const data={main:[{date:'2027-01-04',warehouse:'FIXTURE MAG',shift:1,startsAt:'2027-01-04T07:00Z',endsAt:'2027-01-04T17:00Z'}],kamag:[{
     startsAt:'2027-01-05T05:00Z',endsAt:'2027-01-05T17:00Z',actualStartsAt:'2027-01-05T05:15Z',actualEndsAt:'2027-01-05T16:30Z'}]};
   const api=async(path,options)=>{
@@ -114,7 +115,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android'){
     throw Error('unexpected path '+path);
   };
   const clock={now:()=>now,set:(fn,delay)=>{timers.set(fn,now+delay);return fn;},clear:id=>timers.delete(id)};
-  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async()=>token},
+  const mods={react,'react-native':native,'@react-native-async-storage/async-storage':{getItem:async key=>{if(key==='fixture')return token;if(options.preferenceError)throw Error('storage');return preferences.get(key)??null;},setItem:async(key,value)=>{preferenceWrites.push([key,value]);if(options.writeError)throw Error('storage');preferences.set(key,value);}},
     './apiClient':{api,API_TOKEN_KEY:'fixture'},'./ScheduleLayers':{OwnerKamagDisplay:'OwnerKamagDisplay'},'./ownerRead.mjs':{...actualOwner,readOnce,formatRange,watchOwner:args=>watchOwner({...args,clock})}};
   const out={};new Function('exports','require',ownerComponent)(out,name=>mods[name]);
   let parentCurrent=true,captureOwner=null,captureGeneration=0;
@@ -127,7 +128,7 @@ function mountedOwner(initialGrant=false,mode='normal',platform='android'){
   function textOf(x){if(Array.isArray(x))return x.map(textOf).join(' ');if(!x)return '';if(typeof x==='object')return textOf(x.children);return String(x);}
   const button=(tree,label)=>flat(tree).find(n=>n.type==='TouchableOpacity'&&textOf(n).includes(label));
   const layer=tree=>flat(tree).find(n=>n.type==='OwnerKamagDisplay')?.props.rows;
-  return {render,settle,button,textOf,layer,capture:()=>({owner:captureOwner,generation:captureGeneration}),retireParent:()=>{parentCurrent=false;},calls,transport,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
+  return {render,settle,button,textOf,layer,capture:()=>({owner:captureOwner,generation:captureGeneration}),retireParent:()=>{parentCurrent=false;},calls,transport,preferences,preferenceWrites,readCount:()=>calls.filter(x=>x.startsWith('/owner-read?')).length,
     grant:value=>{grant=value;revision+='x';}, advance:async ms=>{now+=ms;for(const [fn,time] of [...timers])if(time<=now&&timers.delete(fn))fn();return settle();},
     lifecycle:state=>{native.AppState.currentState=state;appListener?.(state);},
     switchSession:()=>{token='session-b';user={uid:'employee-b',role:'employee'};me={uid:'different',role:'employee'};},
@@ -323,5 +324,19 @@ test('actual quick JPG handler rejects active overlay and open-close during capt
   await handler();
   assert.equal(calls.includes('capture'),scenario!=='active',scenario);
   assert.equal(calls.includes('write'),scenario==='normal',scenario);
+ }
+});
+
+test('fresh granted reader defaults KAMAG ON only after current proof, while absent/denied grant never reads projection',async()=>{
+ for(const granted of [true,false]){
+  const h=mountedOwner(granted,'normal','android',{preference:null});
+  try{const tree=await h.settle();
+   assert.equal(h.readCount(),granted?1:0);
+   assert.equal(!!h.layer(tree),granted);
+   assert.equal(!!h.capture().owner,granted);
+   assert.equal(h.preferenceWrites.length,0);
+   assert.deepEqual(h.calls.slice(0,2),['/me','/owner-read/check?week=2027-01-04']);
+   if(!granted){const n=h.calls.length;await h.advance(30000);assert.equal(h.calls.length,n);}
+  }finally{h.stop();}
  }
 });

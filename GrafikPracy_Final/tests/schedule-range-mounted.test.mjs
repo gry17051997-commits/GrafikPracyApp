@@ -31,7 +31,7 @@ function mounted(role='admin',platform='android',options={}){
  };
  const native={Platform:{OS:platform},PixelRatio:{get:()=>density},StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:(_event,fn)=>{appListener=fn;return {remove(){if(appListener===fn)appListener=null;}};}}};
  for(const n of ['ScrollView','Text','TouchableOpacity','View'])native[n]=n;
- const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?'1':options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
+ const storage={getItem:async key=>{if(holdPreference)await holdPreference;return key.startsWith('availability')?(Object.hasOwn(options,'availabilityPreference')?options.availabilityPreference:'1'):options.kamag?'1':null;},setItem:async()=>{if(holdPreferenceWrite)await holdPreferenceWrite;}};
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
@@ -456,5 +456,15 @@ test('partial month shows every requested date with neutral unknown cells, never
   assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
   if(platform==='android')assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,true);
   else assert.equal(h.button(tree,'Zapisz JPG zakresu'),undefined);
+ }
+});
+
+test('range defaults existing eligible availability ON, explicit stored opt-out stays OFF',async()=>{
+ for(const role of ['admin','employee'])for(const preference of [null,'0']){
+  const h=mounted(role,'android',{availabilityPreference:preference});const tree=await h.ready();
+  const enabled=preference===null;
+  assert.ok(h.button(tree,'Niedostępność '+(enabled?'WŁ.':'WYŁ.')));
+  assert.equal(h.textOf(tree).includes('07:00–08:00'),enabled);
+  if(role==='employee')assert.doesNotMatch(h.textOf(tree),/N · Pracownik B|FOREIGN_KAMAG/);
  }
 });

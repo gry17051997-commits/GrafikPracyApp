@@ -239,3 +239,27 @@ test('actual ScheduleLayers mounted DST status/card, scoped snapshot blocked the
   for(const c of cells)if(c?.effect)c.cleanup?.();
  }
 });
+
+test('actual weekly availability preference missing defaults ON only for existing authorized scope',async()=>{
+ const {createRequire}=await import('node:module'),{readFileSync}=await import('node:fs'),require=createRequire(import.meta.url);
+ const code=require('@babel/core').transformSync(readFileSync(new URL('../ScheduleLayers.js',import.meta.url),'utf8'),{babelrc:false,configFile:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx'),require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+ for(const admin of [true,false])for(const stored of [null,'0']){
+  const cells=[],effects=[],reads=[];let cursor=0;
+  const equal=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
+  const effect=(fn,deps)=>{const i=cursor++,old=cells[i];if(!equal(old?.deps,deps)){cells[i]={deps};effects.push(()=>{old?.cleanup?.();cells[i].cleanup=fn()});}};
+  const react={createContext:()=>({Provider:'Provider'}),useContext:()=>null,useState(value){const i=cursor++;if(!(i in cells))cells[i]=value;return [cells[i],v=>{cells[i]=typeof v==='function'?v(cells[i]):v;}]},
+   useMemo:fn=>fn(),useEffect:effect,useLayoutEffect:effect,createElement(type,props,...children){if(typeof type==='function')return type({...props,children});return {type,props:props||{},children}},Fragment:'Fragment'};
+  const storage={getItem:async k=>k.startsWith('availability-')?stored:'0',setItem:async()=>{}};
+  const modules={react,'react-native':{View:'View',Text:'Text',TouchableOpacity:'TouchableOpacity',StyleSheet:{create:x=>x},AppState:{currentState:'active',addEventListener:()=>({remove(){}})}},
+    './scheduleLayers.mjs':{...layerModel,readLayer:async(kind,scope)=>{reads.push({kind,scope});return [];}},'./apiClient':{},'@react-native-async-storage/async-storage':storage};
+  const out={};new Function('exports','require','setInterval','clearInterval',code)(out,n=>modules[n],()=>1,()=>{});
+  const props={scope:{uid:'fixture',admin,personKey:'A',week},days,times,people:{}};
+  const render=()=>{cursor=0;const tree=out.default(props);effects.splice(0).forEach(f=>f());return tree};
+  const flatten=n=>Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...n.children.flatMap(flatten)]:[];
+  let tree;for(let i=0;i<5;i++){tree=render();await new Promise(r=>setImmediate(r));}
+  const toggle=flatten(tree).find(n=>n.props.testID==='availability-overlay-toggle');
+  assert.equal(toggle.props.accessibilityState.checked,stored===null);
+  assert.equal(reads.length,stored===null?1:0);assert.ok(reads.every(r=>r.kind==='availability'&&r.scope.admin===admin&&r.scope.personKey==='A'));
+  for(const c of cells)c?.cleanup?.();
+ }
+});
