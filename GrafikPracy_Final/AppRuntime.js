@@ -387,7 +387,9 @@ function AppContent() {
   const [recoveryCorrection,setRecoveryCorrection] = useState(null);
   const [recoveryCorrectionValue,setRecoveryCorrectionValue] = useState('1');
   const [recoveryCorrectionReason,setRecoveryCorrectionReason] = useState('');
-  const [swapModal,setSwapModal] = useState(null);
+  const [swapModal,setSwapModalState] = useState(null);
+  const [swapBusy,setSwapBusy]=useState(false),[swapError,setSwapError]=useState(''),[swapNotice,setSwapNotice]=useState(null);
+  const swapModalRef=useRef(null),swapSubmitRef=useRef(null),swapWeekRef=useRef(null);
   const [swapTarget,setSwapTarget] = useState('');
   const [swapTargetDay,setSwapTargetDay] = useState(0);
   const [swapTargetShift,setSwapTargetShift] = useState(1);
@@ -405,6 +407,7 @@ function AppContent() {
   useEffect(()=>{if(!canViewMine&&tab==='moje')setTab('grafik');},[canViewMine,tab]);
 
   const wkKey = iso(weekStart);
+  swapWeekRef.current=wkKey;
   const DEFAULT_BUSINESS_CONDITIONS = [
     {id:'default-sunday-l-1',type:'must',person:'L',dayIndex:6,shift:1,source:'business-default'},
     {id:'default-sunday-l-2',type:'must',person:'L',dayIndex:6,shift:2,source:'business-default'}
@@ -700,6 +703,17 @@ function AppContent() {
   const globalReadScope=globalReadScopeRef.current;
   const globalReadCurrent=()=>globalReadScopeRef.current===globalReadScope&&!rangeLogoutPendingRef.current;
   const globalReadGeneration=()=>rangeLogoutPendingRef.globalReadGeneration??0;
+  const swapModalCurrent=entry=>!!entry&&swapModalRef.current===entry&&entry.scope===globalReadScopeRef.current&&entry.generation===globalReadGeneration()&&entry.weekKey===swapWeekRef.current&&!rangeLogoutPendingRef.current&&!guestModeRef.current;
+  const setSwapModal=value=>{if(value===null)swapModalRef.current=null;setSwapModalState(value);};
+  const openSwapProposal=(dayIndex,shiftIndex,person)=>{
+    if(swapSubmitRef.current||!cloudUser||!globalReadCurrent()||guestModeRef.current)return;
+    const value={dayIndex,shiftIndex,person};
+    swapModalRef.current={value,scope:globalReadScope,generation:globalReadGeneration(),weekKey:wkKey,failed:false};
+    setSwapError('');setSwapNotice(null);setSwapTarget('');setSwapTargetDay(0);setSwapTargetShift(1);setSwapModal(value);
+  };
+  const closeSwapProposal=()=>{if(swapSubmitRef.current)return;setSwapModal(null);setSwapError('');setSwapTarget('');};
+  const swapModalVisible=swapModalRef.current?.value===swapModal&&swapModalCurrent(swapModalRef.current);
+  useEffect(()=>{if(swapModal&&!swapModalVisible&&!swapBusy)closeSwapProposal();},[swapModal,swapModalVisible,swapBusy]);
 
   // A fresh object retires callbacks from the previous report scope before
   // its React cleanup, including A→B→A even when A is the same user object.
@@ -2336,7 +2350,8 @@ function AppContent() {
   };
 
   const submitSwap = async () => {
-    if(!swapModal || !swapTarget || !cloudUser) return;
+    const entry=swapModalRef.current;
+    if(swapSubmitRef.current||entry?.failed||!swapModalCurrent(entry)||entry.value!==swapModal||!swapTarget||!cloudUser)return;
     const sourceDay=Number(swapModal.dayIndex);
     const sourceShift=Number(swapModal.shiftIndex)+1;
     if(sourceDay === Number(swapTargetDay) && sourceShift === Number(swapTargetShift)){
@@ -2372,12 +2387,25 @@ function AppContent() {
       status:'pending',
       createdAt:new Date().toISOString()
     };
+    const ticket={entry};swapSubmitRef.current=ticket;setSwapBusy(true);setSwapError('');
+    const current=()=>swapSubmitRef.current===ticket&&swapModalCurrent(entry);
     try {
-      if(CENTRAL_API_ENABLED && db) await addDoc(collection(db,'proposals'),proposal);
-      else setProposals(p=>[{id:`${Date.now()}`,...proposal},...p]);
-      setSwapModal(null); setSwapTarget('');
+      if(CENTRAL_API_ENABLED && db){
+        const result=await api('/store/proposals',{method:'POST',body:{payload:proposal},authorize:current});
+        if(!current())return;
+        if(result?.ok!==true||typeof result.id!=='string'||!result.id)throw new Error('PROPOSAL_UNCONFIRMED');
+      }else if(current())setProposals(p=>[{id:`${Date.now()}`,...proposal},...p]);
+      if(!current())return;
+      setSwapNotice({scope:entry.scope,generation:entry.generation,weekKey:entry.weekKey,text:'Propozycja zamiany czeka na zatwierdzenie administratora.'});
+      setSwapModal(null);setSwapTarget('');
       Alert.alert('Wysłano','Propozycja zamiany czeka na zatwierdzenie administratora.');
-    } catch(e){ setCloudError('Nie udało się wysłać propozycji. Kod: ' + (e?.code || 'unknown')); }
+    }catch(e){if(current()){
+      // A lost response is not proof that the server did not commit. Do not
+      // retry this draft automatically or offer a second tap on the same form.
+      entry.failed=true;
+      const message='Nie udało się potwierdzić wysłania propozycji. Sprawdź listę propozycji przed ponowną próbą.';
+      setSwapError(message);setCloudError(message);
+    }}finally{if(swapSubmitRef.current===ticket){swapSubmitRef.current=null;setSwapBusy(false);}}
   };
 
   const approveProposal = async proposal => {
@@ -3134,7 +3162,7 @@ function AppContent() {
                       <Text style={S.delete}>Usuń</Text>
                     </TouchableOpacity>
                   </View>
-                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} onPress={()=>setSwapModal({dayIndex:di,shiftIndex:si,person:s.person})}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
+                  {s.person && cloudUser && <TouchableOpacity style={S.swapMini} disabled={swapBusy} onPress={()=>openSwapProposal(di,si,s.person)}><Text style={S.actionText}>🔄 Zaproponuj zamianę</Text></TouchableOpacity>}
                   {!readOnly && <TouchableOpacity style={S.swapMini} onPress={()=>openOff(di,si)}><Text style={S.actionText}>🏖️ Ustaw wolne</Text></TouchableOpacity>}
                 </View>
               );
@@ -3352,6 +3380,7 @@ function AppContent() {
         <TouchableOpacity style={S.weekBtn} onPress={()=>moveWeek(1)}><Text style={S.btnText}>Następny ›</Text></TouchableOpacity>
       </View>
 
+      {swapNotice?.scope===globalReadScope&&swapNotice?.generation===globalReadGeneration()&&swapNotice?.weekKey===wkKey&&<Text accessibilityLiveRegion="polite" style={S.helpLine}>{swapNotice.text}</Text>}
       <TouchableOpacity style={S.swapBtn} onPress={()=>setTab('ustawienia')}>
         <Text style={S.btnText}>🔄 Zamiana i edycja zmian</Text>
       </TouchableOpacity>
@@ -3736,17 +3765,18 @@ const settings = (
   );
 
   const swapModalDialog = (
-    <Modal visible={!!swapModal} transparent animationType="slide" onRequestClose={()=>setSwapModal(null)}>
+    <Modal visible={swapModalVisible} transparent animationType="slide" onRequestClose={closeSwapProposal}>
       <View style={S.overlay}><View style={[S.modal,{maxHeight:'90%'}]}>
         <Text style={S.modalTitle}>🔄 Zaproponuj zamianę</Text>
         <Text style={S.helpLine}>{swapModal ? `${DAYS[swapModal.dayIndex]} · zmiana ${swapModal.shiftIndex+1}` : ''}</Text>
         <Text style={S.section}>Z kim?</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.filter(k=>k!==swapModal?.person).map(k=><TouchableOpacity key={k} style={[S.chip,swapTarget===k&&{backgroundColor:personColor(k)}]} onPress={()=>setSwapTarget(k)}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>{ACTIVE_PERSON_KEYS.filter(k=>k!==swapModal?.person).map(k=><TouchableOpacity key={k} style={[S.chip,swapTarget===k&&{backgroundColor:personColor(k)}]} disabled={swapBusy} onPress={()=>{if(!swapSubmitRef.current)setSwapTarget(k);}}><Text style={S.btnText}>{PEOPLE[k].name}</Text></TouchableOpacity>)}</ScrollView>
         <Text style={S.section}>Na którą zmianę tej osoby?</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{DAYS.map((d,i)=><TouchableOpacity key={d} style={[S.chip,swapTargetDay===i&&S.active]} onPress={()=>setSwapTargetDay(i)}><Text style={S.btnText}>{d.slice(0,3)}</Text></TouchableOpacity>)}</ScrollView>
-        <View style={S.row}>{[1,2].map(x=><TouchableOpacity key={x} style={[S.btn,swapTargetShift===x&&S.active]} onPress={()=>setSwapTargetShift(x)}><Text style={S.btnText}>Zmiana {x}</Text></TouchableOpacity>)}</View>
-        <TouchableOpacity style={S.generateFull} onPress={submitSwap}><Text style={S.btnText}>📨 WYŚLIJ PROPOZYCJĘ</Text></TouchableOpacity>
-        <TouchableOpacity style={S.closeBtn} onPress={()=>setSwapModal(null)}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom:8}}>{DAYS.map((d,i)=><TouchableOpacity key={d} style={[S.chip,swapTargetDay===i&&S.active]} disabled={swapBusy} onPress={()=>{if(!swapSubmitRef.current)setSwapTargetDay(i);}}><Text style={S.btnText}>{d.slice(0,3)}</Text></TouchableOpacity>)}</ScrollView>
+        <View style={S.row}>{[1,2].map(x=><TouchableOpacity key={x} style={[S.btn,swapTargetShift===x&&S.active]} disabled={swapBusy} onPress={()=>{if(!swapSubmitRef.current)setSwapTargetShift(x);}}><Text style={S.btnText}>Zmiana {x}</Text></TouchableOpacity>)}</View>
+        {!!swapError&&<Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={S.helpLine}>{swapError}</Text>}
+        <TouchableOpacity style={[S.generateFull,(swapBusy||!!swapError)&&{opacity:0.45}]} disabled={swapBusy||!!swapError} onPress={submitSwap}><Text style={S.btnText}>{swapBusy?'WYSYŁANIE…':'📨 WYŚLIJ PROPOZYCJĘ'}</Text></TouchableOpacity>
+        <TouchableOpacity style={S.closeBtn} disabled={swapBusy} onPress={closeSwapProposal}><Text style={S.btnText}>ANULUJ</Text></TouchableOpacity>
       </View></View>
     </Modal>
   );
