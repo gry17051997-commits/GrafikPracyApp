@@ -1,0 +1,333 @@
+"""NEVER-MERGE synthetic authenticated Android fixture, localhost HTTPS only."""
+import collections
+import datetime as dt
+import http.server
+import importlib.util
+import json
+import os
+from pathlib import Path
+import ssl
+import threading
+import time
+from urllib.parse import urlparse, parse_qs
+
+ROOT = Path(os.environ["QA_OWNER_ROOT"]).resolve()
+EVIDENCE = Path(os.environ["E3_EVIDENCE"])
+PKG = "pl.grafikpracy.ownerread.fixture"
+PORT = 18443
+TOKEN = "fixture-only-owner-read"
+EMAIL = "fixture@example.invalid"
+PASSWORD = "fixture-only"
+USER = {"uid":"fixture-employee","id":"fixture-employee","email":EMAIL,"role":"employee",
+        "disabled":False,"personKey":None,"displayName":"Fixture Employee"}
+COUNTS = collections.Counter()
+WEEKS = set()
+VARIANT = os.environ["QA_OWNER_VARIANT"]
+LOCK = threading.Lock()
+MODE = "normal"
+BAD = []
+EVIDENCE.mkdir(parents=True, exist_ok=True)
+spec = importlib.util.spec_from_file_location("e3", Path(__file__).with_name("e3-android-smoke.py"))
+e3 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(e3)
+e3.PACKAGE = PKG
+e3.LAUNCHER = PKG + "/" + PKG + ".MainActivity"
+
+def mode(value):
+    global MODE
+    with LOCK: MODE = value
+
+def count(path, state):
+    with LOCK: return COUNTS[(path,state)]
+
+def projection(week):
+    monday = dt.date.fromisoformat(week)
+    assert monday.weekday() == 0
+    day = monday + dt.timedelta(days=1)
+    def utc(date, hour, minute=0):
+        # The exact test dates/times are derived using Warsaw TZ, including DST.
+        from zoneinfo import ZoneInfo
+        return dt.datetime.combine(date,dt.time(hour,minute),ZoneInfo("Europe/Warsaw")).astimezone(dt.timezone.utc).isoformat().replace("+00:00","Z")
+    return {"main":[{"warehouse":"FIXTURE MAG","shift":1,"startsAt":utc(monday,8),"endsAt":utc(monday,18)}],
+            "kamag":[{"startsAt":utc(day,6),"endsAt":utc(day,18),
+                       "actualStartsAt":utc(day,6,15),"actualEndsAt":utc(day,17,30)}]}
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*_): pass
+    def reply(self,status,data):
+        body=json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body)))
+        self.send_header("Cache-Control","no-store")
+        self.end_headers()
+        try: self.wfile.write(body)
+        except (BrokenPipeError,ConnectionResetError,ssl.SSLError): pass
+    def record(self,p):
+        with LOCK:
+            state=MODE
+            COUNTS[(p,state)]+=1
+            return state
+    def do_POST(self):
+        p=urlparse(self.path).path
+        self.record(p)
+        if p!="/api/auth/login":
+            with LOCK: BAD.append(("unexpected write",p))
+            self.reply(403,{"error":"FIXTURE_READ_ONLY"})
+            return
+        size=int(self.headers.get("Content-Length","0"))
+        if size>4096:
+            self.reply(413,{})
+            return
+        try: credentials=json.loads(self.rfile.read(size))
+        except ValueError: credentials={}
+        if credentials!={"email":EMAIL,"password":PASSWORD}:
+            with LOCK: BAD.append(("nonfixture credentials",p))
+            self.reply(401,{"error":"INVALID_CREDENTIALS"})
+            return
+        self.reply(200,{"token":TOKEN,"user":USER})
+    def do_GET(self):
+        u=urlparse(self.path); p=u.path; state=self.record(p)
+        auth=self.headers.get("Authorization")
+        if auth!="Bearer "+TOKEN:
+            if auth:
+                with LOCK: BAD.append(("unexpected auth",p))
+            if p=="/api/me": self.reply(401,{"error":"UNAUTHORIZED"})
+            else: self.reply(403,{"error":"UNAUTHORIZED"})
+            return
+        if p=="/api/me": self.reply(200,{"user":USER}); return
+        if p in ("/api/owner-read","/api/owner-read/check"):
+            qs=parse_qs(u.query)
+            try:
+                assert set(qs)=={"week"} and len(qs["week"])==1
+                data=projection(qs["week"][0])
+                with LOCK: WEEKS.add(qs["week"][0])
+            except (ValueError,AssertionError,KeyError):
+                with LOCK: BAD.append(("invalid week",p))
+                self.reply(400,{"error":"INVALID_WEEK"}); return
+            if state=="revoked":
+                self.reply(403,{"error":"OWNER_READ_UNAVAILABLE"}); return
+            if p.endswith("/check"):
+                self.reply(200,{"ok":True,"revision":"fixture-r1"}); return
+            if state=="error":
+                self.reply(503,{"error":"OWNER_READ_UNAVAILABLE"}); return
+            if state=="timeout":
+                time.sleep(6.5)
+            self.reply(200,data); return
+        if p=="/api/store/settings/main":
+            self.reply(200,{"exists":True,"id":"main","revision":1,"data":{"hours":10,"rotation":"P","warehouse":"SP3","autoGenerateWeeks":False}}); return
+        if p.startswith("/api/store/"):
+            parts=p.split("/")
+            self.reply(200,{"exists":False} if len(parts)==5 else {"docs":[]}); return
+        if p.startswith("/api/gps/"):
+            self.reply(200,{"vehicles":[],"vehicle":None,"trips":[]}); return
+        self.reply(404,{"error":"FIXTURE_UNSUPPORTED"})
+    def do_PUT(self): self.reject()
+    def do_PATCH(self): self.reject()
+    def do_DELETE(self): self.reject()
+    def reject(self):
+        p=urlparse(self.path).path
+        with LOCK: BAD.append(("unexpected write",p))
+        self.reply(403,{"error":"FIXTURE_READ_ONLY"})
+
+def isolation():
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        a=e3.adb("shell","settings","get","global","airplane_mode_on")
+        w=e3.adb("shell","settings","get","global","wifi_on")
+        ws=e3.adb("shell","cmd","wifi","status")
+        r=e3.adb("shell","ip","-4","route","show","table","all")
+        r6=e3.adb("shell","ip","-6","route","show","table","all")
+        c=e3.adb("shell","dumpsys","connectivity")
+        d=e3.adb("shell","ip","-details","link","show","dev","dummy0",check=False)
+        if e3.isolated(a,w,r,r6,c,d,wifi_status=ws): return
+        time.sleep(1)
+    raise RuntimeError("Cannot verify network isolation; fixture refused")
+
+def wait_click(label, seconds=35):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        tree=e3.dump()
+        if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Application crash boundary")
+        bounds=e3.find(tree,label,clickable=True) or e3.find(tree,label)
+        if bounds:
+            e3.tap(bounds)
+            return
+        time.sleep(.5)
+    raise AssertionError("Missing action: "+label)
+
+def scroll_find(label, clickable=False):
+    for i in range(10):
+        tree=e3.dump()
+        if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Application crash boundary")
+        bounds=e3.find(tree,label,clickable=clickable)
+        if bounds: return bounds
+        e3.adb("shell","input","swipe","180","550","180","170","300")
+        time.sleep(.5)
+    raise AssertionError("Missing visible owner fixture label: "+label)
+
+def top():
+    for _ in range(8):
+        e3.adb("shell","input","swipe","180","170","180","550","120")
+
+def open_owner():
+    # Return to the top of this weekly scroll before discovering the control.
+    for _ in range(5):
+        e3.adb("shell","input","swipe","180","170","180","550","200")
+    for _ in range(10):
+        tree=e3.dump()
+        for label in ("Sprawdź dostęp do grafiku właściciela i KAMAG","Grafik właściciela i KAMAG"):
+            b=e3.find(tree,label,clickable=True)
+            if b:
+                e3.tap(b)
+                return
+        e3.adb("shell","input","swipe","180","550","180","170","250")
+        time.sleep(.5)
+    raise AssertionError("Owner read action not reachable")
+
+def wait_count(path,state,min_count=1,seconds=25):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        if count(path,state)>=min_count: return
+        time.sleep(.2)
+    raise AssertionError("Missing physical synthetic request: "+path+" "+state)
+
+def verify_absent(label):
+    deadline=time.monotonic()+20
+    while time.monotonic()<deadline:
+        tree=e3.dump()
+        if e3.find(tree,"BŁĄD APLIKACJI"): raise AssertionError("Crash during retirement")
+        if not e3.find(tree,label): return
+        time.sleep(.5)
+    raise AssertionError("Retired label remained visible: "+label)
+
+def run():
+    e3.test_isolation()
+    assert e3.adb("shell","getprop","ro.kernel.qemu")=="1", "Refuse physical device"
+    e3.adb("root")
+    deadline=time.monotonic()+180
+    while time.monotonic()<deadline:
+        try:
+            if (e3.adb("get-state")=="device" and e3.adb("shell","id","-u")=="0"
+                and e3.adb("shell","getprop","sys.boot_completed")=="1"
+                and all("found" in e3.adb("shell","service","check",n)
+                    and "not found" not in e3.adb("shell","service","check",n)
+                    for n in ("package","activity","connectivity","wifi"))): break
+        except RuntimeError: pass
+        time.sleep(2)
+    else: raise RuntimeError("Emulator root/boot/services unavailable")
+    e3.adb("shell","cmd","connectivity","airplane-mode","enable")
+    e3.adb("shell","svc","wifi","disable")
+    phone=e3.adb("shell","service","check","phone")
+    if phone.endswith(": found"): e3.adb("shell","svc","data","disable")
+    elif not phone.endswith(": not found"): raise RuntimeError("Unknown phone status")
+    isolation()
+    assert e3.adb("shell","am","get-current-user")=="0"
+    try:
+        assert not e3.adb("reverse","--list")
+        e3.adb("reverse",f"tcp:{PORT}",f"tcp:{PORT}")
+        assert {tuple(line.split()[-2:]) for line in e3.adb("reverse","--list").splitlines()}=={(f"tcp:{PORT}",f"tcp:{PORT}")}
+        isolation()
+        e3.install_apk(str(ROOT/"app/android/app/build/outputs/apk/debug/app-debug.apk"),"-g")
+        e3.adb("shell","wm","size","360x720")
+        e3.adb("shell","wm","density","160")
+        e3.launch("fixture-cold")
+        e3.tap(e3.wait("E-mail"))
+        e3.adb("shell","input","text",EMAIL)
+        e3.tap(e3.wait("Hasło"))
+        e3.adb("shell","input","text",PASSWORD)
+        e3.adb("shell","input","keyevent","4")
+        wait_click("ZALOGUJ SIĘ")
+        wait_count("/api/auth/login","normal")
+        e3.wait("Pracownik",seconds=45)
+        wait_click("Grafik")
+        e3.wait("TABELA",seconds=45)
+        wait_count("/api/owner-read/check","normal")
+        # Initial grant must remain collapsed until explicit tap.
+        assert count("/api/owner-read","normal")==0
+        e3.tap(scroll_find("Grafik właściciela i KAMAG",clickable=True))
+        wait_count("/api/owner-read","normal")
+        wait_count("/api/owner-read/check","normal",min_count=2)
+        scroll_find("FIXTURE MAG")
+        e3.capture("owner-main")
+        scroll_find("KAMAG plan")
+        e3.capture("owner-kamag-plan")
+        scroll_find("KAMAG wykonanie")
+        e3.capture("owner-kamag-actual")
+        if VARIANT=="candidate":
+            with LOCK: weeks=list(WEEKS)
+            assert len(weeks)==1, weeks
+            monday=dt.date.fromisoformat(weeks[0])
+            top()
+            for i,name in enumerate(("Poniedziałek","Wtorek","Środa","Czwartek","Piątek","Sobota","Niedziela")):
+                date=(monday+dt.timedelta(days=i)).strftime("%d.%m.%Y")
+                scroll_find(name+" · "+date)
+                e3.capture("owner-board-day-"+str(i+1))
+            top()
+            scroll_find("KAMAG wykonanie")
+        print("OWNER READ actual native normal grant PASS",flush=True)
+        mode("revoked")
+        wait_count("/api/owner-read","revoked")
+        verify_absent("KAMAG wykonanie")
+        e3.capture("owner-revoked")
+        print("OWNER READ revoked clears previous projection PASS",flush=True)
+        if VARIANT=="candidate":
+            mode("error")
+            open_owner()
+            wait_count("/api/owner-read","error")
+            scroll_find("Nie udało się potwierdzić grafiku")
+            e3.capture("owner-error-explicit-retry")
+            mode("timeout")
+            open_owner()
+            wait_count("/api/owner-read","timeout")
+            scroll_find("Wczytuję grafik właściciela i KAMAG")
+            e3.capture("owner-slow-loading")
+            scroll_find("Nie udało się potwierdzić grafiku")
+            e3.capture("owner-timeout-explicit-retry")
+            mode("normal")
+            before=count("/api/owner-read","normal")
+            open_owner()
+            wait_count("/api/owner-read","normal",min_count=before+1)
+            scroll_find("KAMAG plan")
+            e3.capture("owner-retry-restored")
+            print("OWNER READ candidate error, slow timeout and explicit retry PASS",flush=True)
+        else:
+            mode("normal")
+            # Explicit recheck after revocation, then open if still collapsed.
+            open_owner()
+            scroll_find("KAMAG plan")
+            mode("error")
+            wait_count("/api/owner-read","error")
+            verify_absent("KAMAG plan")
+            e3.capture("owner-error")
+            print("OWNER READ error retires previous projection PASS (baseline may silently close)",flush=True)
+            mode("normal")
+            open_owner()
+            scroll_find("KAMAG plan")
+            mode("timeout")
+            wait_count("/api/owner-read","timeout")
+            verify_absent("KAMAG plan")
+            e3.capture("owner-timeout")
+            print("OWNER READ timeout retires previous projection PASS (baseline may silently close)",flush=True)
+
+        isolation()
+        with LOCK: assert not BAD, BAD
+    except Exception:
+        e3.capture_launch_failure("owner-failure")
+        raise
+    finally:
+        e3.adb("shell","am","force-stop",PKG,check=False)
+        e3.adb("reverse","--remove",f"tcp:{PORT}",check=False)
+        with LOCK:
+            evidence={"counts":[[*k,v] for k,v in sorted(COUNTS.items())],"violations":BAD}
+        (EVIDENCE/"synthetic-wire-counts.json").write_text(json.dumps(evidence))
+        print("SYNTHETIC WIRE COUNTS",json.dumps(evidence),flush=True)
+
+if __name__=="__main__":
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(Path(os.environ["RUNNER_TEMP"])/"qa-owner-cert.pem",Path(os.environ["RUNNER_TEMP"])/"qa-owner-key.pem")
+    server=http.server.ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
+    server.socket=ctx.wrap_socket(server.socket,server_side=True)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try: run()
+    finally: server.shutdown();server.server_close()
