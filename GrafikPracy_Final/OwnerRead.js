@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {AppState,Text,TouchableOpacity,View,useWindowDimensions} from 'react-native';
+import {AppState,Platform,Text,TouchableOpacity,View,useWindowDimensions} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {api,API_TOKEN_KEY} from './apiClient';
 import {buildOwnerWeek,readOnce,watchOwner} from './ownerRead.mjs';
@@ -15,6 +15,7 @@ async function session(user,live){
     const admission=()=>live()&&(!authorize||authorize());
     return readOnce(expectedToken,token,()=>api(url,{
       method,expectedToken,timeoutMs:5000,headers:{'Cache-Control':'no-store'},
+      ...(method==='GET'&&/^\/owner-read(?:\/check)?\?week=\d{4}-\d{2}-\d{2}$/.test(url)&&Platform.OS!=='web'?{ownerReadNativeCacheHeaderOnly:true}:{}),
       ...(authorize?{authorize:admission,authorizationErrorCode:'OWNER_GRANT_STALE'}:{})
     }),admission);
   };
