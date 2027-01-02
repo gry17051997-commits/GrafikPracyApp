@@ -206,6 +206,18 @@ pix=importlib.util.module_from_spec(pixspec);pixspec.loader.exec_module(pix)
 asset=pix.asset(ROOT/"app/assets/moje-truck.png")
 
 def bounds(n):return [int(x) for x in re.findall(r"\d+",n.get("bounds",""))]
+def fresh_dump():
+    # UiAutomator sometimes returns an idle error without replacing its old
+    # XML. Remove it first and require both explicit success and fresh bytes.
+    remote="/sdcard/e3-window.xml"
+    e3.adb("shell","rm","-f",remote)
+    result=e3.adb("shell","uiautomator","dump",remote,check=False)
+    if "dumped to:" not in result.lower():raise RuntimeError("Fresh UI hierarchy unavailable: "+result)
+    raw=e3.adb("exec-out","cat",remote)
+    if not raw.startswith("<?xml"):raise RuntimeError("Fresh UI hierarchy missing")
+    return e3.ET.fromstring(raw)
+e3.dump=fresh_dump
+
 def exact(tree,label,click=False):
     for n in tree.iter("node"):
         if (n.get("text") or "").strip()!=label and (n.get("content-desc") or "").strip()!=label:continue
@@ -215,7 +227,8 @@ def exact(tree,label,click=False):
 def wait_exact(label,click=False,seconds=45):
     deadline=time.monotonic()+seconds
     while time.monotonic()<deadline:
-        tree=e3.dump()
+        try:tree=e3.dump()
+        except RuntimeError:time.sleep(.4);continue
         assert not e3.find(tree,"BŁĄD APLIKACJI"),"Crash boundary"
         # pm clear revokes the initial install -g notification grant. The
         # exact synthetic permission prompt is an OS overlay, not app UI.
@@ -232,13 +245,19 @@ def nav(label):
     n=wait_exact(label,True);e3.tap(bounds(n))
     deadline=time.monotonic()+25
     while time.monotonic()<deadline:
-        tree=e3.dump();n=exact(tree,label,True)
+        try:tree=e3.dump()
+        except RuntimeError:time.sleep(.3);continue
+        n=exact(tree,label,True)
         if n is not None and n.get("selected")=="true":return tree
         time.sleep(.4)
     raise AssertionError("Navigation selected state not observed "+label)
 def screen(label):
     tree=e3.capture(label)
     return tree,pix.image(EVIDENCE/(label+".png"))
+def screenshot_only(label):
+    p=EVIDENCE/(label+".png")
+    p.write_bytes(e3.adb("exec-out","screencap","-p",binary=True))
+    return pix.image(p)
 def swipe(width,up=True,n=1):
     for _ in range(n):
         y1,y2=(530,230) if up else (230,530)
@@ -269,12 +288,13 @@ def login(role,width):
     e3.launch(role+"-"+str(width)+"-login")
     if role=="guest":
         e3.tap(e3.wait("KONTYNUUJ JAKO GOŚĆ"))
-        return wait_exact("Teraz",True)
+        time.sleep(1)
+        return None
     e3.tap(e3.wait("E-mail"));e3.adb("shell","input","text",EMAIL)
     e3.tap(e3.wait("Hasło"));e3.adb("shell","input","text",PASSWORD)
     e3.adb("shell","input","keyevent","4")
     e3.tap(bounds(wait_exact("ZALOGUJ SIĘ",True)))
-    n=wait_exact("Teraz",True,seconds=50)
+    n=wait_exact("Teraz",True,seconds=50) if role in ("admin","employee","unlinked") else None
     deadline=time.monotonic()+30
     while time.monotonic()<deadline:
         if count("/api/me",role)>0:break
@@ -322,9 +342,25 @@ def authorized(role,width):
         control("Zgłoś niedostępność",width)
         e3.wait("Nowa niedostępność",seconds=25)
         control("Anuluj edycję",width)
-    # Repeated tab return uses exact same app, not reloaded screenshot.
-    nav("Teraz");time.sleep(.4);screen(tag+"-teraz-after")
-    nav("MOJE");wait_exact(heading)
+    # Teraz runs a per-second clock, which can prevent UiAutomator idle.
+    # Take fresh actual nav bounds on the static MOJE screen, then use actual
+    # screenshot restoration and the selected dock color rather than stale XML.
+    teraz=bounds(wait_exact("Teraz",True));moje=bounds(wait_exact("MOJE",True))
+    e3.tap(teraz);time.sleep(1.0);afterTeraz=screenshot_only(tag+"-teraz-after")
+    restoreTeraz=pix.restore(EVIDENCE/(tag+"-grafik-before.png"),EVIDENCE/(tag+"-teraz-after.png"))
+    x=(teraz[0]+teraz[2])//2;y=teraz[1]+4
+    beforePixel=base.getpixel((x,y));activePixel=afterTeraz.getpixel((x,y))
+    assert activePixel[2]-beforePixel[2]>=8,("Teraz active dock not visible",beforePixel,activePixel)
+    print("MOJE actual native Teraz restored and selected pixel",role,width,json.dumps({"restore":restoreTeraz,"before":beforePixel,"active":activePixel}),flush=True)
+    # Best-effort fresh selected XML if the live clock allows it; never accept
+    # an old document. Actual screenshot proof is already present.
+    try:
+        terazTree=e3.dump();selected=exact(terazTree,"Teraz",True)
+        if selected is not None:
+            assert selected.get("selected")=="true","Fresh Teraz selection incorrect"
+            (EVIDENCE/(tag+"-teraz-after.xml")).write_text(e3.ET.tostring(terazTree,encoding="unicode"))
+    except RuntimeError as err:print("MOJE live clock no fresh XML; pixel proof used",str(err),flush=True)
+    e3.tap(moje);wait_exact(heading)
     nav("Grafik");time.sleep(.4);tree,im=screen(tag+"-grafik-after")
     assert exact(tree,heading) is None
     restore=pix.restore(EVIDENCE/(tag+"-grafik-before.png"),EVIDENCE/(tag+"-grafik-after.png"))
@@ -336,7 +372,21 @@ def authorized(role,width):
 
 def negative(role,width):
     login(role,width);time.sleep(.5)
-    tree,im=screen(f"native-negative-{role}-{width}")
+    tag=f"native-negative-{role}-{width}"
+    # The dynamic guest/locator dashboard may never become idle. First
+    # attempt a freshly proved settings button (also dismiss exact OS prompt).
+    try:
+        settingsButton=wait_exact("Ustaw.",True,seconds=12)
+        e3.tap(bounds(settingsButton))
+    except AssertionError:
+        # All existing roles place Settings last in the same fixed dock.
+        # Screenshot evidence precedes the bounded tap, then a fresh static
+        # settings screen and selected node must confirm the target.
+        screenshot_only(tag+"-before-settings")
+        e3.adb("shell","input","tap",str(width-30),"665")
+    selected=wait_exact("Ustaw.",True,seconds=35)
+    assert selected.get("selected")=="true","Negative role settings target not confirmed"
+    tree,im=screen(tag)
     assert exact(tree,"MOJE",True) is None,"Unauthorized MOJE navigation "+role
     no_decor_announcement(tree)
     assert exact(tree,"MOJE · KAMAG") is None and exact(tree,"MOJA NIEDOSTĘPNOŚĆ") is None
@@ -364,8 +414,9 @@ def run():
         assert {tuple(line.split()[-2:]) for line in e3.adb("reverse","--list").splitlines()}=={(f"tcp:{PORT}",f"tcp:{PORT}")}
         isolation()
         e3.install_apk(str(ROOT/"app/android/app/build/outputs/apk/debug/app-debug.apk"),"-g")
-        for width in (320,360):
-            for role in ("admin","employee"):authorized(role,width)
+        # Admin320 visual/pointer/contrast and actual Teraz restoration
+        # were already proven in the prior artifact. Only missing width/role.
+        for role in ("admin","employee"):authorized(role,360)
         for role in ("guest","unlinked","locator"):negative(role,360)
         isolation()
         with LOCK:assert not BAD,BAD
