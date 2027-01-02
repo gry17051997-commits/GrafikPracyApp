@@ -11,7 +11,7 @@ const require=createRequire(import.meta.url),babel=require('@babel/core');
 const source=readFileSync(new URL('../ScheduleRangePanel.js',import.meta.url),'utf8');
 const code=babel.transformSync(source,{babelrc:false,configFile:false,plugins:['@babel/plugin-transform-react-jsx','@babel/plugin-transform-modules-commonjs']}).code;
 const P={name:'Pracownik A',color:'#123456'},R={name:'Pracownik B',color:'#654321'};
-function fixture(plan,layers,revision=1,main12=false){
+function fixture(plan,layers,revision=1,main12=false,crossWeek=false){
  const times=main12?{s1:'08:00',e1:'20:00',s2:'20:00',e2:'08:00'}:{s1:'06:00',e1:'16:00',s2:'16:00',e2:'02:00'};
  const snapshot={plan,settingsRevision:1,people:{P,R},layerSelection:layers,ready:true,weeks:plan.weeks.map(w=>({
   week:w.week,status:'confirmed',layerReady:true,rosterReady:true,revision,hours:main12?12:10,dates:w.dates,
@@ -20,6 +20,7 @@ function fixture(plan,layers,revision=1,main12=false){
    layers:[...(layers.availability?[{kind:'availability',ownerKey:'P',label:'N · Pracownik A',time:'07:00–08:00',continued:false},{kind:'availability',ownerKey:'R',label:'N · Pracownik B',time:'09:00–10:00',continued:false}]:[]),...(layers.kamag&&['2027-01-04','2027-01-05'].includes(date)?[{kind:'kamag',ownerKey:'P',label:'KAMAG',time:date.endsWith('04')?'18:00–00:00 +1':'00:00–06:00',continued:date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:00',endDate:'2027-01-05',endTime:'06:00'}},{kind:'kamag',ownerKey:'R',label:'FOREIGN_KAMAG',time:'06:00–18:00',continued:false,interval:{startDate:date,startTime:'06:00',endDate:date,endTime:'18:00'}}]:[])]}))
  }))};
  if(layers.kamag){
+  if(crossWeek)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-10','2027-01-11'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:d.date.endsWith('10')?'18:00–00:00 +1':'00:00–06:00',continued:d.date.endsWith('11'),interval:{startDate:'2027-01-10',startTime:'18:00',endDate:'2027-01-11',endTime:'06:00'}});
   if(main12)for(const w of snapshot.weeks)for(const d of w.days)if(['2027-01-04','2027-01-05'].includes(d.date))d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG · fakt',time:d.date.endsWith('04')?'18:15–00:00 +1':'00:00–05:30',continued:d.date.endsWith('05'),interval:{startDate:'2027-01-04',startTime:'18:15',endDate:'2027-01-05',endTime:'05:30'}});
   const rows=new Map();
   for(const w of snapshot.weeks)for(const day of w.days)for(const l of day.layers)if(l.kind==='kamag'&&l.interval){
@@ -51,7 +52,7 @@ function mounted(role='admin',platform='android',options={}){
  const mod={react,'react-native':native,'react-native-view-shot':{captureRef:async(ref,opts)=>{captures.push(opts);if(holdCapture)await holdCapture;return 'fixture://jpg';}},
   '@react-native-async-storage/async-storage':storage,'./apiClient':{api:()=>{},API_TOKEN_KEY:'fixture-token-key'},
   './kamagViewModel.mjs':{plusDays:(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)}},
-  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
+  './scheduleRange.mjs':{planScheduleRange,readScheduleRange:async input=>{assert.equal(input.isCurrent(),true);reads.push({scope:input.scope,plan:input.plan});const f=fixture(input.plan,input.layers,revision,options.main12,options.crossWeek);if(missing){f.ready=false;f.weeks[1]={week:f.weeks[1].week,status:'unavailable',days:[],dates:f.weeks[1].dates};}return f;}},
   './scheduleExportPresentation.mjs':presentation,'./scheduleRangeCapture.mjs':{captureVerifiedScheduleRange},
   './ScheduleLayers':options.sharedPreferences||{readScheduleLayerPreference:async key=>({value:await storage.getItem(key),error:false}),writeScheduleLayerPreference:(key,value)=>storage.setItem(key,value)}};
  const out={};new Function('exports','require',code)(out,id=>mod[id]);
@@ -453,7 +454,10 @@ test('actual multi-range table cells preserve date rows, colors, layer rows and 
   assert.equal(ids('range-table-header').length,plan.weeks.length);
   assert.deepEqual(ids('range-table-date-').map(n=>n.props.testID.slice(17)),dates);
   assert.doesNotMatch(h.textOf(tree),/MAG B|N · Pracownik B|FOREIGN_KAMAG/);
-  assert.equal(h.textOf(ids('range-table-slot-')[1]).trim(),'—');
+  const filteredSecond=ids('range-table-slot-')[1],firstDate=dates[0];
+  const assigned=ids('range-table-kamag-'+firstDate+'-2-');
+  if(assigned.length){assert.match(h.textOf(filteredSecond),/KAMAG N/);assert.doesNotMatch(h.textOf(filteredSecond),/MAG B|Poza wybraną osobą/);}
+  else assert.equal(h.textOf(filteredSecond).trim(),'—');
   tree=h.measure(tree,1800,width,350);
   const save=h.button(tree,'Zapisz '+plan.weeks.length+' ponumerowanych plików JPG');assert.ok(save);assert.equal(save.props.disabled,false);
   await save.props.onPress();assert.equal(h.saved.length,plan.weeks.length);assert.equal(h.captures.length,plan.weeks.length);
@@ -552,5 +556,17 @@ test('actual filtered weekly/two/month full KAMAG shift tiles retain normal and 
   assert.equal(nodes.filter(n=>String(n.props.testID||'').startsWith('range-table-layer-')&&h.textOf(n).includes('KAMAG')).length,0);
   tree=h.measure(tree);assert.equal(h.button(tree,'Zapisz JPG zakresu').props.disabled,false);
   await h.button(tree,'Zapisz JPG zakresu').props.onPress();assert.equal(h.saved.length,1);
+ }
+});
+
+test('actual two-week selected table keeps Sunday night in tiles and dedupes already represented Monday carry',async()=>{
+ for(const main12 of [true,false]){
+  const h=mounted('admin','android',{mode:'two',anchor:'2027-01-04',kamag:true,main12,crossWeek:true});let tree=await h.ready();
+  h.button(tree,'Pracownik A').props.onPress();tree=h.render();
+  const ids=p=>h.flatten(tree).filter(n=>String(n.props.testID||'').startsWith(p));
+  assert.equal(ids('range-table-kamag-2027-01-10-2-').length,1);
+  assert.match(h.textOf(ids('range-table-kamag-2027-01-10-2-')[0]),main12?/20:00–06:00 \+1/:/18:00–02:00 \+1/);
+  const carry=ids('range-table-kamag-outside-2027-01-11-');
+  assert.equal(carry.length,main12?0:1);if(carry.length)assert.match(h.textOf(carry[0]),/02:00–06:00/);
  }
 });

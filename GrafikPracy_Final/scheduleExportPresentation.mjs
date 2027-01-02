@@ -34,7 +34,7 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
   if(!line||typeof line.ownerKey!=='string'||!line.ownerKey||!['KAMAG','KAMAG · fakt'].includes(line.label))fail();
   bounded(line.ownerKey,128);
   if(line.ownerKey!==person)return null;
-  const a=instant(line.startsAt),b=instant(line.endsAt),sourceStart=instant(line.sourceStartsAt),sourceEnd=instant(line.sourceEndsAt);
+  let a=instant(line.startsAt);const b=instant(line.endsAt),sourceStart=instant(line.sourceStartsAt),sourceEnd=instant(line.sourceEndsAt);
   if(a>=b||sourceStart>a||sourceEnd<b||typeof line.continued!=='boolean'||line.continued!==(sourceStart<midnight))fail();
   if(slot===null){if(!['gap','carry'].includes(line.reason)||a<midnight||b>dayEnd)fail();}
   else{
@@ -43,11 +43,19 @@ export function selectedKamagCells(day,date,person,selection,seen=new Map()){
    const lo=Date.parse(localIso(date,start)),hi=Date.parse(localIso(end<start?dateAdd(date,1):date,end));
    if(a<lo||b>hi||hi<=lo)fail();
   }
-  const from=warsawFields(a),to=warsawFields(b),fullFrom=warsawFields(sourceStart),fullTo=warsawFields(sourceEnd);
-  const time=from.time+'–'+to.time+(to.date!==date?' +1':'');
-  if(line.time!==time)fail();
+  const originalFrom=warsawFields(a),to=warsawFields(b),fullFrom=warsawFields(sourceStart),fullTo=warsawFields(sourceEnd);
+  if(line.time!==originalFrom.time+'–'+to.time+(to.date!==date?' +1':''))fail();
   const key=JSON.stringify([line.label,sourceStart,sourceEnd]),known=seen.get(key)||[];
-  if(known.some(x=>x[0]<b&&a<x[1]))fail();known.push([a,b]);seen.set(key,known);
+  const overlapping=known.filter(x=>x[0]<b&&a<x[1]).sort((x,y)=>x[0]-y[0]);
+  if(overlapping.length){
+   // Previous Sunday's actual shift cell may already cover the prefix of
+   // Monday's legacy carry. Only remove that proven prefix; retain any tail.
+   // Duplicate ordinary cells/gaps and overlapping same-day carries still fail.
+   if(slot!==null||line.reason!=='carry'||a!==midnight||overlapping.some(x=>x[0]>=midnight))fail();
+   for(const [lo,hi] of overlapping){if(lo>a)fail();a=Math.max(a,hi);if(a>=b)return null;}
+  }
+  known.push([a,b]);seen.set(key,known);
+  const from=warsawFields(a),time=from.time+'–'+to.time+(to.date!==date?' +1':'');
   const kind=line.label==='KAMAG'&&fullFrom.time==='06:00'&&fullTo.time==='18:00'&&fullFrom.date===fullTo.date?' D':
    line.label==='KAMAG'&&fullFrom.time==='18:00'&&fullTo.time==='06:00'&&dateAdd(fullFrom.date,1)===fullTo.date?' N':'';
   return {label:line.label+kind,time,intervalText:fullFrom.date+' '+fullFrom.time+' – '+fullTo.date+' '+fullTo.time,

@@ -134,3 +134,16 @@ test('selected model keeps normal shift plus exact full KAMAG tiles in canonical
  const bad=structuredClone(f);bad.weeks[0].days[5].kamagCells.slots[0][0].time='09:00–10:00';
  assert.throws(()=>buildScheduleExportPresentation(bad,{person:'P',personLabel:'FIXTURE'}),/SCHEDULE_EXPORT_UNAVAILABLE/);
 });
+
+test('Sunday II across semantic weeks does not duplicate Monday carry; unrepresented tail remains explicit',()=>{
+ for(const end of ['08:00','02:00']){
+  const f=fixture();f.layerSelection.kamag=true;
+  for(const w of f.weeks)for(const d of w.days){Object.assign(d.shifts[0],{startTime:'08:00',endTime:'20:00'});Object.assign(d.shifts[1],{startTime:'20:00',endTime:end});}
+  const interval={startDate:'2027-01-10',startTime:'18:00',endDate:'2027-01-11',endTime:'06:00'};
+  for(const d of [f.weeks[0].days[6],f.weeks[1].days[0]])d.layers.push({kind:'kamag',ownerKey:'P',label:'KAMAG',time:'18:00–06:00 +1',continued:d.date.endsWith('11'),interval});
+  const m=buildScheduleExportPresentation(withCells(f),{person:'P',personLabel:'Fixture'});
+  assert.equal(m.pages[0].days[6].kamagCells.slots[0][0].time,'18:00–20:00');
+  assert.equal(m.pages[0].days[6].kamagCells.slots[1][0].time,end==='08:00'?'20:00–06:00 +1':'20:00–02:00 +1');
+  assert.deepEqual(m.pages[1].days[0].kamagCells.outside.map(x=>[x.reason,x.time]),end==='08:00'?[]:[['carry','02:00–06:00']]);
+ }
+});
